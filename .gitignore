@@ -1,0 +1,38 @@
+# Local accounts, libraries, prompts and outputs
+*.bin
+*.sqlite3
+*.sqlite3-*
+*.db
+.env
+.env.*
+!.env.example
+images/
+thumbs/
+trash/
+user-data/
+cache/
+logs/
+# Private transaction artifacts
+AGENTS.md
+manifest.json
+VERIFICATION.txt
+DIFF_FILE.patch
+MODIFIED_FILE*
+ROLLBACK*
+# Build output
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.spec
+*.exe
+*.zip
+# Downloaded third-party tokenizer data
+*_tokenizer.def
+# Editor files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

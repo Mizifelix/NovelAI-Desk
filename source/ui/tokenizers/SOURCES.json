@@ -1,0 +1,26 @@
+{
+  "retrieved": "2026-11-06",
+  "assets": [
+    {
+      "url": "https://novelai.net/tokenizer/compressed/qwen35_tokenizer.def?v=2&static=true",
+      "sha256": "f4040d875827d2f9edc30dd4d736bc4a853a19ceeb0d04f6e3648f17796d1667",
+      "bytes": 3687242
+    },
+    {
+      "url": "https://novelai.net/tokenizer/compressed/t5_tokenizer.def?v=2&static=true",
+      "sha256": "3cbf698ff2c19efb5c75165d781c1d1b9c035baf119c3e71f1a380cbbfb9dfcb",
+      "bytes": 626620
+    }
+  ],
+  "model_limits": {
+    "V5 Full": 1471,
+    "V5 Curated": 703,
+    "V4.5 Full": 512,
+    "V4.5 Curated": 512
+  },
+  "limit_source": "https://novelai.net/_next/static/chunks/1qr-_uukhj8ho.js?dpl=b94bdee-41520193098-1",
+  "tokenizer_mapping_source": "https://novelai.net/_next/static/chunks/274ff5q_u23hy.js?dpl=b94bdee-41520193098-1",
+  "tokenizer_reference": "https://novelai.net/_next/static/chunks/0f3vss_nqpcf5.js?dpl=b94bdee-41520193098-1",
+  "counting": "Vocabularies are downloaded on demand from the listed NovelAI URLs and verified by byte count and SHA256. Counts run offline after caching; no prompts, images, credentials, or Anlas are sent for vocabulary downloads.",
+  "distribution": "The public source and executable do not bundle the .def files. Cached vocabularies remain user-local resources and are not covered by this project source license."
+}

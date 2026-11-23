@@ -1,0 +1,1560 @@
+from __future__ import annotations
+
+import argparse
+import base64
+import copy
+from contextlib import closing
+import ctypes
+from ctypes import wintypes
+import gzip
+import hashlib
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+import zipfile
+
+from PIL import Image, ExifTags, PngImagePlugin
+from send_filter import filter_prompt_tags
+from network_transport import open_response
+from prompt_tokens import MODEL_ALIASES, normalize_model_id
+from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, load_send_filter,
+                                  filter_outbound_draft, filter_outbound_context,
+                                  has_outbound_protection)
+
+VERSION = '1.0.76-public.1'
+DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
+MODELS = {
+    'nai-diffusion-4-5-full': 'V4.5 Full',
+    'nai-diffusion-4-5-curated': 'V4.5 Curated',
+    'nai-diffusion-5-full': 'V5 Full',
+    'nai-diffusion-5-curated': 'V5 Curated',
+}
+DEFAULT = {
+    'title': '', 'positive': '', 'negative': '', 'characters': [],
+    'model': 'nai-diffusion-4-5-full', 'width': 832, 'height': 1216,
+    'steps': 28, 'scale': 5, 'seed': '', 'sampler': 'k_euler_ancestral',
+    'noise_schedule': 'karras', 'cfg_rescale': 0, 'count': 1,
+}
+FOLDER_SQL = "CASE WHEN instr(filename,'/')>0 THEN substr(filename,1,instr(filename,'/')-1) ELSE '' END"
+RESERVED_FOLDER = re.compile(r'(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?', re.IGNORECASE)
+
+
+def dumps(value):
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+
+
+def data_url(data, mime='image/png'):
+    return 'data:' + mime + ';base64,' + base64.b64encode(data).decode('ascii')
+
+
+class Blob(ctypes.Structure):
+    _fields_ = [('cbData', wintypes.DWORD), ('pbData', ctypes.POINTER(ctypes.c_ubyte))]
+
+
+def crypt(data, decrypt=False):
+    buf = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
+    source, result = Blob(len(data), buf), Blob()
+    library = ctypes.WinDLL('crypt32', use_last_error=True)
+    func = library.CryptUnprotectData if decrypt else library.CryptProtectData
+    func.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p,
+                     ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    func.restype = wintypes.BOOL
+    if not func(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(result)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    output = ctypes.string_at(result.pbData, result.cbData)
+    local_free = ctypes.WinDLL('kernel32').LocalFree
+    local_free.argtypes = [ctypes.c_void_p]
+    local_free.restype = ctypes.c_void_p
+    local_free(result.pbData)
+    return output
+
+
+def read_metadata(data):
+    with Image.open(io.BytesIO(data)) as im:
+        im.load()
+        meta = {k: im.info[k] for k in ('Description', 'Comment', 'Software', 'Source', 'Title', 'Generation time') if k in im.info}
+        desk = json.loads(im.info['NovelAI Desk']) if 'NovelAI Desk' in im.info else None
+        if 'Comment' not in meta and im.format == 'WEBP':
+            exif = im.getexif()
+            meta['Description'] = exif.get(270, '')
+            meta['Source'] = exif.get(305, '')
+            comment = exif.get_ifd(ExifTags.IFD.Exif).get(37510, '')
+            if isinstance(comment, bytes):
+                if comment.startswith(b'UNICODE\x00'):
+                    comment = comment[8:].decode('utf-16')
+                else:
+                    comment = comment.removeprefix(b'ASCII\x00\x00\x00').decode('utf-8')
+            if comment:
+                meta['Comment'] = comment
+        if 'Comment' not in meta and 'A' in im.getbands():
+            alpha = im.getchannel('A').transpose(Image.Transpose.TRANSPOSE).tobytes()
+
+            def unpack(start, count):
+                if (start + count) * 8 > len(alpha):
+                    raise ValueError('图片元数据不完整')
+                return bytes(sum((alpha[(start + i) * 8 + j] & 1) << (7 - j)
+                                 for j in range(8)) for i in range(count))
+
+            if len(alpha) >= 152 and unpack(0, 15) == b'stealth_pngcomp':
+                length = int.from_bytes(unpack(15, 4), 'big') // 8
+                meta = json.loads(gzip.decompress(unpack(19, length)))
+        comment = meta.get('Comment', {})
+        if isinstance(comment, str):
+            comment = json.loads(comment)
+        meta['Comment'] = comment
+        if desk is not None:
+            meta['Desk'] = desk
+        return meta, im.size, im.format
+
+
+def draft_from_metadata(meta, size):
+    if 'Desk' in meta:
+        draft = copy.deepcopy(meta['Desk']['snapshot'])
+        draft['model'] = normalize_model_id(draft['model'])
+        return draft
+    c = meta['Comment']
+    draft = copy.deepcopy(DEFAULT)
+    draft['positive'] = c.get('prompt', meta.get('Description', ''))
+    draft['negative'] = c.get('uc', c.get('negative_prompt', ''))
+    draft['width'], draft['height'] = size
+    for key in ('steps', 'scale', 'seed', 'sampler', 'noise_schedule', 'cfg_rescale'):
+        if key in c:
+            draft[key] = c[key]
+    model = c.get('model', c.get('model_name'))
+    if model:
+        draft['model'] = normalize_model_id(model)
+    elif 'V5' in meta.get('Source', ''):
+        draft['model'] = 'nai-diffusion-5-full'
+    if 'v4_prompt' in c:
+        cap = c['v4_prompt']['caption']
+        draft['positive'] = cap['base_caption']
+        negatives = c.get('v4_negative_prompt', {}).get('caption', {})
+        draft['negative'] = negatives.get('base_caption', draft['negative'])
+        nc = negatives.get('char_captions', [])
+        for i, ch in enumerate(cap['char_captions']):
+            draft['characters'].append({
+                'name': f'角色 {i + 1}', 'positive': ch['char_caption'],
+                'negative': nc[i]['char_caption'] if i < len(nc) else '',
+                'centers': ch.get('centers', [{'x': .5, 'y': .5}]),
+            })
+    return draft
+
+
+def image_with_snapshot(data, snapshot, meta, title):
+    original = meta['Desk']['metadata'] if 'Desk' in meta else meta
+    info = PngImagePlugin.PngInfo()
+    for key, value in original.items():
+        info.add_itxt(key, dumps(value) if isinstance(value, dict) else str(value))
+    info.add_itxt('NovelAI Desk', dumps({'version': 1, 'title': title, 'snapshot': snapshot, 'metadata': original}))
+    output = io.BytesIO()
+    with Image.open(io.BytesIO(data)) as im:
+        im.save(output, format='PNG', pnginfo=info)
+    return output.getvalue()
+
+
+def prompt_protected_ranges(text):
+    stack, ranges = [], []
+    for match in re.finditer(r'[-+]?\d+(?:\.\d+)?::|::|[{}\[\]()]', text):
+        token = match.group(0)
+        if token == '::':
+            if stack and stack[-1][0] == 'weight':
+                _, start = stack.pop()
+                ranges.append((start, match.end()))
+        elif token.endswith('::'):
+            stack.append(('weight', match.start()))
+        elif token in '{[(':
+            stack.append((token, match.start()))
+        else:
+            opener = {'}': '{', ']': '[', ')': '('}[token]
+            if stack and stack[-1][0] == opener:
+                _, start = stack.pop()
+                ranges.append((start, match.end()))
+    ranges.extend((start, len(text)) for _, start in stack)
+    return ranges
+
+
+def split_prompt_tags(text):
+    ranges = prompt_protected_ranges(text)
+    parts, start, index = [], 0, 0
+    while index < len(text):
+        char = text[index]
+        inside = any(begin < index < end for begin, end in ranges)
+        if char not in ',，\n\r' or inside:
+            index += 1
+            continue
+        end = index + 1
+        if char == '\r' and end < len(text) and text[end] == '\n':
+            end += 1
+        while end < len(text) and text[end] in ' \t':
+            end += 1
+        parts.append((text[start:index], text[index:end]))
+        start = index = end
+    parts.append((text[start:], ''))
+    return parts
+
+
+def normalize_prompt_tag(value):
+    return re.sub(r'\s+', ' ', value.strip()).casefold()
+
+
+def build_request(draft, send_filter=None):
+    from prompt_core import validate_core_output, compose_prompt_cores
+    from assistant_settings import validate_prompt_budget
+    enabled = draft.get('advanced_prompts_enabled', True)
+    if type(enabled) is not bool:
+        raise ValueError('高级提示词开关须为布尔值')
+    validate_send_filter(send_filter)
+    validate_core_output(draft)
+    validate_prompt_budget(draft)
+    draft = compose_prompt_cores(draft)
+    draft['model'] = normalize_model_id(draft['model'])
+    if draft['model'] not in MODELS:
+        raise ValueError('请选择模型')
+    if not draft['positive'].strip() and not draft['characters']:
+        raise ValueError('请填写提示词')
+    width, height = int(draft['width']), int(draft['height'])
+    if not (64 <= width <= 2048 and 64 <= height <= 2048 and width % 64 == height % 64 == 0):
+        raise ValueError('尺寸须为 64 的倍数，范围 64–2048')
+    if not 1 <= int(draft['steps']) <= 50 or not 0 <= float(draft['scale']) <= 10:
+        raise ValueError('步数范围 1–50，Guidance 范围 0–10')
+    seed = secrets.randbelow(2**32) if str(draft['seed']).strip() == '' else int(draft['seed'])
+    if not 0 <= seed < 2**32:
+        raise ValueError('Seed 范围 0–4294967295')
+    characters = draft['characters']
+    if len(characters) > (22 if draft['model'].startswith('nai-diffusion-5-') else 6):
+        raise ValueError('角色数量超出模型上限')
+    def caption(key):
+        return {'caption': {'base_caption': draft[key], 'char_captions': [
+            {'char_caption': c[key], 'centers': c['centers']} for c in characters
+        ]}, 'use_coords': False, 'use_order': True}
+    p = {
+        'params_version': 3, 'width': width, 'height': height,
+        'scale': float(draft['scale']), 'steps': int(draft['steps']),
+        'seed': seed, 'n_samples': 1, 'sampler': draft['sampler'],
+        'noise_schedule': draft['noise_schedule'], 'cfg_rescale': float(draft['cfg_rescale']),
+        'negative_prompt': draft['negative'], 'qualityToggle': False, 'ucPreset': 3,
+        'sm': False, 'sm_dyn': False, 'dynamic_thresholding': False,
+        'legacy': False, 'legacy_v3_extend': False, 'image_format': 'png',
+        'v4_prompt': caption('positive'), 'v4_negative_prompt': caption('negative'),
+    }
+    return {'input': draft['positive'], 'model': draft['model'], 'action': 'generate', 'parameters': p}
+
+
+def estimate_cost(draft, account):
+    draft = dict(draft, model=normalize_model_id(draft['model']))
+    if draft['model'] not in MODELS:
+        raise ValueError('请选择模型')
+    width, height, steps, count = (draft[key] for key in ('width', 'height', 'steps', 'count'))
+    if not all(isinstance(value, (int, float)) and math.isfinite(value) and int(value) == value
+               for value in (width, height, steps, count)):
+        raise ValueError('尺寸、步数和张数须为整数')
+    if not (64 <= width <= 2048 and 64 <= height <= 2048 and width % 64 == height % 64 == 0):
+        raise ValueError('尺寸须为 64 的倍数，范围 64–2048')
+    if not 1 <= steps <= 50 or not 1 <= count <= 50:
+        raise ValueError('步数和张数范围 1–50')
+    if account is None:
+        return {'known': False, 'account': None}
+    pixels = width * height
+    base = math.ceil(2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * steps)
+    v5 = draft['model'].startswith('nai-diffusion-5-')
+    paid = max(math.ceil(base * (1.5 if v5 else 1)), 2)
+    eligible = account['active'] and account['tier'] >= 3 and pixels <= 1048576 and steps <= 28
+    mode, price, reason = 'paid', paid, '按当前模型、尺寸和步数计点'
+    usage = account['usage']
+    if eligible and not v5:
+        mode, price, reason = 'free', 0, 'Opus · 标准尺寸且不超过 28 Steps'
+    elif eligible and usage is not None and not usage['isNegative']:
+        mode, price, reason = 'allowance', 0, 'V5 额度内 · 耗尽后按点数计费'
+    elif eligible and usage is None:
+        mode, reason = 'uncertain', 'V5 额度未返回 · 按扣点上限预估'
+    elif eligible:
+        reason = 'V5 额度已耗尽'
+    elif steps > 28 and account['active'] and account['tier'] >= 3:
+        reason = '超过 28 Steps' + (' · 同时超出标准尺寸' if pixels > 1048576 else '')
+    elif pixels > 1048576 and account['active'] and account['tier'] >= 3:
+        reason = '超出标准尺寸'
+    total = price * int(count)
+    return {'known': True, 'model': draft['model'], 'mode': mode, 'reason': reason, 'per_image': price, 'total': total,
+            'paid_per_image': paid, 'count': int(count), 'balance': account['anlas'],
+            'after': account['anlas'] - total, 'affordable': account['anlas'] >= total,
+            'account': account}
+
+
+class Store:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / 'images').mkdir(exist_ok=True)
+        (self.root / 'thumbs').mkdir(exist_ok=True)
+        (self.root / 'trash').mkdir(exist_ok=True)
+        self.db = self.root / 'library.sqlite3'
+        self.lock = threading.RLock()
+        self.run('CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+        self.run('CREATE TABLE IF NOT EXISTS presets (id TEXT PRIMARY KEY, kind TEXT, name TEXT, payload TEXT, updated REAL)')
+        self.run('CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, filename TEXT, title TEXT, snapshot TEXT, metadata TEXT, favorite INTEGER DEFAULT 0, created REAL)')
+        self.run('CREATE TABLE IF NOT EXISTS revisions (id INTEGER PRIMARY KEY, label TEXT, payload TEXT, created REAL)')
+        self.run('CREATE TABLE IF NOT EXISTS deleted_images (id TEXT PRIMARY KEY, record TEXT NOT NULL, deleted REAL NOT NULL)')
+
+    def run(self, sql, args=()):
+        with self.lock:
+            conn = sqlite3.connect(self.db)
+            conn.row_factory = sqlite3.Row
+            with conn:
+                rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
+            conn.close()
+            return rows
+
+    def get(self, key, default):
+        rows = self.run('SELECT value FROM state WHERE key=?', (key,))
+        return json.loads(rows[0]['value']) if rows else copy.deepcopy(default)
+
+    def put(self, key, value):
+        self.run('INSERT OR REPLACE INTO state VALUES (?,?)', (key, dumps(value)))
+
+    def folder_path(self, name):
+        if name and (len(name) > 64 or name != name.strip() or name.endswith('.')
+                     or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or RESERVED_FOLDER.fullmatch(name)):
+            raise ValueError('文件夹名称不能包含路径符号、保留名称，长度限 64 字')
+        image_root = (self.root / 'images').resolve()
+        path = (image_root / name).resolve()
+        if not path.is_relative_to(image_root):
+            raise ValueError('请选择图库内的文件夹')
+        return path
+
+    def character_folder(self, snapshot):
+        names = dict.fromkeys(c['name'].strip() for c in snapshot['characters'] if c['name'].strip())
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', ' + '.join(names)).strip().rstrip('.')[:64].rstrip(' .')
+        return '_' + name[:63] if RESERVED_FOLDER.fullmatch(name) else name
+
+    def move_image(self, iid, folder):
+        self.move_images([iid], folder)
+
+    def move_images(self, ids, folder):
+        if not isinstance(ids, list) or not ids or any(not isinstance(iid, str) or not iid for iid in ids):
+            raise ValueError('请选择要移动的图片')
+        if len(ids) != len(set(ids)):
+            raise ValueError('图片选择重复')
+        if not isinstance(folder, str):
+            raise ValueError('请选择目标文件夹')
+        with self.lock:
+            destination_dir = self.folder_path(folder)
+            if not destination_dir.is_dir():
+                raise FileNotFoundError('文件夹不存在')
+            image_root = (self.root / 'images').resolve()
+            plans, destinations, result = [], set(), []
+            for iid in ids:
+                rows = self.run('SELECT * FROM images WHERE id=?', (iid,))
+                if not rows:
+                    raise ValueError('部分图片记录不存在，请刷新图库')
+                paths = self.image_paths(rows[0])
+                source, sidecar = paths['image.png'], paths['parameters.json']
+                if not source.is_file() or not sidecar.is_file():
+                    raise FileNotFoundError('图片或参数文件缺失，未移动任何图片')
+                destination = destination_dir / source.name
+                companion = destination.with_suffix('.json')
+                filename = destination.relative_to(image_root).as_posix()
+                if filename.casefold() in destinations:
+                    raise FileExistsError('所选图片存在同名文件，请先重命名')
+                destinations.add(filename.casefold())
+                result.append({'id': iid, 'folder': folder, 'path': str(destination)})
+                if source == destination:
+                    continue
+                if destination.exists() or companion.exists() or self.run(
+                        'SELECT id FROM images WHERE filename=? COLLATE NOCASE AND id<>?', (filename, iid)):
+                    raise FileExistsError('目标文件夹中已有同名图片或参数记录，未移动任何图片')
+                plans.append((iid, filename, source, destination, sidecar, companion))
+            moved = []
+            try:
+                with closing(sqlite3.connect(self.db)) as conn, conn:
+                    conn.executemany('UPDATE images SET filename=? WHERE id=?',
+                                     [(filename, iid) for iid, filename, *_ in plans])
+                    for _, _, source, destination, sidecar, companion in plans:
+                        for before, after in [(source, destination), (sidecar, companion)]:
+                            before.rename(after)
+                            moved.append((before, after))
+            except Exception:
+                for before, after in reversed(moved):
+                    after.rename(before)
+                raise
+            return result
+
+    def rename_image(self, iid, name):
+        title = name.strip()
+        if title.lower().endswith('.png'):
+            title = title[:-4]
+        if (not title or len(title) > 120 or title.endswith(('.', ' '))
+                or re.search(r'[<>:"/\\|?*\x00-\x1f]', title) or RESERVED_FOLDER.fullmatch(title)):
+            raise ValueError('名称限 1–120 字，不能含路径符号、保留名称或末尾空格和句点')
+        with self.lock:
+            rows = self.run('SELECT * FROM images WHERE id=?', (iid,))
+            if not rows:
+                raise ValueError('图片记录不存在')
+            row = rows[0]
+            paths = self.image_paths(row)
+            source, sidecar = paths['image.png'], paths['parameters.json']
+            destination = source.with_name(title + '.png')
+            companion = destination.with_suffix('.json')
+            if destination != source and (destination.exists() or companion.exists()):
+                raise FileExistsError('该文件夹已有同名图片或参数文件，请换个名称')
+            filename = destination.relative_to((self.root / 'images').resolve()).as_posix()
+            if self.run('SELECT id FROM images WHERE filename=? COLLATE NOCASE AND id<>?', (filename, iid)):
+                raise FileExistsError('该文件夹已有同名图片记录，请换个名称')
+            original_png, original_json = source.read_bytes(), sidecar.read_bytes()
+            png = image_with_snapshot(original_png, json.loads(row['snapshot']), json.loads(row['metadata']), title)
+            record = json.loads(original_json)
+            record['title'] = title
+            encoded = dumps(record).encode('utf-8')
+            created, source_changed = [], False
+            try:
+                with closing(sqlite3.connect(self.db)) as conn, conn:
+                    conn.execute('UPDATE images SET title=?,filename=? WHERE id=?', (title, filename, iid))
+                    if destination == source:
+                        source_changed = True
+                        source.write_bytes(png)
+                        sidecar.write_bytes(encoded)
+                        if source.name != destination.name:
+                            source.rename(destination)
+                            sidecar.rename(companion)
+                    else:
+                        for path, data in [(destination, png), (companion, encoded)]:
+                            with path.open('xb') as output:
+                                created.append(path)
+                                output.write(data)
+                        source_changed = True
+                        source.unlink()
+                        sidecar.unlink()
+            except Exception:
+                if source_changed:
+                    if destination == source and source.name != destination.name:
+                        destination.rename(source)
+                        companion.rename(sidecar)
+                    source.write_bytes(original_png)
+                    sidecar.write_bytes(original_json)
+                for path in created:
+                    path.unlink(missing_ok=True)
+                raise
+
+    def image_paths(self, row):
+        image_root = (self.root / 'images').resolve()
+        path = (image_root / row['filename']).resolve()
+        thumb_root = (self.root / 'thumbs').resolve()
+        thumb = (thumb_root / (row['id'] + '.jpg')).resolve()
+        if not path.is_relative_to(image_root) or not thumb.is_relative_to(thumb_root):
+            raise ValueError('图片不在图库内')
+        return {'image.png': path, 'parameters.json': path.with_suffix('.json'), 'thumbnail.jpg': thumb}
+
+    def _detach_deleted_draft(self, conn, image_ids):
+        row = conn.execute("SELECT value FROM state WHERE key='draft_image_id'").fetchone()
+        iid = json.loads(row[0]) if row else None
+        if iid is None or iid not in image_ids:
+            return
+        draft = conn.execute("SELECT value FROM state WHERE key='draft'").fetchone()
+        conn.executemany('INSERT OR REPLACE INTO state VALUES (?,?)', [
+            ('ordinary_draft', draft[0] if draft else dumps(DEFAULT)),
+            ('draft_image_id', 'null'),
+            ('detached_draft_image_id', dumps(iid)),
+        ])
+
+    def delete_image(self, iid):
+        with self.lock:
+            rows = self.run('SELECT * FROM images WHERE id=?', (iid,))
+            if not rows:
+                raise ValueError('图片记录不存在')
+            paths = self.image_paths(rows[0])
+            with closing(sqlite3.connect(self.db)) as conn, conn:
+                conn.execute('PRAGMA secure_delete=ON')
+                conn.execute('DELETE FROM images WHERE id=?', (iid,))
+                self._detach_deleted_draft(conn, [iid])
+                for path in paths.values():
+                    path.unlink(missing_ok=True)
+
+    def delete_images(self, ids):
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 150 or any(not isinstance(iid, str) for iid in ids):
+            raise ValueError('请选择 1–150 张图片')
+        if len(ids) != len(set(ids)):
+            raise ValueError('图片选择重复')
+        with self.lock:
+            placeholders = ','.join('?' for _ in ids)
+            rows = self.run(f'SELECT * FROM images WHERE id IN ({placeholders})', ids)
+            if len(rows) != len(ids):
+                raise ValueError('部分图片记录不存在，请刷新图库')
+            paths = [path for row in rows for path in self.image_paths(row).values()]
+            with closing(sqlite3.connect(self.db)) as conn, conn:
+                conn.execute('PRAGMA secure_delete=ON')
+                conn.execute(f'DELETE FROM images WHERE id IN ({placeholders})', ids)
+                self._detach_deleted_draft(conn, ids)
+                for path in paths:
+                    path.unlink(missing_ok=True)
+        return len(ids)
+
+    def purge_deleted_image(self, tid):
+        with self.lock:
+            if not self.run('SELECT id FROM deleted_images WHERE id=?', (tid,)):
+                raise ValueError('回收站记录不存在')
+            trash = (self.root / 'trash').resolve()
+            directory = (trash / tid).resolve()
+            if directory == trash or not directory.is_relative_to(trash):
+                raise ValueError('记录不在回收站内')
+            with closing(sqlite3.connect(self.db)) as conn, conn:
+                conn.execute('PRAGMA secure_delete=ON')
+                conn.execute('DELETE FROM deleted_images WHERE id=?', (tid,))
+                for name in ('image.png', 'parameters.json', 'thumbnail.jpg'):
+                    (directory / name).unlink(missing_ok=True)
+                if directory.exists():
+                    directory.rmdir()
+
+    def empty_trash(self):
+        with self.lock:
+            records = self.run('SELECT id FROM deleted_images ORDER BY deleted')
+            for record in records:
+                self.purge_deleted_image(record['id'])
+            return len(records)
+
+    def restore_image(self, tid):
+        with self.lock:
+            records = self.run('SELECT record FROM deleted_images WHERE id=?', (tid,))
+            if not records:
+                raise ValueError('回收站记录不存在')
+            record = json.loads(records[0]['record'])
+            row, files = record['row'], record['files']
+            paths = self.image_paths(row)
+            directory = self.root / 'trash' / tid
+            if self.run('SELECT id FROM images WHERE id=?', (row['id'],)) or any(path.exists() for path in paths.values()):
+                raise FileExistsError('图库已有同名图片或记录，未覆盖')
+            if any(not (directory / name).is_file() for name in files):
+                raise FileNotFoundError('回收站文件缺失，记录已保留')
+            paths['image.png'].parent.mkdir(parents=True, exist_ok=True)
+            moved = []
+            try:
+                with closing(sqlite3.connect(self.db)) as conn, conn:
+                    for name in files:
+                        source, destination = directory / name, paths[name]
+                        source.rename(destination)
+                        moved.append((source, destination))
+                    conn.execute('INSERT INTO images (id,filename,title,snapshot,metadata,favorite,created) VALUES (?,?,?,?,?,?,?)',
+                                 tuple(row[key] for key in ('id','filename','title','snapshot','metadata','favorite','created')))
+                    conn.execute('DELETE FROM deleted_images WHERE id=?', (tid,))
+                    directory.rmdir()
+            except Exception:
+                directory.mkdir(exist_ok=True)
+                for source, destination in reversed(moved):
+                    destination.rename(source)
+                raise
+            return row['id']
+
+    def archive(self, data, title, snapshot=None, folder=None):
+        with self.lock:
+            meta, size, fmt = read_metadata(data)
+            digest = hashlib.sha256(data).hexdigest()
+            existing = self.run('SELECT id FROM images WHERE id=?', (digest,))
+            if existing:
+                if folder is not None:
+                    self.move_image(digest, folder)
+                return digest
+            if fmt not in ('PNG', 'WEBP', 'JPEG'):
+                raise ValueError('请选择 PNG、WebP 或 JPG')
+            snapshot = draft_from_metadata(meta, size) if snapshot is None else copy.deepcopy(snapshot)
+            if 'Desk' in meta:
+                title = meta['Desk']['title']
+                meta = meta['Desk']['metadata']
+            folder = self.character_folder(snapshot) if folder is None else folder
+            destination = self.folder_path(folder)
+            destination.mkdir(exist_ok=True)
+            filename = (Path(folder) / (digest + '.png')).as_posix()
+            archived = image_with_snapshot(data, snapshot, meta, title)
+            (self.root / 'images' / filename).write_bytes(archived)
+            record = {'version': 1, 'title': title, 'sha256': digest, 'snapshot': snapshot, 'metadata': meta}
+            (destination / (digest + '.json')).write_text(dumps(record), encoding='utf-8')
+            with Image.open(io.BytesIO(data)) as im:
+                im.thumbnail((280, 280))
+                im.convert('RGB').save(self.root / 'thumbs' / (digest + '.jpg'), quality=82)
+            self.run('INSERT INTO images VALUES (?,?,?,?,?,0,?)',
+                     (digest, filename, title, dumps(snapshot), dumps(meta), time.time()))
+            return digest
+
+
+WORKFLOW_PARAMETERS = tuple(key for key in DEFAULT if key not in ('title', 'positive', 'negative', 'characters'))
+
+
+def workflow_scene(draft, title):
+    if 'workflow' in draft:
+        scene = copy.deepcopy(draft['workflow']['scene'])
+        scene.update(id=secrets.token_hex(12), images=[], image_id=None, status='draft', locked=True)
+        scene['parameters'] = {key: copy.deepcopy(draft[key]) for key in WORKFLOW_PARAMETERS}
+        return scene
+    if 'core' in draft:
+        basis = {'positive': '', 'negative': '', 'core': copy.deepcopy(draft['core']),
+                 'prompt_chunks': copy.deepcopy(draft.get('prompt_chunks', {'positive': [], 'negative': []})),
+                 'characters': [dict(copy.deepcopy(c), positive='', negative='') for c in draft['characters']]}
+        return {'id': secrets.token_hex(12), 'title': title, 'locked': True, 'basis': basis,
+                'positive': draft['positive'], 'negative': draft['negative'],
+                'actions': [{'positive': c['positive'], 'negative': c['negative']} for c in draft['characters']],
+                'state': '', 'parameters': {key: copy.deepcopy(draft[key]) for key in WORKFLOW_PARAMETERS},
+                'images': [], 'image_id': None, 'status': 'draft'}
+    return {'id': secrets.token_hex(12), 'title': title, 'locked': True,
+            'basis': dict({'positive': draft['positive'], 'negative': draft['negative'], 'characters': copy.deepcopy(draft['characters'])}, **({'core': copy.deepcopy(draft['core'])} if 'core' in draft else {})),
+            'positive': '', 'negative': '', 'actions': [{'positive': '', 'negative': ''} for _ in draft['characters']],
+            'state': '', 'parameters': {key: copy.deepcopy(draft[key]) for key in WORKFLOW_PARAMETERS},
+            'images': [], 'image_id': None, 'status': 'draft'}
+
+
+def compose_workflow(project, scene_id):
+    index = next(i for i, scene in enumerate(project['scenes']) if scene['id'] == scene_id)
+    scene = project['scenes'][index]
+    basis = scene['basis']
+    join = lambda left, right: ', '.join(value.strip() for value in (left, right) if value.strip())
+    draft = dict(copy.deepcopy(scene['parameters']), title=f"{project['name']}_{index + 1:02d}_{scene['title']}",
+                 positive=join(basis['positive'], scene['positive']), negative=join(basis['negative'], scene['negative']), characters=[])
+    if 'core' in basis:
+        draft['core'] = copy.deepcopy(basis['core'])
+    if 'prompt_chunks' in basis:
+        draft['prompt_chunks'] = copy.deepcopy(basis['prompt_chunks'])
+    draft['core_review'] = scene.get('core_review', '')
+    for character, action in zip(basis['characters'], scene['actions']):
+        draft['characters'].append(dict(copy.deepcopy(character),
+            positive=join(character['positive'], action['positive']), negative=join(character['negative'], action['negative']), core_review=action.get('core_review', '')))
+    previous = project['scenes'][index - 1] if index else None
+    draft['workflow'] = {'project_id': project['id'], 'project_name': project['name'], 'scene_id': scene_id,
+                         'scene': copy.deepcopy(scene), 'previous_state': previous['state'] if previous else '',
+                         'previous_image_id': previous['image_id'] if previous else None}
+    return draft
+
+
+class Workflows:
+    def __init__(self, store):
+        self.store = store
+        store.run('CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, name TEXT NOT NULL, payload TEXT NOT NULL, updated REAL NOT NULL)')
+
+    def index(self):
+        return self.store.run('SELECT id,name,updated FROM workflows ORDER BY updated DESC')
+
+    def get(self, pid):
+        rows = self.store.run('SELECT payload FROM workflows WHERE id=?', (pid,))
+        if not rows:
+            raise ValueError('故事工作流不存在')
+        return json.loads(rows[0]['payload'])
+
+    def write(self, project):
+        self.store.run('INSERT OR REPLACE INTO workflows VALUES (?,?,?,?)',
+                       (project['id'], project['name'], dumps(project), time.time()))
+        return copy.deepcopy(project)
+
+    def validate(self, project):
+        if not isinstance(project['name'], str) or not project['name'].strip() or len(project['name']) > 64:
+            raise ValueError('故事名称限 1–64 字')
+        ids = [scene['id'] for scene in project['scenes']]
+        if not ids or len(set(ids)) != len(ids) or project['active'] not in ids:
+            raise ValueError('分镜列表或当前分镜无效')
+        for scene in project['scenes']:
+            if not isinstance(scene['locked'], bool):
+                raise ValueError('基础锁定状态无效')
+            for key in ('title', 'positive', 'negative', 'state'):
+                if not isinstance(scene[key], str):
+                    raise ValueError('分镜内容须为文本')
+            basis = scene['basis']
+            if not isinstance(basis['positive'], str) or not isinstance(basis['negative'], str):
+                raise ValueError('画风须为文本')
+            if len(basis['characters']) != len(scene['actions']) or len(basis['characters']) > 22:
+                raise ValueError('角色基础与本镜动作数量不一致')
+            for character, action in zip(basis['characters'], scene['actions']):
+                if not all(isinstance(character[key], str) for key in ('name', 'positive', 'negative')):
+                    raise ValueError('角色基础须为文本')
+                if not all(isinstance(action[key], str) for key in ('positive', 'negative')):
+                    raise ValueError('角色动作须为文本')
+            for key in WORKFLOW_PARAMETERS:
+                scene['parameters'][key]
+
+    def create(self, name, draft, image_id=None):
+        pid = secrets.token_hex(12)
+        scene = workflow_scene(draft, '开场')
+        folder = '故事_' + re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name.strip())[:45].rstrip(' .') + '_' + pid[:6]
+        project = {'version': 1, 'id': pid, 'name': name.strip(), 'folder': folder, 'active': scene['id'], 'scenes': [scene]}
+        self.validate(project)
+        if image_id is not None:
+            self.require_image(image_id)
+            scene.update(images=[image_id], image_id=image_id, status='ready')
+        self.store.folder_path(folder).mkdir()
+        return self.write(project)
+
+    def save(self, project):
+        self.validate(project)
+        with self.store.lock:
+            stored = self.get(project['id'])
+            old = {scene['id']: scene for scene in stored['scenes']}
+            if set(old) != {scene['id'] for scene in project['scenes']}:
+                raise ValueError('分镜列表已变化，请重新打开工作流')
+            incoming = copy.deepcopy(project)
+            incoming['folder'] = stored['folder']
+            for scene in incoming['scenes']:
+                before = old[scene['id']]
+                from prompt_core import validate_core_change, variable_basis
+                validate_core_change(before['basis'], scene['basis'])
+                if before['locked'] and scene['locked'] and variable_basis(scene['basis']) != variable_basis(before['basis']):
+                    raise ValueError('角色基础和画风已锁定，请先解锁')
+                for key in ('images', 'image_id', 'status'):
+                    scene[key] = before[key]
+            return self.write(incoming)
+
+    def next_scene(self, pid, source_id):
+        with self.store.lock:
+            project = self.get(pid)
+            index = next(i for i, scene in enumerate(project['scenes']) if scene['id'] == source_id)
+            source = project['scenes'][index]
+            scene = copy.deepcopy(source)
+            scene.update(id=secrets.token_hex(12), title='新分镜', locked=True, positive='', negative='', state='',
+                         actions=[{'positive': '', 'negative': ''} for _ in source['basis']['characters']],
+                         images=[], image_id=None, status='draft')
+            scene['parameters']['seed'] = ''
+            project['scenes'].insert(index + 1, scene)
+            project['active'] = scene['id']
+            return self.write(project)
+
+    def require_image(self, iid):
+        rows = self.store.run('SELECT * FROM images WHERE id=?', (iid,))
+        if not rows or not self.store.image_paths(rows[0])['image.png'].is_file():
+            raise ValueError('图片已删除或原图缺失，不能设为分镜图片')
+
+    def attach(self, pid, scene_id, ids):
+        with self.store.lock:
+            for iid in ids:
+                self.require_image(iid)
+            project = self.get(pid)
+            scene = next(scene for scene in project['scenes'] if scene['id'] == scene_id)
+            scene['images'] = list(dict.fromkeys(scene['images'] + ids))
+            scene['image_id'] = ids[-1]
+            scene['status'] = 'ready'
+            return self.write(project)
+
+    def finish(self, pid, scene_id):
+        with self.store.lock:
+            project = self.get(pid)
+            scene = next(scene for scene in project['scenes'] if scene['id'] == scene_id)
+            self.require_image(scene['image_id'])
+            scene['status'] = 'done'
+            return self.write(project)
+
+    def previews(self, pid):
+        result = {}
+        for scene in self.get(pid)['scenes']:
+            iid = scene['image_id']
+            rows = self.store.run('SELECT * FROM images WHERE id=?', (iid,)) if iid else []
+            present = bool(rows)
+            path = self.store.root / 'thumbs' / (iid + '.jpg') if iid else None
+            result[scene['id']] = {'id': iid, 'present': present,
+                'missing': not present or not self.store.image_paths(rows[0])['image.png'].is_file(),
+                'thumb': data_url(path.read_bytes(), 'image/jpeg') if path and path.is_file() and present else None}
+        return result
+
+    def generation_folder(self, draft):
+        context = draft['workflow']
+        project = self.get(context['project_id'])
+        if not any(scene['id'] == context['scene_id'] for scene in project['scenes']):
+            raise ValueError('分镜不存在，请重新选择')
+        return project['folder']
+
+
+class Api:
+    def __init__(self, root):
+        self._store = Store(root)
+        self._workflows = Workflows(self._store)
+        self._window = None
+        self._account = None
+        from chatgpt_client import ChatGPTClient
+        self._chatgpt = ChatGPTClient(self._store, crypt)
+        from ai_providers import AIProviders
+        from ai_attachments import Attachments
+        self._ai = AIProviders(self._store, crypt, self._chatgpt)
+        self._attachments = Attachments()
+        from generation_queue import GenerationQueue
+        self._generation_queue = GenerationQueue()
+
+    def bootstrap(self):
+        with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
+            row = conn.execute("SELECT value FROM state WHERE key='draft_image_id'").fetchone()
+            iid = json.loads(row[0]) if row else None
+            if iid is not None and not conn.execute('SELECT id FROM images WHERE id=?', (iid,)).fetchone():
+                self._store._detach_deleted_draft(conn, [iid])
+        if iid is not None and self._store.run('SELECT id FROM images WHERE id=?', (iid,)):
+            with self._store.lock:
+                from image_prompt_versions import current
+                self._store.put('draft', current(self._store, iid))
+        gallery_folder = self._store.get('gallery_folder', None)
+        return {'version': VERSION, 'draft': self._store.get('draft', DEFAULT),
+                'advanced_prompts_enabled': self._store.get('advanced_prompts_enabled', False),
+                'draft_image_id': self._store.get('draft_image_id', None),
+                'presets': self.presets(), 'images': self.images('', False, gallery_folder),
+                'prompt_chunks': self.prompt_chunks(),
+                'send_filter': load_send_filter(self._store),
+                'folders': self.folders(), 'gallery_folder': gallery_folder,
+                'archive_folder': self._store.get('archive_folder', None),
+                'connected': (self._store.root / 'account.bin').exists(),
+                'models': MODELS, 'model_aliases': MODEL_ALIASES, 'data_dir': str(self._store.root),
+                'workflow_mode': self._store.get('workflow_mode', False), 'workflow_id': self._store.get('workflow_id', None)}
+
+    def chatgpt_state(self, profile_id=None):
+        return self._chatgpt.public_state(profile_id)
+
+    def chatgpt_sign_in(self, profile_id=None):
+        return self._chatgpt.sign_in(profile_id)
+
+    def chatgpt_cancel_login(self):
+        self._chatgpt.cancel_login.set()
+        return True
+
+    def chatgpt_select(self, profile_id):
+        return self._chatgpt.select(profile_id)
+
+    def chatgpt_models(self, profile_id=None):
+        return self._chatgpt.list_models(profile_id)
+
+    def chatgpt_set_model(self, model):
+        return self._chatgpt.set_model(model)
+
+    def chatgpt_set_reasoning(self, model, reasoning):
+        return self._chatgpt.set_reasoning(model, reasoning)
+
+    def chatgpt_sign_out(self, profile_id=None):
+        return self._chatgpt.sign_out(profile_id)
+
+    def chatgpt_usage(self):
+        return webbrowser.open('https://chatgpt.com/settings/usage')
+
+    def chatgpt_welcome_seen(self, profile_id=None):
+        return self._chatgpt.welcome_seen(profile_id)
+
+    def chatgpt_new_chat(self):
+        return self._ai.clear_history('chatgpt')
+
+    def chatgpt_delete_turn(self, index):
+        return self._ai.delete_turn('chatgpt',index)
+
+    def chatgpt_ask(self, message, model, context, reasoning):
+        settings = load_send_filter(self._store)
+        return self._ai.ask('chatgpt', message, model, filter_outbound_context(context, settings),
+                            reasoning, [], secrets.token_hex(16), send_filter=settings,
+                            allow_empty=has_outbound_protection(context, settings))
+
+    def save_advanced_prompts(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('高级提示词开关值无效')
+        self._store.put('advanced_prompts_enabled', enabled)
+        return enabled
+
+    def ai_workspace_state(self, workspace_id):
+        return self._ai.workspace_state(workspace_id)
+
+    def save_ai_workspace(self, workspace_id, state):
+        return self._ai.save_workspace(workspace_id, state)
+
+    def ai_state(self):
+        return self._ai.state()
+
+    def ai_save_profile(self, value):
+        return self._ai.save_profile(value)
+
+    def ai_delete_profile(self, pid):
+        return self._ai.delete_profile(pid)
+
+    def ai_select(self, pid):
+        return self._ai.select(pid)
+
+    def ai_models(self, pid):
+        return self._ai.list_models(pid)
+
+    def ai_set_model(self, pid, model):
+        return self._ai.set_model(pid, model)
+
+    def ai_model_options(self, pid, model, profile_id=None):
+        return self._ai.model_options(pid,model,profile_id)
+
+    def ai_set_options(self, pid, model, options):
+        return self._ai.set_options(pid,model,options)
+
+    def ai_history(self, pid, workspace_id=None):
+        return self._ai.history(pid,workspace_id)
+
+    def ai_conversations(self, pid, workspace_id=None):
+        return self._ai.conversations(pid,workspace_id)
+
+    def ai_new_chat(self, pid, workspace_id=None):
+        return self._ai.clear_history(pid,workspace_id)
+
+    def ai_select_chat(self, pid, cid, workspace_id=None):
+        return self._ai.select_chat(pid,cid,workspace_id)
+
+    def ai_rename_chat(self, pid, cid, title, workspace_id=None):
+        return self._ai.rename_chat(pid,cid,title,workspace_id)
+
+    def ai_delete_chat(self, pid, cid, workspace_id=None):
+        return self._ai.delete_chat(pid,cid,workspace_id)
+
+    def ai_delete_turn(self, pid, index, conversation_id=None, workspace_id=None):
+        return self._ai.delete_turn(pid,index,conversation_id,workspace_id)
+
+    def ai_request_status(self, pid, request_id='', workspace_id=None):
+        return self._ai.request_status(pid,request_id,workspace_id)
+
+    def ai_clear_status(self, pid, request_id='', workspace_id=None):
+        self._ai.clear_status(pid,request_id,workspace_id)
+        return True
+
+    def ai_applied(self, pid, request_id, applied, message, workspace_id=None):
+        return self._ai.applied(pid,request_id,applied,message,workspace_id)
+
+    def ai_instructions(self):
+        from assistant_settings import instruction_state
+        return instruction_state(self._store)
+
+    def ai_save_instructions(self, text):
+        from assistant_settings import save_instructions
+        return save_instructions(self._store, text)
+
+    def ai_reset_instructions(self):
+        from assistant_settings import DEFAULT_INSTRUCTIONS, save_instructions
+        return save_instructions(self._store, DEFAULT_INSTRUCTIONS)
+
+    def ai_prompt_budget(self, draft):
+        from assistant_settings import prompt_budget
+        return prompt_budget(draft)
+
+    def ai_validate_prompt_budget(self, draft):
+        # Token budgets are advisory for both editing and local generation.
+        return self.ai_prompt_budget(draft)
+
+    def ai_ask(self, pid, message, model, context, reasoning, attachment_ids, request_id,
+               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None):
+        from ai_attachments import decode_attachment, MAX_BYTES, MAX_TOTAL
+        from prompt_core import compose_prompt_cores
+        if not isinstance(context, dict):
+            raise ValueError('当前编辑上下文无效')
+        enabled = budget_draft.get('advanced_prompts_enabled', True)
+        if type(enabled) is not bool:
+            raise ValueError('高级提示词开关须为布尔值')
+        send_filter = validate_send_filter(send_filter)
+        if not enabled:
+            send_filter = {**send_filter, 'enabled': False}
+            context = copy.deepcopy(context)
+            from assistant_settings import fold_context_core
+            for owner in [context, *context['characters']]:
+                fold_context_core(owner)
+                owner['core'] = {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}
+        allow_empty = has_outbound_protection(compose_prompt_cores(budget_draft), send_filter)
+        context = filter_outbound_context(context, send_filter)
+        budget_draft = filter_outbound_draft(budget_draft, send_filter)
+        context = {**context, 'token_budget': {**self.ai_prompt_budget(budget_draft), 'advanced_prompts_enabled': enabled}}
+        attachments = list(self._attachments.resolve(attachment_ids))
+        if current_image_id is not None:
+            if not isinstance(current_image_id, str) or not current_image_id:
+                raise ValueError('请选择要参考的当前图片')
+            with self._store.lock:
+                rows = self._store.run('SELECT id,filename,title FROM images WHERE id=?', (current_image_id,))
+                if not rows:
+                    raise ValueError('当前参考图已删除，请重新选择图片')
+                row = rows[0]
+                path = self._store.image_paths(row)['image.png']
+                if not path.is_file():
+                    raise ValueError('当前参考图文件缺失，请重新选择图片')
+                if path.stat().st_size > MAX_BYTES:
+                    raise ValueError('当前参考图超过 20 MB，请缩小后作为附件添加')
+                reference = decode_attachment(path.name, path.read_bytes())
+            reference.update(id='current-image:' + current_image_id, name='当前图片：' + row['title'])
+            attachments.append(reference)
+            context['reference_image'] = {'id': current_image_id, 'name': row['title']}
+        if len(attachments) > 8 or sum(item['size'] for item in attachments) > MAX_TOTAL:
+            raise ValueError('当前图片与附件合计最多 8 个、32 MB')
+        reply = self._ai.ask(pid,message,model,context,reasoning,attachments,request_id,send_filter,allow_empty,conversation_id,chatgpt_profile_id,workspace_id)
+        self._attachments.consumed(attachment_ids)
+        return reply
+
+    def ai_classify(self, pid, text, model, reasoning, characters, limit, request_id, chatgpt_profile_id=None, workspace_id=None):
+        return self._ai.classify(pid,text,model,reasoning,characters,limit,request_id,chatgpt_profile_id,workspace_id)
+
+    def ai_filter(self, pid, items, model, reasoning, request_id, chatgpt_profile_id=None, workspace_id=None):
+        return self._ai.filter_tags(pid,items,model,reasoning,request_id,chatgpt_profile_id,workspace_id)
+
+    def ai_import_attachments(self, workspace_id=None):
+        import webview
+        paths = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
+                    file_types=('参考文件 (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.txt;*.md;*.json;*.csv;*.pdf;*.docx;*.yaml;*.yml)',))
+        if not paths:
+            return []
+        result = []
+        try:
+            for path in paths:
+                file = Path(path)
+                from ai_attachments import MAX_BYTES
+                if file.stat().st_size > MAX_BYTES:
+                    raise ValueError(file.name+' 超过 20 MB')
+                result.append(self._attachments.add(file.name,file.read_bytes(),workspace_id))
+            return result
+        except Exception:
+            for item in result:
+                self._attachments.remove(item['id'])
+            raise
+
+    def ai_import_attachment_bytes(self, name, encoded, workspace_id=None):
+        if not isinstance(encoded,str) or len(encoded)>28*1024*1024:
+            raise ValueError('附件超过 20 MB')
+        return self._attachments.add(name,base64.b64decode(encoded,validate=True),workspace_id)
+
+    def ai_remove_attachment(self, aid):
+        return self._attachments.remove(aid)
+
+    def prompt_chunks(self):
+        from prompt_chunks import EMPTY_LIBRARY
+        return self._store.get('prompt_chunks', EMPTY_LIBRARY)
+
+    def save_prompt_chunks(self, library):
+        from prompt_chunks import validate_library
+        validate_library(library)
+        self._store.put('prompt_chunks', library)
+        return self.prompt_chunks()
+
+    def prompt_tokens(self, model, texts):
+        from prompt_tokens import count_prompt_tokens
+        return count_prompt_tokens(model, texts)
+
+    def workflow_index(self):
+        return self._workflows.index()
+
+    def workflow(self, pid):
+        return self._workflows.get(pid)
+
+    def create_workflow(self, name, draft, image_id=None):
+        return self._workflows.create(name, draft, image_id)
+
+    def save_workflow(self, project):
+        return self._workflows.save(project)
+
+    def next_workflow_scene(self, pid, scene_id):
+        return self._workflows.next_scene(pid, scene_id)
+
+    def workflow_previews(self, pid):
+        return self._workflows.previews(pid)
+
+    def use_workflow_image(self, pid, scene_id, image_id):
+        return self._workflows.attach(pid, scene_id, [image_id])
+
+    def finish_workflow_scene(self, pid, scene_id):
+        return self._workflows.finish(pid, scene_id)
+
+    def set_workflow_mode(self, active, pid):
+        if pid is not None:
+            self._workflows.get(pid)
+        self._store.put('workflow_mode', bool(active))
+        self._store.put('workflow_id', pid)
+        return True
+
+    def workspace_ui(self):
+        return self._store.get('workspace_ui', {'left': 0.24, 'right': 0.34, 'core_open': False})
+
+    def save_workspace_ui(self, value):
+        if not isinstance(value, dict) or set(value) != {'left', 'right', 'core_open'}:
+            raise ValueError('布局数据不完整')
+        if type(value['core_open']) is not bool or any(type(value[k]) not in (int, float) or not 0 < value[k] < 1 for k in ('left', 'right')) or value['left'] + value['right'] >= 1:
+            raise ValueError('布局尺寸无效')
+        self._store.put('workspace_ui', value)
+        return True
+
+    def save_draft(self, draft, image_id=None):
+        from prompt_core import validate_core_change
+        with self._store.lock:
+            original_key = 'image_draft:' + image_id if image_id is not None else 'ordinary_draft'
+            before = self._store.get(original_key, self._store.get('draft', DEFAULT))
+            if image_id is not None and not self._store.run('SELECT id FROM images WHERE id=?', (image_id,)):
+                active = self._store.get('draft_image_id', None)
+                if active == image_id:
+                    with closing(sqlite3.connect(self._store.db)) as conn, conn:
+                        self._store._detach_deleted_draft(conn, [image_id])
+                elif active is not None or self._store.get('detached_draft_image_id', None) != image_id:
+                    return {'saved': False, 'image_id': None}
+                image_id = None
+                before = self._store.get('ordinary_draft', self._store.get('draft', DEFAULT))
+            if image_id is not None:
+                from image_prompt_versions import save
+                draft, prompt_changed, prompt_refreshed = save(self._store, image_id, draft)
+            else:
+                validate_core_change(before, draft)
+            key = 'image_draft:' + image_id if image_id is not None else 'ordinary_draft'
+            self._store.put(key, draft)
+            self._store.put('draft', draft)
+            self._store.put('draft_image_id', image_id)
+            self._store.put('detached_draft_image_id', None)
+        result = {'saved': True, 'image_id': image_id}
+        if image_id is not None:
+            result.update(prompt_version=draft['prompt_version'], prompt_revision=draft['prompt_revision'], prompt_digest=draft['prompt_digest'], prompt_changed=prompt_changed, prompt_refreshed=prompt_refreshed)
+            if prompt_refreshed:
+                from image_prompt_versions import fields
+                result['prompt_current'] = fields(draft)
+        return result
+
+    def image_prompt_version_state(self, image_id):
+        from image_prompt_versions import current
+        with self._store.lock:
+            return current(self._store, image_id)
+
+    def switch_image_prompt_version(self, image_id, version):
+        from image_prompt_versions import switch
+        with self._store.lock:
+            return switch(self._store, image_id, version)
+
+    def load_image_draft(self, iid):
+        # A different image is a different document, not an edit to locked cores.
+        from image_prompt_versions import current
+        with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
+            versioned = current(self._store, iid)
+            row = conn.execute('SELECT snapshot FROM images WHERE id=?', (iid,)).fetchone()
+            if row is None:
+                raise ValueError('图片记录不存在')
+            saved = conn.execute('SELECT value FROM state WHERE key=?', ('image_draft:' + iid,)).fetchone()
+            draft = versioned
+            draft.pop('workflow', None)
+            previous = conn.execute("SELECT value FROM state WHERE key='draft'").fetchone()
+            payload = previous[0] if previous else dumps(DEFAULT)
+            conn.execute('INSERT INTO revisions (label,payload,created) VALUES (?,?,?)',
+                         ('载入图片前', payload, time.time()))
+            conn.execute('INSERT OR REPLACE INTO state VALUES (?,?)', ('draft', dumps(draft)))
+            conn.execute('INSERT OR REPLACE INTO state VALUES (?,?)', ('draft_image_id', dumps(iid)))
+            conn.execute('INSERT OR REPLACE INTO state VALUES (?,?)', ('detached_draft_image_id', 'null'))
+        return draft
+
+
+    @staticmethod
+    def _ai_target_content(draft, scene=None):
+        if scene is not None:
+            return {key: scene.get(key) for key in ('basis', 'positive', 'negative', 'actions', 'locked')} | {'model': scene['parameters']['model']}
+        return {key: draft.get(key) for key in ('positive', 'negative', 'core', 'prompt_chunks', 'characters', 'model')}
+
+    def ai_apply_target(self, target, plan):
+        from prompt_core import validate_core_change
+        if not isinstance(target, dict) or target.get('kind') not in ('image', 'draft', 'workflow'):
+            raise ValueError('AI 填入目标无效')
+        with self._store.lock:
+            if target['kind'] == 'image':
+                from image_prompt_versions import apply
+                return apply(self._store, target, plan, self.checkpoint)
+            if target['kind'] == 'workflow':
+                rows = self._store.run('SELECT payload FROM workflows WHERE id=?', (target['project_id'],))
+                if not rows:
+                    return False
+                project = json.loads(rows[0]['payload'])
+                scene = next((s for s in project['scenes'] if s['id'] == target['scene_id']), None)
+                if scene is None or self._ai_target_content({}, scene) != self._ai_target_content({}, target['scene']):
+                    return False
+                self.checkpoint(target['draft'], 'AI 填入对应分镜前')
+                for key in ('basis', 'positive', 'negative', 'actions'):
+                    scene[key] = copy.deepcopy(plan['scene'][key])
+                self._workflows.save(project)
+                return True
+            iid = target.get('image_id') if target['kind'] == 'image' else None
+            key = 'image_draft:' + iid if iid is not None else 'ordinary_draft'
+            if iid is not None:
+                rows = self._store.run('SELECT snapshot FROM images WHERE id=?', (iid,))
+                if not rows:
+                    return False
+                fallback = json.loads(rows[0]['snapshot'])
+                fallback.pop('workflow', None)
+            else:
+                fallback = self._store.get('draft', DEFAULT) if self._store.get('draft_image_id', None) is None else DEFAULT
+            current = self._store.get(key, fallback)
+            if self._ai_target_content(current) != self._ai_target_content(target['draft']):
+                return False
+            updated = copy.deepcopy(current)
+            for field in ('positive', 'negative', 'core', 'prompt_chunks', 'characters'):
+                if field in plan['draft']:
+                    updated[field] = copy.deepcopy(plan['draft'][field])
+            validate_core_change(current, updated)
+            self.checkpoint(current, 'AI 填入对应图片任务前')
+            self._store.put(key, updated)
+            if self._store.get('draft_image_id', None) == iid:
+                self._store.put('draft', updated)
+            return True
+
+    def preview_send_filter(self, context, draft, settings):
+        from prompt_core import compose_prompt_cores
+        settings = validate_send_filter(settings)
+        return {'context': filter_outbound_context(context, settings),
+                'draft': compose_prompt_cores(draft)}
+
+    def save_send_filter(self, value):
+        value = validate_send_filter(value)
+        self._store.put('send_filter_v2', value)
+        return value
+
+    def read_clipboard(self):
+        user = ctypes.WinDLL('user32', use_last_error=True)
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        user.OpenClipboard.argtypes = [wintypes.HWND]
+        user.OpenClipboard.restype = wintypes.BOOL
+        user.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+        user.IsClipboardFormatAvailable.restype = wintypes.BOOL
+        user.GetClipboardData.argtypes = [wintypes.UINT]
+        user.GetClipboardData.restype = wintypes.HANDLE
+        kernel.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel.GlobalLock.restype = ctypes.c_void_p
+        kernel.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        if not user.OpenClipboard(None):
+            raise OSError('剪贴板正在被占用，请直接在输入框按 Ctrl+V')
+        try:
+            if not user.IsClipboardFormatAvailable(13):
+                raise ValueError('剪贴板里没有文字，请先复制 AI 回复')
+            handle = user.GetClipboardData(13)
+            if not handle:
+                raise ctypes.WinError(ctypes.get_last_error())
+            pointer = kernel.GlobalLock(handle)
+            if not pointer:
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                return ctypes.wstring_at(pointer)
+            finally:
+                kernel.GlobalUnlock(handle)
+        finally:
+            user.CloseClipboard()
+
+    def checkpoint(self, draft, label):
+        self._store.run('INSERT INTO revisions (label,payload,created) VALUES (?,?,?)', (label, dumps(draft), time.time()))
+        return True
+
+    def revisions(self):
+        return self._store.run('SELECT id,label,created FROM revisions ORDER BY id DESC LIMIT 60')
+
+    def revision(self, rid):
+        return json.loads(self._store.run('SELECT payload FROM revisions WHERE id=?', (rid,))[0]['payload'])
+
+    def delete_revision(self, rid):
+        if type(rid) is not int or rid < 1:
+            raise ValueError('请选择要删除的草稿历史')
+        self._store.run('DELETE FROM revisions WHERE id=?', (rid,))
+        return self.revisions()
+
+    def presets(self):
+        return [dict(r, payload=json.loads(r['payload'])) for r in self._store.run('SELECT * FROM presets ORDER BY updated DESC')]
+
+    def save_preset(self, kind, name, payload, pid=None):
+        if not name.strip() or kind not in ('character', 'base', 'full'):
+            raise ValueError('请填写名称')
+        pid = pid or secrets.token_hex(12)
+        self._store.run('INSERT OR REPLACE INTO presets VALUES (?,?,?,?,?)', (pid, kind, name.strip(), dumps(payload), time.time()))
+        return self.presets()
+
+    def folders(self):
+        counts = {r['folder']: r['count'] for r in self._store.run(
+            f'SELECT {FOLDER_SQL} AS folder,COUNT(*) AS count FROM images GROUP BY folder')}
+        names = [''] + sorted(p.name for p in (self._store.root / 'images').iterdir() if p.is_dir())
+        return [{'name': name, 'count': counts.get(name, 0)} for name in names]
+
+    def create_folder(self, name):
+        name = name.strip()
+        if not name:
+            raise ValueError('请填写角色或文件夹名称')
+        path = self._store.folder_path(name)
+        if path.exists():
+            raise ValueError('文件夹已存在')
+        path.mkdir()
+        return name
+
+    def set_archive_folder(self, name):
+        if name is not None and not self._store.folder_path(name).is_dir():
+            raise FileNotFoundError('文件夹不存在')
+        self._store.put('archive_folder', name)
+        return True
+
+    def set_gallery_folder(self, name):
+        if name is not None and not self._store.folder_path(name).is_dir():
+            raise FileNotFoundError('文件夹不存在')
+        self._store.put('gallery_folder', name)
+        return True
+
+    def move_image(self, iid, folder):
+        self._store.move_image(iid, folder)
+        return self.image(iid)
+
+    def move_images(self, ids, folder):
+        return self._store.move_images(ids, folder)
+
+    def rename_image(self, iid, name):
+        self._store.rename_image(iid, name)
+        return self.image(iid)
+
+    def locate_image(self, iid):
+        rows = self._store.run('SELECT * FROM images WHERE id=?', (iid,))
+        if not rows:
+            raise ValueError('图片记录不存在')
+        path = self._store.image_paths(rows[0])['image.png']
+        if not path.is_file():
+            raise FileNotFoundError('原图不存在，无法定位文件')
+        subprocess.Popen(['explorer.exe', '/select,', str(path)])
+        return str(path)
+
+    def _gallery_rows(self, query, favorite, folder):
+        if not isinstance(query, str) or type(favorite) is not bool or (folder is not None and not isinstance(folder, str)):
+            raise ValueError('图库筛选条件无效')
+        if folder is not None:
+            self._store.folder_path(folder)
+        rows = self._store.run(f'SELECT * FROM images WHERE (title LIKE ? OR snapshot LIKE ?) AND (?=0 OR favorite=1) AND (? IS NULL OR {FOLDER_SQL}=?) ORDER BY created DESC, id',
+                               ('%' + query + '%', '%' + query + '%', int(favorite), folder, folder))
+        positions = {iid: index for index, iid in enumerate(self._store.get('gallery_order_v1', []))}
+        rows.sort(key=lambda row: (row['id'] in positions, positions.get(row['id'], 0)))
+        return rows
+
+    def images(self, query, favorite, folder=None):
+        rows = self._gallery_rows(query, favorite, folder)[:150]
+        return [{'id': r['id'], 'title': r['title'], 'favorite': r['favorite'], 'created': r['created'],
+                 'folder': Path(r['filename']).parent.name,
+                 'thumb': data_url((self._store.root / 'thumbs' / (r['id'] + '.jpg')).read_bytes(), 'image/jpeg')}
+                for r in rows]
+
+    def reorder_images(self, ids, query, favorite, folder=None):
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 150 or any(not isinstance(iid, str) for iid in ids):
+            raise ValueError('请选择 1–150 张图库图片排序')
+        if len(ids) != len(set(ids)):
+            raise ValueError('图片排序不能重复')
+        with self._store.lock:
+            visible = self._gallery_rows(query, favorite, folder)[:150]
+            selected = set(ids)
+            if selected != {row['id'] for row in visible}:
+                raise ValueError('图库内容已变化，请刷新后重新拖动')
+            ordered = self._gallery_rows('', False, None)
+            replacements = iter(ids)
+            order = [next(replacements) if row['id'] in selected else row['id'] for row in ordered]
+            self._store.put('gallery_order_v1', order)
+            return self.images(query, favorite, folder)
+
+    def image(self, iid):
+        with self._store.lock:
+            row = self._store.run('SELECT * FROM images WHERE id=?', (iid,))[0]
+            path = self._store.root / 'images' / row['filename']
+            missing = not path.is_file()
+            return {'id': iid, 'title': row['title'], 'snapshot': json.loads(row['snapshot']),
+                    'folder': Path(row['filename']).parent.name,
+                    'metadata': json.loads(row['metadata']), 'favorite': row['favorite'],
+                    'image': None if missing else data_url(path.read_bytes()), 'path': str(path), 'missing': missing}
+
+    def favorite(self, iid, enabled):
+        self._store.run('UPDATE images SET favorite=? WHERE id=?', (int(enabled), iid))
+        return True
+
+    def delete_image(self, iid):
+        return self._store.delete_image(iid)
+
+    def delete_images(self, ids):
+        return self._store.delete_images(ids)
+
+    def purge_deleted_image(self, tid):
+        return self._store.purge_deleted_image(tid)
+
+    def empty_trash(self):
+        return self._store.empty_trash()
+
+    def deleted_images(self):
+        result = []
+        for item in self._store.run('SELECT * FROM deleted_images ORDER BY deleted DESC'):
+            record = json.loads(item['record'])
+            row = record['row']
+            thumb = self._store.root / 'trash' / item['id'] / 'thumbnail.jpg'
+            result.append({'id': item['id'], 'title': row['title'], 'deleted': item['deleted'],
+                           'folder': Path(row['filename']).parent.name,
+                           'thumb': data_url(thumb.read_bytes(), 'image/jpeg') if thumb.is_file() else None})
+        return result
+
+    def restore_image(self, tid):
+        return self._store.restore_image(tid)
+
+    def import_images(self):
+        import webview
+        paths = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
+                                               file_types=('图片 (*.png;*.webp;*.jpg;*.jpeg)',))
+        if not paths:
+            return []
+        folder = self._store.get('archive_folder', None)
+        return [self._store.archive(Path(p).read_bytes(), Path(p).stem, folder=folder) for p in paths]
+
+    def import_bytes(self, filename, encoded):
+        data = base64.b64decode(encoded, validate=True)
+        if len(data) > 50 * 1024 * 1024:
+            raise ValueError('单张图片限 50 MB')
+        return self._store.archive(data, Path(filename).stem, folder=self._store.get('archive_folder', None))
+
+    def export_image(self, iid):
+        import webview
+        record = self.image(iid)
+        source = Path(record['path'])
+        chosen = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=source.name,
+                                                file_types=('PNG (*.png)',))
+        if not chosen:
+            return False
+        dest = Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+        dest.with_suffix('.png').write_bytes(source.read_bytes())
+        return True
+
+    def open_folder(self, folder=None):
+        path = self._store.folder_path('' if folder is None else folder)
+        if not path.is_dir():
+            raise FileNotFoundError('文件夹不存在')
+        os.startfile(path)
+
+    def token_page(self):
+        webbrowser.open('https://novelai.net/stories')
+
+    def save_token(self, token):
+        token = token.strip()
+        if not token or any(ch.isspace() for ch in token):
+            raise ValueError('请填写完整 Token')
+        (self._store.root / 'account.bin').write_bytes(crypt(token.encode('utf-8')))
+        return True
+
+    def _token(self):
+        token_file = self._store.root / 'account.bin'
+        if not token_file.exists():
+            raise ValueError('请先连接账号')
+        return crypt(token_file.read_bytes(), decrypt=True).decode('utf-8')
+
+    def _request(self, url, payload=None, token=None):
+        if token is None:
+            token = self._token()
+        request = urllib.request.Request(url, data=None if payload is None else dumps(payload).encode('utf-8'),
+                                         headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
+                                                  'Accept': 'application/zip' if payload is not None else 'application/json',
+                                                  'User-Agent': 'NovelAI-Desk/' + VERSION})
+        try:
+            with open_response(request, timeout=180) as response:
+                if url == 'https://image.novelai.net/ai/generate-image':
+                    from network_transport import read_generation_response
+                    return read_generation_response(response)
+                return response.read()
+        except urllib.error.HTTPError as error:
+            detail = error.read(16384).decode('utf-8', errors='replace').replace(token, '[Token]')
+            if url == 'https://image.novelai.net/ai/generate-image':
+                from generation_queue import generation_lock_error
+                locked = generation_lock_error(error.code, detail, error.headers)
+                if locked is not None:
+                    raise locked from None
+            raise RuntimeError(f'NovelAI {error.code}: {detail[:400]}') from None
+
+    def account(self, token=None):
+        account = json.loads(self._request('https://image.novelai.net/user/subscription', token=token))
+        balance = account['trainingStepsLeft']
+        result = {'tier': account['tier'], 'active': account['active'],
+                'anlas': balance['fixedTrainingStepsLeft'] + balance['purchasedTrainingSteps'],
+                'usage': account.get('usage')}
+        self._account = result
+        return result
+
+    def quote_cost(self, draft, refresh=False, token=None):
+        account = self.account(token) if refresh else self._account
+        return estimate_cost(draft, account)
+
+    def cost_steps(self, draft):
+        return [dict(estimate_cost(dict(draft, steps=step), self._account), steps=step)
+                for step in range(1, 51)]
+
+    def generation_status(self, request_ids):
+        return self._generation_queue.status(request_ids)
+
+    def cancel_generation(self, request_ids):
+        return self._generation_queue.cancel(request_ids)
+
+    def generate(self, draft, max_cost=0, send_filter=None, destination=None, request_id=None):
+        draft = copy.deepcopy(draft)
+        send_filter = copy.deepcopy(send_filter)
+        if destination is not None and (not isinstance(destination, dict) or set(destination) != {'folder'}
+                or destination['folder'] is not None and not isinstance(destination['folder'], str)):
+            raise ValueError('生成目标文件夹格式无效')
+        folder = (self._workflows.generation_folder(draft) if 'workflow' in draft else
+                  destination['folder'] if destination is not None else self._store.get('archive_folder', None))
+        if folder is not None:
+            self._store.folder_path(folder)
+        request = build_request(draft, send_filter)
+        if not isinstance(max_cost, (int, float)) or not math.isfinite(max_cost) or max_cost < 0:
+            raise ValueError('确认点数须为非负数')
+        token = self._token()
+        request_id = request_id or secrets.token_hex(16)
+        def execute():
+            quote = self.quote_cost(dict(draft, count=1), True, token)
+            if not quote['affordable']:
+                return {'status': 'insufficient', 'quote': quote}
+            if quote['per_image'] > max_cost:
+                return {'status': 'approval_required', 'quote': quote}
+            if self._generation_queue.cancel_requested(request_id):
+                return {'status': 'cancelled'}
+            self.checkpoint(draft, '生成前')
+            raw = self._request('https://image.novelai.net/ai/generate-image', request, token)
+            snapshot = copy.deepcopy(draft)
+            snapshot['core_layout_version'] = 1
+            snapshot['seed'] = request['parameters']['seed']
+            snapshot['request'] = request
+            if 'workflow' in snapshot:
+                snapshot['workflow']['scene']['parameters'] = {key: copy.deepcopy(snapshot[key]) for key in WORKFLOW_PARAMETERS}
+            ids = []
+            with self._store.lock:
+                with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                    for name in archive.namelist():
+                        if Path(name).suffix.lower() in ('.png', '.webp'):
+                            title = draft['title'].strip() or ' · '.join(c['name'] for c in draft['characters']) or time.strftime('%m-%d %H:%M')
+                            ids.append(self._store.archive(archive.read(name), title, snapshot, folder=folder))
+                if not ids:
+                    raise ValueError('返回结果中没有图片')
+                if 'workflow' in draft:
+                    self._workflows.attach(draft['workflow']['project_id'], draft['workflow']['scene_id'], ids)
+            return {'status': 'generated', 'ids': ids}
+        return self._generation_queue.run(token, request_id, execute)
+
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--data-dir', type=Path)
+    parser.add_argument('--debug', action='store_true')
+    args = parser.parse_args()
+    data = args.data_dir or DEFAULT_DATA_DIR
+    api = Api(data)
+    import webview
+    ui = Path(__file__).parent / 'ui'
+    html = (ui / 'index.html').read_text(encoding='utf-8')
+    html = html.replace('/* APP_CSS */', (ui / 'style.css').read_text(encoding='utf-8'))
+    html = html.replace('// SEND_FILTER_JS', (ui / 'send-filter.js').read_text(encoding='utf-8'))
+    html = html.replace('// APP_JS', (ui / 'app.js').read_text(encoding='utf-8'))
+    html = html.replace('// WORKFLOW_JS', (ui / 'workflow.js').read_text(encoding='utf-8'))
+    html = html.replace('// PROMPT_IMPORT_JS', (ui / 'prompt-import.js').read_text(encoding='utf-8'))
+    html = html.replace('// PROMPT_CORE_JS', (ui / 'prompt-core.js').read_text(encoding='utf-8'))
+    html = html.replace('// PROMPT_CHUNKS_JS', (ui / 'prompt-chunks.js').read_text(encoding='utf-8'))
+    html = html.replace('// CHATGPT_JS', (ui / 'chatgpt.js').read_text(encoding='utf-8'))
+    html = html.replace('// AI_INTEGRATIONS_JS', (ui / 'ai-integrations.js').read_text(encoding='utf-8'))
+    html = html.replace('// AI_STATUS_JS', (ui / 'ai-status.js').read_text(encoding='utf-8'))
+    html = html.replace('// AI_WORKSPACES_JS', (ui / 'ai-workspaces.js').read_text(encoding='utf-8'))
+    html = html.replace('// ADVANCED_PROMPTS_JS', (ui / 'advanced-prompts.js').read_text(encoding='utf-8'))
+    html = html.replace('// AI_PROMPT_VERSIONS_JS', (ui / 'ai-prompt-versions.js').read_text(encoding='utf-8'))
+    api._window = webview.create_window('NovelAI Desk', html=html, js_api=api,
+                                        width=1440, height=900, min_size=(1080, 720),
+                                        background_color='#163543', text_select=True)
+    closing = False
+    def finish_close():
+        api._generation_queue.close()
+        api._window.evaluate_js("typeof draft === 'undefined' ? null : flush()")
+        api._generation_queue.wait_idle()
+        api._window.events.closing -= save_on_close
+        api._window.destroy()
+    def save_on_close():
+        nonlocal closing
+        if not closing:
+            closing = True
+            threading.Thread(target=finish_close).start()
+        return False
+    api._window.events.closing += save_on_close
+    webview.start(gui='edgechromium', debug=args.debug, private_mode=True)
+
+
+if __name__ == '__main__':
+    main()

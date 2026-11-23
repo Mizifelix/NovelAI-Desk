@@ -1,0 +1,168 @@
+"""Persist independent assistant conversations per configured connection."""
+import copy
+import json
+import secrets
+
+from ai_attachments import public_history
+
+
+def validate_workspace(workspace_id):
+    if workspace_id is not None and (not isinstance(workspace_id, str) or not workspace_id or len(workspace_id) > 300):
+        raise ValueError('工作区标识无效')
+    return workspace_id
+
+
+def workspace_key(prefix, workspace_id, pid=None):
+    validate_workspace(workspace_id)
+    return prefix + json.dumps([workspace_id, pid], ensure_ascii=False, separators=(',', ':'))
+
+
+def _key(pid, workspace_id=None):
+    return 'ai_conversations_v1:' + pid if workspace_id is None else workspace_key('ai_workspace_conversations_v1:', workspace_id, pid)
+
+
+def migrate_workspace(store, workspace_id, pids):
+    validate_workspace(workspace_id)
+    with store.lock:
+        if store.get('ai_workspace_migration_v1', None) is not None:
+            return False
+        for pid in pids:
+            store.put(_key(pid, workspace_id), copy.deepcopy(_load(store, pid)))
+        store.put('ai_workspace_migration_v1', workspace_id)
+        return True
+
+
+def _load(store, pid, workspace_id=None):
+    value = store.get(_key(pid, workspace_id), None)
+    if value is None:
+        legacy = store.get('chatgpt_history' if pid == 'chatgpt' else 'ai_history:' + pid, []) if workspace_id is None else []
+        cid = secrets.token_hex(12)
+        value = {'active': cid, 'items': [{'id': cid, 'title': '历史对话' if legacy else '新对话',
+                                         'named': bool(legacy), 'messages': legacy}]}
+        store.put(_key(pid, workspace_id), value)
+    return value
+
+
+def _active(value):
+    return next(item for item in value['items'] if item['id'] == value['active'])
+
+
+def _snapshot(value):
+    return {'active': value['active'],
+            'items': [{'id': item['id'], 'title': item['title'], 'turns': len(item['messages']) // 2}
+                      for item in value['items']],
+            'history': public_history(_active(value)['messages'])}
+
+
+def conversations(store, pid, workspace_id=None):
+    with store.lock:
+        return _snapshot(_load(store, pid, workspace_id))
+
+
+def read_history(store, pid, workspace_id=None):
+    with store.lock:
+        return _active(_load(store, pid, workspace_id))['messages']
+
+
+def request_snapshot(store, pid, cid=None, workspace_id=None):
+    with store.lock:
+        value = _load(store, pid, workspace_id)
+        item = _active(value) if cid is None else _find(value, cid)
+        return {'conversation_id': item['id'], 'history': copy.deepcopy(item['messages'])}
+
+
+def append_turn(store, pid, cid, request_id, user, assistant, workspace_id=None):
+    with store.lock:
+        value = store.get(_key(pid, workspace_id), None)
+        item = next((item for item in value['items'] if item['id'] == cid), None) if value else None
+        if item is None:
+            return {'conversation_id': cid, 'history': [], 'conversation_deleted': True}
+        if not any(message.get('request_id') == request_id for message in item['messages']):
+            item['messages'].extend([{**user, 'request_id': request_id},
+                                     {**assistant, 'request_id': request_id}])
+            if not item['named']:
+                item['title'] = ' '.join(user['content'].split())[:40]
+                item['named'] = True
+            store.put(_key(pid, workspace_id), value)
+        return {'conversation_id': cid, 'history': public_history(item['messages']),
+                'conversation_deleted': False}
+
+
+def delete_turn(store, pid, index, cid=None, workspace_id=None):
+    with store.lock:
+        value = _load(store, pid, workspace_id)
+        item = _active(value) if cid is None else _find(value, cid)
+        messages = item['messages']
+        if type(index) is not int or index < 0 or index % 2 or index + 1 >= len(messages) or messages[index]['role'] != 'user':
+            raise ValueError('请选择一轮对话')
+        del messages[index:index + 2]
+        store.put(_key(pid, workspace_id), value)
+        return public_history(messages)
+
+
+def write_history(store, pid, messages, workspace_id=None):
+    with store.lock:
+        value = _load(store, pid, workspace_id)
+        item = _active(value)
+        item['messages'] = messages
+        if not item['named'] and messages:
+            item['title'] = ' '.join(messages[0]['content'].split())[:40]
+            item['named'] = True
+        store.put(_key(pid, workspace_id), value)
+
+
+def new_chat(store, pid, workspace_id=None):
+    with store.lock:
+        value = _load(store, pid, workspace_id)
+        cid = secrets.token_hex(12)
+        value['items'].insert(0, {'id': cid, 'title': '新对话', 'named': False, 'messages': []})
+        value['active'] = cid
+        store.put(_key(pid, workspace_id), value)
+        return _snapshot(value)
+
+
+def _find(value, cid):
+    if not isinstance(cid, str):
+        raise ValueError('请选择会话')
+    for item in value['items']:
+        if item['id'] == cid:
+            return item
+    raise ValueError('会话不存在，请重新选择')
+
+
+def select_chat(store, pid, cid, workspace_id=None):
+    with store.lock:
+        value = _load(store, pid, workspace_id)
+        _find(value, cid)
+        value['active'] = cid
+        store.put(_key(pid, workspace_id), value)
+        return _snapshot(value)
+
+
+def rename_chat(store, pid, cid, title, workspace_id=None):
+    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 80:
+        raise ValueError('会话名称须为 1–80 字')
+    with store.lock:
+        value = _load(store, pid, workspace_id)
+        item = _find(value, cid)
+        item['title'] = title.strip()
+        item['named'] = True
+        store.put(_key(pid, workspace_id), value)
+        return _snapshot(value)
+
+
+def delete_chat(store, pid, cid, workspace_id=None):
+    with store.lock:
+        value = _load(store, pid, workspace_id)
+        item = _find(value, cid)
+        value['items'].remove(item)
+        if not value['items']:
+            new_id = secrets.token_hex(12)
+            value['items'].append({'id': new_id, 'title': '新对话', 'named': False, 'messages': []})
+        if value['active'] == cid:
+            value['active'] = value['items'][0]['id']
+        store.put(_key(pid, workspace_id), value)
+        legacy_key = 'chatgpt_history' if pid == 'chatgpt' else 'ai_history:' + pid
+        if workspace_id is None and store.get(legacy_key, None) is not None:
+            store.put(legacy_key, [])
+        return _snapshot(value)

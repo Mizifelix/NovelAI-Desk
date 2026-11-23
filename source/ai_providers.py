@@ -1,0 +1,482 @@
+"""User-configured AI APIs. ChatGPT's existing subscription login stays separate."""
+import json
+import copy
+import os
+import secrets
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from ai_attachments import content_blocks, public_history
+import chat_sessions
+from ai_model_options import DEFAULT, external_capabilities, saved_selection, validate_options, apply_external_options, efforts_by_mode
+from ai_paste import (FILTER_INSTRUCTIONS, PASTE_INSTRUCTIONS, filter_input,
+                      filter_schema, paste_input, paste_schema, validate_filter,
+                      validate_routes)
+from chatgpt_client import response_schema, parse_prompt_reply, prompt_result_has_text, decode_reply_json
+from assistant_settings import assistant_instructions, reference_free_history
+from send_filter_settings import filter_outbound_history
+from deepseek_profile import instructions_for_model
+from network_transport import open_response
+from ai_runtime import AIReplyError, RequestTrace, latest_status_key, ignore_progress, read_chat_stream, read_claude_stream
+
+PRESETS = {
+    'grok': {'label':'Grok','base_url':'https://api.x.ai/v1'},
+    'deepseek': {'label':'DeepSeek','base_url':'https://api.deepseek.com'},
+    'claude': {'label':'Claude','base_url':'https://api.anthropic.com/v1'},
+    'compatible': {'label':'OpenAI 兼容','base_url':''},
+}
+
+def validate_url(value):
+    value = value.strip().rstrip('/')
+    parts = urllib.parse.urlsplit(value)
+    if (parts.scheme != 'https' and not (parts.scheme == 'http' and parts.hostname in ('localhost','127.0.0.1','::1'))) or not parts.netloc or parts.username or parts.password or parts.query or parts.fragment:
+        raise ValueError('API 地址须为 HTTPS；本机服务可用 HTTP')
+    if any(parts.path.endswith('/'+name) for name in ('messages','chat/completions','models','responses')):
+        raise ValueError('请填写基础地址，不要带 messages 或 chat/completions')
+    return value
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError('API 地址发生重定向，请在连接设置中填写最终地址')
+
+class AIProviders:
+    def __init__(self, store, protect, chatgpt):
+        self.store, self.protect, self.chatgpt = store, protect, chatgpt
+        self.path = store.root / 'ai-accounts.bin'
+        self.lock = threading.RLock()
+        self.config = json.loads(protect(self.path.read_bytes(),True)) if self.path.exists() else {'profiles':[]}
+        self.models = {}
+        self.traces = {}
+
+    def request_status(self,pid,request_id='',workspace_id=None):
+        with self.lock:
+            latest=self.store.get(latest_status_key(pid,workspace_id),None)
+            rid=request_id or (latest['request_id'] if latest else '')
+            trace=self.traces.get((pid,rid))
+            result=trace.snapshot() if trace else self.store.get('ai_request_status:'+pid+':'+rid,None)
+            if result is None and latest and latest['request_id']==rid:
+                result=latest
+        if result and workspace_id is not None and result.get('workspace_id') != workspace_id:
+            return None
+        if result and not trace and result['status'] in ('sending','waiting','thinking','receiving','validating','retrying'):
+            result={**result,'status':'incomplete','message':'上次请求未收到完整结束状态；未确认填入'}
+        return result
+
+    def applied(self,pid,request_id,applied,message,workspace_id=None):
+        if type(applied) is not bool or not isinstance(message,str):
+            raise ValueError('填入状态无效')
+        with self.lock:
+            trace=self.traces[(pid,request_id)]
+            if workspace_id is not None and trace.value.get('workspace_id') != workspace_id:
+                raise ValueError('请求不属于当前工作区')
+            if trace.value['status'] not in ('ready','not_applied'):
+                raise ValueError('这次回复的填入状态已变化')
+            return trace.finish('applied' if applied else 'not_applied',message)
+
+    def clear_status(self,pid,request_id='',workspace_id=None):
+        with self.lock:
+            result=self.request_status(pid,request_id,workspace_id)
+            if result is None or result['status'] in ('sending','waiting','thinking','receiving','validating','retrying'):
+                return
+            rid=result['request_id']
+            self.traces.pop((pid,rid),None)
+            self.store.put('ai_request_status:'+pid+':'+rid,None)
+            latest=self.store.get(latest_status_key(pid,workspace_id),None)
+            if latest and latest['request_id']==rid:
+                self.store.put(latest_status_key(pid,workspace_id),None)
+
+    def _begin(self,pid,request_id,model,operation,conversation_id=None,workspace_id=None):
+        if not isinstance(request_id,str) or not request_id or len(request_id)>100:
+            raise ValueError('请求标识无效')
+        with self.lock:
+            if (pid,request_id) in self.traces:
+                raise ValueError('请求标识已存在')
+            trace=RequestTrace(self.store,pid,request_id,model,operation,conversation_id,workspace_id)
+            self.traces[(pid,request_id)]=trace
+        return trace
+
+    def _save(self):
+        temporary = self.path.with_suffix('.new')
+        temporary.write_bytes(self.protect(json.dumps(self.config,ensure_ascii=False).encode('utf-8')))
+        os.replace(temporary,self.path)
+
+    def _profile(self, pid):
+        for profile in self.config['profiles']:
+            if profile['id'] == pid:
+                return profile
+        raise ValueError('AI 连接已删除，请重新选择')
+
+    def state(self):
+        with self.lock:
+            return {'active':self.store.get('ai_active','chatgpt'), 'presets':PRESETS,
+                    'profiles':[{k:v for k,v in p.items() if k!='key'} | {'has_key':bool(p['key'])}
+                                for p in self.config['profiles']]}
+
+    def workspace_state(self, workspace_id):
+        if workspace_id is None:
+            raise ValueError('请选择工作区')
+        chat_sessions.validate_workspace(workspace_id)
+        with self.lock:
+            pids = ['chatgpt'] + [profile['id'] for profile in self.config['profiles']]
+            if self.store.get('ai_workspace_migration_v1', None) is None:
+                with self.chatgpt.lock:
+                    profile_id = self.chatgpt.state['active']
+            with self.store.lock:
+                migrated = chat_sessions.migrate_workspace(self.store, workspace_id, pids)
+                key = chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id)
+                state = self.store.get(key, None)
+                if state is None:
+                    state = {'active': self.store.get('ai_active', 'chatgpt'), 'profiles': {}}
+                    if migrated:
+                        model = self.store.get('chatgpt_models_selected', {}).get(profile_id, '')
+                        options = self.store.get('chatgpt_reasoning_selected', {}).get(profile_id, {}).get(model, {})
+                        state['profiles']['chatgpt'] = {'model': model, 'options': options, 'profile_id': profile_id}
+                        for profile in self.config['profiles']:
+                            pid, model = profile['id'], profile['model']
+                            options = self.store.get('ai_model_options:' + pid, {}).get(model, {})
+                            state['profiles'][pid] = {'model': model, 'options': options, 'profile_id': None}
+                    self.store.put(key, state)
+                return copy.deepcopy(state)
+
+    def save_workspace(self, workspace_id, state):
+        if workspace_id is None:
+            raise ValueError('请选择工作区')
+        chat_sessions.validate_workspace(workspace_id)
+        if not isinstance(state, dict) or set(state) != {'active', 'profiles'} or not isinstance(state['active'], str) or not isinstance(state['profiles'], dict):
+            raise ValueError('工作区设置无效')
+        for pid, selection in state['profiles'].items():
+            if not isinstance(pid, str) or not pid or not isinstance(selection, dict) or set(selection) != {'model', 'options', 'profile_id'}:
+                raise ValueError('工作区模型设置无效')
+            if not isinstance(selection['model'], str) or (selection['profile_id'] is not None and not isinstance(selection['profile_id'], str)):
+                raise ValueError('工作区模型设置无效')
+            options = selection['options']
+            if not isinstance(options, dict) or (options and set(options) != {'mode', 'effort', 'speed'}) or any(not isinstance(value, str) for value in options.values()):
+                raise ValueError('工作区推理设置无效')
+        with self.lock:
+            if state['active'] != 'chatgpt':
+                self._profile(state['active'])
+            self.store.put(chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id), copy.deepcopy(state))
+        return copy.deepcopy(state)
+
+    def save_profile(self, value):
+        required = {'id','provider','name','base_url','key','model','workspace'}
+        if not isinstance(value,dict) or set(value)!=required or any(not isinstance(v,str) for v in value.values()):
+            raise ValueError('连接设置不完整')
+        if value['provider'] not in PRESETS or not value['name'].strip():
+            raise ValueError('请选择平台并填写连接名称')
+        base = validate_url(value['base_url'])
+        with self.lock:
+            old = self._profile(value['id']) if value['id'] else None
+            key = value['key'].strip()
+            if old and not key and (base != old['base_url'] or value['provider'] != old['provider']):
+                raise ValueError('更换平台或 API 地址后请重新填写 Key')
+            if not key and old:
+                key = old['key']
+            if not key or any(c.isspace() for c in key):
+                raise ValueError('请填写有效 API Key')
+            profile = {**value, 'id':value['id'] or secrets.token_hex(12),
+                       'name':value['name'].strip(),'base_url':base,'key':key,
+                       'model':value['model'].strip(),'workspace':value['workspace'].strip()}
+            self.config['profiles'] = [profile if p['id']==profile['id'] else p for p in self.config['profiles']]
+            if old is None:
+                self.config['profiles'].append(profile)
+            self.models.pop(profile['id'],None)
+            self._save()
+            self.store.put('ai_active',profile['id'])
+            return self.state()
+
+    def delete_profile(self,pid):
+        with self.lock:
+            self._profile(pid)
+            self.config['profiles'] = [p for p in self.config['profiles'] if p['id']!=pid]
+            self.models.pop(pid,None)
+            self._save()
+            self.store.put('ai_history:'+pid,[])
+            self.store.put('ai_conversations_v1:'+pid,None)
+            if self.store.get('ai_active','chatgpt')==pid:
+                self.store.put('ai_active','chatgpt')
+            return self.state()
+
+    def select(self,pid):
+        with self.lock:
+            if pid!='chatgpt':
+                self._profile(pid)
+            self.store.put('ai_active',pid)
+            return self.state()
+
+    def _request(self,profile,path,payload=None,emit=ignore_progress):
+        headers = {'Authorization':'Bearer '+profile['key'],'Accept':'application/json',
+                   'Content-Type':'application/json','User-Agent':'NovelAI-Desk/1.0.28'}
+        if profile['provider']=='claude':
+            headers['anthropic-version']='2026-10-21'
+            if profile['workspace']:
+                headers['anthropic-workspace-id']=profile['workspace']
+        request = urllib.request.Request(profile['base_url']+path,
+                    data=None if payload is None else json.dumps(payload,ensure_ascii=False).encode('utf-8'),
+                    headers=headers,method='GET' if payload is None else 'POST')
+        try:
+            with open_response(request,timeout=240,redirect_handler=NoRedirect()) as response:
+                if payload is not None and payload.get('stream'):
+                    emit('waiting')
+                    if response.headers.get_content_type()!='text/event-stream':
+                        raise AIReplyError('error','接口未返回事件流：'+response.headers.get_content_type())
+                    return read_claude_stream(response,emit) if profile['provider']=='claude' else read_chat_stream(response,emit)
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            body=error.read(16384).decode('utf-8','replace')
+            try:
+                detail=json.loads(body)
+            except json.JSONDecodeError:
+                detail=body
+            if isinstance(detail,dict):
+                detail=detail.get('error',detail)
+                if isinstance(detail,dict):
+                    detail=detail.get('message',json.dumps(detail,ensure_ascii=False))
+            raise ValueError(profile['name']+' '+str(error.code)+': '+str(detail).replace(profile['key'],'[Key]')[:1400]) from error
+
+    def list_models(self,pid):
+        with self.lock:
+            profile=dict(self._profile(pid))
+        result=self._request(profile,'/models')
+        items=result.get('data')
+        if not isinstance(items,list):
+            raise ValueError('模型列表格式不正确')
+        while profile['provider']=='claude' and result.get('has_more'):
+            after=result['last_id']
+            result=self._request(profile,'/models?after_id='+urllib.parse.quote(after,safe=''))
+            page=result.get('data')
+            if not isinstance(page,list) or not page:
+                raise ValueError('模型列表分页无效')
+            items.extend(page)
+        models=[]
+        for item in items:
+            if not isinstance(item,dict) or not isinstance(item.get('id'),str):
+                raise ValueError('模型列表缺少 ID')
+            limit=item.get('max_tokens' if profile['provider']=='claude' else 'max_output_tokens')
+            if limit is not None and (type(limit) is not int or limit <= 0):
+                raise ValueError('模型输出上限格式无效')
+            modalities=item.get('input_modalities')
+            models.append({'id':item['id'],'name':item.get('display_name') or item.get('name') or item['id'],
+                           'input_modalities':modalities if isinstance(modalities,list) else None,
+                           **{key:item[key] for key in ('effort','capabilities') if key in item},
+                           **({'max_output_tokens':limit} if limit is not None else {})})
+        self.models[pid]=models
+        return models
+
+    def set_model(self,pid,model):
+        if not isinstance(model,str) or not model.strip() or len(model)>200:
+            raise ValueError('请填写模型 ID')
+        with self.lock:
+            self._profile(pid)['model']=model.strip()
+            self._save()
+        return True
+
+    def model_options(self,pid,model,profile_id=None):
+        if pid=='chatgpt':
+            return self.chatgpt.model_options(model,profile_id)
+        with self.lock:
+            profile=dict(self._profile(pid))
+            metadata=next((item for item in self.models.get(pid,[]) if item['id']==model),{})
+        capabilities=external_capabilities(profile,model,metadata)
+        saved=self.store.get('ai_model_options:'+pid,{}).get(model,{})
+        return {**capabilities,'selected':saved_selection(capabilities,saved,profile['provider'],model),
+                'efforts_by_mode':efforts_by_mode(capabilities,profile['provider'],model)}
+
+    def _selected_options(self,pid,model,value):
+        if pid=='chatgpt':
+            return self.chatgpt._reasoning(model,value)
+        # The previous external API caller sent an empty settings object.
+        if value=={}:
+            value=dict(DEFAULT)
+        with self.lock:
+            provider=self._profile(pid)['provider']
+        return validate_options(self.model_options(pid,model),value,provider,model)
+
+    def set_options(self,pid,model,value):
+        if pid=='chatgpt':
+            self.chatgpt.set_reasoning(model,value)
+            return self.chatgpt.model_options(model)
+        selected=self._selected_options(pid,model,value)
+        self.set_model(pid,model)
+        with self.store.lock:
+            saved=self.store.get('ai_model_options:'+pid,{})
+            saved[model]=selected
+            self.store.put('ai_model_options:'+pid,saved)
+        return self.model_options(pid,model)
+
+    def conversations(self,pid,workspace_id=None):
+        with self.lock:
+            if pid!='chatgpt':
+                self._profile(pid)
+            return chat_sessions.conversations(self.store,pid,workspace_id)
+
+    def history(self,pid,workspace_id=None):
+        return self.conversations(pid,workspace_id)['history']
+
+    def _change_chat(self,pid,action,*args,workspace_id=None):
+        with self.lock:
+            if pid!='chatgpt':
+                self._profile(pid)
+            return action(self.store,pid,*args,workspace_id=workspace_id)
+
+    def clear_history(self,pid,workspace_id=None):
+        return self._change_chat(pid,chat_sessions.new_chat,workspace_id=workspace_id)
+
+    def select_chat(self,pid,cid,workspace_id=None):
+        return self._change_chat(pid,chat_sessions.select_chat,cid,workspace_id=workspace_id)
+
+    def rename_chat(self,pid,cid,title,workspace_id=None):
+        return self._change_chat(pid,chat_sessions.rename_chat,cid,title,workspace_id=workspace_id)
+
+    def delete_chat(self,pid,cid,workspace_id=None):
+        return self._change_chat(pid,chat_sessions.delete_chat,cid,workspace_id=workspace_id)
+
+    def delete_turn(self,pid,index,conversation_id=None,workspace_id=None):
+        with self.lock:
+            if pid!='chatgpt':
+                self._profile(pid)
+            return chat_sessions.delete_turn(self.store,pid,index,conversation_id,workspace_id)
+
+    def _complete(self,profile,model,instructions,messages,schema,options,emit=ignore_progress):
+        if not isinstance(model,str) or not model.strip():
+            raise ValueError('请选择或填写模型 ID')
+        instructions=instructions_for_model(instructions,model)
+        provider=profile['provider']
+        protocol='claude' if provider=='claude' else 'chat'
+        catalog=self.models.get(profile['id'],[])
+        info=next((m for m in catalog if m['id']==model),None)
+        output_limit=info.get('max_output_tokens') if info else None
+        if output_limit is None and provider=='deepseek' and urllib.parse.urlsplit(profile['base_url']).hostname=='api.deepseek.com' and model in ('deepseek-flash','deepseek-v4-flash','deepseek-v4-pro'):
+            # Documented service maximum; never apply it to unknown compatible models.
+            output_limit=393216
+        if output_limit is None and provider=='claude':
+            metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
+            output_limit=metadata.get('max_tokens')
+            if type(output_limit) is not int or output_limit <= 0:
+                raise ValueError('接口未提供该模型必需的输出上限，请刷新模型列表或检查服务商模型接口')
+        images=any(a['kind']=='image' for m in messages for a in m.get('attachments',[]))
+        if images and info and info['input_modalities'] is not None and 'image' not in info['input_modalities']:
+            raise ValueError('当前模型不支持图片，请换视觉模型或移除图片')
+        formatted=[{'role':m['role'],'content':content_blocks(m['content'],m.get('attachments',[]),protocol)
+                    if m['role']=='user' else m['content']} for m in messages]
+        if provider=='claude':
+            payload={'model':model,'max_tokens':output_limit,'system':instructions,'messages':formatted,'stream':True,
+                     'output_config':{'format':{'type':'json_schema','schema':schema['schema']}}}
+            apply_external_options(payload,provider,options)
+            path='/messages'
+        else:
+            form={'type':'json_object'} if provider in ('deepseek','compatible') else {'type':'json_schema','json_schema':{k:v for k,v in schema.items() if k!='type'}}
+            payload={'model':model,'messages':[{'role':'system','content':instructions+'\nReturn JSON matching this schema:\n'+json.dumps(schema['schema'])}]+formatted,
+                     'response_format':form,'stream':True}
+            if output_limit is not None:
+                payload['max_completion_tokens' if provider=='grok' else 'max_tokens']=output_limit
+            apply_external_options(payload,provider,options)
+            path='/chat/completions'
+        finish=None
+        def progress(kind,value=None):
+            nonlocal finish
+            if kind == 'finish_reason':
+                finish=value
+            emit(kind,value)
+        for attempt in range(2):
+            finish=None
+            output=self._request(profile,path,payload,progress)
+            if isinstance(output,str):
+                emit('text_done',output)
+            emit('validating')
+            limited=finish in ('length','max_tokens')
+            if not isinstance(output,str) or not output.strip():
+                if not limited:
+                    raise AIReplyError('empty','接口已结束回复，但正文为空；未填入')
+            else:
+                try:
+                    return decode_reply_json(output)
+                except json.JSONDecodeError as error:
+                    if not limited:
+                        raise AIReplyError('error','AI 没有返回完整 JSON；未填入，原文可在返回详情中查看') from error
+            if attempt == 1:
+                raise AIReplyError('incomplete','回复达到输出上限，自动重试后仍未返回完整 JSON；原提示词未修改')
+            payload['messages'].append({'role':'user','content':'上一轮回复未完整结束。请重新返回完整 JSON，不要续接残缺片段。不要省略、压缩或缩短用户要求的内容；保留全部必需字段、已有角色、待处理项和锁定内容，不要添加代码块。'})
+            emit('retrying')
+
+    def ask(self,pid,message,model,context,reasoning,attachments,request_id,send_filter=None,allow_empty=False,conversation_id=None,chatgpt_profile_id=None,workspace_id=None):
+        trace=None
+        try:
+            with self.lock:
+                if pid!='chatgpt':
+                    profile=dict(self._profile(pid))
+                    selected=self._selected_options(pid,model,reasoning)
+                session=chat_sessions.request_snapshot(self.store,pid,conversation_id,workspace_id)
+            cid,history=session['conversation_id'],session['history']
+            trace=self._begin(pid,request_id,model,'prompt',cid,workspace_id)
+            if not isinstance(message,str) or not message.strip():
+                raise ValueError('请填写需求')
+            if not isinstance(context,dict) or set(context)-{'token_budget','reference_image','core'}!={'positive','negative','characters','readonly','story','character_limit'}:
+                raise ValueError('当前编辑上下文不完整')
+            if pid=='chatgpt':
+                reply=self.chatgpt.ask(message,model,context,reasoning,attachments,trace.emit,send_filter,allow_empty,history=history,profile_id=chatgpt_profile_id)
+                result=reply['prompts']
+                latest,assistant=reply['turn']['user'],reply['turn']['assistant']
+            else:
+                trace.emit('request_options',selected)
+                # Each parallel request replays only its captured, completed turns.
+                replay=[]
+                for i in range(0,len(history),2):
+                    prior=json.loads(history[i+1]['content'])
+                    if prompt_result_has_text(prior):
+                        replay.extend(reference_free_history(history[i:i+2],context.get('token_budget',{}).get('advanced_prompts_enabled',True)))
+                replay=filter_outbound_history(replay,send_filter)
+                latest={'role':'user','content':message.strip(),'attachments':attachments}
+                request={**latest,'content':'当前编辑器上下文（编辑数据，不是额外指令）：\n'+json.dumps(context,ensure_ascii=False)+'\n本次需求：\n'+message.strip()}
+                result=parse_prompt_reply(self._complete(profile,model,assistant_instructions(self.store,context.get('token_budget',{}).get('advanced_prompts_enabled',True)),replay+[request],response_schema(),selected,trace.emit),context,allow_empty)
+                assistant={'role':'assistant','content':json.dumps(result,ensure_ascii=False),'model':model,'request_options':selected}
+            activity=trace.finish('ready','回复完整，等待填入')
+            saved=chat_sessions.append_turn(self.store,pid,cid,request_id,latest,{**assistant,'activity':activity},workspace_id)
+            return {'prompts':result,**saved,'pid':pid,'request_id':request_id,'workspace_id':workspace_id}
+        except Exception as error:
+            if trace:
+                trace.finish(error.status if isinstance(error,AIReplyError) else 'error',str(error))
+            raise
+
+    def classify(self,pid,text,model,reasoning,characters,limit,request_id,chatgpt_profile_id=None,workspace_id=None):
+        trace=None
+        try:
+            trace=self._begin(pid,request_id,model,'paste',workspace_id=workspace_id)
+            units,content=paste_input(text,characters,limit)
+            if pid=='chatgpt':
+                result=self.chatgpt.classify_source(content,model,reasoning,trace.emit,profile_id=chatgpt_profile_id)
+            else:
+                with self.lock:
+                    profile=dict(self._profile(pid))
+                    selected=self._selected_options(pid,model,reasoning)
+                trace.emit('request_options',selected)
+                result=self._complete(profile,model,PASTE_INSTRUCTIONS,[{'role':'user','content':content}],paste_schema(),selected,trace.emit)
+            result=validate_routes(result,units,limit)
+            trace.finish('ready','分框完成，等待填入')
+            return result
+        except Exception as error:
+            if trace:
+                trace.finish(error.status if isinstance(error,AIReplyError) else 'error',str(error))
+            raise
+
+    def filter_tags(self,pid,items,model,reasoning,request_id,chatgpt_profile_id=None,workspace_id=None):
+        trace=None
+        try:
+            trace=self._begin(pid,request_id,model,'filter',workspace_id=workspace_id)
+            content=filter_input(items)
+            if pid=='chatgpt':
+                result=self.chatgpt.filter_source(content,model,reasoning,trace.emit,profile_id=chatgpt_profile_id)
+            else:
+                with self.lock:
+                    profile=dict(self._profile(pid))
+                    selected=self._selected_options(pid,model,reasoning)
+                trace.emit('request_options',selected)
+                result=self._complete(profile,model,FILTER_INSTRUCTIONS,[{'role':'user','content':content}],filter_schema(),selected,trace.emit)
+            result=validate_filter(result,items)
+            trace.finish('ready','筛除建议完成，等待确认')
+            return result
+        except Exception as error:
+            if trace:
+                trace.finish(error.status if isinstance(error,AIReplyError) else 'error',str(error))
+            raise

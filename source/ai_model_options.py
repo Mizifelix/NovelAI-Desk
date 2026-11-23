@@ -1,0 +1,148 @@
+"""Model-declared request options; unspecified options stay API defaults."""
+from urllib.parse import urlsplit
+
+DEFAULT = {'mode': 'default', 'effort': 'default', 'speed': 'default'}
+EFFORTS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')
+CLAUDE_ALWAYS_THINKS = ('claude-opus-5-5', 'claude-fable-5', 'claude-fable-5-1',
+                        'claude-fable-5-2', 'claude-mythos-5', 'claude-mythos-5-1',
+                        'claude-mythos-5-2', 'claude-mythos-preview')
+CLAUDE_ADAPTIVE_ONLY = (*CLAUDE_ALWAYS_THINKS[:-1], 'claude-opus-5', 'claude-opus-4-8',
+                       'claude-opus-4-7', 'claude-sonnet-5', 'claude-sonnet-5-5', 'claude-haiku-5-5')
+
+
+def openai_capabilities(model):
+    efforts = [item['effort'] for item in model['supported_reasoning_levels']
+               if item['effort'] in EFFORTS]
+    modes = [value for value in model.get('supported_reasoning_modes', [])
+             if value in ('standard', 'pro')]
+    speeds = [item['id'] for item in model.get('service_tiers', [])
+              if item['id'] in ('priority', 'fast', 'ultrafast', 'flex')]
+    return {'modes': ['default', *dict.fromkeys(modes)],
+            'efforts': ['default', *dict.fromkeys(efforts)],
+            'speeds': ['default', *dict.fromkeys(speeds)]}
+
+
+def _claude_family(model, names):
+    return any(model == name or model.startswith(name + '-20') for name in names)
+
+
+def external_capabilities(profile, model, metadata):
+    provider = profile['provider']
+    result = {'modes': ['default'], 'efforts': ['default'], 'speeds': ['default']}
+    if provider == 'compatible':
+        return result
+    if provider == 'grok':
+        known = {'grok-4.7': ['low', 'medium', 'high', 'xhigh'],
+                 'grok-4.6': ['low', 'medium', 'high', 'xhigh'],
+                 'grok-4.5': ['low', 'medium', 'high'],
+                 'grok-4.3': ['none', 'low', 'medium', 'high']}
+        result['efforts'] += known.get(model, [])
+        if urlsplit(profile['base_url']).hostname == 'api.x.ai' and (model in known or metadata.get('effort')):
+            result['speeds'].append('priority')
+    elif provider == 'deepseek':
+        effort = metadata.get('effort') or {}
+        levels = effort.get('supported_levels')
+        if levels is None and model in ('deepseek-flash', 'deepseek-v4-pro'):
+            levels = ['low', 'high', 'max']
+        if levels is not None:
+            result['modes'] += ['enabled', 'disabled']
+            result['efforts'] += [level for level in levels if level in EFFORTS]
+    elif provider == 'claude':
+        capabilities = metadata.get('capabilities') or {}
+        effort = capabilities.get('effort') or {}
+        thinking = capabilities.get('thinking') or {}
+        if effort:
+            result['efforts'] += [level for level in EFFORTS if effort.get(level, {}).get('supported')]
+        if thinking:
+            types = thinking.get('types') or {}
+            result['modes'] += [kind for kind in ('adaptive', 'enabled', 'disabled', 'between_tools')
+                                if types.get(kind, {}).get('supported')]
+        if _claude_family(model, CLAUDE_ALWAYS_THINKS) and 'disabled' in result['modes']:
+            result['modes'].remove('disabled')
+        if _claude_family(model, CLAUDE_ADAPTIVE_ONLY) and 'enabled' in result['modes']:
+            result['modes'].remove('enabled')
+        if not _claude_family(model, ('claude-sonnet-5-5',)) and 'between_tools' in result['modes']:
+            result['modes'].remove('between_tools')
+        if _claude_family(model, ('claude-sonnet-5-5',)) and 'disabled' in result['modes']:
+            result['modes'].remove('disabled')
+        if urlsplit(profile['base_url']).hostname == 'api.anthropic.com' and _claude_family(
+                model, ('claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-2')):
+            result['speeds'].append('fast')
+    if provider == 'grok' and metadata.get('effort'):
+        result['efforts'] = ['default', *[level for level in metadata['effort']['supported_levels'] if level in EFFORTS]]
+        if model in known:
+            result['efforts'] = [level for level in result['efforts'] if level == 'default' or level in known[model]]
+    return result
+
+
+def _combination_error(provider, model, value):
+    if provider == 'deepseek' and value['mode'] == 'disabled' and value['effort'] != 'default':
+        return '关闭思考时请将思考强度设为接口默认'
+    if provider == 'claude' and value['effort'] in ('xhigh', 'max') and (
+            value['mode'] == 'between_tools' or value['mode'] == 'disabled' and
+            _claude_family(model, ('claude-opus-5', 'claude-haiku-5-5'))):
+        return '当前关闭思考的模式不支持极高或最大强度，请降低强度或开启自适应思考'
+    return None
+
+
+def efforts_by_mode(capabilities, provider, model):
+    return {mode: [effort for effort in capabilities['efforts']
+                   if _combination_error(provider, model,
+                                         {'mode': mode, 'effort': effort, 'speed': 'default'}) is None]
+            for mode in capabilities['modes']}
+
+
+def saved_selection(capabilities, saved, provider, model):
+    result = {key: saved.get(key, 'default') for key in DEFAULT}
+    if result['mode'] == 'standard' and 'standard' not in capabilities['modes']:
+        result['mode'] = 'default'
+    for key in DEFAULT:
+        if result[key] not in capabilities[{'mode': 'modes', 'effort': 'efforts', 'speed': 'speeds'}[key]]:
+            result[key] = 'default'
+    if _combination_error(provider, model, result):
+        result['effort'] = 'default'
+    return result
+
+
+def validate_options(capabilities, value, provider, model):
+    if not isinstance(value, dict) or set(value) != set(DEFAULT):
+        raise ValueError('请选择模式、思考强度和速度')
+    for key, title in (('mode', '模式'), ('effort', '思考强度'), ('speed', '速度')):
+        if value[key] not in capabilities[{'mode': 'modes', 'effort': 'efforts', 'speed': 'speeds'}[key]]:
+            raise ValueError('当前模型不支持所选' + title + '，请重新选择')
+    error = _combination_error(provider, model, value)
+    if error:
+        raise ValueError(error)
+    return dict(value)
+
+
+def apply_openai_options(payload, selected):
+    reasoning = {}
+    if selected['mode'] != 'default':
+        reasoning['mode'] = selected['mode']
+    if selected['effort'] != 'default':
+        reasoning['effort'] = selected['effort']
+    if reasoning:
+        payload['reasoning'] = reasoning
+    if selected['speed'] != 'default':
+        payload['service_tier'] = selected['speed']
+
+
+def apply_external_options(payload, provider, selected):
+    mode, effort, speed = (selected[key] for key in ('mode', 'effort', 'speed'))
+    if provider == 'claude':
+        if mode != 'default':
+            payload['thinking'] = {'type': mode}
+            if mode == 'enabled':
+                payload['thinking']['budget_tokens'] = 4096
+        if effort != 'default':
+            payload['output_config']['effort'] = effort
+        if speed != 'default':
+            payload['speed'] = speed
+    else:
+        if provider == 'deepseek' and mode != 'default':
+            payload['thinking'] = {'type': mode}
+        if effort != 'default':
+            payload['reasoning_effort'] = effort
+        if speed != 'default':
+            payload['service_tier'] = speed
