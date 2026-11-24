@@ -1,0 +1,9 @@
+.workspace26.workspace-v2 .image-ai-name-row{display:flex;align-items:center;gap:6px;margin:0 11px 6px;flex-shrink:0;min-width:0}
+.workspace26.workspace-v2 #imageAINameMode{width:114px;min-width:98px;min-height:30px;padding:4px 6px;font-size:11px;background:#191816;border-color:#494032}
+.workspace26.workspace-v2 #imageAINameBtn{min-height:30px;flex:0 0 auto;padding:5px 10px}
+.workspace26.workspace-v2 #imageAINameModel{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#b5aa95;font-size:10px}
+.workspace26.workspace-v2 .image-ai-name-result{display:flex;gap:7px;align-items:flex-start;margin:0 11px 6px;flex-shrink:0;min-width:0}
+.workspace26.workspace-v2 .image-ai-name-result:has(#imageAINameStatus:empty){display:none}
+.workspace26.workspace-v2 #imageAINameStatus{font-size:11px;line-height:1.5;color:#cdbb96;overflow-wrap:anywhere;max-height:48px;overflow:auto;flex:1}
+.workspace26.workspace-v2 #imageAINameStatus.error{color:#e0a59b}
+.workspace26.workspace-v2 #imageAINameCandidate{flex-shrink:0;white-space:nowrap}

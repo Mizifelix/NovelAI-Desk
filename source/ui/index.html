@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'">
-<title>NovelAI Desk</title>
+<title>NovelAI Desk v2</title>
 <style>/* APP_CSS */</style>
 </head>
-<body class="workspace26">
+<body class="workspace26 workspace-v2">
 <header class="topbar">
-  <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong></div><label class="advanced-prompts-toggle"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="高级提示词"><span class="advanced-prompts-track" aria-hidden="true"></span><span>高级提示词</span></label></div>
+  <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong><span class="branch-badge">v2</span></div><label class="advanced-prompts-toggle"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="高级提示词"><span class="advanced-prompts-track" aria-hidden="true"></span><span>高级提示词</span></label></div>
   <div class="top-actions"><button id="toggleAI" class="quiet" type="button" aria-pressed="true">AI 助手</button><button id="focusEditor" class="quiet" type="button" aria-pressed="false">专注编辑</button><span class="save-status" id="saveStatus">本地工作台</span><button id="workflowToggle" class="accent-btn">分镜工作流</button><button id="importBtn" class="quiet">↥ 导入图片</button><button id="historyBtn" class="quiet">草稿历史</button><button id="accountBtn" class="account"><i></i><span id="accountLabel">连接账号</span></button></div>
 </header>
 <main class="workspace">
@@ -61,7 +61,7 @@
     <nav class="segmented" id="presetTabs"><button class="active" data-kind="character">角色</button><button data-kind="base">正负面</button><button data-kind="full">整套</button></nav>
     <label class="search"><span>⌕</span><input id="presetSearch" placeholder="查找预设" aria-label="查找预设"></label>
     <div id="presetList" class="preset-list"></div>
-    <div class="library-footer"><button id="trashBtn">清空旧回收站</button><button id="folderBtn" title="打开图库文件夹">▱ 图库 ↗</button></div>
+    <div class="library-footer"><button id="trashBtn">清空旧回收站</button><button id="folderBtn" title="打开分支图库">▱ 图库 ↗</button></div>
   </section>
 
   <section id="workflowPanel" class="workflow-panel">
@@ -218,4 +218,15 @@
 <script>// AI_WORKSPACES_JS</script>
 <script>// ADVANCED_PROMPTS_JS</script>
 <script>// AI_PROMPT_VERSIONS_JS</script>
+<script>// WORKSPACE_TABS_JS</script>
+<script>// PROMPT_INSPECTOR_JS</script>
+<script>// PROMPT_COMPARE_JS</script>
+<script>// V2_INPUT_JS</script>
+<script>// V2_AI_COMPOSER_JS</script>
+<script>// V2_PARAMETER_DIFF_JS</script>
+<script>// PROMPT_TAGS_JS</script>
+<script>// IMAGE_NAMING_JS</script>
+<script>// WORKFLOW_CORE_JS</script>
+<script>// PRESET_UNDO_JS</script>
+<script>// AI_AUTO_GENERATION_JS</script>
 </body></html>

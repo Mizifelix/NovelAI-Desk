@@ -1,0 +1,3 @@
+.ai-auto-generation{display:flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid var(--line);border-radius:7px;color:var(--muted);cursor:pointer}
+.ai-auto-generation input{margin:0;accent-color:#c5a56a}
+.ai-auto-generation.active{border-color:#927745;background:#30281d;color:#e5cea0}

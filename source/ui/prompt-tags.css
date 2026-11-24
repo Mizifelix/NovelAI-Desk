@@ -1,0 +1,33 @@
+/* Text remains the source of truth; this view adds no second prompt document. */
+.workspace26.workspace-v2 .prompt-tag-modebar{display:flex;align-items:center;gap:6px;flex:1 1 100%;min-width:0;padding-top:5px;border-top:1px solid #3b3833}
+.workspace26.workspace-v2 .prompt-tag-modes{display:flex;flex:0 0 auto;border:1px solid #4a453c;border-radius:6px;padding:2px;background:#1d1c1a}
+.workspace26.workspace-v2 .prompt-tag-modes button{min-height:27px;padding:3px 10px;border:0;background:transparent;color:#a9a398;border-radius:4px}
+.workspace26.workspace-v2 .prompt-tag-modes button.active{background:#3a3428;color:#ecd69e}
+.workspace26.workspace-v2 #promptTagField{flex:0 1 150px;width:150px;min-width:90px;min-height:30px;background:#1d1c1a;border-color:#3b3833;color:#e9e6df}
+.workspace26.workspace-v2 #promptTagSearch{flex:1 1 120px;width:120px;min-width:80px;min-height:30px;padding:4px 8px;background:#1d1c1a;border:1px solid #3b3833;color:#e9e6df;border-radius:6px}
+.workspace26.workspace-v2 textarea.prompt-tags-source-hidden{display:none!important}
+.workspace26.workspace-v2 .prompt-tags-view{padding:8px 9px 7px;background:#1d1c1a;color:#e9e6df;min-width:0;flex:1}
+.workspace26.workspace-v2 .prompt-tags-view[hidden],.workspace26.workspace-v2 .prompt-tags-inline[hidden],.workspace26.workspace-v2 .prompt-tag[hidden],.workspace26.workspace-v2 .core-collapsed .prompt-tags-view{display:none}
+.workspace26.workspace-v2 .prompt-tags-list{display:flex;flex-wrap:wrap;align-content:flex-start;align-items:flex-start;gap:6px;min-height:90px;max-height:330px;overflow:auto;padding:1px 1px 8px}
+.workspace26.workspace-v2 .prompt-tag{display:inline-flex;max-width:100%;border:1px solid #49453d;border-radius:6px;background:#2b2925;color:#dfdbd2}
+.workspace26.workspace-v2 .prompt-tag-label{display:block;max-width:100%;min-height:27px;padding:4px 7px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;border:0;border-radius:5px;background:transparent;color:inherit;font-size:12px;line-height:1.4}
+.workspace26.workspace-v2 .prompt-tag:hover{background:#35322c;border-color:#756b58}
+.workspace26.workspace-v2 .prompt-tag.selected{border-color:#b9a06a;background:#423927;color:#f0dfb4}
+.workspace26.workspace-v2 .prompt-tag:focus-within{outline:1px solid #8bafaa;outline-offset:1px}
+.workspace26.workspace-v2 .prompt-tag.dragging{opacity:.45}
+.workspace26.workspace-v2 .prompt-tag.drop-target{border-color:#9cc5be;box-shadow:inset 3px 0 #9cc5be}
+.workspace26.workspace-v2 .prompt-tags-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px;border-top:1px solid #3b3833;padding-top:6px}
+.workspace26.workspace-v2 .prompt-tags-tool{min-height:25px;padding:3px 6px;border:1px solid transparent;border-radius:5px;background:#292723;color:#c5beb1;font-size:11px}
+.workspace26.workspace-v2 .prompt-tags-tool:hover:not(:disabled){background:#3a352c;border-color:#665a45;color:#eee2c9}
+.workspace26.workspace-v2 .prompt-tags-tool:disabled{opacity:.35}
+.workspace26.workspace-v2 .prompt-tags-count{margin-left:auto;color:#938b7e;font-size:10px;padding:0 3px}
+.workspace26.workspace-v2 .prompt-tags-inline{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px;padding:7px;border:1px solid #665b48;border-radius:6px;background:#24211d}
+.workspace26.workspace-v2 .prompt-tags-inline textarea{flex:1 1 100%;display:block;min-height:57px;max-height:180px;resize:vertical;padding:7px;background:#191816;border:1px solid #4a453d;border-radius:4px;color:#e9e6df;font-size:12px}
+.workspace26.workspace-v2 .prompt-tags-inline button{min-height:27px;padding:3px 10px;border-color:#49433a;background:#2b2822;color:#d6cdbd}
+.workspace26.workspace-v2 .prompt-tags-inline .prompt-tags-apply{border-color:#9f8753;background:#665435;color:#fff0ce}
+.workspace26.workspace-v2 .prompt-tags-feedback{color:#d4b68f;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}
+.workspace26.workspace-v2 .prompt-tags-feedback:empty{display:none}
+.workspace26.workspace-v2 .prompt-tags-raw{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 Consolas,'Microsoft YaHei',monospace;color:#c8c1b5}
+.workspace26.workspace-v2 .prompt-tags-empty{color:#81796d;font-size:11px;padding:5px}
+
+.workspace26.workspace-v2 .editor-quickbar > .prompt-tag-modebar { order:5; }

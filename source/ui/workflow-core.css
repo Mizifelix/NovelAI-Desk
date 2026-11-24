@@ -1,0 +1,15 @@
+.workspace-v2 .workflow-core-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 16px;padding:10px 0;border-bottom:1px solid var(--border)}
+.workspace-v2 .workflow-core-tools>label,.workspace-v2 .workflow-core-review-actions>label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.workspace-v2 #workflowCoreModel{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-v2 #workflowCoreStatus{flex-basis:100%;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.workspace-v2 #workflowCoreStatus:empty{display:none}
+.workspace-v2 #workflowCoreStatus.error{color:var(--danger)}
+.workspace-v2 .workflow-core-dialog{width:min(760px,calc(100vw - 40px));max-height:85vh;padding:20px}
+.workspace-v2 .workflow-core-dialog .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.workspace-v2 #workflowCoreReviewContent{max-height:58vh;overflow:auto;margin:12px 0;padding-right:4px}
+.workspace-v2 #workflowCoreReviewContent section{padding:12px 0;border-top:1px solid var(--border)}
+.workspace-v2 #workflowCoreReviewContent h3{margin:0 0 8px;font-size:14px}
+.workspace-v2 #workflowCoreReviewContent label{display:block;margin-top:8px;font-size:12px;color:var(--muted)}
+.workspace-v2 #workflowCoreReviewContent textarea{display:block;width:100%;min-height:76px;margin-top:5px;resize:vertical}
+.workspace-v2 .workflow-core-review-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.workspace-v2 #workflowCoreApply{margin-left:auto}

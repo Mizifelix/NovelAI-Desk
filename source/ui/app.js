@@ -153,6 +153,7 @@ function persist() {
   clearTimeout(saveTimer);
   $('saveStatus').textContent = '保存中…';
   saveTimer = setTimeout(flush, 250);
+  renderV2ParameterDiff();
 }
 async function saveBoundDraft(snapshot,imageId) {
   const result=await api.save_draft(snapshot,imageId);
@@ -190,7 +191,7 @@ function localChatTarget(target) {
 function chatTargetMatches(target,current) {
   return chatTargetContent(current.draft,current.scene)===chatTargetContent(target.draft,target.scene);
 }
-async function applyChatTargetPlan(target,plan) {
+async function applyChatTargetPlan(target,plan,request=null) {
   await api.ai_validate_prompt_budget(plan.draft);
   // Only the short local commit is serialized; AI network requests stay independent.
   const commit=async()=>{
@@ -218,15 +219,20 @@ async function applyChatTargetPlan(target,plan) {
     await api.checkpoint(before,'AI 填入对应任务前');
     return write();
   };
-  saveChain=saveChain.then(commit,commit);
+  const commitAndCapture=async()=>{
+    const applied=await commit();
+    await rememberAIAppliedTarget(target,plan,applied,request);
+    return applied;
+  };
+  saveChain=saveChain.then(commitAndCapture,commitAndCapture);
   return saveChain;
 }
-async function applyChatTargetResult(result,target,filterSettings,protectionSource=null) {
+async function applyChatTargetResult(result,target,filterSettings,protectionSource=null,request=null) {
   const plan=planChatReplacement(result,target.draft,target.scene,filterSettings,protectionSource,target.draft.advanced_prompts_enabled);
-  return applyChatTargetPlan(target,plan);
+  return applyChatTargetPlan(target,plan,request);
 }
-async function applyAIPasteTarget(result,target) {
-  return applyChatTargetPlan(target,planAIPaste(result,target.draft,target.scene,target.draft.advanced_prompts_enabled));
+async function applyAIPasteTarget(result,target,request=null) {
+  return applyChatTargetPlan(target,planAIPaste(result,target.draft,target.scene,target.draft.advanced_prompts_enabled),request);
 }
 
 async function checkpoint(label) {
@@ -246,6 +252,8 @@ function renderCharacters() {
   $('removeCharacter').title = c&&hasLockedChunks(c)?'先解锁角色提示词块':c&&hasLockedCore(c)?advancedPromptsActive()?'先解锁角色核心':'开启高级提示词并解锁角色核心后可移出画面':'';
   renderCoreFields();
   schedulePromptTokens();
+  refreshPromptTags();
+  renderPresetUndo();
 }
 function canonicalImageModel(model) {
   const key = model.trim().toLowerCase();
@@ -268,6 +276,11 @@ function renderDraft() {
   activeCharacter = Math.min(activeCharacter, Math.max(0, draft.characters.length - 1));
   renderCharacters();
   scheduleCost();
+  refreshV2WorkspaceTabs();
+  syncV2AIComposer();
+  rememberV2ParameterBaseline();
+  refreshPromptTags();
+  renderPresetUndo();
 }
 function renderSampling() {
   for (const id of ['sampler','noise_schedule']) {
@@ -310,28 +323,15 @@ function renderPresets() {
   $('presetCount').textContent = visible.length;
   $('presetList').innerHTML = visible.length ? visible.map(p => {
     const summary = p.payload.positive || (p.kind === 'full' ? `${p.payload.characters.length} 个角色` : '—');
-    return `<button class="preset-card ${sourceIds[kind] === p.id ? 'active' : ''}" data-preset="${p.id}"><span class="preset-avatar">${escapeHTML(p.name[0])}</span><div><strong>${escapeHTML(p.name)}</strong><p>${escapeHTML(summary.slice(0,80))}</p></div></button>`;
+    return `<button class="preset-card ${presetIsActive(p.id) ? 'active' : ''}" data-preset="${p.id}"><span class="preset-avatar">${escapeHTML(p.name[0])}</span><div><strong>${escapeHTML(p.name)}</strong><p>${escapeHTML(summary.slice(0,80))}</p></div></button>`;
   }).join('') : `<div class="empty-small">${query ? '没有匹配的预设' : '还没有预设<br>写好后点「保存」'}</div>`;
   document.querySelectorAll('#presetTabs button').forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
+  renderPresetUndo();
 }
 async function loadPreset(id) {
-  const preset = presets.find(p => p.id === id);
-  if (workflowActive) return applyWorkflowPreset(preset);
-  await checkpoint('切换预设前');
-  if (preset.kind === 'character') {
-    if (!draft.characters.length) draft.characters.push(clone(preset.payload));
-    else draft.characters[activeCharacter] = replacePromptCharacter({...clone(preset.payload),name:preset.name},draft.characters[activeCharacter]);
-    draft.characters[activeCharacter].name = preset.name;
-  } else if (preset.kind === 'base') {
-    Object.assign(draft,retainOwnerCore({...draft,...clone(preset.payload)},draft));
-  } else {
-    draft = replacePromptDraft(preset.payload,draft);
-    delete draft.workflow;
-    activeCharacter = 0;
-  }
-  sourceIds[preset.kind] = id;
-  renderDraft(); renderPresets(); persist();
+  return togglePreset(presets.find(p=>p.id===id));
 }
+
 function openSave(type) {
   saveKind = type;
   if (type === 'character') {
@@ -353,7 +353,7 @@ async function savePreset(overwrite) {
   let payload;
   if (saveKind === 'character') { character().name = name; payload = clone(character()); }
   else if (saveKind === 'base') payload = {positive:draft.positive,negative:draft.negative,core:clone(draft.core),prompt_chunks:clone(draft.prompt_chunks)};
-  else payload = clone(draft);
+  else payload = presetPromptPayload(draft);
   presets = await api.save_preset(saveKind, name, payload, overwrite ? sourceIds[saveKind] : null);
   sourceIds[saveKind] = presets[0].id;
   kind = saveKind;
@@ -379,6 +379,7 @@ function renderGallery() {
   $('clearImageSelection').disabled = !batchSelection.size || deletingImage || movingImages;
   $('cancelImageSelection').disabled = deletingImage || movingImages;
   $('deleteBatchBtn').textContent = `永久删除${batchSelection.size ? '（'+batchSelection.size+'）' : ''}`;
+  refreshV2WorkspaceTabs();
 }
 function galleryView() {return {query:$('imageSearch').value.trim(),favorite:favoriteOnly,folder:galleryFolder};}
 function galleryDropOrder(ids,source,target,after) {
@@ -468,6 +469,7 @@ function clearImage() {
   $('imageTitle').value = ''; $('imageTitle').title = '';
   $('imageSummary').textContent = '—';
   for (const id of ['favoriteBtn','exportBtn','inspectBtn','reuseBtn','moveImageBtn','deleteImageBtn','imageTitle','renameImageBtn','locateImageBtn']) $(id).disabled = true;
+  syncImageNamingUI();
 }
 async function refreshImages(background = false) {
   if (background && (galleryDrag || galleryOrderBusy)) return;
@@ -526,6 +528,7 @@ async function confirmPermanentDelete() {
         }
       };
       saveChain=saveChain.then(remove,remove);await saveChain;
+      refreshV2WorkspaceTabs(removed);
       batchSelection.clear();galleryRangeAnchor=null;
       await refreshImages();
       if (selected && removed.includes(selected.id)) {
@@ -656,9 +659,10 @@ async function selectImage(id) {
   for (const id of ['favoriteBtn','exportBtn','inspectBtn','reuseBtn','moveImageBtn','deleteImageBtn','imageTitle','renameImageBtn','locateImageBtn']) $(id).disabled = false;
   for (const id of ['exportBtn','moveImageBtn','imageTitle','renameImageBtn','locateImageBtn']) $(id).disabled = selected.missing;
   renderGallery();
+  syncImageNamingUI();
 }
 async function activateGalleryImage(id) {
-  if (switchingImage) return;
+  return queueV2WorkspaceNavigation(async()=>{
   switchingImage = true;
   try {
     if (workflowActive) await leaveWorkflow();
@@ -669,7 +673,8 @@ async function activateGalleryImage(id) {
       if (selected.missing) $('imagePreviewDialog').close();
       else updateImagePreview();
     }
-  } finally { switchingImage = false; }
+  } finally { switchingImage = false; refreshV2WorkspaceTabs(); }
+  });
 }
 function nextGalleryImageId(removed) {
   if (!selected || !removed.includes(selected.id)) return null;
@@ -781,19 +786,32 @@ function bindImagePreview() {
 }
 async function renameImage() {
   if (renamingImage || !selected) return;
+  const imageId=selected.id,name=$('imageTitle').value;
   renamingImage = true;
   $('renameImageBtn').disabled = true;
   try {
-    selected = await api.rename_image(selected.id, $('imageTitle').value);
-    $('imageTitle').value = selected.title;
-    $('imageTitle').title = selected.path;
+    const renamed=await api.rename_image(imageId,name);
+    if(selected?.id===imageId){
+      selected=renamed;
+      if($('imageTitle').value===name)$('imageTitle').value=selected.title;
+      $('imageTitle').title=selected.path;
+      if($('imagePreviewDialog').open)updateImagePreview();
+    }
     await refreshImages();
     toast('图片和参数文件已同步命名');
   } finally { renamingImage = false; $('renameImageBtn').disabled = !selected || selected.missing; }
 }
 async function importImages() {
   const ids = await api.import_images();
-  if (ids.length) { await revealImage(ids[ids.length - 1]); await reuseImage(); toast(`已导入 ${ids.length} 张`); }
+  if (!ids.length) return;
+  await queueV2WorkspaceNavigation(async()=>{
+    switchingImage=true;
+    try {
+      await revealImage(ids[ids.length-1]);
+      await reuseImage();
+      toast(`已导入 ${ids.length} 张`);
+    } finally { switchingImage=false;refreshV2WorkspaceTabs(); }
+  });
 }
 async function reuseImage() {
   if (workflowActive) return useWorkflowImage();
@@ -951,6 +969,7 @@ function renderGenerationJobs(message = '') {
   } else if (message) $('generationStatus').textContent = message;
   renderFailedGenerationJobs();
   refreshGalleryTaskOrder();
+  refreshV2WorkspaceTabs();
 }
 async function refreshGenerationStatus() {
   const ids=[...generationJobs.values()].flatMap(task=>[...task.pending]);
@@ -1069,6 +1088,25 @@ async function connect() {
     renderCost({known:false});
     throw error;
   } finally { $('connectBtn').disabled = false; }
+}
+
+function bindV2EditorFocus() {
+  const body=document.body,focus=$('focusEditor'),toggleAI=$('toggleAI');
+  const sync=()=>{
+    const focused=body.classList.contains('focus-editor'),aiVisible=!focused&&!body.classList.contains('ai-hidden');
+    focus.setAttribute('aria-pressed',String(focused));
+    focus.querySelector('span').textContent=focused?'退出专注':'专注编辑';
+    focus.title=focused?'退出专注编辑，恢复原布局':'隐藏 AI 助手和预览，后台任务继续运行';
+    toggleAI.setAttribute('aria-pressed',String(aiVisible));
+    toggleAI.title=aiVisible?'隐藏 AI 助手':'显示 AI 助手';
+  };
+  focus.onclick=()=>{body.classList.toggle('focus-editor');sync();};
+  toggleAI.onclick=()=>{
+    if(body.classList.contains('focus-editor'))body.classList.remove('focus-editor','ai-hidden');
+    else body.classList.toggle('ai-hidden');
+    sync();
+  };
+  sync();
 }
 
 function workspacePaneSizes(available, leftRatio, rightRatio) {
@@ -1203,7 +1241,15 @@ function bind() {
   $('imageSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(refreshImages,250);};
   $('favoriteFilter').onclick=()=>{favoriteOnly=!favoriteOnly;$('favoriteFilter').textContent=favoriteOnly?'★':'☆';refreshImages();};
   $('favoriteBtn').onclick=async()=>{selected.favorite=!selected.favorite;await api.favorite(selected.id,selected.favorite);$('favoriteBtn').textContent=selected.favorite?'★':'☆';await refreshImages();};
-  $('reuseBtn').onclick=reuseImage;$('inspectReuse').onclick=reuseImage;
+  const reuseSelectedImage=()=>{
+    const imageId=selected.id;
+    return queueV2WorkspaceNavigation(async()=>{
+      switchingImage=true;
+      try {await selectImage(imageId);await reuseImage();}
+      finally {switchingImage=false;refreshV2WorkspaceTabs();}
+    });
+  };
+  $('reuseBtn').onclick=reuseSelectedImage;$('inspectReuse').onclick=reuseSelectedImage;
   $('inspectBtn').onclick=showRecord;
   $('copyAll').title=advancedPromptsActive()?'复制全部未锁定提示词与参数':'复制普通提示词与参数';
   $('copyAll').onclick=()=>copyText(formatForAI(variableDraftForCopy()));
@@ -1606,6 +1652,7 @@ window.addEventListener('pywebviewready',async()=>{
   const initial=await api.bootstrap();
   bindAdvancedPrompts(initial.advanced_prompts_enabled);
   bindImagePromptVersions();
+  bindAIAutoGeneration(initial.ai_auto_generate);
   imageModelAliases=initial.model_aliases;
   draftImageId=initial.draft_image_id;draft=initial.draft;presets=initial.presets;images=initial.images;promptChunkLibrary=initial.prompt_chunks;sendFilter=initial.send_filter;
   folders=initial.folders;galleryFolder=initial.gallery_folder;archiveFolder=initial.archive_folder;
@@ -1613,15 +1660,26 @@ window.addEventListener('pywebviewready',async()=>{
   $('model').innerHTML=Object.entries(initial.models).map(([value,label])=>`<option value="${value}">${label}</option>`).join('');
   if(initial.connected)$('accountLabel').textContent='连接中…';
   renderDraft();renderSendFilter();renderPresets();renderFolders();renderGallery();bind();
+  bindPresetUndo();
+  bindWorkflowCore();
+  bindV2ParameterDiff();
   $('saveStatus').textContent='● 已保存到本地';
   if(images.length)await selectImage(images[0].id);
   if (typeof bindWorkflow === 'function') await bindWorkflow(initial);
   if (typeof bindPromptImport === 'function') bindPromptImport();
   await bindWorkspaceLayout();
+  bindWorkbench();
+  bindV2EditorFocus();
   bindAIStatus();
   await initializeAIWorkspace(editorAIWorkspace());
   await bindChatGPT();
   await restoreAIWorkspace();
-  bindWorkbench();
+  await bindV2Workspace();
+  bindPromptInspector();
+  bindPromptCompare();
+  bindV2InputComposition();
+  bindV2AIComposer();
+  bindPromptTags();
+  bindImageNaming();
   if(initial.connected)await connect();
 });

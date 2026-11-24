@@ -340,6 +340,9 @@ function renderChatState(state) {
   $('aiSettingsSummary').textContent=summary+(mode.value&&mode.value!=='default'?' · '+mode.selectedOptions[0].textContent:'');
   $('aiSettingsSummary').title=[$('aiSettingsSummary').textContent,...['chatReasoningEffort','chatSpeed'].map(id=>$(id).value?$(id).selectedOptions[0].textContent:'')].filter(Boolean).join(' · ');
   $('aiStatusClear').disabled=!!(selectedAIRequest()?.running||selectedAIRequest()?.applying);
+  syncV2AIComposer();
+  syncImageNamingUI();
+  syncWorkflowCoreUI();
 }
 async function loadChatModels() {
   const workspaceId=currentAIWorkspace(),workspaceRevision=aiWorkspaceRevision,profileId=chatState.active,request=++aiOptionsRequest;
@@ -420,7 +423,7 @@ async function sendChatPrompt() {
     const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId);
     request.result=reply.prompts;request.conversationDeleted=reply.conversation_deleted;
     if(currentAIWorkspace()===workspaceId&&currentAI()===pid&&chatConversations.active===cid)await refreshChatConversations();
-    const applied=await applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource);
+    const applied=await applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource,request);
     request.applied=applied;
     request.message=applied?(target.kind==='image'?'已保存到 AI 编辑版':'已填入对应任务'):'原任务已编辑，结果已保留';
     await recordAIApply(request,applied,request.message);
@@ -455,7 +458,7 @@ async function applyPendingChatResult() {
   if(!task?.result||task.operation!=='prompt'||task.applying)return;
   task.applying=true;renderAIRequests();
   try {
-    const applied=await applyChatTargetResult(task.result,task.target,task.filterSettings,task.protectionSource);
+    const applied=await applyChatTargetResult(task.result,task.target,task.filterSettings,task.protectionSource,task);
     const message=applied?'已填入对应任务':'原任务已编辑，结果已保留';
     await recordAIApply(task,applied,message);
     if(aiSelectedRequestId===task.id)chatStatus(message);

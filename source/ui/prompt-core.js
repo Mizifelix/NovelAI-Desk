@@ -154,6 +154,7 @@ function renderCoreFields() {
     $(id).closest('.prompt').classList.toggle('core-locked',locked);
   }
   renderChunkInstances();
+  refreshPromptTags();
 }
 async function togglePromptCore(owner,side) {
   await flush(); owner.core[side+'_locked']=!owner.core[side+'_locked'];

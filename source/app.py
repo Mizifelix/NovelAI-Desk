@@ -33,7 +33,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   filter_outbound_draft, filter_outbound_context,
                                   has_outbound_protection)
 
-VERSION = '1.0.76-public.1'
+VERSION = '2.0.4-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -793,6 +793,7 @@ class Api:
         gallery_folder = self._store.get('gallery_folder', None)
         return {'version': VERSION, 'draft': self._store.get('draft', DEFAULT),
                 'advanced_prompts_enabled': self._store.get('advanced_prompts_enabled', False),
+                'ai_auto_generate': self._store.get('ai_auto_generate', False),
                 'draft_image_id': self._store.get('draft_image_id', None),
                 'presets': self.presets(), 'images': self.images('', False, gallery_folder),
                 'prompt_chunks': self.prompt_chunks(),
@@ -913,6 +914,20 @@ class Api:
     def ai_applied(self, pid, request_id, applied, message, workspace_id=None):
         return self._ai.applied(pid,request_id,applied,message,workspace_id)
 
+    def ai_generation_status(self, pid, request_id, status, message, task_id, completed, workspace_id=None):
+        if status not in ('submitted', 'running', 'completed', 'error', 'cancelled', 'skipped') or not isinstance(message, str):
+            raise ValueError('自动生图状态无效')
+        if (task_id is not None and (type(task_id) is not int or task_id < 1)) or type(completed) is not int or completed < 0:
+            raise ValueError('自动生图任务编号或数量无效')
+        with self._ai.lock:
+            current = self._ai.request_status(pid, request_id, workspace_id)
+            if current is None or current['operation'] not in ('prompt', 'paste', 'filter'):
+                raise ValueError('自动生图对应的 AI 任务不存在')
+            self._store.put('ai_generation_status:'+pid+':'+request_id,
+                            {'status': status, 'message': message, 'task_id': task_id,
+                             'completed': completed, 'updated': time.time()})
+            return self._ai.request_status(pid, request_id, workspace_id)
+
     def ai_instructions(self):
         from assistant_settings import instruction_state
         return instruction_state(self._store)
@@ -978,6 +993,74 @@ class Api:
         self._attachments.consumed(attachment_ids)
         return reply
 
+    def ai_name_image(self, pid, image_id, model, reasoning, request_id, source_mode='image', chatgpt_profile_id=None, workspace_id=None):
+        from image_naming import image_input, prompt_input
+        if not isinstance(image_id, str) or not image_id or workspace_id != 'image:' + image_id:
+            raise ValueError('命名请求必须属于对应图片工作区')
+        if source_mode not in ('image', 'prompt'):
+            raise ValueError('请选择按图片或按提示词命名')
+        with self._store.lock:
+            rows = self._store.run('SELECT id,title,filename,snapshot FROM images WHERE id=?', (image_id,))
+            if not rows:
+                raise ValueError('要命名的图片已删除，请重新选择图片')
+            before = rows[0]
+            path = self._store.image_paths(before)['image.png']
+            if not path.is_file():
+                raise ValueError('要命名的图片文件缺失，原名称未修改')
+            source = path.read_bytes() if source_mode == 'image' else json.loads(before['snapshot'])
+        content, attachments = image_input(source) if source_mode == 'image' else prompt_input(source)
+        title = self._ai.name_image(pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id,workspace_id)
+        result = {'image_id':image_id,'title':title,'old_title':before['title'],'source_mode':source_mode,'renamed':False}
+        try:
+            with self._store.lock:
+                rows = self._store.run('SELECT id,title,filename FROM images WHERE id=?', (image_id,))
+                if not rows:
+                    result['message'] = '图片已删除；AI 建议名称已保留，未修改其他图片'
+                elif any(rows[0][key] != before[key] for key in ('title', 'filename')):
+                    result['message'] = '图片名称或位置已变化；AI 建议名称已保留，未覆盖你的修改'
+                elif not self._store.image_paths(rows[0])['image.png'].is_file():
+                    result['message'] = '图片文件已缺失；AI 建议名称已保留，原名称未修改'
+                else:
+                    try:
+                        self._store.rename_image(image_id, title)
+                    except FileExistsError:
+                        result['message'] = '该文件夹已有同名图片或参数文件；AI 建议名称已保留，未覆盖现有文件'
+                    else:
+                        result.update(renamed=True, image=self.image(image_id), message='图片名称已更新')
+        except Exception as error:
+            self._ai.applied(pid,request_id,False,'命名保存失败：'+str(error),workspace_id)
+            raise
+        # Never acquire the provider lock while holding Store.lock.
+        self._ai.applied(pid,request_id,result['renamed'],result['message'],workspace_id)
+        return result
+
+    def ai_recognize_workflow_core(self, pid, project_id, scene_id, image_id, model, reasoning, request_id, chatgpt_profile_id=None, workspace_id=None):
+        from workflow_core import core_input
+        if (not all(isinstance(value, str) and value for value in (project_id, scene_id, image_id))
+                or workspace_id != 'workflow:' + project_id + ':' + scene_id):
+            raise ValueError('核心识别请求必须属于对应分镜工作区')
+        with self._store.lock:
+            project = self._workflows.get(project_id)
+            scene = next((item for item in project['scenes'] if item['id'] == scene_id), None)
+            if scene is None or scene['image_id'] != image_id:
+                raise ValueError('分镜图片已变化，请在目标分镜重新识别')
+            self._workflows.require_image(image_id)
+            row = self._store.run('SELECT id,filename FROM images WHERE id=?', (image_id,))[0]
+            source = self._store.image_paths(row)['image.png'].read_bytes()
+        content, attachments = core_input(source)
+        result = self._ai.recognize_workflow_core(pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id,workspace_id)
+        try:
+            with self._store.lock:
+                project = self._workflows.get(project_id)
+                scene = next((item for item in project['scenes'] if item['id'] == scene_id), None)
+                if scene is None or scene['image_id'] != image_id:
+                    raise ValueError('识别期间分镜图片已变化，未覆盖原内容；请重新识别')
+                self._workflows.require_image(image_id)
+        except Exception as error:
+            self._ai.applied(pid,request_id,False,str(error),workspace_id)
+            raise
+        return {'project_id':project_id,'scene_id':scene_id,'image_id':image_id,**result}
+
     def ai_classify(self, pid, text, model, reasoning, characters, limit, request_id, chatgpt_profile_id=None, workspace_id=None):
         return self._ai.classify(pid,text,model,reasoning,characters,limit,request_id,chatgpt_profile_id,workspace_id)
 
@@ -1038,6 +1121,20 @@ class Api:
     def save_workflow(self, project):
         return self._workflows.save(project)
 
+    def save_workflow_core(self, project, scene_id, image_id):
+        if not isinstance(image_id, str) or not image_id:
+            raise ValueError('核心识别写入必须绑定分镜图片')
+        with self._store.lock:
+            stored = self._workflows.get(project['id'])
+            before = next((scene for scene in stored['scenes'] if scene['id'] == scene_id), None)
+            incoming = next((scene for scene in project['scenes'] if scene['id'] == scene_id), None)
+            if before is None or incoming is None:
+                raise ValueError('对应分镜已不存在，未写入其他分镜')
+            if before['image_id'] != image_id or incoming['image_id'] != image_id:
+                raise ValueError('本镜图片已更换，识别结果未写入')
+            self._workflows.require_image(image_id)
+            return self._workflows.save(project)
+
     def next_workflow_scene(self, pid, scene_id):
         return self._workflows.next_scene(pid, scene_id)
 
@@ -1059,6 +1156,32 @@ class Api:
 
     def workspace_ui(self):
         return self._store.get('workspace_ui', {'left': 0.24, 'right': 0.34, 'core_open': False})
+
+    def workspace_tabs(self):
+        with self._store.lock:
+            value = self._store.get('workspace_tabs_v2', {'ids': [], 'active': None})
+            rows = {row['id']: row for row in self._store.run('SELECT id, title FROM images')}
+            return {'images': [rows[iid] for iid in value['ids'] if iid in rows],
+                    'active': value['active'] if value['active'] in rows else None}
+
+    def save_workspace_tabs(self, value):
+        if not isinstance(value, dict) or set(value) != {'ids', 'active'}:
+            raise ValueError('工作区标签数据不完整')
+        ids, active = value['ids'], value['active']
+        if (not isinstance(ids, list) or any(not isinstance(iid, str) or not iid for iid in ids)
+                or len(ids) != len(set(ids)) or (active is not None and (not isinstance(active, str) or not active))):
+            raise ValueError('工作区标签无效')
+        with self._store.lock:
+            existing = {row['id'] for row in self._store.run('SELECT id FROM images')}
+            if not set(ids).issubset(existing) or (active is not None and active not in existing):
+                raise ValueError('图片记录已变化，请刷新工作区')
+            self._store.put('workspace_tabs_v2', {'ids': list(ids), 'active': active})
+        return True
+
+    def image_prompt_comparison(self, image_id):
+        from prompt_comparison import read_comparison
+        with self._store.lock:
+            return read_comparison(self._store, image_id)
 
     def save_workspace_ui(self, value):
         if not isinstance(value, dict) or set(value) != {'left', 'right', 'core_open'}:
@@ -1181,6 +1304,48 @@ class Api:
             if self._store.get('draft_image_id', None) == iid:
                 self._store.put('draft', updated)
             return True
+
+    def save_ai_auto_generate(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('AI 填入后生图开关须为布尔值')
+        self._store.put('ai_auto_generate', enabled)
+        return enabled
+
+    def ai_auto_generation_snapshot(self, target, plan):
+        if not isinstance(target, dict) or target.get('kind') not in ('image', 'draft', 'workflow'):
+            raise ValueError('自动生图目标无效')
+        with self._store.lock:
+            if not self._store.get('ai_auto_generate', False):
+                return None
+            fields = ('positive', 'negative', 'core', 'prompt_chunks', 'characters')
+            if target['kind'] == 'image':
+                if not self._store.run('SELECT id FROM images WHERE id=?', (target['image_id'],)):
+                    return None
+                from image_prompt_versions import current
+                draft = current(self._store, target['image_id'])
+                if draft['prompt_version'] != 'ai':
+                    return None
+            elif target['kind'] == 'workflow':
+                rows = self._store.run('SELECT payload FROM workflows WHERE id=?', (target['project_id'],))
+                if not rows:
+                    return None
+                project = json.loads(rows[0]['payload'])
+                scene = next((s for s in project['scenes'] if s['id'] == target['scene_id']), None)
+                if scene is None or any(scene[key] != plan['scene'][key] for key in ('basis', 'positive', 'negative', 'actions')):
+                    return None
+                draft = compose_workflow(project, target['scene_id'])
+            else:
+                draft = self._store.get('ordinary_draft', DEFAULT)
+            if target['kind'] != 'workflow' and any(draft.get(key) != plan['draft'].get(key) for key in fields):
+                return None
+            enabled = self._store.get('advanced_prompts_enabled', False)
+            draft = copy.deepcopy(draft)
+            draft['advanced_prompts_enabled'] = enabled
+            settings = load_send_filter(self._store)
+            if not enabled:
+                settings['enabled'] = False
+            return {'draft': draft, 'filter': settings, 'folder': self._store.get('archive_folder', None),
+                    'advanced_prompts_enabled': enabled}
 
     def preview_send_filter(self, context, draft, settings):
         from prompt_core import compose_prompt_cores
@@ -1523,7 +1688,7 @@ def main():
     import webview
     ui = Path(__file__).parent / 'ui'
     html = (ui / 'index.html').read_text(encoding='utf-8')
-    html = html.replace('/* APP_CSS */', (ui / 'style.css').read_text(encoding='utf-8'))
+    html = html.replace('/* APP_CSS */', '\n'.join((ui / name).read_text(encoding='utf-8') for name in ('style.css', 'workspace-tabs.css', 'prompt-inspector.css', 'prompt-compare.css', 'v2.css', 'v2-parameter-diff.css', 'prompt-tags.css', 'image-naming.css', 'workflow-core.css', 'ai-auto-generation.css')))
     html = html.replace('// SEND_FILTER_JS', (ui / 'send-filter.js').read_text(encoding='utf-8'))
     html = html.replace('// APP_JS', (ui / 'app.js').read_text(encoding='utf-8'))
     html = html.replace('// WORKFLOW_JS', (ui / 'workflow.js').read_text(encoding='utf-8'))
@@ -1536,9 +1701,11 @@ def main():
     html = html.replace('// AI_WORKSPACES_JS', (ui / 'ai-workspaces.js').read_text(encoding='utf-8'))
     html = html.replace('// ADVANCED_PROMPTS_JS', (ui / 'advanced-prompts.js').read_text(encoding='utf-8'))
     html = html.replace('// AI_PROMPT_VERSIONS_JS', (ui / 'ai-prompt-versions.js').read_text(encoding='utf-8'))
+    for name in ('workspace-tabs', 'prompt-inspector', 'prompt-compare', 'v2-input', 'v2-ai-composer', 'v2-parameter-diff', 'prompt-tags', 'image-naming', 'workflow-core', 'preset-undo', 'ai-auto-generation'):
+        html = html.replace('// ' + name.upper().replace('-', '_') + '_JS', (ui / (name + '.js')).read_text(encoding='utf-8'))
     api._window = webview.create_window('NovelAI Desk', html=html, js_api=api,
                                         width=1440, height=900, min_size=(1080, 720),
-                                        background_color='#163543', text_select=True)
+                                        background_color='#161514', text_select=True)
     closing = False
     def finish_close():
         api._generation_queue.close()

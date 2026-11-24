@@ -45,8 +45,8 @@ function renderWorkflowFolder() {
 function renderWorkflowBasisSummary() {
   const s = workflowScene();
   $('basisLabel').textContent = s.locked ? '🔒 角色基础与画风已锁定' : '🔓 基础可编辑 · 点此锁定';
-  $('basisSummary').textContent = [s.basis.positive || '未设画风',...s.basis.characters.map(c=>c.name)].join(' · ');
-  $('basisSummary').title = [s.basis.positive,...s.basis.characters.map(c=>`${c.name}：${c.positive}`)].join('\n');
+  $('basisSummary').textContent = [s.basis.core.positive || s.basis.positive || '未设画风',...s.basis.characters.map(c=>c.name)].join(' · ');
+  $('basisSummary').title = [joinPrompts(s.basis.core.positive,s.basis.positive),...s.basis.characters.map(c=>`${c.name}：${joinPrompts(c.core.positive,c.positive)}`)].join('\n');
 }
 function renderWorkflowCharacters() {
   const s = workflowScene();
@@ -60,11 +60,14 @@ function renderWorkflowCharacters() {
   $('actionNegative').disabled = !action;
   renderCoreFields();
   schedulePromptTokens();
+  refreshPromptTags();
+  renderPresetUndo();
 }
 function renderWorkflowPromptFields() {
   const s=workflowScene();
   for(const side of ['positive','negative'])$('scene'+(side==='positive'?'Positive':'Negative')).value=ordinaryPromptText(s,s.basis,side);
   renderWorkflowCharacters();
+  refreshPromptTags();
 }
 function renderWorkflowTimeline() {
   $('sceneList').innerHTML = workflow.scenes.map((s,i)=>`<button data-scene="${s.id}" class="scene-card ${s.id===workflow.active?'active':''}"><span>${String(i+1).padStart(2,'0')}</span><strong>${escapeHTML(s.title)}</strong><small>${sceneStatusLabel(s)}</small></button>`).join('');
@@ -103,9 +106,9 @@ async function renderWorkflow(selectCurrent = true) {
     const preview = workflowPreviews[s.id];
     if (preview.present) await selectImage(preview.id); else clearImage();
   }
-  lockWorkflowControls();
+  lockWorkflowControls();syncWorkflowCoreUI();renderPresetUndo();
 }
-async function enterWorkflow(project) {
+async function enterWorkflow(project,recognize=true) {
   await flush();
   const load=async()=>{
     project=await api.workflow(project.id);
@@ -120,6 +123,7 @@ async function enterWorkflow(project) {
   $('reuseBtn').textContent = '设为本镜'; $('inspectReuse').textContent = '设为本镜图片';
   await api.set_workflow_mode(true,workflow.id);
   await renderWorkflowIndex(); await renderWorkflow();
+  if(recognize)requestWorkflowCore();
 }
 async function leaveWorkflow() {
   await flush();
@@ -131,7 +135,7 @@ async function leaveWorkflow() {
   $('reuseBtn').textContent = '载入 ↗'; $('inspectReuse').textContent = '载入这张图';
   $('archiveFolder').disabled = false; $('newFolderBtn').disabled = false;
   renderDraft(); renderFolders();
-  $('saveStatus').textContent = '● 已返回普通画稿';
+  $('saveStatus').textContent = '● 已返回普通画稿';syncWorkflowCoreUI();
 }
 function openNewWorkflow() {
   $('workflowName').value = '';
@@ -157,7 +161,7 @@ async function switchWorkflowScene(id) {
   await flush(); workflow.active = id; workflowCharacter = 0;
   draft = composeWorkflowDraft();
   if(aiWorkspaceReady)await switchAIWorkspace(editorAIWorkspace());
-  await flush(); await renderWorkflow();
+  await flush(); await renderWorkflow();requestWorkflowCore();
 }
 async function nextWorkflowScene() {
   $('nextScene').disabled = true;
@@ -174,7 +178,7 @@ async function useWorkflowImage() {
   await flush();
   workflow = await api.use_workflow_image(workflow.id,workflow.active,selected.id);
   $('inspectDialog').close(); await renderWorkflow(false);
-  toast('已设为本镜图片 · 锁定基础不变');
+  toast('已设为本镜图片 · 锁定基础不变');requestWorkflowCore();
 }
 async function refreshWorkflowOutputs(projectId) {
   if(!workflowActive||workflow.id!==projectId)return;
@@ -212,6 +216,7 @@ function renderBasisDialog() {
   for (const id of ['removeBasisCharacter','applyCharacterPreset']) $(id).disabled=s.locked||!c;
   $('removeBasisCharacter').disabled=s.locked||!c||hasLockedCore(c);
   schedulePromptTokens();
+  refreshPromptTags();
 }
 function openBasisDialog() {
   for (const [id,kind] of [['stylePreset','base'],['characterPreset','character']]) {
@@ -219,16 +224,7 @@ function openBasisDialog() {
   }
   renderBasisDialog(); $('basisDialog').showModal();
 }
-async function applyWorkflowPreset(preset) {
-  const s = workflowScene();
-  if (s.locked) { toast('先解锁基础再套用预设'); return; }
-  if (preset.kind === 'base') {
-    Object.assign(s.basis,retainOwnerCore({...s.basis,...clone(preset.payload)},s.basis));
-  } else if (preset.kind === 'character') {
-    s.basis.characters[workflowCharacter]=replacePromptCharacter({...clone(preset.payload),name:preset.name},s.basis.characters[workflowCharacter]);
-  } else { toast('工作流内分别套用画风、角色预设'); return; }
-  workflowEdited(); renderWorkflowBasisSummary(); renderWorkflowCharacters(); renderBasisDialog();
-}
+async function applyWorkflowPreset(preset) { return togglePreset(preset); }
 async function bindWorkflow(initial) {
   await renderWorkflowIndex();
   $('workflowToggle').onclick=async()=>{
@@ -262,5 +258,5 @@ async function bindWorkflow(initial) {
   $('removeBasisCharacter').onclick=()=>{const s=workflowScene();if(hasLockedCore(s.basis.characters[workflowCharacter])){toast('先解锁该角色核心');return;}s.basis.characters.splice(workflowCharacter,1);s.actions.splice(workflowCharacter,1);workflowCharacter=Math.max(0,workflowCharacter-1);workflowEdited();renderBasisDialog();renderWorkflowCharacters();renderWorkflowBasisSummary();};
   $('applyStylePreset').onclick=()=>{const p=presets.find(p=>p.id===$('stylePreset').value);if(p)applyWorkflowPreset(p);};
   $('applyCharacterPreset').onclick=()=>{const p=presets.find(p=>p.id===$('characterPreset').value);if(p)applyWorkflowPreset(p);};
-  if (initial.workflow_mode && initial.workflow_id) await enterWorkflow(await api.workflow(initial.workflow_id));
+  if (initial.workflow_mode && initial.workflow_id) await enterWorkflow(await api.workflow(initial.workflow_id),false);
 }

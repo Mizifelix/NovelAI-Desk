@@ -4,6 +4,7 @@ import copy
 import os
 import secrets
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,6 +20,8 @@ from send_filter_settings import filter_outbound_history
 from deepseek_profile import instructions_for_model
 from network_transport import open_response
 from ai_runtime import AIReplyError, RequestTrace, latest_status_key, ignore_progress, read_chat_stream, read_claude_stream
+from image_naming import NAMING_INSTRUCTIONS, title_schema, validate_title
+from workflow_core import CORE_INSTRUCTIONS, core_schema, validate_cores
 
 PRESETS = {
     'grok': {'label':'Grok','base_url':'https://api.x.ai/v1'},
@@ -61,6 +64,15 @@ class AIProviders:
             return None
         if result and not trace and result['status'] in ('sending','waiting','thinking','receiving','validating','retrying'):
             result={**result,'status':'incomplete','message':'上次请求未收到完整结束状态；未确认填入'}
+        if result:
+            generation = self.store.get('ai_generation_status:'+pid+':'+rid, None)
+            if generation is not None:
+                if trace is None and generation['status'] in ('submitted', 'running'):
+                    generation = {**generation, 'status': 'error',
+                                  'message': '上次自动生图未确认结束；请先查看图库', 'updated': time.time()}
+                    self.store.put('ai_generation_status:'+pid+':'+rid, generation)
+                result = {**result, 'auto_generation': generation,
+                          'updated': max(result['updated'], generation['updated'])}
         return result
 
     def applied(self,pid,request_id,applied,message,workspace_id=None):
@@ -72,14 +84,18 @@ class AIProviders:
                 raise ValueError('请求不属于当前工作区')
             if trace.value['status'] not in ('ready','not_applied'):
                 raise ValueError('这次回复的填入状态已变化')
-            return trace.finish('applied' if applied else 'not_applied',message)
+            trace.finish('applied' if applied else 'not_applied',message)
+            return self.request_status(pid,request_id,workspace_id)
 
     def clear_status(self,pid,request_id='',workspace_id=None):
         with self.lock:
             result=self.request_status(pid,request_id,workspace_id)
             if result is None or result['status'] in ('sending','waiting','thinking','receiving','validating','retrying'):
                 return
+            if result.get('auto_generation', {}).get('status') in ('submitted','running'):
+                return
             rid=result['request_id']
+            self.store.put('ai_generation_status:'+pid+':'+rid,None)
             self.traces.pop((pid,rid),None)
             self.store.put('ai_request_status:'+pid+':'+rid,None)
             latest=self.store.get(latest_status_key(pid,workspace_id),None)
@@ -341,7 +357,9 @@ class AIProviders:
     def _complete(self,profile,model,instructions,messages,schema,options,emit=ignore_progress):
         if not isinstance(model,str) or not model.strip():
             raise ValueError('请选择或填写模型 ID')
-        instructions=instructions_for_model(instructions,model)
+        # Visual utility requests never inherit prompt-editing instructions.
+        if schema['name'] not in ('image_title', 'workflow_visual_core'):
+            instructions=instructions_for_model(instructions,model)
         provider=profile['provider']
         protocol='claude' if provider=='claude' else 'chat'
         catalog=self.models.get(profile['id'],[])
@@ -434,6 +452,50 @@ class AIProviders:
             activity=trace.finish('ready','回复完整，等待填入')
             saved=chat_sessions.append_turn(self.store,pid,cid,request_id,latest,{**assistant,'activity':activity},workspace_id)
             return {'prompts':result,**saved,'pid':pid,'request_id':request_id,'workspace_id':workspace_id}
+        except Exception as error:
+            if trace:
+                trace.finish(error.status if isinstance(error,AIReplyError) else 'error',str(error))
+            raise
+
+    def name_image(self,pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id=None,workspace_id=None):
+        trace=None
+        try:
+            trace=self._begin(pid,request_id,model,'image_name',workspace_id=workspace_id)
+            if pid=='chatgpt':
+                result=self.chatgpt.name_image(content,attachments,model,reasoning,trace.emit,profile_id=chatgpt_profile_id)
+            else:
+                with self.lock:
+                    profile=dict(self._profile(pid))
+                    selected=self._selected_options(pid,model,reasoning)
+                trace.emit('request_options',selected)
+                result=self._complete(profile,model,NAMING_INSTRUCTIONS,
+                                      [{'role':'user','content':content,'attachments':attachments}],
+                                      title_schema(),selected,trace.emit)
+            title=validate_title(result)
+            trace.finish('ready','命名完成，正在保存名称')
+            return title
+        except Exception as error:
+            if trace:
+                trace.finish(error.status if isinstance(error,AIReplyError) else 'error',str(error))
+            raise
+
+    def recognize_workflow_core(self,pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id=None,workspace_id=None):
+        trace=None
+        try:
+            trace=self._begin(pid,request_id,model,'workflow_core',workspace_id=workspace_id)
+            if pid=='chatgpt':
+                result=self.chatgpt.recognize_workflow_core(content,attachments,model,reasoning,trace.emit,profile_id=chatgpt_profile_id)
+            else:
+                with self.lock:
+                    profile=dict(self._profile(pid))
+                    selected=self._selected_options(pid,model,reasoning)
+                trace.emit('request_options',selected)
+                result=self._complete(profile,model,CORE_INSTRUCTIONS,
+                                      [{'role':'user','content':content,'attachments':attachments}],
+                                      core_schema(),selected,trace.emit)
+            result=validate_cores(result)
+            trace.finish('ready','核心识别完成，等待填入对应分镜')
+            return result
         except Exception as error:
             if trace:
                 trace.finish(error.status if isinstance(error,AIReplyError) else 'error',str(error))

@@ -119,6 +119,7 @@ def apply(store, target, plan, checkpoint):
     validate_core_change(source, updated)
     checkpoint(before, 'AI 填入图片编辑版前')
     state['ai'] = fields(updated)
+    state['active'] = 'ai'
     state['revision'] += 1
     visible = selected(working, original, state)
     write(store, image_id, visible, state)

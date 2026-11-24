@@ -528,7 +528,7 @@ function openAIPasteRequest(request){
 }
 async function applyAIPaste(){
   const request=aiPasteRequest,result=clone(aiPasteResult),target=aiPasteTarget,view=aiPasteViewId,revision=aiPasteRevision;
-  const applied=await applyAIPasteTarget(result,target);
+  const applied=await applyAIPasteTarget(result,target,request);
   const message=applied?(target.kind==='image'?'已保存到 AI 编辑版':'已填入对应任务'):'原任务已编辑，结果已保留';
   if(request)await recordAIApply(request,applied,message);
   if(view===aiPasteViewId&&revision===aiPasteRevision){$('aiPasteStatus').textContent=message;if(applied)$('aiPasteDialog').close();}
@@ -580,7 +580,7 @@ async function runAIPaste(mode='normal'){
     else if(mode==='ai')request.message=paste.removed.length?'AI 建议移除 '+paste.removed.length+' 个标签，请确认前后差异':'AI 未建议移除标签，请确认后填入';
     else if(paste.removed.length)request.message='已筛除 '+paste.removed.length+' 个标签，请查看前后差异';
     else {
-      const applied=await applyAIPasteTarget(paste.result,request.target);
+      const applied=await applyAIPasteTarget(paste.result,request.target,request);
       await recordAIApply(request,applied,applied?(request.target.kind==='image'?'已保存到 AI 编辑版':'已填入对应任务'):'原任务已编辑，结果已保留');
     }
     if(aiPasteViewId===request.id&&revision===aiPasteRevision)showAIPasteRequest(request);

@@ -1,0 +1,5 @@
+.workspace26.workspace-v2 .v2-parameter-field{position:relative}
+.workspace26.workspace-v2 button.v2-parameter-restore{position:absolute;top:-1px;right:0;display:inline-flex;align-items:center;justify-content:center;min-width:30px;min-height:17px;height:17px;padding:0 4px;border:1px solid #5d5341;border-radius:4px;background:#2b271f;color:#d5c399;font-family:inherit;font-size:10px;font-weight:500;line-height:1.2;box-shadow:none;cursor:pointer}
+.workspace26.workspace-v2 button.v2-parameter-restore:not(:disabled):hover{background:#3b3326;border-color:#9e895f;color:#f2dfb3}
+.workspace26.workspace-v2 button.v2-parameter-restore[hidden]{display:none!important}
+.workspace26.workspace-v2 .v2-parameter-field :is(input,select).v2-parameter-control-changed{border-color:#8f7b53;box-shadow:inset 0 0 0 1px #8f7b5324}

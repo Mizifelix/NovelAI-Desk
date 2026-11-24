@@ -664,6 +664,42 @@ class ChatGPTClient:
             'assistant': {'role': 'assistant', 'content': json.dumps(result, ensure_ascii=False),
                           'model': model, 'reasoning': selected_reasoning, 'request_options': selected_reasoning}}}
 
+    def name_image(self, content, attachments, model, reasoning, emit=ignore_progress, *, profile_id=None):
+        from image_naming import NAMING_INSTRUCTIONS, title_schema
+        with self.lock:
+            if profile_id is None:
+                profile_id = self.state['active']
+            token = self._token(profile_id)
+        selected = self._reasoning(model, reasoning, profile_id)
+        payload = {'model': model, 'instructions': NAMING_INSTRUCTIONS,
+                   'input': [{'role':'user','content':content_blocks(content, attachments, 'responses')}],
+                   'store':False, 'stream':True, 'text':{'format':title_schema()}}
+        apply_openai_options(payload, selected)
+        emit('request_options', selected)
+        with self._open(RESOURCE + '/responses', payload, token) as response:
+            emit('waiting')
+            text = read_completed_response(response,emit)
+        emit('validating')
+        return decode_reply_json(text)
+
+    def recognize_workflow_core(self, content, attachments, model, reasoning, emit=ignore_progress, *, profile_id=None):
+        from workflow_core import CORE_INSTRUCTIONS, core_schema
+        with self.lock:
+            if profile_id is None:
+                profile_id = self.state['active']
+            token = self._token(profile_id)
+        selected = self._reasoning(model, reasoning, profile_id)
+        payload = {'model': model, 'instructions': CORE_INSTRUCTIONS,
+                   'input': [{'role':'user','content':content_blocks(content, attachments, 'responses')}],
+                   'store':False, 'stream':True, 'text':{'format':core_schema()}}
+        apply_openai_options(payload, selected)
+        emit('request_options', selected)
+        with self._open(RESOURCE + '/responses', payload, token) as response:
+            emit('waiting')
+            text = read_completed_response(response,emit)
+        emit('validating')
+        return decode_reply_json(text)
+
     def classify_source(self, content, model, reasoning, emit=ignore_progress, *, profile_id=None):
         from ai_paste import PASTE_INSTRUCTIONS, paste_schema
         with self.lock:

@@ -3,12 +3,19 @@ let aiActivity=null,chatPendingRequest=null,aiPasteRequest=null,aiSelectedReques
 const aiRequests=new Map();
 const AI_STATUS_LABELS={sending:'发送中',waiting:'已连接 · 等待回复',thinking:'正在返回思考摘要',receiving:'正在返回正文',validating:'正在检查返回内容',retrying:'达到输出上限 · 正在重试',ready:'返回完成 · 尚未填入',applied:'已填入',not_applied:'已返回 · 未填入',empty:'空返回 · 未填入',refused:'AI 已拒绝 · 未填入',needs_input:'需要补充信息',incomplete:'回复不完整 · 未填入',error:'请求失败 · 未填入'};
 const AI_LIVE_STATES=new Set(['sending','waiting','thinking','receiving','validating','retrying']);
+function aiActivityStatusText(state){
+  const naming={ready:'名称已生成',applied:'已命名',not_applied:'建议名已保留',error:'命名失败'};
+  const cores={ready:'核心已识别',applied:'核心已填入',not_applied:'识别结果已保留',error:'核心识别失败'};
+  const base=(state.operation==='workflow_core'&&cores[state.status])||(state.operation==='image_name'&&naming[state.status])||AI_STATUS_LABELS[state.status]||state.status;
+  const generation=state.auto_generation,labels={submitted:'生图已提交',running:'排队 / 生图中',completed:'生图完成',error:'生图失败',cancelled:'生图已取消',skipped:'未自动生图'};
+  return base+(generation?' · '+labels[generation.status]:'');
+}
 let galleryTaskOrderSignature='[]';
 function galleryTaskImageIds(){
   const ids=new Set();
   for(const task of aiRequests.values()){
     if(!task.running&&!task.applying)continue;
-    const id=task.target?.kind==='image'?task.target.image_id:task.workspaceId?.startsWith('image:')?task.workspaceId.slice(6):null;
+    const id=['image','workflow'].includes(task.target?.kind)?task.target.image_id:task.workspaceId?.startsWith('image:')?task.workspaceId.slice(6):null;
     if(id)ids.add(id);
   }
   for(const task of generationJobs.values())if(task.imageId&&(!task.cancelled||task.pending.size))ids.add(task.imageId);
@@ -29,12 +36,12 @@ function renderAIActivity(state){
   const panel=$('aiRequestPanel');panel.hidden=!state;
   if(!state)return;
   panel.dataset.status=state.status;
-  $('aiRequestState').textContent=AI_STATUS_LABELS[state.status]||state.status;
+  $('aiRequestState').textContent=aiActivityStatusText(state);
   $('aiRequestTime').textContent=Number(state.elapsed).toFixed(1)+' s';
-  $('aiRequestMeta').textContent=state.model+' · '+(state.operation==='paste'?'原文分框':state.operation==='filter'?'筛除':'提示词生成')+' · 收到 '+state.received_chars+' 字';
+  $('aiRequestMeta').textContent=state.model+' · '+(state.operation==='workflow_core'?'分镜核心识别':state.operation==='image_name'?'图片命名':state.operation==='paste'?'原文分框':state.operation==='filter'?'筛除':'提示词生成')+' · 收到 '+state.received_chars+' 字';
   const served=[state.service_tier?'档位 '+state.service_tier:'',state.speed?'速度 '+state.speed:''].filter(Boolean);
   if(served.length)$('aiRequestMeta').textContent+=' · 服务端返回：'+served.join(' / ');
-  $('aiRequestMessage').textContent=state.message;
+  $('aiRequestMessage').textContent=[state.message,state.auto_generation?.message].filter(Boolean).join('\n');
   $('aiReasoningText').textContent=state.summary||(AI_LIVE_STATES.has(state.status)?'尚未收到公开思考摘要':'接口未提供公开思考摘要');
   $('aiResponseText').textContent=state.raw_text||state.preview||(AI_LIVE_STATES.has(state.status)?'尚未收到正文':'未收到正文');
   $('aiRequestTimeline').textContent=state.timeline.map(e=>AI_STATUS_LABELS[e.status]||e.status).join(' → ');
@@ -49,7 +56,7 @@ function selectedAIRequest(){return aiRequests.get(aiSelectedRequestId);}
 function renderAIRequests(){
   const picker=$('aiRequestSelect');picker.replaceChildren();
   for(const task of aiRequests.values()){
-    const state=task.activity,label=(task.operation==='paste'?'分框':task.operation==='filter'?'筛除':'提示词')+' '+task.sequence+(task.conversationTitle?' · '+task.conversationTitle:'')+(task.workspaceTitle?' · '+task.workspaceTitle:'')+' · '+task.model+' · '+(AI_STATUS_LABELS[state.status]||state.status);
+    const state=task.activity,label=(task.operation==='workflow_core'?'核心识别':task.operation==='image_name'?'命名':task.operation==='paste'?'分框':task.operation==='filter'?'筛除':'提示词')+' '+task.sequence+(task.conversationTitle?' · '+task.conversationTitle:'')+(task.workspaceTitle?' · '+task.workspaceTitle:'')+' · '+task.model+' · '+aiActivityStatusText(state);
     picker.add(new Option(label,task.id));
   }
   picker.value=aiSelectedRequestId;
@@ -60,9 +67,12 @@ function renderAIRequests(){
   $('chatManualApply').hidden=!chatPending;$('chatManualApply').disabled=!!task?.applying;
   $('aiRequestPaste').hidden=!task?.paste?.result;
   $('aiRequestCopy').hidden=!task?.result&&!task?.paste?.result&&!task?.activity?.raw_text&&!task?.activity?.preview;
-  $('aiStatusClear').disabled=!!(task?.running||task?.applying);
+  $('aiStatusClear').disabled=!!(task?.running||task?.applying||['submitted','running'].includes(task?.activity.auto_generation?.status));
   renderChatTaskCounts();
   refreshGalleryTaskOrder();
+  refreshV2WorkspaceTabs();
+  syncImageNamingUI();
+  syncWorkflowCoreUI();
 }
 function selectAIRequest(id){
   aiSelectedRequestId=id;renderAIRequests();
@@ -145,8 +155,11 @@ async function endAIRequest(request,error=null){
 }
 async function recordAIApply(request,applied,message){
   request.applied=applied;request.message=message;
-  const result=await api.ai_applied(request.pid,request.id,applied,message,request.workspaceId);
-  updateAIRequest(request,result);
+  if(applied)void maybeAutoGenerateAI(request);
+  try{
+    const result=await api.ai_applied(request.pid,request.id,applied,message,request.workspaceId);
+    updateAIRequest(request,result);
+  }catch(error){toast('AI 填入状态更新失败：'+(error.message||String(error)),true);}
 }
 function bindAIStatus(){
   $('aiRequestSelect').onchange=()=>selectAIRequest($('aiRequestSelect').value);

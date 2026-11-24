@@ -1,0 +1,194 @@
+/* Charcoal skin. Preserve existing pane, task and prompt semantics. */
+.workspace26.workspace-v2 .v2-ai-composer{position:sticky;bottom:0;z-index:3;display:flex;flex-direction:column;gap:7px;flex-shrink:0;background:#1d1c1a;padding-top:9px;border-top:1px solid #3b3833}
+.workspace26.workspace-v2 .v2-ai-target{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c6b999;font-size:11px;font-weight:500}
+.workspace26.workspace-v2 .v2-ai-quick-actions{display:flex;gap:5px;flex-wrap:wrap}
+.workspace26.workspace-v2 .v2-ai-quick-actions button{flex:1;font-size:10px;padding:4px 6px;min-height:28px}
+.workspace26.workspace-v2 .v2-ai-composer .chat-controls{padding:0;justify-content:space-between}
+.workspace26.workspace-v2 .v2-ai-composer #chatStatus:empty{display:none}
+.workspace26.workspace-v2 .v2-ai-composer .prompt-paste-tool-row{padding:0}
+.workspace26.workspace-v2 .v2-ai-composer #chatSend{width:100%;min-height:40px}
+body.workspace26.workspace-v2{--bg:#161514;--panel:#1d1c1a;--field:#181715;--line:#3b3833;--border:#3b3833;--muted:#aaa69e;--text:#e9e6df;--accent:#ded8cb;--green:#80bca5;background:var(--bg);color:var(--text);color-scheme:dark}
+.workspace26.workspace-v2::before{display:none}
+.workspace26.workspace-v2 .topbar{height:54px;padding:0 16px;background:var(--bg);border-color:var(--line);box-shadow:none}
+.workspace26.workspace-v2 .topbar-left{gap:18px}
+.workspace26.workspace-v2 .brand{gap:9px}
+.workspace26.workspace-v2 .brand strong{font-size:16px;letter-spacing:-.3px}
+.workspace26.workspace-v2 .brand-mark{background:#292620;border:1px solid #514a3d;color:#e8d9b9;border-radius:6px;box-shadow:none}
+.workspace26.workspace-v2 .brand strong span,.workspace26.workspace-v2 .save-status{color:var(--muted)}
+.workspace26.workspace-v2 .branch-badge{font-size:10px;padding:1px 5px;border:1px solid #534b3d;border-radius:4px;color:#cbbd9c}
+.workspace26.workspace-v2 .top-actions{gap:7px}
+.workspace26.workspace-v2 .top-actions>button{min-height:32px}
+.workspace26.workspace-v2 .account{background:var(--panel);border-color:var(--line)}
+.workspace26.workspace-v2 .advanced-prompts-track{background:#33302b;border-color:#625d53}
+.workspace26.workspace-v2 .advanced-prompts-track::after{background:#b8b2a8}
+.workspace26.workspace-v2 .advanced-prompts-toggle input:checked+.advanced-prompts-track{background:#77705f;border-color:#b7ac94}
+.workspace26.workspace-v2 .advanced-prompts-toggle input:checked+.advanced-prompts-track::after{background:#f7f0df}
+.workspace26.workspace-v2 .v2-workspace-bar{background:var(--bg);padding:0 12px 5px;gap:8px;min-height:40px;border-bottom:1px solid var(--line)}
+.workspace26.workspace-v2 .v2-workspace-tabs{scrollbar-color:#575249 transparent}
+.workspace26.workspace-v2 .v2-workspace-tab{background:var(--panel);border-color:#34312d;border-radius:6px;box-shadow:none}
+.workspace26.workspace-v2 .v2-workspace-tab.active{background:#302d27;border-color:#766b57;box-shadow:inset 0 -2px #d1b15e}
+.workspace26.workspace-v2 .v2-workspace-select{background:transparent;color:var(--text)}
+.workspace26.workspace-v2 .v2-workspace-select:hover,.workspace26.workspace-v2 .v2-workspace-close:not(:disabled):hover{background:#34312c}
+.workspace26.workspace-v2 .v2-workspace-close{color:var(--muted)}
+.workspace26.workspace-v2 .v2-workspace-busy{background:#85b9a1;box-shadow:0 0 0 3px #85b9a115}
+.workspace26.workspace-v2 .v2-workspace-context{background:#27251f;color:#d5cbb7;border-color:#4b4438}
+.workspace26.workspace-v2 .v2-workspace-context:disabled{color:var(--muted)}
+.workspace26.workspace-v2 .panel,.workspace26.workspace-v2 .left-sidebar,.workspace26.workspace-v2 .viewer{background:var(--panel);border-color:var(--line);border-radius:8px;box-shadow:none}
+.workspace26.workspace-v2 .workspace{padding:8px 10px 10px}
+.workspace26.workspace-v2.ai-hidden .workspace{grid-template-columns:minmax(360px,1fr) 8px var(--preview-pane-width,420px)}
+.workspace26.workspace-v2.focus-editor .workspace{grid-template-columns:minmax(0,1fr)}
+.workspace26.workspace-v2.focus-editor .editor{grid-column:1/-1;min-width:0;width:100%}
+.workspace26.workspace-v2.focus-editor #leftSidebar,.workspace26.workspace-v2.focus-editor .viewer,.workspace26.workspace-v2.focus-editor .workspace-divider{display:none}
+.workspace26.workspace-v2 .workspace-divider::after{background:#514b42}
+.workspace26.workspace-v2 .workspace-divider:hover::after,.workspace26.workspace-v2 .workspace-divider:focus-visible::after{background:#d1b15e}
+.workspace26.workspace-v2 .left-sidebar{padding:10px;gap:10px}
+.workspace26.workspace-v2 :is(input,select){background:var(--field);border-color:var(--line);color:var(--text)}
+.workspace26.workspace-v2 textarea{color:var(--text)}
+.workspace26.workspace-v2 :is(input,textarea)::placeholder{color:#888379}
+.workspace26.workspace-v2 :is(button,input,select,textarea){border-radius:6px}
+.workspace26.workspace-v2 :is(button,input,select,textarea):focus-visible{outline:2px solid #c3b387;outline-offset:1px}
+.workspace26.workspace-v2 button:disabled{opacity:.4}
+.workspace26.workspace-v2 button:not(:disabled):hover{background:#34312c}
+.workspace26.workspace-v2 .quiet{border-color:#464138;color:#d4cfc5;background:transparent}
+.workspace26.workspace-v2 .quiet:not(:disabled):hover{border-color:#776d5e;background:#34312c}
+.workspace26.workspace-v2 .text-btn{color:#b9b3a7}
+.workspace26.workspace-v2 .text-btn:hover{color:#f3ead9;background:transparent}
+.workspace26.workspace-v2 .accent-btn{background:#2a2720;color:#e0cfaa;border-color:#514939}
+.workspace26.workspace-v2 .primary{background:#dcd6c8;border-color:#dcd6c8;color:#24211c;box-shadow:none}
+.workspace26.workspace-v2 .primary:not(:disabled):hover{background:#f1e7d3;border-color:#f1e7d3}
+.workspace26.workspace-v2 .segmented{background:#181715;border-color:var(--line);border-radius:7px;padding:3px}
+.workspace26.workspace-v2 .segmented button{color:#b1ab9f}
+.workspace26.workspace-v2 .segmented button.active{background:#38342d;color:#f1e9db;box-shadow:none}
+.workspace26.workspace-v2 .sidebar-tabs{flex-shrink:0}
+.workspace26.workspace-v2 .editor-quickbar{background:#24221e;border-color:var(--line);gap:5px;padding:8px 10px}
+.workspace26.workspace-v2 .editor-quickbar button{flex:1 1 auto;min-height:31px;padding:5px 8px;font-size:11px}
+.workspace26.workspace-v2 .editor-quickbar #promptInspectorBtn{order:4}
+.workspace26.workspace-v2 .editor-scroll{padding:14px;gap:18px;scrollbar-color:#5d574d transparent}
+.workspace26.workspace-v2 .editor-heading{height:auto;min-height:34px}
+.workspace26.workspace-v2 #draftTitle{background:transparent;border:0;color:#eee9df;font-size:16px;min-width:70px}
+.workspace26.workspace-v2 .editor-heading .inline-actions{gap:5px}
+.workspace26.workspace-v2 .section-heading{margin-bottom:9px}
+.workspace26.workspace-v2 .section-heading h2{font-size:13px;color:#eee8dd}
+.workspace26.workspace-v2 .section-number{background:#302c24;color:#c0ac7f;border-radius:4px}
+.workspace26.workspace-v2 .prompt-parts{border-color:#443e34;border-radius:7px;box-shadow:none}
+.workspace26.workspace-v2 .prompt-parts:focus-within{border-color:#a59168;box-shadow:0 0 0 1px #a5916820}
+.workspace26.workspace-v2 .prompt,.workspace26.workspace-v2 .prompt textarea{background:#191816;color:var(--text);border-color:var(--line)}
+.workspace26.workspace-v2 .prompt textarea{border-radius:0;font:12px/1.75 Consolas,'Microsoft YaHei',monospace;padding:10px 11px}
+.workspace26.workspace-v2 .prompt>span{border-color:#39342c;min-height:32px}
+.workspace26.workspace-v2 .prompt.positive:not(.core-inline)>span{background:#252823;color:#99c7ae}
+.workspace26.workspace-v2 .prompt.negative:not(.core-inline)>span{background:#2a2429;color:#c6a8c1}
+.workspace26.workspace-v2 .prompt-parts>.core-inline,.workspace26.workspace-v2 .core-inline>span{background:#2a2720;border-color:#494031;color:#d2b979}
+.workspace26.workspace-v2 .core-inline textarea{background:#211e19;color:#dfd2b4}
+.workspace26.workspace-v2 .core-inline.core-locked,.workspace26.workspace-v2 .core-inline.core-locked>span{background:#302a1f}
+.workspace26.workspace-v2 .core-inline.core-locked textarea{background:#272219;color:#e0d2ad}
+.workspace26.workspace-v2 .core-inline.negative>span{color:#c5acd1}
+.workspace26.workspace-v2 .core-lock,.workspace26.workspace-v2 .copy,.workspace26.workspace-v2 .prompt-expand{color:#b7ae9c}
+.workspace26.workspace-v2 .prompt-meter{color:#a69d8e}
+.workspace26.workspace-v2 .character-tabs button{min-height:28px;height:28px;color:#b9b0a2}
+.workspace26.workspace-v2 .character-tabs button.active{background:#302a37;border-color:#7a658d;color:#d7bfe9}
+.workspace26.workspace-v2 .character-tabs{height:32px}
+.workspace26.workspace-v2 .character-name input{background:transparent}
+.workspace26.workspace-v2 .send-filter-box,.workspace26.workspace-v2 .parameter-drawer{background:#211f1b;border-color:var(--line);border-radius:7px}
+.workspace26.workspace-v2 .parameter-drawer>summary,.workspace26.workspace-v2 .parameters label{color:#beb7aa}
+.workspace26.workspace-v2 .parameters input,.workspace26.workspace-v2 .parameters select{background:#191816;border-color:#494237;color:#dfd8cb;height:32px}
+.workspace26.workspace-v2 .editor-footer{background:#24211d;border-color:#474035;padding:10px 12px;gap:8px;box-shadow:0 -5px 14px #0002}
+.workspace26.workspace-v2 .cost-panel{background:#1e211c;border-color:#424b38;border-radius:6px;padding:7px 9px}
+.workspace26.workspace-v2 .cost-panel.paid{background:#292319;border-color:#695633}
+.workspace26.workspace-v2 .cost-heading strong{color:#c4c7b3}
+.workspace26.workspace-v2 .cost-panel.paid .cost-heading strong{color:#e0c48a}
+.workspace26.workspace-v2 .generate-bar>.primary{background:#d93a20;border-color:#ef5032;color:#fff6ee;box-shadow:none;height:42px;border-radius:7px;justify-content:space-between}
+.workspace26.workspace-v2 .generate-bar>.primary:not(:disabled):hover{background:#ee492c;border-color:#ff6d4f}
+.workspace26.workspace-v2 .generate-bar>.primary:disabled{opacity:.55}
+.workspace26.workspace-v2 .generation-status{color:#b7ae9d}
+.workspace26.workspace-v2 .ai-source-row>select,.workspace26.workspace-v2 .chat-model-controls select,.workspace26.workspace-v2 .api-model-row select{background:#26231e;border-color:#4a4338;color:#e4dac9}
+.workspace26.workspace-v2 .ai-settings-fold{background:#201e1a;border-color:#3f392f;border-radius:6px}
+.workspace26.workspace-v2 .ai-settings-fold>summary{color:#bfb6a5;min-height:33px}
+.workspace26.workspace-v2 .ai-settings-fold[open]>summary{border-color:#3f392f}
+.workspace26.workspace-v2 .chat-plan{color:#a8b19b}
+.workspace26.workspace-v2 .chat-conversations{background:#201e1a;border-color:#3f392f;border-radius:6px;padding:7px}
+.workspace26.workspace-v2 .chat-conversation-heading button{color:#d2c4a9;border-color:#514735}
+.workspace26.workspace-v2 .chat-conversation-item{color:#b5ac9b}
+.workspace26.workspace-v2 .chat-conversation-item:hover{background:#302a21}
+.workspace26.workspace-v2 .chat-conversation-item.active{background:#353025;border-color:#6d5f46;color:#eee2cb;box-shadow:inset 2px 0 #c8ad72}
+.workspace26.workspace-v2 .chat-conversation-rename{color:#b8ac96}
+.workspace26.workspace-v2 .chat-conversation-title-input{background:#181715;color:var(--text);border-color:#9c8860}
+.workspace26.workspace-v2 .chat-empty-state{background:transparent;color:#b9af9e;border-color:#4c4336}
+.workspace26.workspace-v2 .chat-messages{scrollbar-color:#5d574d transparent;gap:9px}
+.workspace26.workspace-v2 .chat-message.user{background:#322d24;border-color:#514634}
+.workspace26.workspace-v2 .chat-message.assistant{background:#23211d;border-color:#403a30}
+.workspace26.workspace-v2 #chatInput{background:#151412;border:1px solid #62543f;color:var(--text);border-radius:7px;height:104px;padding:10px}
+.workspace26.workspace-v2 #chatSend{background:#d6c5a0;border-color:#d6c5a0;color:#262118}
+.workspace26.workspace-v2 #chatSend:not(:disabled):hover{background:#ead7b0;border-color:#ead7b0}
+.workspace26.workspace-v2 .ai-attachment,.workspace26.workspace-v2 .chat-file{background:#2a261f;border-color:#514737}
+.workspace26.workspace-v2 .ai-request-panel{background:#25241e;border-color:#57503e;border-radius:6px}
+.workspace26.workspace-v2 .ai-request-heading strong,.workspace26.workspace-v2 .ai-request-panel summary{color:#d5cbb4}
+.workspace26.workspace-v2 .ai-request-panel details{border-color:#4c4336}
+.workspace26.workspace-v2 .image-prompt-versions{margin-bottom:2px}
+.workspace26.workspace-v2 #imagePromptVersions #promptCompareOpen{border-left-color:#514737}
+.workspace26.workspace-v2 .viewer-heading{padding:8px 11px;min-height:44px}
+.workspace26.workspace-v2 #imageTitle{background:#171613;color:#ded5c5;border-color:#40392f;max-width:none}
+.workspace26.workspace-v2 .image-stage{background:#131210;background-image:none;border-color:#39342c;border-radius:6px}
+.workspace26.workspace-v2 .empty-frame{background:#211e19;border-color:#665945;box-shadow:7px 5px 0 #2a251e}
+.workspace26.workspace-v2 .empty-frame span,.workspace26.workspace-v2 .empty-stage h3{color:#b7a98f}
+.workspace26.workspace-v2 .image-toolbar{gap:5px}
+.workspace26.workspace-v2 .gallery-heading{background:#25221d;border-color:#423a30}
+.workspace26.workspace-v2 .gallery-heading input{background:#181613;border-color:#494032}
+.workspace26.workspace-v2 .folder-controls{padding-top:8px;padding-bottom:8px}
+.workspace26.workspace-v2 .folder-controls select{background:#181613;border-color:#494032;color:#ddd1bc}
+.workspace26.workspace-v2 .gallery-selection-heading>span{color:#aaa08d}
+.workspace26.workspace-v2 .batch-bar{background:#302a20;border-color:#6a583b}
+.workspace26.workspace-v2 .batch-bar>span{color:#e1c89b}
+.workspace26.workspace-v2 .gallery{scrollbar-color:#5d574d transparent}
+.workspace26.workspace-v2 .thumb-item,.workspace26.workspace-v2 .thumbnail{width:100%;height:100%;border-radius:6px}
+.workspace26.workspace-v2 .thumbnail{background:#171410}
+.workspace26.workspace-v2 .thumbnail.active{border-color:#d3b574;box-shadow:0 0 0 1px #d3b57455}
+.workspace26.workspace-v2 .thumb-item.checked .thumbnail{border-color:#b9aa85;box-shadow:0 0 0 1px #b9aa8555}
+.workspace26.workspace-v2 .thumb-check{background:#272218e8;color:#eee2c8;border-color:#b6a173}
+.workspace26.workspace-v2 .thumb-item.checked .thumb-check{background:#77613b;border-color:#e0c594}
+.workspace26.workspace-v2 .thumb-delete{background:#382521ee;border-color:#7d4e42;color:#e3b1a4}
+.workspace26.workspace-v2 .thumb-delete:hover{background:#6b382a;color:#fff0e8}
+.workspace26.workspace-v2 .danger{color:#dca298}
+.workspace26.workspace-v2 .danger:not(:disabled):hover{background:#4b2c25}
+.workspace26.workspace-v2 .danger-solid{background:#914231;border-color:#aa5743;color:#fff1e8}
+.workspace26.workspace-v2 .danger-solid:not(:disabled):hover{background:#ad4e38;border-color:#c56a51}
+.workspace26.workspace-v2 dialog{background:#211e19;color:var(--text);border-color:#665843;border-radius:9px;box-shadow:0 24px 100px #0009}
+.workspace26.workspace-v2 dialog::backdrop{background:#0b0a09b8;backdrop-filter:blur(3px)}
+.workspace26.workspace-v2 .image-preview-dialog,.workspace26.workspace-v2 .preview-viewport{background:#131210}
+.workspace26.workspace-v2 .preview-controls{background:#24201a}
+.workspace26.workspace-v2 :is(.delete-preview-item,.chunk-library-card,.preset-card,.previous-card,.scene-card,.record-text,.ai-paste-preview,.ai-filter-settings,.prompt-inspector-card){background:#211e19;border-color:#493e2e}
+.workspace26.workspace-v2 :is(.preset-card.active,.scene-card.active,.basis-summary){background:#30281d;border-color:#76613e}
+.workspace26.workspace-v2 :is(.preset-avatar,.record-params span){background:#342c20;color:#d4c39c}
+.workspace26.workspace-v2 .prompt-chunk-chip{background:#272721;border-color:#5d6044;color:#c9bf87}
+.workspace26.workspace-v2 .prompt-chunk-chip.locked{background:#332d20;border-color:#8a7447;color:#e0c48a}
+.workspace26.workspace-v2 :is(.ai-filter-keyword,.ai-route-card select){background:#30291e;border-color:#655136;color:#d2c3a4}
+.workspace26.workspace-v2 .ai-route-card{border-color:#4b3f2c}
+.workspace26.workspace-v2 .ai-settings-grid>nav button.active{background:#342c21;color:#e1cfa8}
+.workspace26.workspace-v2 .prompt-edit-surface{background:#171512;border-color:#4f4231}
+.workspace26.workspace-v2 #promptEditorText{background:transparent;border-radius:0}
+.workspace26.workspace-v2 :is(.prompt-editor-heading,.prompt-editor-footer,.prompt-findbar){background:#272219;border-color:#4b3f2c}
+.workspace26.workspace-v2 #promptEditorNav{background:#211d17;border-color:#4b3f2c}
+.workspace26.workspace-v2 #promptEditorNav button.active{background:#3b3020;border-color:#846c42;color:#e0c99d}
+.workspace26.workspace-v2 .prompt-compare-status,.workspace26.workspace-v2 .prompt-compare-caption{color:#b8ae9b}
+.workspace26.workspace-v2 .prompt-compare-group h3{color:#e6d8bc}
+.workspace26.workspace-v2 .prompt-compare-field{border-color:#4b4030}
+.workspace26.workspace-v2 .prompt-compare-field.is-changed{border-color:#9b804f}
+.workspace26.workspace-v2 .prompt-compare-field h4{color:#d4c2a1;background:#30271b;border-color:#55452e}
+.workspace26.workspace-v2 .prompt-compare-cell{background:#1a1712}
+.workspace26.workspace-v2 .prompt-compare-cell+.prompt-compare-cell{border-color:#55452e}
+.workspace26.workspace-v2 .prompt-compare-cell pre{color:#e2d9c9}
+.workspace26.workspace-v2 .prompt-compare-cell del{background:#512e28;color:#f4c1b4}
+.workspace26.workspace-v2 .prompt-compare-cell ins{background:#294135;color:#bfe2c7}
+.workspace26.workspace-v2 .prompt-compare-empty{color:#a5967b}
+.workspace26.workspace-v2 .prompt-compare-lock{border-color:#6a583a}
+.workspace26.workspace-v2 .prompt-compare-filter input{accent-color:#cbb680}
+.workspace26.workspace-v2 #toast{background:#3b3223;border-color:#87714a;color:#f4e3c4}
+.workspace26.workspace-v2 #toast.error{background:#4c2a23;border-color:#9e5e48}
+.workspace26.workspace-v2 ::-webkit-scrollbar-thumb{background:#5d574d}
+@media(max-width:1200px){.workspace26.workspace-v2 .topbar{padding:0 10px;gap:8px}.workspace26.workspace-v2 .topbar-left{gap:10px}.workspace26.workspace-v2 .top-actions{gap:4px}.workspace26.workspace-v2 .top-actions>button{padding:5px 6px}.workspace26.workspace-v2 .editor-scroll{padding:10px;gap:14px}.workspace26.workspace-v2 .editor-quickbar{padding:7px}.workspace26.workspace-v2 .editor-quickbar button{padding:4px 6px;font-size:10px}}
+@media(max-height:790px){.workspace26.workspace-v2 .topbar{height:48px}.workspace26.workspace-v2 .v2-workspace-bar{min-height:37px}.workspace26.workspace-v2 .left-sidebar{padding:8px;gap:7px}.workspace26.workspace-v2 #chatInput{height:80px;min-height:68px}.workspace26.workspace-v2 .editor-footer{padding:8px 10px;gap:6px}.workspace26.workspace-v2 .gallery{height:140px;grid-auto-rows:65px}}
+@media(prefers-reduced-motion:reduce){.workspace26.workspace-v2 *{scroll-behavior:auto;transition:none}}
+
+
+/* Preset replacement toggle */
+.workspace26.workspace-v2 .preset-card.active{background:#362c1d;border-color:#b89a5d;box-shadow:inset 3px 0 0 #d0ae67}
+.workspace26.workspace-v2 .preset-card.active .preset-avatar{background:#514024;color:#f0d897}

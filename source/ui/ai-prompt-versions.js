@@ -9,6 +9,7 @@ function syncImagePromptVersionUI(){
     $(id).classList.toggle('active',mode===version);
     $(id).setAttribute('aria-pressed',String(mode===version));
   }
+  syncPromptCompareUI();
 }
 function bindImagePromptVersions(){
   $('imagePromptOriginal').onclick=()=>switchImagePromptVersion('original');
@@ -51,6 +52,7 @@ async function applyImagePromptVersion(target,plan){
   const applied=await api.ai_apply_target(target,plan);
   if(applied&&localChatTarget(target)){
     const current=ensurePromptCores(await api.image_prompt_version_state(target.image_id));
+    if(!localChatTarget(target))return applied;
     if(workflowActive)normalDraft=current;
     else{draft=current;sourceIds={};renderDraft();renderPresets();}
   }

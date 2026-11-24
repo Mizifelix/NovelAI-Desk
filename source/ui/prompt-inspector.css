@@ -1,0 +1,21 @@
+.prompt-inspector-dialog{width:min(760px,calc(100vw - 40px));max-height:calc(100vh - 48px);padding:20px;box-sizing:border-box;overflow:auto}
+.prompt-inspector-dialog::backdrop{background:rgba(5,12,20,.58)}
+.prompt-inspector-heading,.prompt-inspector-footer,.prompt-inspector-actions{display:flex;align-items:center;gap:10px}
+.prompt-inspector-heading{justify-content:space-between}
+.prompt-inspector-heading h2{font-size:17px;margin:0}
+.prompt-inspector-note{font-size:12px;line-height:1.6;color:var(--muted,#9eacbb)}
+.prompt-inspector-dialog>p{margin:10px 0 16px}
+.prompt-inspector-list{display:grid;gap:12px}
+.prompt-inspector-card{padding:14px;border:1px solid var(--border,rgba(150,172,195,.22));border-radius:10px;background:rgba(125,150,170,.045)}
+.prompt-inspector-card>.prompt-inspector-heading{margin-bottom:10px}
+.prompt-inspector-group{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:7px 0}
+.prompt-inspector-group code{max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap;border:1px dashed rgba(190,157,98,.65);border-radius:6px;padding:4px 7px;font-size:12px;line-height:1.5}
+.prompt-inspector-group .prompt-inspector-protected{border-color:rgba(130,155,184,.35)}
+.prompt-inspector-card>button{margin-top:8px}
+.prompt-inspector-preview{margin-top:12px}
+.prompt-inspector-dialog [hidden]{display:none!important}
+.prompt-inspector-text{font:12px/1.65 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;padding:12px;border-radius:7px;background:rgba(0,0,0,.12);margin:6px 0 12px}
+.prompt-inspector-footer{justify-content:space-between;flex-wrap:wrap;margin-top:18px;padding-top:14px;border-top:1px solid var(--border,rgba(150,172,195,.22))}
+.prompt-inspector-status{font-size:12px;line-height:1.5;flex:1;min-width:140px}
+.prompt-inspector-empty{padding:20px 0;text-align:center;color:var(--muted,#9eacbb);font-size:13px}
+@media(max-width:650px){.prompt-inspector-dialog{padding:14px}.prompt-inspector-footer{align-items:flex-start}.prompt-inspector-footer .prompt-inspector-actions{width:100%;justify-content:flex-end}}
