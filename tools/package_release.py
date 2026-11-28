@@ -11,9 +11,9 @@ import zipfile
 
 from PyInstaller.archive.readers import CArchiveReader
 
-ROOT_FILES = ('.gitattributes', '.gitignore', 'COPYRIGHT.md', 'README.md', 'README.en.md', 'THIRD_PARTY_NOTICES.md')
+ROOT_FILES = ('.gitattributes', '.gitignore', 'COPYRIGHT.md', 'LICENSE.md', 'CHANGELOG.md', 'README.md', 'README.en.md', 'THIRD_PARTY_NOTICES.md')
 BUILD_FILES = ('.github/workflows/release.yml', 'tools/package_release.py')
-DOCUMENTS = ('docs/GETTING_STARTED.md', 'docs/PRIVACY.md', 'docs/RELEASE_NOTES.md')
+DOCUMENTS = ('docs/GETTING_STARTED.md', 'docs/PRIVACY.md', 'docs/RELEASE_NOTES.md', 'docs/FEATURE_GUIDE.md')
 REQUIREMENTS = ('requirements-build.txt', 'requirements-ai.txt', 'requirements-prompt-tokens.txt')
 
 

@@ -273,6 +273,7 @@ function renderDraft() {
   $('model').value = draft.model;
   renderSize();
   renderSampling();
+  renderPreciseReferences();
   activeCharacter = Math.min(activeCharacter, Math.max(0, draft.characters.length - 1));
   renderCharacters();
   scheduleCost();
@@ -367,7 +368,7 @@ function renderGallery() {
   $('imageCount').textContent = images.length;
   batchSelection = new Set([...batchSelection].filter(id => images.some(im => im.id === id)));
   $('gallery').classList.toggle('batch-selecting', batchSelecting);
-  $('gallery').innerHTML = images.length ? galleryDisplayImages().map(im => `<div class="thumb-item ${batchSelection.has(im.id) ? 'checked' : ''}"><button class="thumbnail ${selected && selected.id === im.id ? 'active' : ''}" data-image="${im.id}" draggable="${!batchSelecting&&!taskImages.has(im.id)}" title="${escapeHTML(im.title)}${taskImages.has(im.id)?' · 任务进行中':' · 拖动排序'}" ${batchSelecting ? `aria-pressed="${batchSelection.has(im.id)}"` : ''}><img draggable="false" src="${im.thumb}" alt="${escapeHTML(im.title)}">${im.favorite ? '<span>★</span>' : ''}${batchSelecting ? `<i class="thumb-check" aria-hidden="true">${batchSelection.has(im.id) ? '✓' : ''}</i>` : ''}</button>${batchSelecting ? '' : `<button class="thumb-delete" data-delete-image="${im.id}" title="永久删除图片" aria-label="永久删除 ${escapeHTML(im.title)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg></button>`}</div>`).join('') : '<div class="empty-small">图片会保存在这里</div>';
+  $('gallery').innerHTML = images.length ? galleryDisplayImages().map(im => `<div class="thumb-item ${batchSelection.has(im.id) ? 'checked' : ''}"><button class="thumbnail ${selected && selected.id === im.id ? 'active' : ''}" data-image="${im.id}" draggable="${!batchSelecting&&!taskImages.has(im.id)}" title="${escapeHTML(im.title)}${taskImages.has(im.id)?' · 任务进行中':' · 拖动排序'}" ${batchSelecting ? `aria-pressed="${batchSelection.has(im.id)}"` : ''}><img draggable="false" src="${im.thumb}" alt="${escapeHTML(im.title)}"><small class="thumb-caption">${escapeHTML(im.title)}</small>${characterSortBadge(im)}${im.favorite ? '<span>★</span>' : ''}${batchSelecting ? `<i class="thumb-check" aria-hidden="true">${batchSelection.has(im.id) ? '✓' : ''}</i>` : ''}</button>${batchSelecting ? '' : `<button class="thumb-delete" data-delete-image="${im.id}" title="永久删除图片" aria-label="永久删除 ${escapeHTML(im.title)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg></button>`}</div>`).join('') : '<div class="empty-small">图片会保存在这里</div>';
   $('batchBar').hidden = !batchSelecting;
   $('batchSelectBtn').textContent = batchSelecting ? '取消多选' : '多选';
   $('batchSelectBtn').setAttribute('aria-pressed', String(batchSelecting));
@@ -380,6 +381,7 @@ function renderGallery() {
   $('cancelImageSelection').disabled = deletingImage || movingImages;
   $('deleteBatchBtn').textContent = `永久删除${batchSelection.size ? '（'+batchSelection.size+'）' : ''}`;
   refreshV2WorkspaceTabs();
+  syncImageNamingUI();
 }
 function galleryView() {return {query:$('imageSearch').value.trim(),favorite:favoriteOnly,folder:galleryFolder};}
 function galleryDropOrder(ids,source,target,after) {
@@ -456,6 +458,7 @@ function renderFolders() {
   $('archiveFolder').innerHTML = '<option value="null">按角色自动</option>' + options;
   $('moveFolder').innerHTML = options;
   $('galleryFolder').value = JSON.stringify(galleryFolder);
+  $('deleteFolderBtn').disabled = !galleryFolder;
   $('archiveFolder').value = JSON.stringify(archiveFolder);
   $('moveFolder').value = JSON.stringify(selected ? selected.folder : '');
   if (workflowActive) renderWorkflowFolder();
@@ -470,6 +473,7 @@ function clearImage() {
   $('imageSummary').textContent = '—';
   for (const id of ['favoriteBtn','exportBtn','inspectBtn','reuseBtn','moveImageBtn','deleteImageBtn','imageTitle','renameImageBtn','locateImageBtn']) $(id).disabled = true;
   syncImageNamingUI();
+  syncPreciseReferenceSource();
 }
 async function refreshImages(background = false) {
   if (background && (galleryDrag || galleryOrderBusy)) return;
@@ -660,6 +664,7 @@ async function selectImage(id) {
   for (const id of ['exportBtn','moveImageBtn','imageTitle','renameImageBtn','locateImageBtn']) $(id).disabled = selected.missing;
   renderGallery();
   syncImageNamingUI();
+  syncPreciseReferenceSource();
 }
 async function activateGalleryImage(id) {
   return queueV2WorkspaceNavigation(async()=>{
@@ -667,7 +672,7 @@ async function activateGalleryImage(id) {
   try {
     if (workflowActive) await leaveWorkflow();
     await selectImage(id);
-    await reuseImage();
+    await reuseImage(true);
     await flush();
     if ($('imagePreviewDialog').open) {
       if (selected.missing) $('imagePreviewDialog').close();
@@ -813,11 +818,12 @@ async function importImages() {
     } finally { switchingImage=false;refreshV2WorkspaceTabs(); }
   });
 }
-async function reuseImage() {
+async function reuseImage(original = false) {
   if (workflowActive) return useWorkflowImage();
   const imageId = selected.id;
   await flush();
   const load=async()=>{
+    if(original)await api.switch_image_prompt_version(imageId,'original');
     draft=ensurePromptCores(await api.load_image_draft(imageId));
     draftImageId=imageId;activeCharacter=0;sourceIds={};
     if(aiWorkspaceReady)await switchAIWorkspace(editorAIWorkspace());
@@ -843,7 +849,7 @@ function setAccount(account) {
   const names = {0:'Paper',1:'Tablet',2:'Scroll',3:'Opus'};
   $('accountLabel').textContent = `${names[account.tier]} · ${account.anlas} Anlas`;
   $('accountBtn').classList.add('connected');
-  $('freePreset').hidden = !(account.active && account.tier >= 3);
+  $('freePreset').hidden = !(account.active && account.tier >= 3) || preciseReferences().some(reference=>reference.enabled);
 }
 function renderCost(quote) {
   $('costPanel').classList.toggle('paid', quote.known && quote.total > 0);
@@ -910,6 +916,7 @@ async function showStepCosts() {
   $('stepCostDialog').showModal();
 }
 async function useFreePreset() {
+  if (preciseReferences().some(reference=>reference.enabled)) { toast('精确参考会计点；停用参考后可使用 Opus 0 点设置'); return; }
   if (draft.characters.length > 6) { toast('V4.5 最多 6 个角色，请先移出多余角色'); return; }
   await checkpoint('应用 Opus 0 点设置前');
   draft.model = draft.model.endsWith('-curated') ? 'nai-diffusion-4-5-curated' : 'nai-diffusion-4-5-full';
@@ -1011,6 +1018,7 @@ async function generate() {
   return runGenerationTask(task,true);
 }
 async function runGenerationTask(task,saveDraft) {
+  const characterSorting=captureGeneratedCharacterSort();
   const job = task.job, projectId = job.workflow ? job.workflow.project_id : null;
   generationJobs.set(task.id, task);
   renderGenerationJobs();
@@ -1045,6 +1053,7 @@ async function runGenerationTask(task,saveDraft) {
           generated=true;task.completed++;
           renderGenerationJobs();
           await refreshImages(true);
+          queueGeneratedCharacterSort(result.ids,characterSorting,frame.title||'生成图片');
           if (projectId !== null) await refreshWorkflowOutputs(projectId);
           return;
         }
@@ -1121,8 +1130,9 @@ async function bindWorkspaceLayout() {
   const save=()=>{const snapshot={...layout};const write=()=>api.save_workspace_ui(snapshot);saveChain=saveChain.then(write,write);return saveChain;};
   const render=()=>{
     const sizes=workspacePaneSizes(available(),layout.left,layout.right);
-    workspace.style.setProperty('--chat-pane-width',sizes.left+'px');
-    workspace.style.setProperty('--preview-pane-width',sizes.right+'px');
+    for(const [key,value] of [['--chat-pane-width',sizes.left+'px'],['--preview-pane-width',sizes.right+'px']]){
+      if(workspace.style.getPropertyValue(key)!==value)workspace.style.setProperty(key,value);
+    }
     for(const [id,key,min] of [['leftDivider','left',230],['rightDivider','right',270]]) {
       $(id).setAttribute('aria-valuemin',String(min));$(id).setAttribute('aria-valuemax',String(available()-360-(key==='left'?sizes.right:sizes.left)));$(id).setAttribute('aria-valuenow',String(Math.round(sizes[key])));
     }
@@ -1148,12 +1158,14 @@ async function bindWorkspaceLayout() {
     });
     bar.addEventListener('dblclick',()=>{layout.left=.24;layout.right=.34;render();save();});
   }
-  new ResizeObserver(render).observe(workspace);render();
+  let resizeFrame=0;
+  new ResizeObserver(()=>{if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;render();});}).observe(workspace);render();
 }
 function renderDraftHistory(records) {
   $('historyList').innerHTML=records.length?records.map(r=>`<div class="history-row"><button data-revision="${r.id}"><span>${escapeHTML(r.label)}</span><small>${new Date(r.created*1000).toLocaleString('zh-CN')}</small></button><button class="text-btn" data-delete-revision="${r.id}" title="永久删除这条历史记录">删除</button></div>`).join(''):'<div class="empty-small">还没有历史记录</div>';
 }
 function bind() {
+  bindPreciseReferences();
   $('sendFilterEnabled').addEventListener('change',()=>{sendFilter.enabled=$('sendFilterEnabled').checked;persistSendFilter();});
   for(const [id,key] of Object.entries(SEND_FILTER_FIELDS))$(id).addEventListener('input',()=>{sendFilter[key]=$(id).value;persistSendFilter();});
   $('sendFilterPreview').addEventListener('toggle',scheduleSendFilterPreview);
@@ -1163,7 +1175,7 @@ function bind() {
   for (const id of ['steps','scale','count']) $(id).addEventListener('input',()=>{draft[id]=Number($(id).value);persist();scheduleCost();});
   for (const id of ['sampler','noise_schedule']) $(id).addEventListener('change',()=>{draft[id]=$(id).value;persist();scheduleCost();});
   $('draftTitle').addEventListener('input',()=>{draft.title=$('draftTitle').value;persist();});
-  $('model').addEventListener('change',()=>{draft.model=$('model').value;persist();scheduleCost();});
+  $('model').addEventListener('change',()=>{draft.model=$('model').value;persist();scheduleCost();renderPreciseReferences();});
   $('size').addEventListener('change',()=>{
     if ($('size').value === 'custom') openAdvanced();
     else { [draft.width,draft.height]=$('size').value.split(',').map(Number);renderSize();persist();scheduleCost(); }
@@ -1258,6 +1270,7 @@ function bind() {
   $('folderBtn').onclick=()=>api.open_folder();
   $('openGalleryFolder').onclick=()=>api.open_folder(galleryFolder);
   $('galleryFolder').onchange=()=>browseFolder(JSON.parse($('galleryFolder').value));
+  bindFolderRemoval();
   $('archiveFolder').onchange=async()=>{
     const name=JSON.parse($('archiveFolder').value);
     archiveFolder=name;await api.set_archive_folder(name);
@@ -1679,7 +1692,9 @@ window.addEventListener('pywebviewready',async()=>{
   bindPromptCompare();
   bindV2InputComposition();
   bindV2AIComposer();
+  await bindAIQuickTools();
   bindPromptTags();
   bindImageNaming();
+  await bindGalleryLayout();
   if(initial.connected)await connect();
 });

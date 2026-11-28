@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'">
-<title>NovelAI Desk v2</title>
+<title>NovelAI Desk</title>
 <style>/* APP_CSS */</style>
 </head>
 <body class="workspace26 workspace-v2">
@@ -119,6 +119,10 @@
         <div class="prompt-parts"><label class="prompt core-inline negative"><span>角色核心负面<button type="button" class="core-lock" id="lockcharacterCoreNegative"></button></span><textarea id="characterCoreNegative" spellcheck="false"></textarea></label><label class="prompt negative"><span><span class="prompt-help-caption"><span class="prompt-help-text">角色负面</span><button type="button" class="feature-help-mark" data-help-id="characterNegative" aria-label="查看角色负面说明"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/></svg></button></span><button type="button" class="copy" data-copy="characterNegative">复制</button></span><textarea id="characterNegative" placeholder="该角色要排除的内容…" spellcheck="false"></textarea></label></div>
       </div>
     </section>
+    <details id="preciseReferencePanel" class="precise-reference-panel"><summary>精确参考 <span id="preciseReferenceCount" class="counter">0</span></summary>
+      <div class="precise-reference-toolbar"><button id="preciseReferenceImport" type="button" class="quiet">＋ 导入参考图</button><button id="preciseReferenceCurrent" type="button" class="quiet" disabled>使用当前图片</button><span id="preciseReferenceCost" class="precise-reference-cost"></span></div>
+      <div id="preciseReferenceList" class="precise-reference-list"></div>
+    </details>
     <details class="parameter-drawer" open><summary>生成参数</summary><section class="parameters">
       <div class="parameter-top"><label>模型<select id="model"></select></label><label>分辨率<select id="size" aria-label="生成分辨率"><optgroup label="正常"><option value="832,1216">正常 · 竖图 832 × 1216</option><option value="1216,832">正常 · 横图 1216 × 832</option><option value="1024,1024">正常 · 方图 1024 × 1024</option></optgroup><optgroup label="大图"><option value="1024,1536">大图 · 竖图 1024 × 1536</option><option value="1536,1024">大图 · 横图 1536 × 1024</option><option value="1472,1472">大图 · 方图 1472 × 1472</option></optgroup><optgroup label="壁纸"><option value="1088,1920">壁纸 · 竖版 1088 × 1920</option><option value="1920,1088">壁纸 · 横版 1920 × 1088</option></optgroup><optgroup label="小图"><option value="512,768">小图 · 竖图 512 × 768</option><option value="768,512">小图 · 横图 768 × 512</option><option value="640,640">小图 · 方图 640 × 640</option></optgroup><option value="custom">自定尺寸…</option></select></label><button id="swapSize" class="icon-btn" title="横竖互换" aria-label="横竖互换">⇄</button><button id="advancedBtn" class="icon-btn" title="更多参数">⚙</button></div>
       <div class="parameter-bottom"><label>步数<input id="steps" type="number" min="1" max="50"></label><label>Guidance<input id="scale" type="number" min="0" max="10" step="0.1"></label><label class="seed">Seed<div><input id="seed" type="number" min="0" max="4294967295" placeholder="随机"><button id="randomSeed" title="随机 Seed">↻</button></div></label></div>
@@ -137,7 +141,7 @@
     <div id="imageStage" class="image-stage"><div id="imageEmpty" class="empty-stage"><div class="empty-frame"><span>＋</span></div><h3>把图片放进来</h3><button id="emptyImport" class="quiet">导入图片</button></div><img id="mainImage" alt="当前图片" hidden></div>
     <div class="image-toolbar"><span id="imageSummary">—</span><button id="zoomImageBtn" class="quiet" disabled>放大预览</button><button id="inspectBtn" class="quiet" disabled>提示词参数</button><button id="reuseBtn" class="accent-btn" disabled>载入 ↗</button></div>
     <div class="gallery-heading"><h2>图库 <span id="imageCount" class="counter">0</span></h2><div><input id="imageSearch" placeholder="搜索图片 / 提示词" aria-label="搜索图片"><button id="favoriteFilter" class="icon-btn" title="只看收藏">☆</button></div></div>
-    <div class="folder-controls"><label>浏览<select id="galleryFolder" aria-label="浏览角色文件夹"></select></label><label>存入<select id="archiveFolder" aria-label="新图片保存到"></select></label><button id="newFolderBtn" class="quiet" title="新建角色文件夹">＋文件夹</button><button id="openGalleryFolder" class="icon-btn" title="打开当前文件夹">↗</button></div>
+    <div class="folder-controls"><label>浏览<select id="galleryFolder" aria-label="浏览角色文件夹"></select></label><button id="deleteFolderBtn" class="icon-btn" title="删除当前分类，图片移到未分类" aria-label="删除当前分类" disabled>⌫</button><label>存入<select id="archiveFolder" aria-label="新图片保存到"></select></label><button id="newFolderBtn" class="quiet" title="新建角色文件夹">＋文件夹</button><button id="openGalleryFolder" class="icon-btn" title="打开当前文件夹">↗</button></div>
     <div class="gallery-selection-heading"><span title="拖动图片排序；点击载入；Ctrl+点击多选，Shift+点击连选">图库</span><button id="batchSelectBtn" class="quiet" title="Ctrl+点击多选 · Shift+点击连选">多选</button></div>
     <div id="batchBar" class="batch-bar" hidden><span id="batchCount">已选 0</span><button id="selectAllImages" class="quiet">全选当前列表</button><button id="clearImageSelection" class="quiet">清除选择</button><button id="moveBatchBtn" class="quiet" disabled>移至文件夹</button><button id="deleteBatchBtn" class="quiet danger" disabled>永久删除</button><button id="cancelImageSelection" class="quiet">取消</button></div>
     <div id="gallery" class="gallery"></div>
@@ -223,10 +227,15 @@
 <script>// PROMPT_COMPARE_JS</script>
 <script>// V2_INPUT_JS</script>
 <script>// V2_AI_COMPOSER_JS</script>
+<script>// AI_QUICK_TOOLS_JS</script>
+<script>// FOLDER_REMOVAL_JS</script>
 <script>// V2_PARAMETER_DIFF_JS</script>
 <script>// PROMPT_TAGS_JS</script>
 <script>// IMAGE_NAMING_JS</script>
+<script>// GALLERY_LAYOUT_JS</script>
+<script>// CHARACTER_SORTING_JS</script>
 <script>// WORKFLOW_CORE_JS</script>
 <script>// PRESET_UNDO_JS</script>
 <script>// AI_AUTO_GENERATION_JS</script>
+<script>// PRECISE_REFERENCE_JS</script>
 </body></html>

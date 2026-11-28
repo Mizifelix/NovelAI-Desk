@@ -125,6 +125,7 @@ body.workspace26.workspace-v2{--bg:#161514;--panel:#1d1c1a;--field:#181715;--lin
 .workspace26.workspace-v2 .ai-request-panel details{border-color:#4c4336}
 .workspace26.workspace-v2 .image-prompt-versions{margin-bottom:2px}
 .workspace26.workspace-v2 #imagePromptVersions #promptCompareOpen{border-left-color:#514737}
+.workspace26.workspace-v2 .viewer{overflow-y:auto}
 .workspace26.workspace-v2 .viewer-heading{padding:8px 11px;min-height:44px}
 .workspace26.workspace-v2 #imageTitle{background:#171613;color:#ded5c5;border-color:#40392f;max-width:none}
 .workspace26.workspace-v2 .image-stage{background:#131210;background-image:none;border-color:#39342c;border-radius:6px}

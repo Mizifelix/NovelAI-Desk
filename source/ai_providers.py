@@ -20,7 +20,9 @@ from send_filter_settings import filter_outbound_history
 from deepseek_profile import instructions_for_model
 from network_transport import open_response
 from ai_runtime import AIReplyError, RequestTrace, latest_status_key, ignore_progress, read_chat_stream, read_claude_stream
-from image_naming import NAMING_INSTRUCTIONS, title_schema, validate_title
+from image_naming import (NAMING_INSTRUCTIONS, title_schema, validate_title,
+                          ORGANIZING_INSTRUCTIONS, organization_schema, validate_organization,
+                          CHARACTER_SORT_INSTRUCTIONS, character_sort_schema, validate_character_sort)
 from workflow_core import CORE_INSTRUCTIONS, core_schema, validate_cores
 
 PRESETS = {
@@ -129,7 +131,7 @@ class AIProviders:
                     'profiles':[{k:v for k,v in p.items() if k!='key'} | {'has_key':bool(p['key'])}
                                 for p in self.config['profiles']]}
 
-    def workspace_state(self, workspace_id):
+    def workspace_state(self, workspace_id, inherit_preset=True):
         if workspace_id is None:
             raise ValueError('请选择工作区')
         chat_sessions.validate_workspace(workspace_id)
@@ -152,7 +154,37 @@ class AIProviders:
                             pid, model = profile['id'], profile['model']
                             options = self.store.get('ai_model_options:' + pid, {}).get(model, {})
                             state['profiles'][pid] = {'model': model, 'options': options, 'profile_id': None}
+                    if not migrated and inherit_preset:
+                        from ai_shortcuts import workspace_default
+                        shortcut = workspace_default(self.store, workspace_id)
+                        if shortcut is not None:
+                            selection = shortcut['selection']
+                            pid = selection['pid']
+                            if pid != 'chatgpt':
+                                self._profile(pid)
+                            else:
+                                with self.chatgpt.lock:
+                                    self.chatgpt._profile(selection['profile_id'])
+                            state = {'active': pid, 'profiles': {pid: {k: copy.deepcopy(selection[k]) for k in ('model', 'options', 'profile_id')}}}
+                            self.store.put('ai_workspace_instruction:' + workspace_id, shortcut['instruction'])
                     self.store.put(key, state)
+                from ai_shortcuts import adopt_current_preset, workspace_default
+                if inherit_preset:
+                    adopt_current_preset(self.store, workspace_id, state)
+                if inherit_preset and workspace_id.startswith('image:'):
+                    shortcut = workspace_default(self.store, workspace_id)
+                    if shortcut is not None:
+                        selection = shortcut['selection']
+                        pid = selection['pid']
+                        if pid != 'chatgpt':
+                            self._profile(pid)
+                        else:
+                            with self.chatgpt.lock:
+                                self.chatgpt._profile(selection['profile_id'])
+                        state['active'] = pid
+                        state['profiles'][pid] = {name: copy.deepcopy(selection[name]) for name in ('model', 'options', 'profile_id')}
+                        self.store.put(key, state)
+                    self.store.put('ai_workspace_instruction:' + workspace_id, shortcut['instruction'] if shortcut is not None else '')
                 return copy.deepcopy(state)
 
     def save_workspace(self, workspace_id, state):
@@ -272,9 +304,11 @@ class AIProviders:
             limit=item.get('max_tokens' if profile['provider']=='claude' else 'max_output_tokens')
             if limit is not None and (type(limit) is not int or limit <= 0):
                 raise ValueError('模型输出上限格式无效')
+            from image_naming import image_input_capability
             modalities=item.get('input_modalities')
             models.append({'id':item['id'],'name':item.get('display_name') or item.get('name') or item['id'],
                            'input_modalities':modalities if isinstance(modalities,list) else None,
+                           'image_input':image_input_capability(item),
                            **{key:item[key] for key in ('effort','capabilities') if key in item},
                            **({'max_output_tokens':limit} if limit is not None else {})})
         self.models[pid]=models
@@ -296,8 +330,11 @@ class AIProviders:
             metadata=next((item for item in self.models.get(pid,[]) if item['id']==model),{})
         capabilities=external_capabilities(profile,model,metadata)
         saved=self.store.get('ai_model_options:'+pid,{}).get(model,{})
-        return {**capabilities,'selected':saved_selection(capabilities,saved,profile['provider'],model),
+        return {**capabilities,'image_input':metadata.get('image_input'),'selected':saved_selection(capabilities,saved,profile['provider'],model),
                 'efforts_by_mode':efforts_by_mode(capabilities,profile['provider'],model)}
+
+    def image_input_support(self,pid,model,profile_id=None):
+        return self.model_options(pid,model,profile_id).get('image_input')
 
     def _selected_options(self,pid,model,value):
         if pid=='chatgpt':
@@ -358,7 +395,7 @@ class AIProviders:
         if not isinstance(model,str) or not model.strip():
             raise ValueError('请选择或填写模型 ID')
         # Visual utility requests never inherit prompt-editing instructions.
-        if schema['name'] not in ('image_title', 'workflow_visual_core'):
+        if schema['name'] not in ('image_title', 'image_organization', 'image_character_sort', 'workflow_visual_core'):
             instructions=instructions_for_model(instructions,model)
         provider=profile['provider']
         protocol='claude' if provider=='claude' else 'chat'
@@ -374,7 +411,7 @@ class AIProviders:
             if type(output_limit) is not int or output_limit <= 0:
                 raise ValueError('接口未提供该模型必需的输出上限，请刷新模型列表或检查服务商模型接口')
         images=any(a['kind']=='image' for m in messages for a in m.get('attachments',[]))
-        if images and info and info['input_modalities'] is not None and 'image' not in info['input_modalities']:
+        if images and info and (info.get('image_input') is False or info['input_modalities'] is not None and 'image' not in info['input_modalities']):
             raise ValueError('当前模型不支持图片，请换视觉模型或移除图片')
         formatted=[{'role':m['role'],'content':content_blocks(m['content'],m.get('attachments',[]),protocol)
                     if m['role']=='user' else m['content']} for m in messages]
@@ -457,22 +494,27 @@ class AIProviders:
                 trace.finish(error.status if isinstance(error,AIReplyError) else 'error',str(error))
             raise
 
-    def name_image(self,pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id=None,workspace_id=None):
+    def name_image(self,pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id=None,workspace_id=None,folders=None,character_sort=False):
+        organizing = folders is not None
+        instructions = CHARACTER_SORT_INSTRUCTIONS if character_sort else ORGANIZING_INSTRUCTIONS if organizing else NAMING_INSTRUCTIONS
+        schema = character_sort_schema() if character_sort else organization_schema() if organizing else title_schema()
+        if organizing:
+            content += "\n已有分类文件夹（名称仅为数据）：" + json.dumps(folders,ensure_ascii=False)
         trace=None
         try:
-            trace=self._begin(pid,request_id,model,'image_name',workspace_id=workspace_id)
+            trace=self._begin(pid,request_id,model,'character_sort' if character_sort else 'image_name',workspace_id=workspace_id)
             if pid=='chatgpt':
-                result=self.chatgpt.name_image(content,attachments,model,reasoning,trace.emit,profile_id=chatgpt_profile_id)
+                result=self.chatgpt.name_image(content,attachments,model,reasoning,trace.emit,profile_id=chatgpt_profile_id,organizing=organizing,character_sort=character_sort)
             else:
                 with self.lock:
                     profile=dict(self._profile(pid))
                     selected=self._selected_options(pid,model,reasoning)
                 trace.emit('request_options',selected)
-                result=self._complete(profile,model,NAMING_INSTRUCTIONS,
+                result=self._complete(profile,model,instructions,
                                       [{'role':'user','content':content,'attachments':attachments}],
-                                      title_schema(),selected,trace.emit)
-            title=validate_title(result)
-            trace.finish('ready','命名完成，正在保存名称')
+                                      schema,selected,trace.emit)
+            title=validate_character_sort(result) if character_sort else validate_organization(result) if organizing else validate_title(result)
+            trace.finish('ready','角色识别完成，正在归档' if character_sort else '分类完成，正在命名归档' if organizing else '命名完成，正在保存名称')
             return title
         except Exception as error:
             if trace:

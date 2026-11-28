@@ -416,8 +416,18 @@ async function sendChatPrompt() {
     if(imageId&&selected.missing)throw new Error('当前图片文件缺失，请重新选择图片');
     const cid=chatConversations.active,target=captureChatTarget(),attachmentIds=aiAttachments.map(a=>a.id);
     request=beginAIRequest(selection,'prompt',{workspaceId,cid,target,profileId,filterSettings,protectionSource,context,budgetDraft,attachmentIds,imageId,message});
-    $('chatInput').value='';chatInputDrafts.delete(chatDraftKey(workspaceId,pid,cid));chatAttachmentDrafts.delete(chatDraftKey(workspaceId,pid,cid));
-    aiAttachments=[];renderAIAttachments();chatStatus('正在发送…');
+    stashChatConversationDraft();
+    await rememberSentAIInstruction(message);
+    const sentDraftKey=chatDraftKey(workspaceId,pid,cid);
+    if(chatInputDrafts.get(sentDraftKey)?.trim()===message)chatInputDrafts.delete(sentDraftKey);
+    if(chatAttachmentDrafts.has(sentDraftKey)){
+      const remaining=chatAttachmentDrafts.get(sentDraftKey).filter(a=>!attachmentIds.includes(a.id));
+      if(remaining.length)chatAttachmentDrafts.set(sentDraftKey,remaining);else chatAttachmentDrafts.delete(sentDraftKey);
+    }
+    if(currentAIWorkspace()===workspaceId&&currentAI()===pid&&chatConversations.active===cid){
+      if($('chatInput').value.trim()===message)$('chatInput').value='';
+      aiAttachments=aiAttachments.filter(a=>!attachmentIds.includes(a.id));renderAIAttachments();chatStatus('正在发送…');
+    }
     await flush();
     request.dispatched=true;
     const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId);

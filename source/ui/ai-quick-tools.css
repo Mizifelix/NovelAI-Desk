@@ -1,0 +1,24 @@
+.ai-quick-tools{min-width:0;margin:6px 0}
+.ai-quick-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0}
+.ai-quick-row select,.ai-quick-row input{flex:1 1 130px;min-width:0;width:0}
+.ai-quick-row button{flex:0 0 auto;padding:5px 9px}
+#aiQuickLibrary{width:min(560px,92vw);max-height:80vh;overflow:auto;padding:16px;border:1px solid var(--line);border-radius:7px;background:var(--panel)}
+#aiQuickLibrary>.ai-quick-row:first-child{justify-content:space-between;margin-bottom:12px}
+#aiInstructionSearch,#aiSavedInstruction{width:100%;margin-top:6px;box-sizing:border-box;min-width:0}
+#aiSavedInstruction{height:100px}
+.ai-quick-default{display:flex;gap:6px;align-items:center;font-size:12px}
+.ai-quick-default input{width:auto}
+#removeFolderDialog{max-width:520px}
+#removeFolderDialog .actions{display:flex;justify-content:flex-end;gap:8px}
+#deleteFolderBtn{align-self:flex-end}
+
+#aiQuickManagePreset{width:100%;height:100px;box-sizing:border-box}
+.ai-quick-summary{font-size:12px;color:var(--muted);margin:8px 0;overflow-wrap:anywhere}
+.ai-quick-instruction{white-space:pre-wrap;max-height:90px;overflow:auto;font-size:12px}
+#aiQuickSaveDialog{width:min(510px,92vw);max-height:80vh;overflow:auto}
+#aiQuickName{width:100%;margin-bottom:12px;box-sizing:border-box}
+#aiQuickSaveInstruction{width:100%;height:100px;resize:vertical;box-sizing:border-box;margin-top:8px}
+#aiQuickSaveForm>.ai-quick-row:last-child{justify-content:flex-end}
+
+#aiQuickPresetBar{flex-shrink:0;margin:0}
+#aiQuickPresetBar>.ai-quick-row{margin:0}

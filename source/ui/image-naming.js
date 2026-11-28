@@ -1,51 +1,160 @@
 'use strict';
-const imageNameJobs=new Map(),imageNamingModes=new Map();
+const imageNameJobs=new Map(),imageNamingModes=new Map(),imageOrganizeQueued=new Set();
+let imageNamingDefaultMode='prompt',imageOrganizeBatch=null;
+let imageNamingState=null,imageNamingOptions=null,imageNamingLoading=false,imageNamingRevision=0,imageNamingError='';
+let imageNamingSave=Promise.resolve(),imageNamingConnections='';
+const imageNamingCatalogs=new Map();
+function imageActionApplied(result,organize,character){return character?result?.classified:organize?result?.organized:result?.renamed;}
+function imageNamingReady(){
+  return !!imageNamingState&&!imageNamingLoading&&!!imageNamingOptions&&
+    $('imageAINameProvider').value===imageNamingState.active&&
+    imageNamingOptions.pid===imageNamingState.active&&imageNamingOptions.model===imageNamingState.profiles[imageNamingState.active].model;
+}
+function syncImageNamingConnections(){
+  const signature=JSON.stringify([aiState.profiles.map(p=>[p.id,p.name]),chatState.profiles.map(p=>[p.id,p.label])]);
+  if(signature===imageNamingConnections)return;
+  imageNamingConnections=signature;
+  const provider=$('imageAINameProvider'),account=$('imageAINameAccount');
+  provider.replaceChildren(new Option('ChatGPT · 订阅','chatgpt'));
+  for(const p of aiState.profiles)provider.add(new Option(p.name+' · API',p.id));
+  account.replaceChildren();for(const p of chatState.profiles)account.add(new Option(p.label,p.id));
+  if(imageNamingState){
+    provider.value=imageNamingState.active;account.value=imageNamingState.profiles.chatgpt?.profile_id||'';
+  }
+}
+function saveImageNamingSelection(){
+  const snapshot=clone(imageNamingState),write=()=>api.save_ai_workspace('image-naming',snapshot);
+  imageNamingSave=imageNamingSave.then(write,write);return imageNamingSave;
+}
+async function loadImageNamingOptions(){
+  const pid=imageNamingState.active,profile=imageNamingState.profiles[pid],model=profile.model,profileId=profile.profile_id,revision=++imageNamingRevision;
+  imageNamingOptions=null;imageNamingLoading=!!model;imageNamingError='';syncImageNamingUI();
+  if(!model)return;
+  try{
+    const options=await api.ai_model_options(pid,model,profileId);
+    if(revision!==imageNamingRevision)return;
+    profile.options=clone(options.selected);imageNamingOptions={pid,model,image_input:options.image_input};
+    await saveImageNamingSelection();
+  }catch(error){
+    if(revision!==imageNamingRevision)return;
+    imageNamingOptions=null;imageNamingError=error.message||String(error);toast(imageNamingError,true);
+  }finally{if(revision===imageNamingRevision){imageNamingLoading=false;syncImageNamingUI();}}
+}
+async function loadImageNamingModels(force=false){
+  const pid=imageNamingState.active,profile=imageNamingState.profiles[pid],profileId=profile.profile_id,revision=++imageNamingRevision;
+  const model=$('imageAINameModel'),custom=$('imageAINameCustom'),key=JSON.stringify([pid,profileId]);
+  imageNamingOptions=null;imageNamingLoading=true;imageNamingError='';model.replaceChildren(new Option('读取模型…',''));custom.hidden=true;syncImageNamingUI();
+  try{
+    if(pid==='chatgpt'&&!profileId)throw new Error('先在 AI 助手登录 ChatGPT 账号，或选择已连接的 API');
+    const catalog=!force&&imageNamingCatalogs.has(key)?imageNamingCatalogs.get(key):pid==='chatgpt'?await api.chatgpt_models(profileId):await api.ai_models(pid);
+    if(revision!==imageNamingRevision)return;
+    imageNamingCatalogs.set(key,catalog);model.replaceChildren();
+    for(const item of catalog)model.add(new Option(item.name,pid==='chatgpt'?item.slug:item.id));
+    if(profile.model&&![...model.options].some(item=>item.value===profile.model)){
+      if(pid==='chatgpt')profile.model='';else model.add(new Option(profile.model+' · 自定义',profile.model));
+    }
+    if(!profile.model)profile.model=catalog.length?(pid==='chatgpt'?catalog[0].slug:catalog[0].id):'';
+    if(pid!=='chatgpt')model.add(new Option('自定义模型 ID…','__custom__'));
+    if(!profile.model){model.add(new Option('选择模型',''));}
+    model.value=profile.model;model.title=profile.model;
+    await loadImageNamingOptions();
+  }catch(error){
+    if(revision!==imageNamingRevision)return;
+    imageNamingLoading=false;imageNamingOptions=null;imageNamingError=error.message||String(error);
+    model.replaceChildren(new Option('模型读取失败',''));custom.hidden=pid==='chatgpt';custom.value=profile.model;
+    toast(imageNamingError,true);syncImageNamingUI();
+  }
+}
+async function changeImageNamingProvider(){
+  const pid=$('imageAINameProvider').value;
+  imageNamingState.active=pid;
+  if(!imageNamingState.profiles[pid])imageNamingState.profiles[pid]={model:pid==='chatgpt'?chatState.model:aiState.profiles.find(p=>p.id===pid).model,options:{},profile_id:pid==='chatgpt'?chatState.active:null};
+  $('imageAINameAccount').value=imageNamingState.profiles[pid].profile_id||'';
+  return loadImageNamingModels();
+}
+async function chooseImageNamingModel(){
+  const model=$('imageAINameModel'),custom=$('imageAINameCustom'),profile=imageNamingState.profiles[imageNamingState.active];
+  custom.hidden=model.value!=='__custom__';
+  if(!custom.hidden){
+    ++imageNamingRevision;imageNamingLoading=false;imageNamingOptions=null;profile.model='';custom.value='';syncImageNamingUI();custom.focus();return;
+  }
+  profile.model=model.value;model.title=model.value;return loadImageNamingOptions();
+}
+function syncImageOrganizingBatchUI(){
+  const button=$('imageAIOrganizeBatch');if(!button)return;
+  const pending=[...batchSelection].filter(id=>!imageNameJobs.get(id)?.request.running&&!imageOrganizeQueued.has(id));
+  button.disabled=!!imageOrganizeBatch?.running||!pending.length||deletingImage||movingImages||!imageNamingReady();
+  $('imageAICharacterBatch').disabled=button.disabled;
+  button.textContent=imageOrganizeBatch?.running?'整理中…':`AI 命名＋整理${pending.length?'（'+pending.length+'）':''}`;
+  const running=!!imageOrganizeBatch?.running,ready=imageNamingReady();
+  $('imageAINameAll').disabled=running||!ready;
+  $('imageAIOrganizeAll').disabled=running||!ready;
+  $('imageAICharacterAll').disabled=running||!ready;
+  $('imageAINameBatchStop').hidden=!running;
+  $('imageAINameBatchStop').disabled=!!imageOrganizeBatch?.cancelled;
+  $('imageAINameBatchStatus').textContent=imageOrganizeBatch?.message||'';
+  $('imageAIOrganizeBatchStatus').textContent=imageOrganizeBatch?.message||'';
+}
 function syncImageNamingUI(){
   const button=$('imageAINameBtn');if(!button)return;
-  const id=selected?.id,job=id?imageNameJobs.get(id):null,model=currentAIModel();
-  const running=!!job?.request.running;
-  button.disabled=!id||selected.missing||running||switchingImage||chatActionsBusy()||!model||!aiOptionsReady();
-  button.textContent=running?'命名中…':'AI 命名';
-  $('imageAINameMode').disabled=!id||running;
-  $('imageAINameMode').value=id?(imageNamingModes.get(id)||'image'):'image';
-  const provider=$('aiProvider').selectedOptions[0];
-  $('imageAINameModel').textContent=model||'先选择 AI 模型';
-  $('imageAINameModel').title=(provider?provider.textContent+' · ':'')+model+'；使用 AI 助手当前连接';
-  $('imageAINameStatus').textContent=job?.message||'';
-  $('imageAINameStatus').classList.toggle('error',!!job?.error);
-  $('imageAINameCandidate').hidden=!job?.result||job.result.renamed||running;
+  syncImageNamingConnections();
+  const id=selected?.id,job=id?imageNameJobs.get(id):null;
+  const running=!!job?.request.running,queued=imageOrganizeQueued.has(id);
+  const disabled=!id||selected.missing||running||queued||switchingImage||!imageNamingReady();
+  button.disabled=disabled;$('imageAIOrganizeBtn').disabled=disabled;$('imageAICharacterBtn').disabled=disabled;
+  button.textContent=running&&!job.organize?'命名中…':'AI 命名';
+  $('imageAIOrganizeBtn').textContent=queued?'等待整理…':running&&job.organize&&!job.character?'整理中…':'AI 命名＋整理';
+  $('imageAICharacterBtn').textContent=running&&job.character?'识别归档中…':'按角色归档';
+  $('imageAINameMode').disabled=false;
+  $('imageAINameMode').value=id?(imageNamingModes.get(id)||imageNamingDefaultMode):imageNamingDefaultMode;
+  $('imageAINameProvider').disabled=!imageNamingState;
+  $('imageAINameAccount').hidden=imageNamingState?.active!=='chatgpt';
+  $('imageAINameModel').disabled=!imageNamingState||imageNamingLoading;
+  $('imageAINameRefresh').disabled=!imageNamingState||imageNamingLoading;
+  $('imageAINameStatus').textContent=imageNamingError||(queued?'已加入整理队列':job?.message||selected?.character_sort?.message||'');
+  $('imageAINameStatus').classList.toggle('error',!!imageNamingError||!!job?.error);
+  $('imageAINameCandidate').hidden=!!job?.character||!job?.result||job.result.renamed||running;
   $('imageAINameCandidate').disabled=!id||selected.missing;
+  $('imageAIToolsStatus').textContent=imageNamingError||(imageOrganizeBatch?.running?imageOrganizeBatch.message:running?job.message:imageNamingState?.profiles[imageNamingState.active]?.model||'选择模型');
+  syncImageOrganizingBatchUI();syncCharacterSortingUI();
 }
-async function requestImageAIName(){
-  if(!selected||selected.missing||switchingImage||chatActionsBusy())return;
-  const imageId=selected.id;
-  if(imageNameJobs.get(imageId)?.request.running)return;
+function imageNamingSelection(character=false){
+  if(!imageNamingReady())throw new Error('请先选择命名模型，等待模型设置读取完成');
+  const pid=imageNamingState.active,profile=imageNamingState.profiles[pid];
+  return {selection:{pid,model:profile.model,reasoning:clone(profile.options),workspace_id:'image-naming'},mode:character?characterSortSettings.mode:$('imageAINameMode').value,profileId:pid==='chatgpt'?profile.profile_id:null};
+}
+async function runImageAIAction(image,options,organize,character=false){
+  const imageId=image.id;if(imageNameJobs.get(imageId)?.request.running)return null;
+  const {selection,mode,profileId}=options,workspaceId='image:'+imageId;
   let request=null,job=null,failure=null;
   try{
-    const selection=clone(aiRequestSelection()),mode=$('imageAINameMode').value;
-    const profileId=selection.pid==='chatgpt'?chatState.active:null,workspaceId='image:'+imageId;
-    request=beginAIRequest(selection,'image_name',{workspaceId,cid:'',conversationTitle:'',
-      workspaceTitle:selected.title,target:{kind:'image',image_id:imageId},profileId});
-    job={request,result:null,error:null,inputTitle:$('imageTitle').value,message:mode==='image'?'正在看图命名…':'正在按图片记录的提示词命名…'};
-    imageNameJobs.set(imageId,job);syncImageNamingUI();
-    request.dispatched=true;
-    const result=await api.ai_name_image(selection.pid,imageId,selection.model,selection.reasoning,request.id,mode,profileId,workspaceId);
+    request=beginAIRequest(selection,character?'character_sort':'image_name',{workspaceId,cid:'',conversationTitle:'',
+      workspaceTitle:image.title,target:{kind:'image',image_id:imageId},profileId});
+    job={request,organize,character,result:null,error:null,inputTitle:selected?.id===imageId?$('imageTitle').value:null,
+      message:character?'正在识别主要角色…':(mode==='image'?'正在看图':'正在按提示词')+(organize?'命名和分类…':'命名…')};
+    imageNameJobs.set(imageId,job);syncImageNamingUI();request.dispatched=true;
+    const method=character?'ai_sort_image_by_character':organize?'ai_organize_image':'ai_name_image';
+    const result=await api[method](selection.pid,imageId,selection.model,selection.reasoning,request.id,mode,profileId,workspaceId);
     job.result=result;
-    job.message=result.renamed?'已命名：'+result.title:'建议名：'+result.title+' · '+result.message;
-    request.message=job.message;request.applied=result.renamed;
-    // A background naming result belongs to its captured image, never the newly selected image.
-    if(result.renamed&&selected?.id===imageId){
+    const applied=imageActionApplied(result,organize,character);
+    job.message=character?characterSourceLabel(result.source_mode)+' · '+result.message:applied?(organize?'已整理到 '+result.folder+'：':'已命名：')+result.title
+      :'建议名：'+result.title+(organize?' · 文件夹：'+result.folder:'')+' · '+result.message;
+    request.message=job.message;request.applied=applied;
+    // Naming and organizing always update the captured image, never a later selection.
+    if((result.renamed||result.classified)&&selected?.id===imageId){
       selected=result.image;
       if($('imageTitle').value===job.inputTitle)$('imageTitle').value=selected.title;
       $('imageTitle').title=selected.path;
       if($('imagePreviewDialog').open)updateImagePreview();
     }
+    if(character&&selected?.id===imageId)selected.character_sort=result.classification;
+    if(applied&&organize)batchSelection.delete(imageId);
     await refreshImages(true);
-    await recordAIApply(request,result.renamed,job.message);
-    toast(result.renamed?'已为“'+result.old_title+'”命名：'+result.title:job.message,!result.renamed);
+    toast(job.message,!applied);
   }catch(error){
     failure=error;
-    const message=(job?.result?.renamed?'图片已改名，后续刷新失败：':'AI 命名失败：')+(error.message||String(error));
+    const applied=imageActionApplied(job?.result,organize,character);
+    const message=(applied?'图片已处理，后续刷新失败：':character?'角色归档失败：':organize?'AI 整理失败：':'AI 命名失败：')+(error.message||String(error));
     if(job){job.error=error;job.message=message;}
     if(request)request.message=message;
     toast(message,true);
@@ -53,18 +162,69 @@ async function requestImageAIName(){
     if(request)await endAIRequest(request,failure);
     syncImageNamingUI();
   }
+  return job?.result||null;
 }
-function bindImageNaming(){
+async function requestImageAIName(organize=false,character=false){
+  if(!selected||selected.missing||switchingImage||!imageNamingReady()||imageOrganizeQueued.has(selected.id))return;
+  return runImageAIAction({id:selected.id,title:selected.title},imageNamingSelection(character),organize,character);
+}
+async function requestImageAIBatchOrganize(organize=true,all=false,character=false,unrecognized=false){
+  if(imageOrganizeBatch?.running||deletingImage||movingImages||!imageNamingReady())return;
+  const options=imageNamingSelection(character),batch={running:true,character,cancelled:false,total:0,done:0,failed:0,skipped:0,message:all?'正在读取全部图片…':'正在准备所选图片…'};
+  imageOrganizeBatch=batch;syncImageNamingUI();
+  let chosen=[];
+  try{
+    const targets=unrecognized?await api.ai_unrecognized_image_targets():all?await api.ai_image_library_targets():images.filter(image=>batchSelection.has(image.id)&&!image.missing).map(image=>({id:image.id,title:image.title}));
+    chosen=targets.filter(image=>{
+      const job=imageNameJobs.get(image.id),done=job?.organize===organize&&!!job?.character===character&&imageActionApplied(job?.result,organize,character);
+      if(done||job?.request.running||imageOrganizeQueued.has(image.id)){batch.skipped++;return false;}
+      return true;
+    });
+    batch.total=chosen.length;chosen.forEach(image=>imageOrganizeQueued.add(image.id));
+    for(const image of chosen){
+      if(batch.cancelled)break;
+      imageOrganizeQueued.delete(image.id);
+      try{
+        const result=await runImageAIAction(image,options,organize,character);
+        if(imageActionApplied(result,organize,character))batch.done++;else batch.failed++;
+      }catch(error){
+        const result=imageNameJobs.get(image.id)?.result;
+        if(imageActionApplied(result,organize,character))batch.done++;else batch.failed++;
+        toast('图片处理状态更新失败：'+(error.message||String(error)),true);
+      }
+      batch.message=`${character?'已按角色归档':organize?'已整理':'已命名'} ${batch.done} / ${batch.total}${batch.failed?' · 未完成 '+batch.failed:''}${batch.skipped?' · 已跳过 '+batch.skipped:''}`;syncImageNamingUI();
+    }
+    if(!batch.total)batch.message=batch.skipped?'已跳过已处理或进行中的图片':'图库中没有图片';
+    if(batch.cancelled)batch.message+=' · 已停止后续图片';
+  }catch(error){batch.message='批量处理失败：'+(error.message||String(error));toast(batch.message,true);}
+  finally{
+    chosen.forEach(image=>imageOrganizeQueued.delete(image.id));batch.running=false;syncImageNamingUI();
+  }
+}
+
+async function bindImageNaming(){
   const row=document.createElement('div');row.className='image-ai-name-row';
-  const mode=document.createElement('select');mode.id='imageAINameMode';mode.setAttribute('aria-label','AI 命名依据');
-  mode.add(new Option('看图命名','image'));mode.add(new Option('按提示词命名','prompt'));
-  mode.title='看图：发送所选图片给当前 AI；按提示词：不发送图片，仅依据图片记录';
-  mode.onchange=()=>{if(selected)imageNamingModes.set(selected.id,mode.value);};
+  const mode=document.createElement('select');mode.id='imageAINameMode';mode.setAttribute('aria-label','AI 命名与整理依据');
+  mode.add(new Option('按提示词（省额度）','prompt'));mode.add(new Option('看图','image'));
+  mode.title='按提示词不发送图片；看图需支持图片输入的模型。每张图片仅调用一次 AI';
+  mode.onchange=()=>{imageNamingDefaultMode=mode.value;if(selected)imageNamingModes.set(selected.id,mode.value);};
   const button=document.createElement('button');button.id='imageAINameBtn';button.type='button';button.className='accent-btn';button.textContent='AI 命名';
-  button.title='使用当前 AI 模型，一键同步修改图片名称、PNG 文件和参数文件；会调用 AI';
-  button.onclick=requestImageAIName;
-  const model=document.createElement('span');model.id='imageAINameModel';
-  row.append(mode,button,model);
+  button.title='使用命名区所选模型，同步修改图片名称、PNG 文件和参数文件';
+  button.onclick=()=>requestImageAIName(false);
+  const organize=document.createElement('button');organize.id='imageAIOrganizeBtn';organize.type='button';organize.className='accent-btn';organize.textContent='AI 命名＋整理';
+  organize.title='一次 AI 调用完成命名与分类，自动移入已有或新建文件夹';organize.onclick=()=>requestImageAIName(true);
+  const character=document.createElement('button');character.id='imageAICharacterBtn';character.type='button';character.className='accent-btn';character.textContent='按角色归档';
+  character.title='按所选依据识别主要角色并移入角色文件夹；不改名；不确定时留在原处';character.onclick=()=>requestImageAIName(true,true);
+  const settings=document.createElement('div');settings.className='image-ai-model-row';
+  const provider=document.createElement('select');provider.id='imageAINameProvider';provider.setAttribute('aria-label','命名 AI 连接');provider.onchange=changeImageNamingProvider;
+  const account=document.createElement('select');account.id='imageAINameAccount';account.setAttribute('aria-label','命名 ChatGPT 账号');account.hidden=true;
+  account.onchange=()=>{const profile=imageNamingState.profiles.chatgpt;profile.profile_id=account.value;profile.model='';return loadImageNamingModels();};
+  const model=document.createElement('select');model.id='imageAINameModel';model.setAttribute('aria-label','命名与整理模型');model.onchange=chooseImageNamingModel;
+  const custom=document.createElement('input');custom.id='imageAINameCustom';custom.placeholder='模型 ID';custom.setAttribute('aria-label','自定义命名模型 ID');custom.hidden=true;
+  custom.oninput=()=>{++imageNamingRevision;imageNamingOptions=null;imageNamingLoading=false;imageNamingState.profiles[imageNamingState.active].model=custom.value.trim();syncImageNamingUI();};
+  custom.onchange=()=>loadImageNamingOptions();
+  const refresh=document.createElement('button');refresh.id='imageAINameRefresh';refresh.type='button';refresh.className='quiet';refresh.textContent='↻';refresh.title='刷新命名模型';refresh.setAttribute('aria-label','刷新命名模型');refresh.onclick=()=>loadImageNamingModels(true);
+  settings.append(provider,account,model,custom,refresh);row.append(mode,button,organize,character);
   const result=document.createElement('div');result.className='image-ai-name-result';
   const status=document.createElement('span');status.id='imageAINameStatus';status.setAttribute('role','status');
   const candidate=document.createElement('button');candidate.id='imageAINameCandidate';candidate.type='button';candidate.className='text-btn';candidate.textContent='填入名称';candidate.hidden=true;
@@ -73,7 +233,29 @@ function bindImageNaming(){
     const job=selected&&imageNameJobs.get(selected.id);
     if(job?.result&&!job.result.renamed){$('imageTitle').value=job.result.title;$('imageTitle').focus();$('imageTitle').select();}
   };
-  result.append(status,candidate);
-  document.querySelector('.image-filebar').after(row,result);
-  syncImageNamingUI();
+  const allRow=document.createElement('div');allRow.className='image-ai-all-row';
+  const allName=document.createElement('button');allName.id='imageAINameAll';allName.type='button';allName.className='accent-btn';allName.textContent='全部 AI 命名';
+  allName.title='处理整个图库，包括其他文件夹；每张图片一次 AI 调用';allName.onclick=()=>requestImageAIBatchOrganize(false,true);
+  const allOrganize=document.createElement('button');allOrganize.id='imageAIOrganizeAll';allOrganize.type='button';allOrganize.className='quiet';allOrganize.textContent='全部命名＋整理';
+  allOrganize.title='整个图库一次完成命名和文件夹分类，每张一次 AI 调用';allOrganize.onclick=()=>requestImageAIBatchOrganize(true,true);
+  const allCharacter=document.createElement('button');allCharacter.id='imageAICharacterAll';allCharacter.type='button';allCharacter.className='quiet';allCharacter.textContent='全部按角色归档';
+  allCharacter.title='识别整个图库每张图片的主要角色，归入角色文件夹；使用所选模型，不改名';allCharacter.onclick=()=>requestImageAIBatchOrganize(true,true,true);
+  const stop=document.createElement('button');stop.id='imageAINameBatchStop';stop.type='button';stop.className='quiet';stop.textContent='停止后续';stop.hidden=true;
+  stop.onclick=()=>{if(imageOrganizeBatch){imageOrganizeBatch.cancelled=true;syncImageNamingUI();}};
+  const allStatus=document.createElement('span');allStatus.id='imageAINameBatchStatus';allStatus.setAttribute('role','status');
+  allRow.append(allName,allOrganize,allCharacter,stop,allStatus);
+  const tools=document.createElement('details');tools.id='imageAITools';tools.className='image-ai-tools';
+  const summary=document.createElement('summary');summary.append('AI 命名 / 角色归档');
+  const toolStatus=document.createElement('span');toolStatus.id='imageAIToolsStatus';summary.append(toolStatus);
+  result.append(status,candidate);tools.append(summary,settings,allRow,row,result);document.querySelector('.image-filebar').after(tools);
+  const batch=document.createElement('button');batch.id='imageAIOrganizeBatch';batch.type='button';batch.className='accent-btn';batch.textContent='AI 命名＋整理';batch.onclick=()=>requestImageAIBatchOrganize(true,false);
+  batch.title='按当前命名依据逐张处理所选图片，每张一次 AI 调用；失败不影响其他图片';
+  const batchStatus=document.createElement('span');batchStatus.id='imageAIOrganizeBatchStatus';batchStatus.setAttribute('role','status');
+  const batchCharacter=document.createElement('button');batchCharacter.id='imageAICharacterBatch';batchCharacter.type='button';batchCharacter.className='accent-btn';batchCharacter.textContent='按角色归档';batchCharacter.onclick=()=>requestImageAIBatchOrganize(true,false,true);
+  $('batchBar').append(batch,batchCharacter,batchStatus);await bindCharacterSorting();syncImageNamingUI();
+  imageNamingState=await api.ai_workspace_state('image-naming');
+  if(!Object.keys(imageNamingState.profiles).length){imageNamingState.active=currentAI();}
+  $('imageAINameProvider').value=imageNamingState.active;
+  if(!$('imageAINameProvider').value){imageNamingError='命名连接已移除，请重新选择';syncImageNamingUI();return;}
+  await changeImageNamingProvider();
 }

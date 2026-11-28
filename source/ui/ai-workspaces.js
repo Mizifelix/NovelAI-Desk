@@ -65,6 +65,8 @@ async function restoreAIWorkspace(){
     await rememberAIWorkspaceSelection();
     if(!isAIWorkspaceCurrent(id,revision))return;
     aiWorkspaceRestoredId=id;chatStatus('');await loadAIActivity();
+    if(isAIWorkspaceCurrent(id,revision))await stageDefaultAIInstruction(id,revision);
+    if(isAIWorkspaceCurrent(id,revision))syncAIQuickWorkspacePreset();
   }finally{
     if(isAIWorkspaceCurrent(id,revision)){aiSelecting=false;aiWorkspaceReady=true;renderChatState(chatState);}
   }
@@ -82,7 +84,9 @@ async function switchAIWorkspace(id){
   aiOptions=null;renderAIOptionChoices();$('aiPasteDialog').close();renderChatState(chatState);
   await saved;
   if(!isAIWorkspaceCurrent(id,revision))return;
-  if(!aiWorkspaceStates.has(id))aiWorkspaceStates.set(id,await api.ai_workspace_state(id));
+  await aiQuickPresetChange;
+  if(!isAIWorkspaceCurrent(id,revision))return;
+  aiWorkspaceStates.set(id,await api.ai_workspace_state(id));
   if(!isAIWorkspaceCurrent(id,revision))return;
   await restoreAIWorkspace();
 }

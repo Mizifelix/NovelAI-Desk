@@ -4,7 +4,6 @@ import gzip
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -179,9 +178,9 @@ class AppTests(unittest.TestCase):
         self.assertEqual(record['metadata']['Comment'],self.comment)
         self.assertEqual(build_request(record['snapshot']),build_request(d))
 
-    def test_default_storage_is_public_user_data(self):
+    def test_default_storage_is_branch_local(self):
         from app import DEFAULT_DATA_DIR
-        self.assertEqual(DEFAULT_DATA_DIR,Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public')
+        self.assertEqual(DEFAULT_DATA_DIR,Path(__file__).resolve().parent.parent / 'data')
 
     def test_subscription_uses_image_api(self):
         response={'tier':3,'active':True,'trainingStepsLeft':{'fixedTrainingStepsLeft':100,'purchasedTrainingSteps':20}}

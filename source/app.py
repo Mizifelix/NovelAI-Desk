@@ -33,7 +33,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   filter_outbound_draft, filter_outbound_context,
                                   has_outbound_protection)
 
-VERSION = '2.0.4-public.1'
+VERSION = '2.0.13-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -45,7 +45,7 @@ DEFAULT = {
     'title': '', 'positive': '', 'negative': '', 'characters': [],
     'model': 'nai-diffusion-4-5-full', 'width': 832, 'height': 1216,
     'steps': 28, 'scale': 5, 'seed': '', 'sampler': 'k_euler_ancestral',
-    'noise_schedule': 'karras', 'cfg_rescale': 0, 'count': 1,
+    'noise_schedule': 'karras', 'cfg_rescale': 0, 'count': 1, 'precise_references': [],
 }
 FOLDER_SQL = "CASE WHEN instr(filename,'/')>0 THEN substr(filename,1,instr(filename,'/')-1) ELSE '' END"
 RESERVED_FOLDER = re.compile(r'(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?', re.IGNORECASE)
@@ -123,6 +123,7 @@ def draft_from_metadata(meta, size):
     if 'Desk' in meta:
         draft = copy.deepcopy(meta['Desk']['snapshot'])
         draft['model'] = normalize_model_id(draft['model'])
+        draft.setdefault('precise_references', [])
         return draft
     c = meta['Comment']
     draft = copy.deepcopy(DEFAULT)
@@ -209,7 +210,7 @@ def normalize_prompt_tag(value):
     return re.sub(r'\s+', ' ', value.strip()).casefold()
 
 
-def build_request(draft, send_filter=None):
+def build_request(draft, send_filter=None, reference_root=None):
     from prompt_core import validate_core_output, compose_prompt_cores
     from assistant_settings import validate_prompt_budget
     enabled = draft.get('advanced_prompts_enabled', True)
@@ -249,11 +250,20 @@ def build_request(draft, send_filter=None):
         'legacy': False, 'legacy_v3_extend': False, 'image_format': 'png',
         'v4_prompt': caption('positive'), 'v4_negative_prompt': caption('negative'),
     }
+    from precise_reference import ReferenceImages, validate_references
+    references = validate_references(draft.get('precise_references', []), draft['model'])
+    if references:
+        if reference_root is None:
+            raise ValueError('参考图片库未指定')
+        p.update(ReferenceImages(reference_root).parameters(references, draft['model']))
     return {'input': draft['positive'], 'model': draft['model'], 'action': 'generate', 'parameters': p}
 
 
 def estimate_cost(draft, account):
+    from precise_reference import validate_references
     draft = dict(draft, model=normalize_model_id(draft['model']))
+    reference_count = len(validate_references(draft.get('precise_references', []), draft['model']))
+    reference_cost = reference_count * 5
     if draft['model'] not in MODELS:
         raise ValueError('请选择模型')
     width, height, steps, count = (draft[key] for key in ('width', 'height', 'steps', 'count'))
@@ -285,9 +295,16 @@ def estimate_cost(draft, account):
         reason = '超过 28 Steps' + (' · 同时超出标准尺寸' if pixels > 1048576 else '')
     elif pixels > 1048576 and account['active'] and account['tier'] >= 3:
         reason = '超出标准尺寸'
+    if reference_count:
+        price += reference_cost
+        paid += reference_cost
+        reason += f' · 精确参考 {reference_count} 张 × 5 点'
+        if mode in ('free', 'allowance'):
+            mode = 'reference'
     total = price * int(count)
     return {'known': True, 'model': draft['model'], 'mode': mode, 'reason': reason, 'per_image': price, 'total': total,
-            'paid_per_image': paid, 'count': int(count), 'balance': account['anlas'],
+            'paid_per_image': paid, 'reference_count': reference_count, 'reference_cost_per_image': reference_cost,
+            'count': int(count), 'balance': account['anlas'],
             'after': account['anlas'] - total, 'affordable': account['anlas'] >= total,
             'account': account}
 
@@ -390,7 +407,7 @@ class Store:
                 raise
             return result
 
-    def rename_image(self, iid, name):
+    def rename_image(self, iid, name, folder=None):
         title = name.strip()
         if title.lower().endswith('.png'):
             title = title[:-4]
@@ -404,7 +421,7 @@ class Store:
             row = rows[0]
             paths = self.image_paths(row)
             source, sidecar = paths['image.png'], paths['parameters.json']
-            destination = source.with_name(title + '.png')
+            destination = (source.parent if folder is None else self.folder_path(folder)) / (title + '.png')
             companion = destination.with_suffix('.json')
             if destination != source and (destination.exists() or companion.exists()):
                 raise FileExistsError('该文件夹已有同名图片或参数文件，请换个名称')
@@ -556,6 +573,8 @@ class Store:
 
     def archive(self, data, title, snapshot=None, folder=None):
         with self.lock:
+            from gallery_folders import archive_destination
+            folder = archive_destination(self, folder)
             meta, size, fmt = read_metadata(data)
             digest = hashlib.sha256(data).hexdigest()
             existing = self.run('SELECT id FROM images WHERE id=?', (digest,))
@@ -569,7 +588,7 @@ class Store:
             if 'Desk' in meta:
                 title = meta['Desk']['title']
                 meta = meta['Desk']['metadata']
-            folder = self.character_folder(snapshot) if folder is None else folder
+            folder = archive_destination(self, self.character_folder(snapshot) if folder is None else folder)
             destination = self.folder_path(folder)
             destination.mkdir(exist_ok=True)
             filename = (Path(folder) / (digest + '.png')).as_posix()
@@ -589,6 +608,8 @@ WORKFLOW_PARAMETERS = tuple(key for key in DEFAULT if key not in ('title', 'posi
 
 
 def workflow_scene(draft, title):
+    draft = copy.deepcopy(draft)
+    draft.setdefault('precise_references', [])
     if 'workflow' in draft:
         scene = copy.deepcopy(draft['workflow']['scene'])
         scene.update(id=secrets.token_hex(12), images=[], image_id=None, status='draft', locked=True)
@@ -612,7 +633,8 @@ def workflow_scene(draft, title):
 
 def compose_workflow(project, scene_id):
     index = next(i for i, scene in enumerate(project['scenes']) if scene['id'] == scene_id)
-    scene = project['scenes'][index]
+    scene = copy.deepcopy(project['scenes'][index])
+    scene['parameters'].setdefault('precise_references', [])
     basis = scene['basis']
     join = lambda left, right: ', '.join(value.strip() for value in (left, right) if value.strip())
     draft = dict(copy.deepcopy(scene['parameters']), title=f"{project['name']}_{index + 1:02d}_{scene['title']}",
@@ -644,7 +666,10 @@ class Workflows:
         rows = self.store.run('SELECT payload FROM workflows WHERE id=?', (pid,))
         if not rows:
             raise ValueError('故事工作流不存在')
-        return json.loads(rows[0]['payload'])
+        project = json.loads(rows[0]['payload'])
+        for scene in project['scenes']:
+            scene['parameters'].setdefault('precise_references', [])
+        return project
 
     def write(self, project):
         self.store.run('INSERT OR REPLACE INTO workflows VALUES (?,?,?,?)',
@@ -657,7 +682,10 @@ class Workflows:
         ids = [scene['id'] for scene in project['scenes']]
         if not ids or len(set(ids)) != len(ids) or project['active'] not in ids:
             raise ValueError('分镜列表或当前分镜无效')
+        from precise_reference import validate_references
         for scene in project['scenes']:
+            scene['parameters'].setdefault('precise_references', [])
+            validate_references(scene['parameters']['precise_references'])
             if not isinstance(scene['locked'], bool):
                 raise ValueError('基础锁定状态无效')
             for key in ('title', 'positive', 'negative', 'state'):
@@ -859,6 +887,49 @@ class Api:
     def save_ai_workspace(self, workspace_id, state):
         return self._ai.save_workspace(workspace_id, state)
 
+    def ai_quick_tools(self):
+        from ai_shortcuts import read
+        return read(self._store)
+
+    def remember_ai_instruction(self, text, title=None):
+        from ai_shortcuts import instruction
+        return instruction(self._store, text, title)
+
+    def save_ai_shortcut(self, title, selection, instruction, shortcut_id=None):
+        from ai_shortcuts import preset
+        return preset(self._store, self._ai, title, selection, instruction, shortcut_id)
+
+    def delete_ai_shortcut(self, kind, iid):
+        from ai_shortcuts import remove
+        return remove(self._store, kind, iid)
+
+    def default_ai_shortcut(self, iid):
+        from ai_shortcuts import set_default
+        return set_default(self._store, iid)
+
+    def apply_ai_shortcut(self, iid, workspace_id):
+        from ai_shortcuts import read, validate_selection, set_default
+        item = next((x for x in read(self._store)['presets'] if x['id'] == iid), None)
+        if item is None:
+            raise ValueError('快捷预设不存在')
+        selection = validate_selection(self._ai, item['selection'])
+        with self._ai.lock, self._store.lock:
+            current = next((x for x in read(self._store)['presets'] if x['id'] == iid), None)
+            if current != item:
+                raise ValueError('预设已修改或删除，请重新选择')
+            state = self._ai.workspace_state(workspace_id, inherit_preset=False)
+            pid = selection.pop('pid')
+            state['active'] = pid
+            state['profiles'][pid] = selection
+            saved = self._ai.save_workspace(workspace_id, state)
+            set_default(self._store, iid)
+            return {'state': saved, 'instruction': item['instruction'], 'default_preset': iid}
+
+    def ai_default_instruction(self, workspace_id):
+        import chat_sessions
+        chat_sessions.validate_workspace(workspace_id)
+        return self._store.get('ai_workspace_instruction:' + workspace_id, '')
+
     def ai_state(self):
         return self._ai.state()
 
@@ -993,6 +1064,148 @@ class Api:
         self._attachments.consumed(attachment_ids)
         return reply
 
+    def ai_image_library_targets(self):
+        return self._store.run('SELECT id,title FROM images ORDER BY created,id')
+
+    def character_sort_settings(self):
+        return self._store.get('character_sort_settings', {'mode': 'auto', 'auto_generate': True})
+
+    def save_character_sort_settings(self, value):
+        if (not isinstance(value, dict) or set(value) != {'mode', 'auto_generate'}
+                or value['mode'] not in ('auto', 'image', 'prompt') or type(value['auto_generate']) is not bool):
+            raise ValueError('角色识别设置无效')
+        self._store.put('character_sort_settings', value)
+        return value
+
+    def character_sort_statuses(self):
+        states = {}
+        # Read the old terminal records explicitly; this labels the previous unrecognized images without resending them.
+        rows = self._store.run("SELECT json_extract(value,'$.workspace_id') AS workspace, json_extract(value,'$.status') AS status, json_extract(value,'$.message') AS message, json_extract(value,'$.model') AS model, json_extract(value,'$.updated') AS updated FROM state WHERE key LIKE 'ai_request_status:%' AND json_extract(value,'$.operation')='character_sort' ORDER BY CAST(json_extract(value,'$.updated') AS REAL)")
+        for row in rows:
+            if not row['workspace'] or not row['workspace'].startswith('image:'):
+                continue
+            status = ('classified' if row['status'] == 'applied' else 'unrecognized'
+                      if row['status'] == 'not_applied' and row['message'] == '未能确定主要角色，保留原文件夹' else None)
+            if status is not None:
+                states[row['workspace'][6:]] = {'status': status, 'message': row['message'], 'model': row['model'], 'source_mode': 'legacy', 'updated': row['updated']}
+        for row in self._store.run("SELECT key,value FROM state WHERE key LIKE 'image_character_sort:%'"):
+            states[row['key'].partition(':')[2]] = json.loads(row['value'])
+        return states
+
+    def ai_unrecognized_image_targets(self):
+        states = self.character_sort_statuses()
+        return [row for row in self.ai_image_library_targets() if states.get(row['id'], {}).get('status') == 'unrecognized']
+
+    def _record_character_sort(self, image_id, state):
+        state = dict(state, updated=time.time())
+        with self._store.lock:
+            if self._store.run('SELECT id FROM images WHERE id=?', (image_id,)):
+                self._store.put('image_character_sort:' + image_id, state)
+        return state
+
+    def ai_sort_image_by_character(self, pid, image_id, model, reasoning, request_id, source_mode='auto', chatgpt_profile_id=None, workspace_id=None):
+        from image_naming import character_sort_input, resolve_character_source
+        if not isinstance(image_id, str) or not image_id or workspace_id != 'image:' + image_id:
+            raise ValueError('角色归档请求必须属于对应图片工作区')
+        source_mode = resolve_character_source(source_mode, self._ai.image_input_support(pid,model,chatgpt_profile_id) if source_mode != 'prompt' else None)
+        with self._store.lock:
+            rows = self._store.run('SELECT id,title,filename,snapshot FROM images WHERE id=?', (image_id,))
+            if not rows:
+                raise ValueError('要归档的图片已删除')
+            before = rows[0]
+            snapshot = json.loads(before['snapshot'])
+            data = self._store.image_paths(before)['image.png'].read_bytes() if source_mode == 'image' else None
+            folders = [folder['name'] for folder in self.folders() if folder['name']]
+        content, attachments = character_sort_input(snapshot, data)
+        try:
+            suggestion = self._ai.name_image(pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id,workspace_id,
+                                             folders=folders,character_sort=True)
+            result = dict(suggestion, image_id=image_id,title=before['title'],classified=False,renamed=False,source_mode=source_mode)
+            status = 'skipped'
+            with self._store.lock:
+                rows = self._store.run('SELECT id,title,filename FROM images WHERE id=?', (image_id,))
+                if not rows:
+                    result['message'] = '图片已删除；未修改其他图片'
+                elif any(rows[0][key] != before[key] for key in ('title', 'filename')):
+                    result['message'] = '图片名称或位置已变化；未覆盖你的修改'
+                elif not suggestion['character']:
+                    status = 'unrecognized'
+                    result['message'] = '未能确定主要角色，保留原文件夹'
+                else:
+                    directory = self._store.folder_path(suggestion['folder'])
+                    created = not directory.exists()
+                    if created:
+                        directory.mkdir()
+                    try:
+                        self._store.move_images([image_id],suggestion['folder'])
+                        status = 'classified'
+                        result.update(classified=True,message='已按 '+suggestion['character']+' 归档到 '+suggestion['folder'])
+                    except FileExistsError:
+                        result['message'] = '角色文件夹中已有同名文件，保留原位置；请改名后重试'
+                    finally:
+                        if created and not any(directory.iterdir()):
+                            directory.rmdir()
+                result['classification'] = self._record_character_sort(image_id, {'status':status,'message':result['message'],
+                    'source_mode':source_mode,'model':model,'request_id':request_id,'character':suggestion['character'],'folder':suggestion['folder']})
+                if result['classified']:
+                    result['image'] = self.image(image_id)
+        except Exception as error:
+            self._record_character_sort(image_id, {'status':'error','message':str(error),'source_mode':source_mode,'model':model,'request_id':request_id})
+            self._ai.applied(pid,request_id,False,'角色归档失败：'+str(error),workspace_id)
+            raise
+        self._ai.applied(pid,request_id,result['classified'],result['message'],workspace_id)
+        return result
+
+    def ai_organize_image(self, pid, image_id, model, reasoning, request_id, source_mode='prompt', chatgpt_profile_id=None, workspace_id=None):
+        from image_naming import image_input, prompt_input
+        if not isinstance(image_id, str) or not image_id or workspace_id != 'image:' + image_id:
+            raise ValueError('整理请求必须属于对应图片工作区')
+        if source_mode not in ('image', 'prompt'):
+            raise ValueError('请选择按图片或按提示词整理')
+        with self._store.lock:
+            rows = self._store.run('SELECT id,title,filename,snapshot FROM images WHERE id=?', (image_id,))
+            if not rows:
+                raise ValueError('要整理的图片已删除')
+            before = rows[0]
+            source = self._store.image_paths(before)['image.png'].read_bytes() if source_mode == 'image' else json.loads(before['snapshot'])
+            folders = [folder['name'] for folder in self.folders() if folder['name']]
+        content, attachments = image_input(source) if source_mode == 'image' else prompt_input(source)
+        suggestion = self._ai.name_image(pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id,workspace_id,folders=folders)
+        result = dict(suggestion, image_id=image_id,old_title=before['title'],renamed=False,organized=False)
+        try:
+            with self._store.lock:
+                rows = self._store.run('SELECT id,title,filename FROM images WHERE id=?', (image_id,))
+                if not rows:
+                    result['message'] = '图片已删除；未修改其他图片'
+                elif any(rows[0][key] != before[key] for key in ('title', 'filename')):
+                    result['message'] = '图片名称或位置已变化；未覆盖你的修改'
+                else:
+                    directory = self._store.folder_path(suggestion['folder'])
+                    created = not directory.exists()
+                    if created:
+                        directory.mkdir()
+                    try:
+                        title, suffix = suggestion['title'], 1
+                        while True:
+                            try:
+                                self._store.rename_image(image_id,title,folder=suggestion['folder'])
+                                result['title'] = title
+                                break
+                            except FileExistsError:
+                                suffix += 1
+                                tail = '（' + str(suffix) + '）'
+                                title = suggestion['title'][:120-len(tail)].rstrip(' .') + tail
+                    except Exception:
+                        if created and not any(directory.iterdir()):
+                            directory.rmdir()
+                        raise
+                    result.update(renamed=True,organized=True,image=self.image(image_id),message='已命名并归档到 '+suggestion['folder'])
+        except Exception as error:
+            self._ai.applied(pid,request_id,False,'整理保存失败：'+str(error),workspace_id)
+            raise
+        self._ai.applied(pid,request_id,result['organized'],result['message'],workspace_id)
+        return result
+
     def ai_name_image(self, pid, image_id, model, reasoning, request_id, source_mode='image', chatgpt_profile_id=None, workspace_id=None):
         from image_naming import image_input, prompt_input
         if not isinstance(image_id, str) or not image_id or workspace_id != 'image:' + image_id:
@@ -1021,12 +1234,16 @@ class Api:
                 elif not self._store.image_paths(rows[0])['image.png'].is_file():
                     result['message'] = '图片文件已缺失；AI 建议名称已保留，原名称未修改'
                 else:
-                    try:
-                        self._store.rename_image(image_id, title)
-                    except FileExistsError:
-                        result['message'] = '该文件夹已有同名图片或参数文件；AI 建议名称已保留，未覆盖现有文件'
-                    else:
-                        result.update(renamed=True, image=self.image(image_id), message='图片名称已更新')
+                    base_title, suffix = title, 1
+                    while True:
+                        try:
+                            self._store.rename_image(image_id, title)
+                            result.update(title=title,renamed=True,image=self.image(image_id),message='图片名称已更新')
+                            break
+                        except FileExistsError:
+                            suffix += 1
+                            tail = '（' + str(suffix) + '）'
+                            title = base_title[:120-len(tail)].rstrip(' .') + tail
         except Exception as error:
             self._ai.applied(pid,request_id,False,'命名保存失败：'+str(error),workspace_id)
             raise
@@ -1157,6 +1374,17 @@ class Api:
     def workspace_ui(self):
         return self._store.get('workspace_ui', {'left': 0.24, 'right': 0.34, 'core_open': False})
 
+    def gallery_view(self):
+        return self._store.get('gallery_view', {'height': 0.4, 'thumb_size': 88})
+
+    def save_gallery_view(self, value):
+        if (not isinstance(value, dict) or set(value) != {'height', 'thumb_size'}
+                or type(value['height']) not in (int, float) or not 0.18 <= value['height'] <= 0.65
+                or type(value['thumb_size']) is not int or not 64 <= value['thumb_size'] <= 160):
+            raise ValueError('图库布局设置无效')
+        self._store.put('gallery_view', value)
+        return value
+
     def workspace_tabs(self):
         with self._store.lock:
             value = self._store.get('workspace_tabs_v2', {'ids': [], 'active': None})
@@ -1193,6 +1421,9 @@ class Api:
 
     def save_draft(self, draft, image_id=None):
         from prompt_core import validate_core_change
+        from precise_reference import validate_references
+        draft.setdefault('precise_references', [])
+        validate_references(draft['precise_references'])
         with self._store.lock:
             original_key = 'image_draft:' + image_id if image_id is not None else 'ordinary_draft'
             before = self._store.get(original_key, self._store.get('draft', DEFAULT))
@@ -1420,6 +1651,10 @@ class Api:
         names = [''] + sorted(p.name for p in (self._store.root / 'images').iterdir() if p.is_dir())
         return [{'name': name, 'count': counts.get(name, 0)} for name in names]
 
+    def delete_folder(self, name):
+        from gallery_folders import remove_keep_images
+        return remove_keep_images(self._store, name)
+
     def create_folder(self, name):
         name = name.strip()
         if not name:
@@ -1476,7 +1711,8 @@ class Api:
 
     def images(self, query, favorite, folder=None):
         rows = self._gallery_rows(query, favorite, folder)[:150]
-        return [{'id': r['id'], 'title': r['title'], 'favorite': r['favorite'], 'created': r['created'],
+        classifications = self.character_sort_statuses()
+        return [{'character_sort': classifications.get(r['id']), 'id': r['id'], 'title': r['title'], 'favorite': r['favorite'], 'created': r['created'],
                  'folder': Path(r['filename']).parent.name,
                  'thumb': data_url((self._store.root / 'thumbs' / (r['id'] + '.jpg')).read_bytes(), 'image/jpeg')}
                 for r in rows]
@@ -1502,7 +1738,7 @@ class Api:
             row = self._store.run('SELECT * FROM images WHERE id=?', (iid,))[0]
             path = self._store.root / 'images' / row['filename']
             missing = not path.is_file()
-            return {'id': iid, 'title': row['title'], 'snapshot': json.loads(row['snapshot']),
+            return {'id': iid, 'title': row['title'], 'snapshot': json.loads(row['snapshot']), 'character_sort': self.character_sort_statuses().get(iid),
                     'folder': Path(row['filename']).parent.name,
                     'metadata': json.loads(row['metadata']), 'favorite': row['favorite'],
                     'image': None if missing else data_url(path.read_bytes()), 'path': str(path), 'missing': missing}
@@ -1536,6 +1772,60 @@ class Api:
 
     def restore_image(self, tid):
         return self._store.restore_image(tid)
+
+    def import_precise_references(self):
+        import webview
+        from precise_reference import ReferenceImages
+        paths = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
+                                               file_types=('参考图片 (*.png;*.webp;*.jpg;*.jpeg)',))
+        if not paths:
+            return []
+        assets = ReferenceImages(self._store.root)
+        return [assets.import_image(Path(path).name, Path(path).read_bytes()) for path in paths]
+
+    def precise_reference_from_image(self, image_id):
+        from precise_reference import ReferenceImages
+        with self._store.lock:
+            rows = self._store.run('SELECT id,title,filename FROM images WHERE id=?', (image_id,))
+            if not rows:
+                raise ValueError('要参考的图片已删除')
+            row = rows[0]
+            path = self._store.image_paths(row)['image.png']
+            return ReferenceImages(self._store.root).import_image(path.name, path.read_bytes())
+
+    def precise_reference_thumbnails(self, ids):
+        from precise_reference import ReferenceImages
+        return ReferenceImages(self._store.root).thumbnails(ids)
+
+    def append_precise_references(self, target, references):
+        from precise_reference import validate_references
+        if not isinstance(target, dict) or target.get('kind') not in ('image', 'draft', 'workflow'):
+            raise ValueError('精确参考的目标工作区无效')
+        validate_references(references)
+        with self._store.lock:
+            if target['kind'] == 'workflow':
+                project = self._workflows.get(target['project_id'])
+                scene = next((scene for scene in project['scenes'] if scene['id'] == target['scene_id']), None)
+                if scene is None:
+                    raise ValueError('精确参考对应的分镜已删除')
+                current = scene['parameters']
+                current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
+                self._workflows.write(project)
+            else:
+                if target['kind'] == 'image':
+                    from image_prompt_versions import current as current_image
+                    current = current_image(self._store, target['image_id'])
+                    key = 'image_draft:' + target['image_id']
+                    active = self._store.get('draft_image_id', None) == target['image_id']
+                else:
+                    key = 'ordinary_draft'
+                    active = self._store.get('draft_image_id', None) is None
+                    current = self._store.get(key, self._store.get('draft', DEFAULT) if active else DEFAULT)
+                current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
+                self._store.put(key, current)
+                if active:
+                    self._store.put('draft', current)
+            return copy.deepcopy(current['precise_references'])
 
     def import_images(self):
         import webview
@@ -1633,6 +1923,7 @@ class Api:
 
     def generate(self, draft, max_cost=0, send_filter=None, destination=None, request_id=None):
         draft = copy.deepcopy(draft)
+        draft.setdefault('precise_references', [])
         send_filter = copy.deepcopy(send_filter)
         if destination is not None and (not isinstance(destination, dict) or set(destination) != {'folder'}
                 or destination['folder'] is not None and not isinstance(destination['folder'], str)):
@@ -1641,7 +1932,7 @@ class Api:
                   destination['folder'] if destination is not None else self._store.get('archive_folder', None))
         if folder is not None:
             self._store.folder_path(folder)
-        request = build_request(draft, send_filter)
+        request = build_request(draft, send_filter, reference_root=self._store.root)
         if not isinstance(max_cost, (int, float)) or not math.isfinite(max_cost) or max_cost < 0:
             raise ValueError('确认点数须为非负数')
         token = self._token()
@@ -1659,7 +1950,8 @@ class Api:
             snapshot = copy.deepcopy(draft)
             snapshot['core_layout_version'] = 1
             snapshot['seed'] = request['parameters']['seed']
-            snapshot['request'] = request
+            snapshot['request'] = copy.deepcopy(request)
+            snapshot['request']['parameters'].pop('director_reference_images', None)
             if 'workflow' in snapshot:
                 snapshot['workflow']['scene']['parameters'] = {key: copy.deepcopy(snapshot[key]) for key in WORKFLOW_PARAMETERS}
             ids = []
@@ -1688,7 +1980,7 @@ def main():
     import webview
     ui = Path(__file__).parent / 'ui'
     html = (ui / 'index.html').read_text(encoding='utf-8')
-    html = html.replace('/* APP_CSS */', '\n'.join((ui / name).read_text(encoding='utf-8') for name in ('style.css', 'workspace-tabs.css', 'prompt-inspector.css', 'prompt-compare.css', 'v2.css', 'v2-parameter-diff.css', 'prompt-tags.css', 'image-naming.css', 'workflow-core.css', 'ai-auto-generation.css')))
+    html = html.replace('/* APP_CSS */', '\n'.join((ui / name).read_text(encoding='utf-8') for name in ('style.css', 'workspace-tabs.css', 'prompt-inspector.css', 'prompt-compare.css', 'v2.css', 'v2-parameter-diff.css', 'prompt-tags.css', 'image-naming.css', 'workflow-core.css', 'ai-auto-generation.css', 'precise-reference.css', 'gallery-layout.css', 'ai-quick-tools.css')))
     html = html.replace('// SEND_FILTER_JS', (ui / 'send-filter.js').read_text(encoding='utf-8'))
     html = html.replace('// APP_JS', (ui / 'app.js').read_text(encoding='utf-8'))
     html = html.replace('// WORKFLOW_JS', (ui / 'workflow.js').read_text(encoding='utf-8'))
@@ -1701,7 +1993,8 @@ def main():
     html = html.replace('// AI_WORKSPACES_JS', (ui / 'ai-workspaces.js').read_text(encoding='utf-8'))
     html = html.replace('// ADVANCED_PROMPTS_JS', (ui / 'advanced-prompts.js').read_text(encoding='utf-8'))
     html = html.replace('// AI_PROMPT_VERSIONS_JS', (ui / 'ai-prompt-versions.js').read_text(encoding='utf-8'))
-    for name in ('workspace-tabs', 'prompt-inspector', 'prompt-compare', 'v2-input', 'v2-ai-composer', 'v2-parameter-diff', 'prompt-tags', 'image-naming', 'workflow-core', 'preset-undo', 'ai-auto-generation'):
+    html = html.replace('// PRECISE_REFERENCE_JS', (ui / 'precise-reference.js').read_text(encoding='utf-8'))
+    for name in ('workspace-tabs', 'prompt-inspector', 'prompt-compare', 'v2-input', 'v2-ai-composer', 'v2-parameter-diff', 'prompt-tags', 'image-naming', 'workflow-core', 'preset-undo', 'ai-auto-generation', 'gallery-layout', 'character-sorting', 'ai-quick-tools', 'folder-removal'):
         html = html.replace('// ' + name.upper().replace('-', '_') + '_JS', (ui / (name + '.js')).read_text(encoding='utf-8'))
     api._window = webview.create_window('NovelAI Desk', html=html, js_api=api,
                                         width=1440, height=900, min_size=(1080, 720),

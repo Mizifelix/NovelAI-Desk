@@ -6,7 +6,8 @@ const AI_LIVE_STATES=new Set(['sending','waiting','thinking','receiving','valida
 function aiActivityStatusText(state){
   const naming={ready:'名称已生成',applied:'已命名',not_applied:'建议名已保留',error:'命名失败'};
   const cores={ready:'核心已识别',applied:'核心已填入',not_applied:'识别结果已保留',error:'核心识别失败'};
-  const base=(state.operation==='workflow_core'&&cores[state.status])||(state.operation==='image_name'&&naming[state.status])||AI_STATUS_LABELS[state.status]||state.status;
+  const sorts={ready:'角色已识别',applied:'已按角色归档',not_applied:'未移动',error:'角色归档失败'};
+  const base=(state.operation==='character_sort'&&sorts[state.status])||(state.operation==='workflow_core'&&cores[state.status])||(state.operation==='image_name'&&naming[state.status])||AI_STATUS_LABELS[state.status]||state.status;
   const generation=state.auto_generation,labels={submitted:'生图已提交',running:'排队 / 生图中',completed:'生图完成',error:'生图失败',cancelled:'生图已取消',skipped:'未自动生图'};
   return base+(generation?' · '+labels[generation.status]:'');
 }
@@ -38,7 +39,7 @@ function renderAIActivity(state){
   panel.dataset.status=state.status;
   $('aiRequestState').textContent=aiActivityStatusText(state);
   $('aiRequestTime').textContent=Number(state.elapsed).toFixed(1)+' s';
-  $('aiRequestMeta').textContent=state.model+' · '+(state.operation==='workflow_core'?'分镜核心识别':state.operation==='image_name'?'图片命名':state.operation==='paste'?'原文分框':state.operation==='filter'?'筛除':'提示词生成')+' · 收到 '+state.received_chars+' 字';
+  $('aiRequestMeta').textContent=state.model+' · '+(state.operation==='character_sort'?'角色归档':state.operation==='workflow_core'?'分镜核心识别':state.operation==='image_name'?'图片命名':state.operation==='paste'?'原文分框':state.operation==='filter'?'筛除':'提示词生成')+' · 收到 '+state.received_chars+' 字';
   const served=[state.service_tier?'档位 '+state.service_tier:'',state.speed?'速度 '+state.speed:''].filter(Boolean);
   if(served.length)$('aiRequestMeta').textContent+=' · 服务端返回：'+served.join(' / ');
   $('aiRequestMessage').textContent=[state.message,state.auto_generation?.message].filter(Boolean).join('\n');
@@ -56,7 +57,7 @@ function selectedAIRequest(){return aiRequests.get(aiSelectedRequestId);}
 function renderAIRequests(){
   const picker=$('aiRequestSelect');picker.replaceChildren();
   for(const task of aiRequests.values()){
-    const state=task.activity,label=(task.operation==='workflow_core'?'核心识别':task.operation==='image_name'?'命名':task.operation==='paste'?'分框':task.operation==='filter'?'筛除':'提示词')+' '+task.sequence+(task.conversationTitle?' · '+task.conversationTitle:'')+(task.workspaceTitle?' · '+task.workspaceTitle:'')+' · '+task.model+' · '+aiActivityStatusText(state);
+    const state=task.activity,label=(task.operation==='character_sort'?'角色归档':task.operation==='workflow_core'?'核心识别':task.operation==='image_name'?'命名':task.operation==='paste'?'分框':task.operation==='filter'?'筛除':'提示词')+' '+task.sequence+(task.conversationTitle?' · '+task.conversationTitle:'')+(task.workspaceTitle?' · '+task.workspaceTitle:'')+' · '+task.model+' · '+aiActivityStatusText(state);
     picker.add(new Option(label,task.id));
   }
   picker.value=aiSelectedRequestId;

@@ -539,7 +539,8 @@ class ChatGPTClient:
                 profile_id = self.state['active']
             token = self._token(profile_id)
         result = self._json(RESOURCE + '/models', token=token)
-        models = [{'slug': m['slug'], 'name': m['display_name'],
+        from image_naming import image_input_capability
+        models = [{'slug': m['slug'], 'name': m['display_name'], 'image_input': image_input_capability(m),
                    'default_effort': m['default_reasoning_level'], **openai_capabilities(m)}
                   for m in result['models'] if m['visibility'] == 'list']
         with self.lock:
@@ -566,7 +567,7 @@ class ChatGPTClient:
         selected = next((m for m in catalog if m['slug'] == model), None)
         if selected is None:
             raise ValueError('请选择当前账号可用的模型')
-        return {key: selected[key] for key in ('modes', 'efforts', 'speeds')}
+        return {**{key: selected[key] for key in ('modes', 'efforts', 'speeds')}, 'image_input': selected.get('image_input')}
 
     def model_options(self, model, profile_id=None):
         with self.lock:
@@ -664,16 +665,17 @@ class ChatGPTClient:
             'assistant': {'role': 'assistant', 'content': json.dumps(result, ensure_ascii=False),
                           'model': model, 'reasoning': selected_reasoning, 'request_options': selected_reasoning}}}
 
-    def name_image(self, content, attachments, model, reasoning, emit=ignore_progress, *, profile_id=None):
-        from image_naming import NAMING_INSTRUCTIONS, title_schema
+    def name_image(self, content, attachments, model, reasoning, emit=ignore_progress, *, profile_id=None, organizing=False, character_sort=False):
+        from image_naming import (NAMING_INSTRUCTIONS, title_schema, ORGANIZING_INSTRUCTIONS, organization_schema,
+                                  CHARACTER_SORT_INSTRUCTIONS, character_sort_schema)
         with self.lock:
             if profile_id is None:
                 profile_id = self.state['active']
             token = self._token(profile_id)
         selected = self._reasoning(model, reasoning, profile_id)
-        payload = {'model': model, 'instructions': NAMING_INSTRUCTIONS,
+        payload = {'model': model, 'instructions': CHARACTER_SORT_INSTRUCTIONS if character_sort else ORGANIZING_INSTRUCTIONS if organizing else NAMING_INSTRUCTIONS,
                    'input': [{'role':'user','content':content_blocks(content, attachments, 'responses')}],
-                   'store':False, 'stream':True, 'text':{'format':title_schema()}}
+                   'store':False, 'stream':True, 'text':{'format':character_sort_schema() if character_sort else organization_schema() if organizing else title_schema()}}
         apply_openai_options(payload, selected)
         emit('request_options', selected)
         with self._open(RESOURCE + '/responses', payload, token) as response:

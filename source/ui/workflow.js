@@ -1,5 +1,5 @@
 'use strict';
-const workflowParameterKeys = ['model','width','height','steps','scale','seed','sampler','noise_schedule','cfg_rescale','count'];
+const workflowParameterKeys = ['model','width','height','steps','scale','seed','sampler','noise_schedule','cfg_rescale','count','precise_references'];
 let normalDraft, workflowCharacter = 0, workflowPreviews = {}, workflowList = [];
 let workflowOutputsSerial=0, workflowPreviewsSerial=0;
 const workflowScene = () => workflow.scenes.find(s => s.id === workflow.active);
@@ -8,6 +8,7 @@ const sceneStatusLabel = s => ({draft:'草稿',ready:'已出图',done:'已定稿
 
 function composeWorkflowDraft() {
   const s = workflowScene(), index = workflow.scenes.indexOf(s), previous = workflow.scenes[index - 1];
+  if(!Object.hasOwn(s.parameters,'precise_references'))s.parameters.precise_references=[];
   ensurePromptCores(s.basis);
   return {...clone(s.parameters), model:canonicalImageModel(s.parameters.model), title:`${workflow.name}_${String(index+1).padStart(2,'0')}_${s.title}`,
     core:clone(s.basis.core),prompt_chunks:clone(s.basis.prompt_chunks),core_review:s.core_review || '',
@@ -18,7 +19,7 @@ function composeWorkflowDraft() {
 }
 function syncWorkflowDraft() {
   const s = workflowScene();
-  for (const key of workflowParameterKeys) s.parameters[key] = draft[key];
+  for (const key of workflowParameterKeys) s.parameters[key] = key==='precise_references'?clone(draft[key]):draft[key];
   draft = composeWorkflowDraft();
 }
 function flushWorkflow() {

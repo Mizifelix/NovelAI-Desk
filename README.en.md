@@ -1,60 +1,67 @@
 # NovelAI Desk
 
-A Windows workspace for images, prompts, and AI tasks.
+A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**2.0.4-public.1** · [Download for Windows](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.4-public.1/NovelAI-Desk-2.0.4-public.1-win-x64.zip) · [简体中文](README.md)
+**Windows 10 / 11 x64 · 2.0.13-public.1 · Source available for noncommercial use**
 
-## Features
+[Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
-| Feature | Details |
-| --- | --- |
-| Three-pane workspace | AI and assets, prompts and settings, image preview and gallery; adjustable columns, collapsible AI panel, focused editing |
-| Independent image workspaces | Image-specific prompt drafts, conversations, and task targets; background AI replies and generation |
-| AI prompt editing | ChatGPT, DeepSeek, Claude, Grok, and OpenAI-compatible connections; scene and character fields |
-| Original / AI-edited prompts | Switch the prompts used by the editor and generation; AI results enter the target image's AI-edited version |
-| Generate after AI fill | Off by default; submits each successful AI prompt change independently with the target task's current settings, showing completion or failure for each task |
-| Core prompts and chunks | Positive and negative style/character cores, field locks, reusable chunks, and advanced prompt controls |
-| Tag editing | Text and tag views, search, multi-selection, copy, add, delete, and reorder |
-| Preset toggles | Click to apply and highlight; click again to restore; separate style, full-set, and character presets |
-| AI image naming | Name an image with a vision model or from its prompts |
-| Storyboard workflow | Inherit character and style foundations, edit each scene's setting and actions, review the previous scene, select an image, and finalize |
-| Storyboard core recognition | Extract style and character cores from each scene's image; edit results, map characters, or rerun with another AI |
-| Gallery management | Import, favorites, rename, batch selection, move, and create folders; active-task images appear first |
-| Settings and export | Read image metadata, adjust models, resolution, sampling, and seeds, view token/cost information, and copy or export prompts |
+## Workspace
 
-## Getting started
+Edit AI conversations, prompts and parameters beside the image preview and gallery. Resize columns, adjust the preview/gallery split, change thumbnail size, or use focus editing. The top bar shows images with active tasks.
 
-1. Install Microsoft Edge WebView2 Runtime.
-2. Extract the download and run `NovelAI Desk.exe`.
-3. Connect a NovelAI account, then import an image or enter prompts.
-4. Configure a connection and model in the AI assistant.
+Each image keeps its own prompt versions, conversations, draft input and task targets. AI replies and generation continue in the background while you work on other images.
 
-Image generation and AI editing use the connected accounts' quotas. Image naming, image references, and core recognition require a model with image input support.
+## AI editing and presets
 
-Default data directory: `%LOCALAPPDATA%\NovelAI Desk Public`.
+Connect ChatGPT accounts, DeepSeek, Claude, Grok or OpenAI-compatible endpoints. Select the model, account and supported reasoning options yourself, then save the current configuration as a named preset, optionally including the input instruction.
 
-[Usage guide](docs/GETTING_STARTED.md) · [Data and privacy](docs/PRIVACY.md) · [Issues](https://github.com/Mizifelix/NovelAI-Desk/issues)
+The preset selector sits directly below the provider selector. Applying a preset makes it the current image default, including when returning to previously visited images. Running requests retain their captured settings. Naming and classification use independent model settings.
 
-## Run and build from source
+The instruction library stores sent instructions and named reusable commands. Search and restore them directly into the composer.
 
-Windows, Python 3.12, and Microsoft Edge WebView2 Runtime.
+## Prompts and generation
+
+- Original and AI-edited prompt versions, field comparison and full-prompt copying.
+- Scene and character positives/negatives, character positions and locked style/character cores.
+- Text/tag editing, search, multi-selection, sorting, reusable prompt blocks and duplicate inspection.
+- Style, character and complete prompt presets with click-to-apply and click-again-to-restore behavior.
+- NovelAI models, dimensions, steps, guidance, seeds, samplers, schedules, token counts and cost estimates.
+- Per-task generation snapshots, an account queue, incremental image saving and failed-item retry.
+- Optional generation after successful AI prompt application, disabled by default.
+- Model-specific precise references, with independent enable/disable and strength settings.
+
+## Gallery and character classification
+
+Import, search, favorite, rename, batch-select, reorder and move images between folders. Deleting a category moves its images into Uncategorized before removing the empty folder.
+
+Run AI naming, naming with folder organization, or main-character classification for one image, a selection or the full library. Choose a separate endpoint, model and account for these operations. Character recognition prioritizes image input, with explicit visual and prompt-only modes.
+
+Unidentified images retain their folder and receive a persistent marker. Retry only unidentified images after changing settings. New generation results become visible immediately and can be classified in the background.
+
+## Storyboards
+
+Maintain shared style and character cores, edit each scene, inspect the previous shot, finalize a result and continue to the next shot. AI core recognition works from the shot's linked image, with editable results and a selectable model.
+
+## Run
+
+1. Install Microsoft Edge WebView2.
+2. Download and extract the Windows x64 package.
+3. Run `NovelAI Desk.exe` and configure your own service connections.
+
+Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
+
+## Build
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r .\source\requirements-build.txt
-.\.venv\Scripts\python.exe .\source\app.py
+.\.venv\Scripts\python.exe -m pip install -r source/requirements-build.txt -r source/requirements-ai.txt -r source/requirements-prompt-tokens.txt
+.\.venv\Scripts\python.exe -B source/build.py
+.\.venv\Scripts\python.exe -B tools/package_release.py
 ```
 
-Build the single-file application:
+## License
 
-```powershell
-.\.venv\Scripts\python.exe .\source\build.py
-```
+[PolyForm Noncommercial 1.0.0](LICENSE.md) permits noncommercial use, modification and distribution. Commercial use is not permitted. Preserve the license and copyright notice when distributing.
 
-Output: `source/dist/NovelAI Desk.exe`.
-
-The first token count downloads and caches the vocabulary for the selected model family.
-
-## Licensing
-
-[Copyright notice](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Copyright](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Data and privacy](docs/PRIVACY.md)

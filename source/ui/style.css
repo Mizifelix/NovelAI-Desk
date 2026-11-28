@@ -241,7 +241,7 @@ dialog.prompt-editor-dialog{width:min(1160px,calc(100vw - 40px));height:calc(100
 .ai-option-controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ai-option-controls label:last-child{grid-column:1/-1}
 /* Sea workspace */
 .workspace26{--bg:#112b36;--panel:rgba(17,39,49,.88);--field:#102732;--line:#365461;--muted:#a3bbc4;--text:#e9f2f4;--accent:#9bdae1;--green:#a4d8c7;position:relative;isolation:isolate;background:var(--bg)}
-.workspace26::before{content:'';position:fixed;inset:-32px;z-index:-1;pointer-events:none;background-image:linear-gradient(115deg,rgba(10,32,44,.58),rgba(12,42,51,.5));background-position:center;background-size:cover;filter:blur(20px) saturate(.75);transform:translateZ(0)}
+.workspace26::before{content:'';position:fixed;inset:-32px;z-index:-1;pointer-events:none;background-image:linear-gradient(115deg,rgba(10,32,44,.58),rgba(12,42,51,.5)),var(--APP_BACKGROUND_DATA,none);background-position:center;background-size:cover;filter:blur(20px) saturate(.75);transform:translateZ(0)}
 .workspace26 .topbar{background:rgba(15,35,45,.87);border-bottom-color:#45667580}
 .workspace26 .brand-mark{background:#244f5b;color:#d1f1f3;border-color:#59828d;box-shadow:inset 0 1px #ffffff12}
 .workspace26 .panel{background:var(--panel);border-color:#5d83934d;box-shadow:0 5px 20px #04182226}
