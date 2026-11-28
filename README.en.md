@@ -2,13 +2,13 @@
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.13-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.18-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
 ## Workspace
 
-Edit AI conversations, prompts and parameters beside the image preview and gallery. Resize columns, adjust the preview/gallery split, change thumbnail size, or use focus editing. The top bar shows images with active tasks.
+Edit AI conversations, prompts and parameters beside the image preview and gallery. Resize columns, adjust the preview/gallery split, change thumbnail size, or use focus editing. The top bar shows images with active tasks. Task images move to the front of the gallery and retain their saved position after completion and restart.
 
 Each image keeps its own prompt versions, conversations, draft input and task targets. AI replies and generation continue in the background while you work on other images.
 
@@ -19,6 +19,14 @@ Connect ChatGPT accounts, DeepSeek, Claude, Grok or OpenAI-compatible endpoints.
 The preset selector sits directly below the provider selector. Applying a preset makes it the current image default, including when returning to previously visited images. Running requests retain their captured settings. Naming and classification use independent model settings.
 
 The instruction library stores sent instructions and named reusable commands. Search and restore them directly into the composer.
+
+## Image-to-prompt and visual comparison
+
+Import or drop an example image, or use the current gallery image. Select an image-capable model in the assistant and reconstruct scene, character and editable core prompts. Successful application uses the existing AI-edited version and optional auto-generation switch.
+
+Compare the example and a generated result side by side. Enter feedback to adjust the prompts, or continue editing from a selected result while keeping the original example. Requests remain bound to their submitted image workspace.
+
+The task panel also lets you copy the exact submitted instruction after success or failure.
 
 ## Prompts and generation
 
@@ -38,6 +46,18 @@ Import, search, favorite, rename, batch-select, reorder and move images between 
 Run AI naming, naming with folder organization, or main-character classification for one image, a selection or the full library. Choose a separate endpoint, model and account for these operations. Character recognition prioritizes image input, with explicit visual and prompt-only modes.
 
 Unidentified images retain their folder and receive a persistent marker. Retry only unidentified images after changing settings. New generation results become visible immediately and can be classified in the background.
+
+### Serial and parallel organization
+
+Skip previously completed images or explicitly process them again. Completion is tracked separately for naming, naming with organization, and character classification, and persists across restarts.
+
+The separate parallel panel lets you choose an operation, the full library or selected images, and a concurrent image count. Existing serial actions remain available. Stopping a batch leaves already submitted requests running and stops the remaining queue.
+
+## Image lineages
+
+Browse root-image cards, direct children and all descendants in a dedicated page. Use the branch tree, breadcrumbs and search to navigate. Rename branches, choose a different parent or split an image into a new root, then open any image for continued editing.
+
+Generation captures its source image automatically. Lineage information is independent of folders, filenames, prompts and conversations.
 
 ## Storyboards
 

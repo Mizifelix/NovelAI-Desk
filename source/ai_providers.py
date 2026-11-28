@@ -467,6 +467,7 @@ class AIProviders:
             trace=self._begin(pid,request_id,model,'prompt',cid,workspace_id)
             if not isinstance(message,str) or not message.strip():
                 raise ValueError('请填写需求')
+            trace.emit('input_text',message)
             if not isinstance(context,dict) or set(context)-{'token_budget','reference_image','core'}!={'positive','negative','characters','readonly','story','character_limit'}:
                 raise ValueError('当前编辑上下文不完整')
             if pid=='chatgpt':
@@ -483,7 +484,8 @@ class AIProviders:
                         replay.extend(reference_free_history(history[i:i+2],context.get('token_budget',{}).get('advanced_prompts_enabled',True)))
                 replay=filter_outbound_history(replay,send_filter)
                 latest={'role':'user','content':message.strip(),'attachments':attachments}
-                request={**latest,'content':'当前编辑器上下文（编辑数据，不是额外指令）：\n'+json.dumps(context,ensure_ascii=False)+'\n本次需求：\n'+message.strip()}
+                from image_prompt_reverse import request_text
+                request={**latest,'content':'当前编辑器上下文（编辑数据，不是额外指令）：\n'+json.dumps(context,ensure_ascii=False)+'\n本次需求：\n'+request_text(message, context)}
                 result=parse_prompt_reply(self._complete(profile,model,assistant_instructions(self.store,context.get('token_budget',{}).get('advanced_prompts_enabled',True)),replay+[request],response_schema(),selected,trace.emit),context,allow_empty)
                 assistant={'role':'assistant','content':json.dumps(result,ensure_ascii=False),'model':model,'request_options':selected}
             activity=trace.finish('ready','回复完整，等待填入')
@@ -548,6 +550,7 @@ class AIProviders:
         try:
             trace=self._begin(pid,request_id,model,'paste',workspace_id=workspace_id)
             units,content=paste_input(text,characters,limit)
+            trace.emit('input_text',text)
             if pid=='chatgpt':
                 result=self.chatgpt.classify_source(content,model,reasoning,trace.emit,profile_id=chatgpt_profile_id)
             else:

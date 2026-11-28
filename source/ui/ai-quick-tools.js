@@ -112,7 +112,7 @@ async function bindAIQuickTools(){
     <hr><strong>指令库</strong><input id="aiInstructionSearch" placeholder="搜索已保存 / 已发送指令" aria-label="搜索指令">
     <select id="aiSavedInstruction" size="4" aria-label="已存指令"></select>
     <div class="ai-quick-row"><input id="aiInstructionName" placeholder="指令名称" aria-label="指令名称"><button id="aiInstructionSave" type="button">保存输入框指令</button></div>
-    <div class="ai-quick-row"><button id="aiInstructionUse" type="button">填入指令</button><button id="aiInstructionDelete" type="button" class="quiet">删除指令</button></div>
+    <div class="ai-quick-row"><button id="aiInstructionUse" type="button">填入指令</button><button id="aiInstructionCopy" type="button" class="quiet">复制指令</button><button id="aiInstructionDelete" type="button" class="quiet">删除指令</button></div>
   </dialog>
   <dialog id="aiQuickSaveDialog" aria-labelledby="aiQuickSaveTitle"><form id="aiQuickSaveForm">
     <h2 id="aiQuickSaveTitle">将当前配置存为 AI 预设</h2><div id="aiQuickSaveSummary" class="ai-quick-summary"></div>
@@ -143,6 +143,7 @@ async function bindAIQuickTools(){
     if(item){$('aiQuickLibrary').close();stageSavedAIInstruction(item.text);$('aiInstructionName').value=item.title;}
   };
   $('aiSavedInstruction').ondblclick=$('aiInstructionUse').onclick;
+  $('aiInstructionCopy').onclick=()=>{const item=aiQuickTools.instructions.find(x=>x.id===$('aiSavedInstruction').value);if(item)copyText(item.text);};
   $('aiInstructionSave').onclick=run(async()=>{
     const body=$('chatInput').value.trim(),title=$('aiInstructionName').value.trim();
     aiQuickTools=await api.remember_ai_instruction(body,title||null);renderAIQuickTools();chatStatus('指令已保存');

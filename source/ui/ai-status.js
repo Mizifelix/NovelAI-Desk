@@ -12,14 +12,29 @@ function aiActivityStatusText(state){
   return base+(generation?' · '+labels[generation.status]:'');
 }
 let galleryTaskOrderSignature='[]';
+let galleryPreviousActiveTasks=new Set(),galleryPromotionSave=Promise.resolve();
+function rememberGalleryTaskOrder(active){
+  const added=[...active].filter(id=>!galleryPreviousActiveTasks.has(id));
+  const finished=[...galleryPreviousActiveTasks].filter(id=>!active.has(id));
+  galleryPreviousActiveTasks=active;
+  const promoted=[...added,...finished];
+  if(!promoted.length)return;
+  const front=new Set(promoted);
+  images=[...images.filter(image=>front.has(image.id)),...images.filter(image=>!front.has(image.id))];
+  const save=async()=>{await api.promote_images(promoted);await refreshImages(true);};
+  galleryPromotionSave=galleryPromotionSave.then(save,save).catch(error=>toast('任务图片排序未保存：'+(error.message||String(error)),true));
+}
 function galleryTaskImageIds(){
   const ids=new Set();
   for(const task of aiRequests.values()){
     if(!task.running&&!task.applying)continue;
-    const id=['image','workflow'].includes(task.target?.kind)?task.target.image_id:task.workspaceId?.startsWith('image:')?task.workspaceId.slice(6):null;
+    const id=task.target?.kind==='workflow'?(task.target.image_id??task.target.scene?.image_id):task.target?.kind==='image'?task.target.image_id:task.workspaceId?.startsWith('image:')?task.workspaceId.slice(6):null;
     if(id)ids.add(id);
   }
-  for(const task of generationJobs.values())if(task.imageId&&(!task.cancelled||task.pending.size))ids.add(task.imageId);
+  for(const task of generationJobs.values()){
+    const id=task.imageId??task.job.workflow?.scene.image_id;
+    if(id&&(!task.cancelled||task.pending.size))ids.add(id);
+  }
   return ids;
 }
 function galleryDisplayImages(){
@@ -27,9 +42,10 @@ function galleryDisplayImages(){
   return [...images.filter(image=>active.has(image.id)),...images.filter(image=>!active.has(image.id))];
 }
 function refreshGalleryTaskOrder(){
-  const active=galleryTaskImageIds(),signature=JSON.stringify(images.filter(image=>active.has(image.id)).map(image=>image.id));
+  const active=galleryTaskImageIds();
+  rememberGalleryTaskOrder(active);
+  const signature=JSON.stringify(images.filter(image=>active.has(image.id)).map(image=>image.id));
   if(signature===galleryTaskOrderSignature||galleryDrag||galleryOrderBusy)return;
-  galleryTaskOrderSignature=signature;
   renderGallery();
 }
 function renderAIActivity(state){
@@ -54,6 +70,7 @@ function renderAIActivity(state){
   $('aiRequestUsage').textContent=parts.length?parts.join(' · ')+' tokens':'';
 }
 function selectedAIRequest(){return aiRequests.get(aiSelectedRequestId);}
+function aiRequestInputText(task){return task?(task.inputText??task.activity.input_text??task.paste?.text??''):'';}
 function renderAIRequests(){
   const picker=$('aiRequestSelect');picker.replaceChildren();
   for(const task of aiRequests.values()){
@@ -68,6 +85,7 @@ function renderAIRequests(){
   $('chatManualApply').hidden=!chatPending;$('chatManualApply').disabled=!!task?.applying;
   $('aiRequestPaste').hidden=!task?.paste?.result;
   $('aiRequestCopy').hidden=!task?.result&&!task?.paste?.result&&!task?.activity?.raw_text&&!task?.activity?.preview;
+  $('aiRequestInputCopy').hidden=!aiRequestInputText(task);
   $('aiStatusClear').disabled=!!(task?.running||task?.applying||['submitted','running'].includes(task?.activity.auto_generation?.status));
   renderChatTaskCounts();
   refreshGalleryTaskOrder();
@@ -135,7 +153,7 @@ async function loadAIActivity(){
 }
 function beginAIRequest(selection,operation,snapshot={}){
   const id=newPromptCoreId(),cid=snapshot.cid??chatConversations.active,workspaceId=snapshot.workspaceId??currentAIWorkspace();
-  const request={...snapshot,pid:selection.pid,id,cid,workspaceId,model:selection.model,operation,owned:true,running:true,
+  const request={...snapshot,inputText:snapshot.message??snapshot.paste?.text??'',pid:selection.pid,id,cid,workspaceId,model:selection.model,operation,owned:true,running:true,
     conversationTitle:snapshot.conversationTitle??(workspaceId===currentAIWorkspace()&&selection.pid===currentAI()?chatConversations.items.find(item=>item.id===cid)?.title||cid:cid),workspaceTitle:snapshot.workspaceTitle||snapshot.target?.draft?.title||workspaceId,
     watchEpoch:0,activityRevision:0,sequence:++aiRequestSequence,
     activity:{request_id:id,model:selection.model,operation,status:'sending',message:'',elapsed:0,
@@ -166,6 +184,7 @@ function bindAIStatus(){
   $('aiRequestSelect').onchange=()=>selectAIRequest($('aiRequestSelect').value);
   $('aiRequestPaste').onclick=()=>openAIPasteRequest(selectedAIRequest());
   $('aiRequestCopy').onclick=()=>{const task=selectedAIRequest();copyText(task.result?chatOutputText(task.result):task.paste?.result?task.paste.result.groups.map(group=>outputAIPasteGroupText(group,task.paste.result)).join('\n\n'):task.activity.raw_text||task.activity.preview);};
+  $('aiRequestInputCopy').onclick=()=>copyText(aiRequestInputText(selectedAIRequest()));
   $('aiStatusClear').onclick=async()=>{
     const task=selectedAIRequest();if(!task||task.running||task.applying)return;
     await api.ai_clear_status(task.pid,task.id,task.workspaceId);aiRequests.delete(task.id);

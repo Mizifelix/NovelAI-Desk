@@ -33,7 +33,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   filter_outbound_draft, filter_outbound_context,
                                   has_outbound_protection)
 
-VERSION = '2.0.13-public.1'
+VERSION = '2.0.18-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -571,7 +571,7 @@ class Store:
                 raise
             return row['id']
 
-    def archive(self, data, title, snapshot=None, folder=None):
+    def archive(self, data, title, snapshot=None, folder=None, parent_id=None):
         with self.lock:
             from gallery_folders import archive_destination
             folder = archive_destination(self, folder)
@@ -601,6 +601,8 @@ class Store:
                 im.convert('RGB').save(self.root / 'thumbs' / (digest + '.jpg'), quality=82)
             self.run('INSERT INTO images VALUES (?,?,?,?,?,0,?)',
                      (digest, filename, title, dumps(snapshot), dumps(meta), time.time()))
+            from image_lineage import record_generated
+            record_generated(self, digest, parent_id)
             return digest
 
 
@@ -824,7 +826,7 @@ class Api:
                 'ai_auto_generate': self._store.get('ai_auto_generate', False),
                 'draft_image_id': self._store.get('draft_image_id', None),
                 'presets': self.presets(), 'images': self.images('', False, gallery_folder),
-                'prompt_chunks': self.prompt_chunks(),
+                'prompt_chunks': self.prompt_chunks(), 'image_lineages': self.image_lineages(),
                 'send_filter': load_send_filter(self._store),
                 'folders': self.folders(), 'gallery_folder': gallery_folder,
                 'archive_folder': self._store.get('archive_folder', None),
@@ -1020,7 +1022,7 @@ class Api:
         return self.ai_prompt_budget(draft)
 
     def ai_ask(self, pid, message, model, context, reasoning, attachment_ids, request_id,
-               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None):
+               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None, reverse_images=None):
         from ai_attachments import decode_attachment, MAX_BYTES, MAX_TOTAL
         from prompt_core import compose_prompt_cores
         if not isinstance(context, dict):
@@ -1041,6 +1043,14 @@ class Api:
         budget_draft = filter_outbound_draft(budget_draft, send_filter)
         context = {**context, 'token_budget': {**self.ai_prompt_budget(budget_draft), 'advanced_prompts_enabled': enabled}}
         attachments = list(self._attachments.resolve(attachment_ids))
+        if reverse_images is not None:
+            from image_prompt_reverse import prepare_request
+            if current_image_id is not None:
+                raise ValueError('示例反推已包含图片，请勿重复添加当前图')
+            if self._ai.image_input_support(pid, model, chatgpt_profile_id) is False:
+                raise ValueError('所选模型不支持看图，请选择支持图片输入的模型')
+            context, visual = prepare_request(self._store, workspace_id, reverse_images, context)
+            attachments = visual + attachments
         if current_image_id is not None:
             if not isinstance(current_image_id, str) or not current_image_id:
                 raise ValueError('请选择要参考的当前图片')
@@ -1063,6 +1073,38 @@ class Api:
         reply = self._ai.ask(pid,message,model,context,reasoning,attachments,request_id,send_filter,allow_empty,conversation_id,chatgpt_profile_id,workspace_id)
         self._attachments.consumed(attachment_ids)
         return reply
+
+    def image_reverse_state(self, image_id):
+        from image_prompt_reverse import state
+        return state(self._store, image_id)
+
+    def image_reverse_use(self, image_id):
+        from image_prompt_reverse import set_example
+        return set_example(self._store, image_id)
+
+    def image_reverse_import(self, filename, encoded):
+        from image_prompt_reverse import set_example
+        if not isinstance(filename, str) or not isinstance(encoded, str) or len(encoded) > 70 * 1024 * 1024:
+            raise ValueError('请选择 50 MB 以内的示例图片')
+        data = base64.b64decode(encoded, validate=True)
+        if len(data) > 50 * 1024 * 1024:
+            raise ValueError('单张图片限 50 MB')
+        with self._store.lock:
+            image_id = self._store.archive(data, Path(filename).stem)
+            set_example(self._store, image_id)
+        return image_id
+
+    def ai_image_processing_targets(self, action, ids=None, skip_completed=True):
+        from image_processing import targets
+        return targets(self._store, action, ids, skip_completed)
+
+    def image_organizing_settings(self):
+        from image_processing import DEFAULT_SETTINGS
+        return self._store.get('image_organizing_settings', DEFAULT_SETTINGS)
+
+    def save_image_organizing_settings(self, value):
+        from image_processing import save_settings
+        return save_settings(self._store, value)
 
     def ai_image_library_targets(self):
         return self._store.run('SELECT id,title FROM images ORDER BY created,id')
@@ -1148,6 +1190,8 @@ class Api:
                 result['classification'] = self._record_character_sort(image_id, {'status':status,'message':result['message'],
                     'source_mode':source_mode,'model':model,'request_id':request_id,'character':suggestion['character'],'folder':suggestion['folder']})
                 if result['classified']:
+                    from image_processing import record_success
+                    record_success(self._store, image_id, 'character', model, request_id)
                     result['image'] = self.image(image_id)
         except Exception as error:
             self._record_character_sort(image_id, {'status':'error','message':str(error),'source_mode':source_mode,'model':model,'request_id':request_id})
@@ -1200,6 +1244,8 @@ class Api:
                             directory.rmdir()
                         raise
                     result.update(renamed=True,organized=True,image=self.image(image_id),message='已命名并归档到 '+suggestion['folder'])
+                    from image_processing import record_success
+                    record_success(self._store, image_id, 'organize', model, request_id)
         except Exception as error:
             self._ai.applied(pid,request_id,False,'整理保存失败：'+str(error),workspace_id)
             raise
@@ -1239,6 +1285,8 @@ class Api:
                         try:
                             self._store.rename_image(image_id, title)
                             result.update(title=title,renamed=True,image=self.image(image_id),message='图片名称已更新')
+                            from image_processing import record_success
+                            record_success(self._store, image_id, 'name', model, request_id)
                             break
                         except FileExistsError:
                             suffix += 1
@@ -1389,8 +1437,11 @@ class Api:
         with self._store.lock:
             value = self._store.get('workspace_tabs_v2', {'ids': [], 'active': None})
             rows = {row['id']: row for row in self._store.run('SELECT id, title FROM images')}
-            return {'images': [rows[iid] for iid in value['ids'] if iid in rows],
-                    'active': value['active'] if value['active'] in rows else None}
+            current = {'ids': [iid for iid in value['ids'] if iid in rows],
+                       'active': value['active'] if value['active'] in rows else None}
+            if current != value:
+                self._store.put('workspace_tabs_v2', current)
+            return {'images': [rows[iid] for iid in current['ids']], 'active': current['active']}
 
     def save_workspace_tabs(self, value):
         if not isinstance(value, dict) or set(value) != {'ids', 'active'}:
@@ -1401,10 +1452,10 @@ class Api:
             raise ValueError('工作区标签无效')
         with self._store.lock:
             existing = {row['id'] for row in self._store.run('SELECT id FROM images')}
-            if not set(ids).issubset(existing) or (active is not None and active not in existing):
-                raise ValueError('图片记录已变化，请刷新工作区')
-            self._store.put('workspace_tabs_v2', {'ids': list(ids), 'active': active})
-        return True
+            current = {'ids': [iid for iid in ids if iid in existing],
+                       'active': active if active in existing else None}
+            self._store.put('workspace_tabs_v2', current)
+        return current
 
     def image_prompt_comparison(self, image_id):
         from prompt_comparison import read_comparison
@@ -1698,32 +1749,75 @@ class Api:
         subprocess.Popen(['explorer.exe', '/select,', str(path)])
         return str(path)
 
-    def _gallery_rows(self, query, favorite, folder):
+    def image_lineages(self):
+        from image_lineage import catalog
+        return catalog(self._store)
+
+    def set_image_parent(self, ids, parent_id):
+        from image_lineage import set_parent
+        return set_parent(self._store, ids, parent_id)
+
+    def save_image_lineage_settings(self, ids, parent_id, name):
+        from image_lineage import save_settings
+        return save_settings(self._store, ids, parent_id, name)
+
+    def image_lineage_thumbnails(self, ids):
+        if not isinstance(ids, list) or any(not isinstance(iid, str) or not iid for iid in ids):
+            raise ValueError('图片标识无效')
+        with self._store.lock:
+            existing = {row['id'] for row in self._store.run('SELECT id FROM images')}
+            result = {}
+            for iid in dict.fromkeys(ids):
+                path = self._store.root / 'thumbs' / (iid + '.jpg') if iid in existing else None
+                result[iid] = data_url(path.read_bytes(), 'image/jpeg') if path is not None and path.is_file() else None
+            return result
+
+    def promote_images(self, ids):
+        if not isinstance(ids, list) or any(not isinstance(iid, str) or not iid for iid in ids):
+            raise ValueError('任务图片标识无效')
+        with self._store.lock:
+            order = [row['id'] for row in self._gallery_rows('', False, None)]
+            existing = set(order)
+            front = list(dict.fromkeys(iid for iid in ids if iid in existing))
+            selected = set(front)
+            self._store.put('gallery_order_v1', front + [iid for iid in order if iid not in selected])
+            return front
+
+    def _gallery_rows(self, query, favorite, folder, lineage=None):
         if not isinstance(query, str) or type(favorite) is not bool or (folder is not None and not isinstance(folder, str)):
             raise ValueError('图库筛选条件无效')
         if folder is not None:
             self._store.folder_path(folder)
         rows = self._store.run(f'SELECT * FROM images WHERE (title LIKE ? OR snapshot LIKE ?) AND (?=0 OR favorite=1) AND (? IS NULL OR {FOLDER_SQL}=?) ORDER BY created DESC, id',
                                ('%' + query + '%', '%' + query + '%', int(favorite), folder, folder))
+        if lineage is not None:
+            if not isinstance(lineage, str) or not lineage:
+                raise ValueError('图谱系筛选无效')
+            members = {item['id'] for item in self.image_lineages()['images']
+                       if item['parent_id'] is None} if lineage == '@roots' else {
+                       item['id'] for item in self.image_lineages()['images'] if item['root_id'] == lineage}
+            rows = [row for row in rows if row['id'] in members]
         positions = {iid: index for index, iid in enumerate(self._store.get('gallery_order_v1', []))}
         rows.sort(key=lambda row: (row['id'] in positions, positions.get(row['id'], 0)))
         return rows
 
-    def images(self, query, favorite, folder=None):
-        rows = self._gallery_rows(query, favorite, folder)[:150]
-        classifications = self.character_sort_statuses()
-        return [{'character_sort': classifications.get(r['id']), 'id': r['id'], 'title': r['title'], 'favorite': r['favorite'], 'created': r['created'],
-                 'folder': Path(r['filename']).parent.name,
-                 'thumb': data_url((self._store.root / 'thumbs' / (r['id'] + '.jpg')).read_bytes(), 'image/jpeg')}
-                for r in rows]
+    def images(self, query, favorite, folder=None, lineage=None):
+        with self._store.lock:
+            rows = self._gallery_rows(query, favorite, folder, lineage)[:150]
+            classifications = self.character_sort_statuses()
+            ancestry = {item['id']: item for item in self.image_lineages()['images']}
+            return [{'lineage': ancestry[r['id']], 'character_sort': classifications.get(r['id']), 'id': r['id'], 'title': r['title'], 'favorite': r['favorite'], 'created': r['created'],
+                     'folder': Path(r['filename']).parent.name,
+                     'thumb': data_url((self._store.root / 'thumbs' / (r['id'] + '.jpg')).read_bytes(), 'image/jpeg')}
+                    for r in rows]
 
-    def reorder_images(self, ids, query, favorite, folder=None):
+    def reorder_images(self, ids, query, favorite, folder=None, lineage=None):
         if not isinstance(ids, list) or not 1 <= len(ids) <= 150 or any(not isinstance(iid, str) for iid in ids):
             raise ValueError('请选择 1–150 张图库图片排序')
         if len(ids) != len(set(ids)):
             raise ValueError('图片排序不能重复')
         with self._store.lock:
-            visible = self._gallery_rows(query, favorite, folder)[:150]
+            visible = self._gallery_rows(query, favorite, folder, lineage)[:150]
             selected = set(ids)
             if selected != {row['id'] for row in visible}:
                 raise ValueError('图库内容已变化，请刷新后重新拖动')
@@ -1731,7 +1825,7 @@ class Api:
             replacements = iter(ids)
             order = [next(replacements) if row['id'] in selected else row['id'] for row in ordered]
             self._store.put('gallery_order_v1', order)
-            return self.images(query, favorite, folder)
+            return self.images(query, favorite, folder, lineage)
 
     def image(self, iid):
         with self._store.lock:
@@ -1921,7 +2015,9 @@ class Api:
     def cancel_generation(self, request_ids):
         return self._generation_queue.cancel(request_ids)
 
-    def generate(self, draft, max_cost=0, send_filter=None, destination=None, request_id=None):
+    def generate(self, draft, max_cost=0, send_filter=None, destination=None, request_id=None, source_image_id=None):
+        from image_lineage import capture_parent
+        parent_id = capture_parent(self._store, source_image_id)
         draft = copy.deepcopy(draft)
         draft.setdefault('precise_references', [])
         send_filter = copy.deepcopy(send_filter)
@@ -1960,7 +2056,7 @@ class Api:
                     for name in archive.namelist():
                         if Path(name).suffix.lower() in ('.png', '.webp'):
                             title = draft['title'].strip() or ' · '.join(c['name'] for c in draft['characters']) or time.strftime('%m-%d %H:%M')
-                            ids.append(self._store.archive(archive.read(name), title, snapshot, folder=folder))
+                            ids.append(self._store.archive(archive.read(name), title, snapshot, folder=folder, parent_id=parent_id))
                 if not ids:
                     raise ValueError('返回结果中没有图片')
                 if 'workflow' in draft:
@@ -1980,7 +2076,7 @@ def main():
     import webview
     ui = Path(__file__).parent / 'ui'
     html = (ui / 'index.html').read_text(encoding='utf-8')
-    html = html.replace('/* APP_CSS */', '\n'.join((ui / name).read_text(encoding='utf-8') for name in ('style.css', 'workspace-tabs.css', 'prompt-inspector.css', 'prompt-compare.css', 'v2.css', 'v2-parameter-diff.css', 'prompt-tags.css', 'image-naming.css', 'workflow-core.css', 'ai-auto-generation.css', 'precise-reference.css', 'gallery-layout.css', 'ai-quick-tools.css')))
+    html = html.replace('/* APP_CSS */', '\n'.join((ui / name).read_text(encoding='utf-8') for name in ('style.css', 'workspace-tabs.css', 'prompt-inspector.css', 'prompt-compare.css', 'v2.css', 'v2-parameter-diff.css', 'prompt-tags.css', 'image-naming.css', 'workflow-core.css', 'ai-auto-generation.css', 'precise-reference.css', 'gallery-layout.css', 'image-lineage.css', 'ai-quick-tools.css', 'image-prompt-reverse.css')))
     html = html.replace('// SEND_FILTER_JS', (ui / 'send-filter.js').read_text(encoding='utf-8'))
     html = html.replace('// APP_JS', (ui / 'app.js').read_text(encoding='utf-8'))
     html = html.replace('// WORKFLOW_JS', (ui / 'workflow.js').read_text(encoding='utf-8'))
@@ -1994,7 +2090,7 @@ def main():
     html = html.replace('// ADVANCED_PROMPTS_JS', (ui / 'advanced-prompts.js').read_text(encoding='utf-8'))
     html = html.replace('// AI_PROMPT_VERSIONS_JS', (ui / 'ai-prompt-versions.js').read_text(encoding='utf-8'))
     html = html.replace('// PRECISE_REFERENCE_JS', (ui / 'precise-reference.js').read_text(encoding='utf-8'))
-    for name in ('workspace-tabs', 'prompt-inspector', 'prompt-compare', 'v2-input', 'v2-ai-composer', 'v2-parameter-diff', 'prompt-tags', 'image-naming', 'workflow-core', 'preset-undo', 'ai-auto-generation', 'gallery-layout', 'character-sorting', 'ai-quick-tools', 'folder-removal'):
+    for name in ('workspace-tabs', 'prompt-inspector', 'prompt-compare', 'v2-input', 'v2-ai-composer', 'v2-parameter-diff', 'prompt-tags', 'image-naming', 'workflow-core', 'preset-undo', 'ai-auto-generation', 'gallery-layout', 'image-lineage', 'character-sorting', 'ai-quick-tools', 'folder-removal', 'image-prompt-reverse'):
         html = html.replace('// ' + name.upper().replace('-', '_') + '_JS', (ui / (name + '.js')).read_text(encoding='utf-8'))
     api._window = webview.create_window('NovelAI Desk', html=html, js_api=api,
                                         width=1440, height=900, min_size=(1080, 720),

@@ -193,3 +193,13 @@ body.workspace26.workspace-v2{--bg:#161514;--panel:#1d1c1a;--field:#181715;--lin
 /* Preset replacement toggle */
 .workspace26.workspace-v2 .preset-card.active{background:#362c1d;border-color:#b89a5d;box-shadow:inset 3px 0 0 #d0ae67}
 .workspace26.workspace-v2 .preset-card.active .preset-avatar{background:#514024;color:#f0d897}
+
+/* Image lineages share the existing gallery toolbar, not another editor panel. */
+.gallery-selection-heading{flex-wrap:wrap;gap:6px}
+.lineage-picker{display:flex;align-items:center;gap:6px;flex:1;min-width:130px;font-size:11px}
+.lineage-picker select{width:100%;min-width:0;max-width:220px;padding:4px 6px;font-size:11px}
+.thumb-lineage{position:absolute;top:5px;left:5px;background:rgba(22,21,20,.86);color:var(--accent);border:1px solid var(--line);border-radius:4px;padding:1px 4px;font-size:9px;font-style:normal;pointer-events:none}
+.image-lineage-tree{display:flex;flex-direction:column;gap:4px;max-height:40vh;overflow:auto;margin-top:12px}
+.lineage-node{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
+#imageLineageDialog{width:min(580px,90vw)}
+#lineageParentSearch{margin-bottom:6px}

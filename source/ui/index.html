@@ -9,7 +9,7 @@
 </head>
 <body class="workspace26 workspace-v2">
 <header class="topbar">
-  <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong><span class="branch-badge">v2</span></div><label class="advanced-prompts-toggle"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="高级提示词"><span class="advanced-prompts-track" aria-hidden="true"></span><span>高级提示词</span></label></div>
+  <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong><span class="branch-badge">v2</span></div><nav class="lineage-major-tabs" aria-label="客户端大类"><button id="lineageEditorTab" class="active" aria-pressed="true">编辑工作台</button><button id="lineageBrowseTab" aria-pressed="false">图谱系</button></nav><label class="advanced-prompts-toggle"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="高级提示词"><span class="advanced-prompts-track" aria-hidden="true"></span><span>高级提示词</span></label></div>
   <div class="top-actions"><button id="toggleAI" class="quiet" type="button" aria-pressed="true">AI 助手</button><button id="focusEditor" class="quiet" type="button" aria-pressed="false">专注编辑</button><span class="save-status" id="saveStatus">本地工作台</span><button id="workflowToggle" class="accent-btn">分镜工作流</button><button id="importBtn" class="quiet">↥ 导入图片</button><button id="historyBtn" class="quiet">草稿历史</button><button id="accountBtn" class="account"><i></i><span id="accountLabel">连接账号</span></button></div>
 </header>
 <main class="workspace">
@@ -33,7 +33,7 @@
       <section id="aiRequestPanel" class="ai-request-panel" hidden aria-live="polite">
         <select id="aiRequestSelect" aria-label="查看 AI 任务"></select>
         <div class="ai-request-heading"><strong id="aiRequestState"></strong><span id="aiRequestTime"></span><button id="aiStatusClear" type="button" title="清除这次状态" aria-label="清除这次状态">×</button></div>
-        <div id="aiRequestMeta"></div><div id="aiRequestMessage"></div><button id="aiRequestPaste" type="button" class="quiet" hidden>查看分框结果</button><button id="aiRequestCopy" type="button" class="quiet" hidden>复制结果</button>
+        <div id="aiRequestMeta"></div><div id="aiRequestMessage"></div><button id="aiRequestPaste" type="button" class="quiet" hidden>查看分框结果</button><button id="aiRequestInputCopy" type="button" class="quiet" hidden>复制我的指令</button><button id="aiRequestCopy" type="button" class="quiet" hidden>复制结果</button>
         <details><summary>公开思考摘要</summary><pre id="aiReasoningText"></pre></details>
         <details><summary>返回详情</summary><div id="aiRequestTimeline"></div><div id="aiRequestUsage"></div><pre id="aiResponseText"></pre></details>
       </section>
@@ -142,11 +142,19 @@
     <div class="image-toolbar"><span id="imageSummary">—</span><button id="zoomImageBtn" class="quiet" disabled>放大预览</button><button id="inspectBtn" class="quiet" disabled>提示词参数</button><button id="reuseBtn" class="accent-btn" disabled>载入 ↗</button></div>
     <div class="gallery-heading"><h2>图库 <span id="imageCount" class="counter">0</span></h2><div><input id="imageSearch" placeholder="搜索图片 / 提示词" aria-label="搜索图片"><button id="favoriteFilter" class="icon-btn" title="只看收藏">☆</button></div></div>
     <div class="folder-controls"><label>浏览<select id="galleryFolder" aria-label="浏览角色文件夹"></select></label><button id="deleteFolderBtn" class="icon-btn" title="删除当前分类，图片移到未分类" aria-label="删除当前分类" disabled>⌫</button><label>存入<select id="archiveFolder" aria-label="新图片保存到"></select></label><button id="newFolderBtn" class="quiet" title="新建角色文件夹">＋文件夹</button><button id="openGalleryFolder" class="icon-btn" title="打开当前文件夹">↗</button></div>
-    <div class="gallery-selection-heading"><span title="拖动图片排序；点击载入；Ctrl+点击多选，Shift+点击连选">图库</span><button id="batchSelectBtn" class="quiet" title="Ctrl+点击多选 · Shift+点击连选">多选</button></div>
+    <div class="gallery-selection-heading"><span title="拖动图片排序；点击载入；Ctrl+点击多选，Shift+点击连选">图库</span><label class="lineage-picker">谱系筛选<select id="galleryLineage" aria-label="图谱系快速分类"></select></label><button id="showImageLineage" class="quiet" disabled>同系</button><button id="manageImageLineage" class="quiet" disabled>归系</button><button id="batchSelectBtn" class="quiet" title="Ctrl+点击多选 · Shift+点击连选">多选</button></div>
     <div id="batchBar" class="batch-bar" hidden><span id="batchCount">已选 0</span><button id="selectAllImages" class="quiet">全选当前列表</button><button id="clearImageSelection" class="quiet">清除选择</button><button id="moveBatchBtn" class="quiet" disabled>移至文件夹</button><button id="deleteBatchBtn" class="quiet danger" disabled>永久删除</button><button id="cancelImageSelection" class="quiet">取消</button></div>
     <div id="gallery" class="gallery"></div>
   </section>
 </main>
+
+<section id="lineageWorkspace" class="lineage-workspace" aria-label="图谱系" hidden>
+  <div class="lineage-browser-heading"><div class="lineage-browser-title"><h1>图谱系</h1><span id="lineageBrowserCount" class="subtle"></span></div><div class="lineage-browser-tools"><input id="lineageBrowserSearch" placeholder="搜索母系或分支名称" aria-label="搜索谱系"><select id="lineageFamilyFilter" aria-label="母系范围"><option value="all">全部母系</option><option value="branched">有子系</option></select><button id="lineageBrowserRefresh" class="quiet">刷新</button><button id="lineageReturnEditor" class="quiet">返回编辑</button></div></div>
+  <nav id="lineageBreadcrumbs" class="lineage-breadcrumbs" aria-label="谱系路径"></nav>
+  <div id="lineageBrowserStatus" class="chat-status" role="status"></div>
+  <div id="lineageBrowserBody" class="lineage-browser-body"><aside id="lineageBranchRail" class="lineage-branch-rail" aria-label="当前母系的分支" hidden><div class="lineage-rail-heading"><strong>分支导航</strong><button id="lineageExpandBranches" class="quiet">展开全部</button></div><div id="lineageBranchTree"></div></aside><div id="lineageBrowserScroll" class="lineage-browser-scroll"><div id="lineageBrowserContent"></div></div></div>
+</section>
+
 <div id="toast" role="status" hidden></div>
 
 
@@ -159,6 +167,7 @@
 <dialog id="historyDialog"><div class="modal-content"><div class="modal-heading"><h2>草稿历史</h2><button class="close" data-close="historyDialog">×</button></div><div id="historyList" class="history-list"></div></div></dialog>
 <dialog id="folderDialog"><form class="modal-content"><div class="modal-heading"><h2>新建角色文件夹</h2><button type="button" class="close" data-close="folderDialog">×</button></div><label>角色 / 文件夹名称<input id="folderName" maxlength="64" autocomplete="off" required></label><div class="modal-actions"><button id="confirmFolder" type="button" class="primary">创建并存入</button></div></form></dialog>
 <dialog id="moveDialog"><form class="modal-content"><div class="modal-heading"><h2 id="moveDialogTitle">移动图片</h2><button type="button" id="moveDialogClose" class="close" data-close="moveDialog" aria-label="关闭">×</button></div><div class="move-folder-picker"><label>移至<select id="moveFolder" aria-label="移动到文件夹"></select></label><button type="button" id="moveCreateFolder" class="quiet">＋新建文件夹</button></div><label id="moveNewFolderRow" hidden>新文件夹名称<input id="moveNewFolder" maxlength="64" autocomplete="off"></label><div class="modal-actions"><button type="button" id="confirmMove" class="primary">移动</button></div></form></dialog>
+<dialog id="imageLineageDialog"><div class="modal-content"><div class="modal-heading"><h2>图谱系</h2><button type="button" class="close" data-close="imageLineageDialog" aria-label="关闭">×</button></div><strong id="lineageEditCount"></strong><label id="lineageBranchNameRow">母系 / 分支名称<input id="lineageBranchName" maxlength="120" placeholder="留空沿用图片名称" autocomplete="off"></label><label>上级图片<input id="lineageParentSearch" placeholder="搜索图片名称" autocomplete="off"><select id="lineageParent" aria-label="选择上级图片或独立母图"></select></label><div id="lineageEditStatus" class="chat-status error" role="status"></div><div id="imageLineageTree" class="image-lineage-tree"></div><div class="modal-actions"><button type="button" id="lineageSave" class="primary">保存归属</button></div></div></dialog>
 <dialog id="stepCostDialog" class="step-cost-dialog"><div class="modal-content"><div class="modal-heading"><h2>Steps 费用对照 · 点击应用</h2><button class="close" data-close="stepCostDialog">×</button></div><p id="stepCostContext" class="subtle"></p><div id="stepCosts" class="step-costs"></div><p class="subtle">预计点数按当前账号计算；V5 额度耗尽后按点数计费。</p></div></dialog>
 <dialog id="trashDialog" class="trash-dialog"><div class="modal-content"><div class="modal-heading"><h2>清空旧回收站</h2><button class="close" data-close="trashDialog">×</button></div><div id="trashList" class="trash-list"></div><div class="modal-actions"><button id="emptyTrashBtn" class="quiet danger">全部永久删除</button></div></div></dialog>
 <dialog id="deleteDialog"><div class="modal-content"><div class="modal-heading"><h2 id="deleteDialogTitle">永久删除这张图片？</h2></div><p id="deleteTarget" class="delete-target"></p><div id="deletePreviewList" class="delete-preview-list"></div><p class="subtle">同时删除图片、提示词参数和缩略图，不保留副本，无法撤销。</p><div class="modal-actions"><button id="deleteCancel" class="quiet">取消</button><button id="deleteConfirm" class="primary danger-solid">永久删除</button></div></div></dialog>
@@ -228,11 +237,13 @@
 <script>// V2_INPUT_JS</script>
 <script>// V2_AI_COMPOSER_JS</script>
 <script>// AI_QUICK_TOOLS_JS</script>
-<script>// FOLDER_REMOVAL_JS</script>
+<script>// FOLDER_REMOVAL_JS
+// IMAGE_PROMPT_REVERSE_JS</script>
 <script>// V2_PARAMETER_DIFF_JS</script>
 <script>// PROMPT_TAGS_JS</script>
 <script>// IMAGE_NAMING_JS</script>
 <script>// GALLERY_LAYOUT_JS</script>
+<script>// IMAGE_LINEAGE_JS</script>
 <script>// CHARACTER_SORTING_JS</script>
 <script>// WORKFLOW_CORE_JS</script>
 <script>// PRESET_UNDO_JS</script>

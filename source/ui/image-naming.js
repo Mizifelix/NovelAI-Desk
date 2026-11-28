@@ -1,6 +1,7 @@
 'use strict';
 const imageNameJobs=new Map(),imageNamingModes=new Map(),imageOrganizeQueued=new Set();
-let imageNamingDefaultMode='prompt',imageOrganizeBatch=null;
+let imageNamingDefaultMode='prompt',imageOrganizeBatch=null,imageParallelBatch=null;
+let imageOrganizingSettings={repeat:'skip',parallel_count:4,operation:'organize',scope:'all'},imageOrganizingSave=Promise.resolve();
 let imageNamingState=null,imageNamingOptions=null,imageNamingLoading=false,imageNamingRevision=0,imageNamingError='';
 let imageNamingSave=Promise.resolve(),imageNamingConnections='';
 const imageNamingCatalogs=new Map();
@@ -94,6 +95,7 @@ function syncImageOrganizingBatchUI(){
   $('imageAINameBatchStop').disabled=!!imageOrganizeBatch?.cancelled;
   $('imageAINameBatchStatus').textContent=imageOrganizeBatch?.message||'';
   $('imageAIOrganizeBatchStatus').textContent=imageOrganizeBatch?.message||'';
+  syncImageParallelUI();
 }
 function syncImageNamingUI(){
   const button=$('imageAINameBtn');if(!button)return;
@@ -115,7 +117,7 @@ function syncImageNamingUI(){
   $('imageAINameStatus').classList.toggle('error',!!imageNamingError||!!job?.error);
   $('imageAINameCandidate').hidden=!!job?.character||!job?.result||job.result.renamed||running;
   $('imageAINameCandidate').disabled=!id||selected.missing;
-  $('imageAIToolsStatus').textContent=imageNamingError||(imageOrganizeBatch?.running?imageOrganizeBatch.message:running?job.message:imageNamingState?.profiles[imageNamingState.active]?.model||'选择模型');
+  $('imageAIToolsStatus').textContent=imageNamingError||(imageParallelBatch?.running?imageParallelBatch.message:imageOrganizeBatch?.running?imageOrganizeBatch.message:running?job.message:imageNamingState?.profiles[imageNamingState.active]?.model||'选择模型');
   syncImageOrganizingBatchUI();syncCharacterSortingUI();
 }
 function imageNamingSelection(character=false){
@@ -168,38 +170,81 @@ async function requestImageAIName(organize=false,character=false){
   if(!selected||selected.missing||switchingImage||!imageNamingReady()||imageOrganizeQueued.has(selected.id))return;
   return runImageAIAction({id:selected.id,title:selected.title},imageNamingSelection(character),organize,character);
 }
-async function requestImageAIBatchOrganize(organize=true,all=false,character=false,unrecognized=false){
-  if(imageOrganizeBatch?.running||deletingImage||movingImages||!imageNamingReady())return;
-  const options=imageNamingSelection(character),batch={running:true,character,cancelled:false,total:0,done:0,failed:0,skipped:0,message:all?'正在读取全部图片…':'正在准备所选图片…'};
-  imageOrganizeBatch=batch;syncImageNamingUI();
-  let chosen=[];
+async function requestImageAIBatchOrganize(organize=true,all=false,character=false,unrecognized=false,parallel=false){
+  if((parallel?imageParallelBatch:imageOrganizeBatch)?.running||deletingImage||movingImages||!imageNamingReady())return;
+  const settings=clone(imageOrganizingSettings),options=imageNamingSelection(character),selection=all?null:[...batchSelection];
+  const concurrency=parallel?settings.parallel_count:1;
+  if(!Number.isSafeInteger(concurrency)||concurrency<1){toast('并行数量须为正整数',true);return;}
+  const batch={running:true,character,cancelled:false,total:0,done:0,failed:0,skipped:0,active:0,queued:new Set(),message:'正在读取图片…'};
+  if(parallel)imageParallelBatch=batch;else imageOrganizeBatch=batch;
+  syncImageNamingUI();
+  const update=()=>{
+    batch.message=`${parallel?'并行 · ':''}${character?'已按角色归档':organize?'已整理':'已命名'} ${batch.done} / ${batch.total}${batch.active?' · 进行中 '+batch.active:''}${batch.failed?' · 未完成 '+batch.failed:''}${batch.skipped?' · 跳过 '+batch.skipped:''}`;
+    syncImageNamingUI();
+  };
   try{
-    const targets=unrecognized?await api.ai_unrecognized_image_targets():all?await api.ai_image_library_targets():images.filter(image=>batchSelection.has(image.id)&&!image.missing).map(image=>({id:image.id,title:image.title}));
-    chosen=targets.filter(image=>{
-      const job=imageNameJobs.get(image.id),done=job?.organize===organize&&!!job?.character===character&&imageActionApplied(job?.result,organize,character);
+    const action=character?'character':organize?'organize':'name',skip=settings.repeat==='skip'&&!unrecognized;
+    const targets=unrecognized?await api.ai_unrecognized_image_targets():await api.ai_image_processing_targets(action,selection,skip);
+    const chosen=targets.filter(image=>{
+      const job=imageNameJobs.get(image.id),done=skip&&job?.organize===organize&&!!job?.character===character&&imageActionApplied(job?.result,organize,character);
       if(done||job?.request.running||imageOrganizeQueued.has(image.id)){batch.skipped++;return false;}
       return true;
     });
-    batch.total=chosen.length;chosen.forEach(image=>imageOrganizeQueued.add(image.id));
-    for(const image of chosen){
-      if(batch.cancelled)break;
-      imageOrganizeQueued.delete(image.id);
-      try{
-        const result=await runImageAIAction(image,options,organize,character);
-        if(imageActionApplied(result,organize,character))batch.done++;else batch.failed++;
-      }catch(error){
-        const result=imageNameJobs.get(image.id)?.result;
-        if(imageActionApplied(result,organize,character))batch.done++;else batch.failed++;
-        toast('图片处理状态更新失败：'+(error.message||String(error)),true);
+    batch.total=chosen.length;
+    for(const image of chosen){imageOrganizeQueued.add(image.id);batch.queued.add(image.id);}
+    let cursor=0;
+    const worker=async()=>{
+      while(!batch.cancelled&&cursor<chosen.length){
+        const image=chosen[cursor++];batch.queued.delete(image.id);imageOrganizeQueued.delete(image.id);batch.active++;update();
+        try{
+          const result=await runImageAIAction(image,options,organize,character);
+          if(imageActionApplied(result,organize,character))batch.done++;else batch.failed++;
+        }catch(error){
+          if(imageActionApplied(imageNameJobs.get(image.id)?.result,organize,character))batch.done++;else batch.failed++;
+          toast('图片处理状态更新失败：'+(error.message||String(error)),true);
+        }finally{batch.active--;update();}
       }
-      batch.message=`${character?'已按角色归档':organize?'已整理':'已命名'} ${batch.done} / ${batch.total}${batch.failed?' · 未完成 '+batch.failed:''}${batch.skipped?' · 已跳过 '+batch.skipped:''}`;syncImageNamingUI();
-    }
-    if(!batch.total)batch.message=batch.skipped?'已跳过已处理或进行中的图片':'图库中没有图片';
+    };
+    await Promise.all(Array.from({length:Math.min(concurrency,chosen.length)},worker));
+    if(!batch.total)batch.message=skip?'没有待整理图片 · 已跳过已完成及进行中的图片':'没有可处理的图片';
     if(batch.cancelled)batch.message+=' · 已停止后续图片';
   }catch(error){batch.message='批量处理失败：'+(error.message||String(error));toast(batch.message,true);}
   finally{
-    chosen.forEach(image=>imageOrganizeQueued.delete(image.id));batch.running=false;syncImageNamingUI();
+    for(const id of batch.queued)imageOrganizeQueued.delete(id);
+    batch.queued.clear();batch.running=false;syncImageNamingUI();
   }
+}
+function syncImageParallelUI(){
+  const button=$('imageAIParallelStart');if(!button)return;
+  const running=!!imageParallelBatch?.running;
+  button.disabled=running||!imageNamingReady()||deletingImage||movingImages||(imageOrganizingSettings.scope==='selected'&&!batchSelection.size);
+  $('imageAIParallelStop').hidden=!running;$('imageAIParallelStop').disabled=!!imageParallelBatch?.cancelled;
+  $('imageAIParallelStatus').textContent=imageParallelBatch?.message||'';
+}
+function bindImageParallel(){
+  const repeat=document.createElement('label');repeat.className='image-organize-repeat';
+  repeat.innerHTML='整理范围<select id="imageAIRepeatMode"><option value="skip">跳过已整理图片</option><option value="all">重新整理全部图片</option></select>';
+  repeat.title='按命名、命名＋整理、角色归档分别记录完成状态；重新整理会再次调用 AI';
+  $('imageAINameAll').parentElement.before(repeat);
+  const section=document.createElement('details');section.className='image-parallel-tools';
+  section.innerHTML='<summary>并行整理</summary><div class="image-parallel-controls"><select id="imageAIParallelOperation" aria-label="并行操作"><option value="organize">命名＋整理</option><option value="character">按角色归档</option><option value="name">AI 命名</option></select><select id="imageAIParallelScope" aria-label="并行图片范围"><option value="all">整个图库</option><option value="selected">所选图片</option></select><label>同时处理<input id="imageAIParallelCount" type="number" min="1" step="1" value="4" aria-label="同时处理图片数量"></label><button id="imageAIParallelStart" type="button" class="accent-btn">开始并行</button><button id="imageAIParallelStop" type="button" class="quiet" hidden>停止后续</button></div><span id="imageAIParallelStatus" role="status"></span>';
+  $('imageAITools').append(section);
+  const controls=()=>{
+    $('imageAIRepeatMode').value=imageOrganizingSettings.repeat;$('imageAIParallelCount').value=imageOrganizingSettings.parallel_count;
+    $('imageAIParallelOperation').value=imageOrganizingSettings.operation;$('imageAIParallelScope').value=imageOrganizingSettings.scope;
+  };
+  controls();
+  const change=async()=>{
+    const count=Number($('imageAIParallelCount').value);
+    if(!Number.isSafeInteger(count)||count<1){toast('并行数量须为正整数',true);controls();return;}
+    const next={repeat:$('imageAIRepeatMode').value,parallel_count:count,operation:$('imageAIParallelOperation').value,scope:$('imageAIParallelScope').value};
+    const before=imageOrganizingSettings;imageOrganizingSettings=next;syncImageNamingUI();
+    const save=()=>api.save_image_organizing_settings(next);imageOrganizingSave=imageOrganizingSave.then(save,save);
+    try{await imageOrganizingSave;}catch(error){if(imageOrganizingSettings===next){imageOrganizingSettings=before;controls();}toast('整理设置未保存：'+error.message,true);}
+  };
+  for(const id of ['imageAIRepeatMode','imageAIParallelCount','imageAIParallelOperation','imageAIParallelScope'])$(id).onchange=change;
+  $('imageAIParallelStart').onclick=()=>requestImageAIBatchOrganize(imageOrganizingSettings.operation!=='name',imageOrganizingSettings.scope==='all',imageOrganizingSettings.operation==='character',false,true);
+  $('imageAIParallelStop').onclick=()=>{imageParallelBatch.cancelled=true;syncImageNamingUI();};
 }
 
 async function bindImageNaming(){
@@ -252,7 +297,9 @@ async function bindImageNaming(){
   batch.title='按当前命名依据逐张处理所选图片，每张一次 AI 调用；失败不影响其他图片';
   const batchStatus=document.createElement('span');batchStatus.id='imageAIOrganizeBatchStatus';batchStatus.setAttribute('role','status');
   const batchCharacter=document.createElement('button');batchCharacter.id='imageAICharacterBatch';batchCharacter.type='button';batchCharacter.className='accent-btn';batchCharacter.textContent='按角色归档';batchCharacter.onclick=()=>requestImageAIBatchOrganize(true,false,true);
-  $('batchBar').append(batch,batchCharacter,batchStatus);await bindCharacterSorting();syncImageNamingUI();
+  $('batchBar').append(batch,batchCharacter,batchStatus);
+  imageOrganizingSettings=await api.image_organizing_settings();bindImageParallel();
+  await bindCharacterSorting();syncImageNamingUI();
   imageNamingState=await api.ai_workspace_state('image-naming');
   if(!Object.keys(imageNamingState.profiles).length){imageNamingState.active=currentAI();}
   $('imageAINameProvider').value=imageNamingState.active;

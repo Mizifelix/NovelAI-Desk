@@ -342,6 +342,7 @@ function renderChatState(state) {
   $('aiStatusClear').disabled=!!(selectedAIRequest()?.running||selectedAIRequest()?.applying);
   syncV2AIComposer();
   syncImageNamingUI();
+  syncReversePromptUI();
   syncWorkflowCoreUI();
 }
 async function loadChatModels() {
@@ -401,36 +402,37 @@ async function applyChatResult(result, expectedStamp, filterSettings=effectiveSe
   await flush();
   return true;
 }
-async function sendChatPrompt() {
+async function sendChatPrompt(reverseImages=null) {
   if(chatActionsBusy())return;
   if(switchingImage){chatStatus('图片切换完成后再发送');return;}
-  const message=$('chatInput').value.trim();
-  if(!message){$('chatInput').focus();return;}
+  const input=$('chatInput').value;
+  const message=reverseImages&&!input.trim()?(reverseImages.action==='refine'?'根据示例与生成结果优化提示词。':'根据示例图反推完整提示词。'):input;
+  if(!message.trim()){$('chatInput').focus();return;}
   let request=null,failure=null;
   try {
     const workspaceId=currentAIWorkspace(),selection=clone(aiRequestSelection()),{pid,model,reasoning}=selection,profileId=pid==='chatgpt'?chatState.active:null;
     const enabled=advancedPromptsActive(),filterSettings=effectiveSendFilter(sendFilter,enabled),context=chatContext(enabled),budgetDraft={...clone(currentCoreReviewDraft()),advanced_prompts_enabled:enabled};
     const protectionSource=workflowActive?clone({positive:workflowScene().positive,negative:workflowScene().negative,characters:workflowScene().actions}):clone(draft);
-    const imageId=$('chatUseCurrentImage').checked?(selected?selected.id:null):null;
-    if($('chatUseCurrentImage').checked&&!imageId)throw new Error('请先选择要参考的图片');
+    const imageId=!reverseImages&&$('chatUseCurrentImage').checked?(selected?selected.id:null):null;
+    if(!reverseImages&&$('chatUseCurrentImage').checked&&!imageId)throw new Error('请先选择要参考的图片');
     if(imageId&&selected.missing)throw new Error('当前图片文件缺失，请重新选择图片');
     const cid=chatConversations.active,target=captureChatTarget(),attachmentIds=aiAttachments.map(a=>a.id);
-    request=beginAIRequest(selection,'prompt',{workspaceId,cid,target,profileId,filterSettings,protectionSource,context,budgetDraft,attachmentIds,imageId,message});
+    request=beginAIRequest(selection,'prompt',{workspaceId,cid,target,profileId,filterSettings,protectionSource,context,budgetDraft,attachmentIds,imageId,message,reverseImages});
     stashChatConversationDraft();
     await rememberSentAIInstruction(message);
     const sentDraftKey=chatDraftKey(workspaceId,pid,cid);
-    if(chatInputDrafts.get(sentDraftKey)?.trim()===message)chatInputDrafts.delete(sentDraftKey);
+    if(chatInputDrafts.get(sentDraftKey)?.trim()===message.trim())chatInputDrafts.delete(sentDraftKey);
     if(chatAttachmentDrafts.has(sentDraftKey)){
       const remaining=chatAttachmentDrafts.get(sentDraftKey).filter(a=>!attachmentIds.includes(a.id));
       if(remaining.length)chatAttachmentDrafts.set(sentDraftKey,remaining);else chatAttachmentDrafts.delete(sentDraftKey);
     }
     if(currentAIWorkspace()===workspaceId&&currentAI()===pid&&chatConversations.active===cid){
-      if($('chatInput').value.trim()===message)$('chatInput').value='';
+      if($('chatInput').value.trim()===message.trim())$('chatInput').value='';
       aiAttachments=aiAttachments.filter(a=>!attachmentIds.includes(a.id));renderAIAttachments();chatStatus('正在发送…');
     }
     await flush();
     request.dispatched=true;
-    const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId);
+    const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId,reverseImages);
     request.result=reply.prompts;request.conversationDeleted=reply.conversation_deleted;
     if(currentAIWorkspace()===workspaceId&&currentAI()===pid&&chatConversations.active===cid)await refreshChatConversations();
     const applied=await applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource,request);
@@ -543,7 +545,7 @@ async function bindChatGPT() {
   $('chatReasoningMode').onchange=saveAIModelOptions;
   $('chatReasoningEffort').onchange=saveAIModelOptions;
   $('chatSpeed').onchange=saveAIModelOptions;
-  $('chatSend').onclick=sendChatPrompt;
+  $('chatSend').onclick=()=>sendChatPrompt();
   $('chatInput').addEventListener('keydown',event=>{
     if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.isComposing){event.preventDefault();event.stopPropagation();sendChatPrompt();}
   });

@@ -365,10 +365,11 @@ async function savePreset(overwrite) {
 function renderGallery() {
   clearGalleryDrag();
   const taskImages=galleryTaskImageIds();
+  const taskIds=images.filter(image=>taskImages.has(image.id)).map(image=>image.id),previousTaskIds=new Set(JSON.parse(galleryTaskOrderSignature));
   $('imageCount').textContent = images.length;
   batchSelection = new Set([...batchSelection].filter(id => images.some(im => im.id === id)));
   $('gallery').classList.toggle('batch-selecting', batchSelecting);
-  $('gallery').innerHTML = images.length ? galleryDisplayImages().map(im => `<div class="thumb-item ${batchSelection.has(im.id) ? 'checked' : ''}"><button class="thumbnail ${selected && selected.id === im.id ? 'active' : ''}" data-image="${im.id}" draggable="${!batchSelecting&&!taskImages.has(im.id)}" title="${escapeHTML(im.title)}${taskImages.has(im.id)?' · 任务进行中':' · 拖动排序'}" ${batchSelecting ? `aria-pressed="${batchSelection.has(im.id)}"` : ''}><img draggable="false" src="${im.thumb}" alt="${escapeHTML(im.title)}"><small class="thumb-caption">${escapeHTML(im.title)}</small>${characterSortBadge(im)}${im.favorite ? '<span>★</span>' : ''}${batchSelecting ? `<i class="thumb-check" aria-hidden="true">${batchSelection.has(im.id) ? '✓' : ''}</i>` : ''}</button>${batchSelecting ? '' : `<button class="thumb-delete" data-delete-image="${im.id}" title="永久删除图片" aria-label="永久删除 ${escapeHTML(im.title)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg></button>`}</div>`).join('') : '<div class="empty-small">图片会保存在这里</div>';
+  $('gallery').innerHTML = images.length ? galleryDisplayImages().map(im => `<div class="thumb-item ${batchSelection.has(im.id) ? 'checked' : ''}"><button class="thumbnail ${selected && selected.id === im.id ? 'active' : ''}" data-image="${im.id}" draggable="${!batchSelecting&&!taskImages.has(im.id)}" title="${escapeHTML(im.title)}${taskImages.has(im.id)?' · 任务进行中':' · 拖动排序'}" ${batchSelecting ? `aria-pressed="${batchSelection.has(im.id)}"` : ''}><img draggable="false" src="${im.thumb}" alt="${escapeHTML(im.title)}"><small class="thumb-caption">${escapeHTML(im.title)}</small>${characterSortBadge(im)}${imageLineageBadge(im)}${im.favorite ? '<span>★</span>' : ''}${batchSelecting ? `<i class="thumb-check" aria-hidden="true">${batchSelection.has(im.id) ? '✓' : ''}</i>` : ''}</button>${batchSelecting ? '' : `<button class="thumb-delete" data-delete-image="${im.id}" title="永久删除图片" aria-label="永久删除 ${escapeHTML(im.title)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg></button>`}</div>`).join('') : '<div class="empty-small">图片会保存在这里</div>';
   $('batchBar').hidden = !batchSelecting;
   $('batchSelectBtn').textContent = batchSelecting ? '取消多选' : '多选';
   $('batchSelectBtn').setAttribute('aria-pressed', String(batchSelecting));
@@ -380,10 +381,13 @@ function renderGallery() {
   $('clearImageSelection').disabled = !batchSelection.size || deletingImage || movingImages;
   $('cancelImageSelection').disabled = deletingImage || movingImages;
   $('deleteBatchBtn').textContent = `永久删除${batchSelection.size ? '（'+batchSelection.size+'）' : ''}`;
+  galleryTaskOrderSignature=JSON.stringify(taskIds);
+  if(taskIds.some(id=>!previousTaskIds.has(id)))$('gallery').scrollTop=0;
   refreshV2WorkspaceTabs();
   syncImageNamingUI();
+  renderImageLineageControls();
 }
-function galleryView() {return {query:$('imageSearch').value.trim(),favorite:favoriteOnly,folder:galleryFolder};}
+function galleryView() {return {query:$('imageSearch').value.trim(),favorite:favoriteOnly,folder:galleryFolder,lineage:galleryLineage};}
 function galleryDropOrder(ids,source,target,after) {
   if(source===target)return ids.slice();
   const next=ids.filter(id=>id!==source),index=next.indexOf(target);
@@ -409,7 +413,7 @@ async function saveGalleryOrder(ids,view) {
   if(galleryOrderBusy)return;
   galleryOrderBusy=true;const serial=++galleryRefreshSerial,key=JSON.stringify(view);
   try {
-    const ordered=await api.reorder_images(ids,view.query,view.favorite,view.folder);
+    const ordered=await api.reorder_images(ids,view.query,view.favorite,view.folder,view.lineage);
     if(serial===galleryRefreshSerial&&key===JSON.stringify(galleryView())) {
       images=ordered;galleryLoadedView=key;renderGallery();toast('顺序已保存');
     } else await refreshImages();
@@ -479,11 +483,11 @@ async function refreshImages(background = false) {
   if (background && (galleryDrag || galleryOrderBusy)) return;
   clearGalleryDrag();
   const view=galleryView(),key=JSON.stringify(view),serial=++galleryRefreshSerial;
-  const result=await api.images(view.query,view.favorite,view.folder),nextFolders=await api.folders();
+  const result=await api.images(view.query,view.favorite,view.folder,view.lineage),nextFolders=await api.folders(),nextLineages=await api.image_lineages();
   if(serial!==galleryRefreshSerial||key!==JSON.stringify(galleryView()))return;
   if (background && (galleryDrag || galleryOrderBusy)) return;
   const moveTarget = $('moveDialog').open ? $('moveFolder').value : null;
-  images=result;folders=nextFolders;galleryLoadedView=key;
+  images=result;folders=nextFolders;imageLineages=nextLineages;galleryLoadedView=key;
   renderFolders();
   if (moveTarget !== null) $('moveFolder').value = moveTarget;
   renderGallery();
@@ -565,6 +569,7 @@ async function showTrash() {
 }
 async function browseFolder(name) {
   const serial=++galleryBrowseSerial;
+  galleryLineage=null;
   galleryFolder=name;clearGalleryDrag();
   const write=()=>api.set_gallery_folder(name);
   galleryFolderSave=galleryFolderSave.then(write,write);
@@ -665,8 +670,10 @@ async function selectImage(id) {
   renderGallery();
   syncImageNamingUI();
   syncPreciseReferenceSource();
+  void loadReversePromptState(id).catch(error=>toast('示例图状态读取失败：'+error.message,true));
 }
 async function activateGalleryImage(id) {
+  showLineageEditor();
   return queueV2WorkspaceNavigation(async()=>{
   switchingImage = true;
   try {
@@ -678,7 +685,10 @@ async function activateGalleryImage(id) {
       if (selected.missing) $('imagePreviewDialog').close();
       else updateImagePreview();
     }
-  } finally { switchingImage = false; refreshV2WorkspaceTabs(); }
+  } finally {
+    switchingImage = false; refreshV2WorkspaceTabs(); syncReversePromptUI();
+    if(selected?.id===id)void loadReversePromptState(id).catch(error=>toast('示例图状态读取失败：'+error.message,true));
+  }
   });
 }
 function nextGalleryImageId(removed) {
@@ -1001,6 +1011,7 @@ async function stopGenerationJobs() {
   if(ids.length)await api.cancel_generation(ids);
 }
 async function generate() {
+  if(lineageBrowserOpen)return;
   if ($('coreExportDialog').open || $('accountDialog').open) return;
   if(imagePromptVersionBusy||switchingImage){toast('提示词切换完成后再生成');return;}
   if (!$('accountBtn').classList.contains('connected')) { $('accountDialog').showModal(); return; }
@@ -1038,7 +1049,7 @@ async function runGenerationTask(task,saveDraft) {
       try{
         while (!task.cancelled) {
           let result;task.pending.add(requestId);watchGenerationStatus();renderGenerationJobs();
-          try{result=await api.generate(frame, approved, task.filter, {folder:task.folder},requestId);}
+          try{result=await api.generate(frame, approved, task.filter, {folder:task.folder},requestId,task.imageId??task.job.workflow?.scene.image_id??null);}
           finally{task.pending.delete(requestId);delete task.states[requestId];renderGenerationJobs();}
           if(result.status==='cancelled')return;
           if (result.status === 'insufficient') throw new Error(`点数不足：下一张预计 ${result.quote.per_image} 点，余额 ${result.quote.balance} 点`);
@@ -1051,6 +1062,7 @@ async function runGenerationTask(task,saveDraft) {
           }
           if (result.status !== 'generated') throw new Error('生成结果状态异常');
           generated=true;task.completed++;
+          void refreshReversePromptResults(task.imageId,result.ids).catch(error=>toast('图片已生成；对比更新失败：'+error.message,true));
           renderGenerationJobs();
           await refreshImages(true);
           queueGeneratedCharacterSort(result.ids,characterSorting,frame.title||'生成图片');
@@ -1668,12 +1680,14 @@ window.addEventListener('pywebviewready',async()=>{
   bindAIAutoGeneration(initial.ai_auto_generate);
   imageModelAliases=initial.model_aliases;
   draftImageId=initial.draft_image_id;draft=initial.draft;presets=initial.presets;images=initial.images;promptChunkLibrary=initial.prompt_chunks;sendFilter=initial.send_filter;
+  imageLineages=initial.image_lineages;
   folders=initial.folders;galleryFolder=initial.gallery_folder;archiveFolder=initial.archive_folder;
   galleryLoadedView=JSON.stringify(galleryView());
   $('model').innerHTML=Object.entries(initial.models).map(([value,label])=>`<option value="${value}">${label}</option>`).join('');
   if(initial.connected)$('accountLabel').textContent='连接中…';
   renderDraft();renderSendFilter();renderPresets();renderFolders();renderGallery();bind();
   bindPresetUndo();
+  bindImageLineage();
   bindWorkflowCore();
   bindV2ParameterDiff();
   $('saveStatus').textContent='● 已保存到本地';
@@ -1693,6 +1707,7 @@ window.addEventListener('pywebviewready',async()=>{
   bindV2InputComposition();
   bindV2AIComposer();
   await bindAIQuickTools();
+  bindReversePrompt();
   bindPromptTags();
   bindImageNaming();
   await bindGalleryLayout();

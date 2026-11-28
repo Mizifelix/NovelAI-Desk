@@ -3,6 +3,7 @@ let v2WorkspaceBound=false, v2WorkspaceTracked='', v2WorkspaceSaveSignature='';
 let v2WorkspaceCurrentImage=null;
 let v2WorkspaceNavigation=Promise.resolve(), v2WorkspaceSaving=Promise.resolve();
 const v2WorkspaceImages=new Map(), v2WorkspaceNodes=new Map();
+const v2WorkspaceDeletedImages=new Set();
 
 function queueV2WorkspaceNavigation(action) {
   const pending=v2WorkspaceNavigation.then(action,action);
@@ -10,13 +11,20 @@ function queueV2WorkspaceNavigation(action) {
   return pending;
 }
 function v2WorkspaceSnapshot() {
-  return {ids:[...v2WorkspaceImages.keys()],active:draftImageId};
+  return {ids:[...v2WorkspaceImages.keys()].filter(id=>!v2WorkspaceDeletedImages.has(id)),active:v2WorkspaceDeletedImages.has(draftImageId)?null:draftImageId};
 }
 function saveV2WorkspaceTabs() {
   const snapshot=v2WorkspaceSnapshot(),signature=JSON.stringify(snapshot);
   if(signature===v2WorkspaceSaveSignature)return v2WorkspaceSaving;
   v2WorkspaceSaveSignature=signature;
-  const write=()=>api.save_workspace_tabs(snapshot);
+  const write=async()=>{
+    const saved=await api.save_workspace_tabs(snapshot),valid=new Set(saved.ids);
+    const removed=snapshot.ids.filter(id=>!valid.has(id));
+    if(snapshot.active!==null&&saved.active===null)removed.push(snapshot.active);
+    if(v2WorkspaceSaveSignature===signature)v2WorkspaceSaveSignature=JSON.stringify(saved);
+    if(removed.length)refreshV2WorkspaceTabs(removed);
+    return saved;
+  };
   const pending=v2WorkspaceSaving.then(write,write);
   v2WorkspaceSaving=pending;
   pending.catch(error=>{
@@ -72,9 +80,10 @@ function renderV2WorkspaceContext() {
   $('v2WorkspaceBar').hidden=v2WorkspaceImages.size===0;
 }
 function refreshV2WorkspaceTabs(deletedIds=[]) {
+  for(const id of deletedIds)v2WorkspaceDeletedImages.add(id);
   if(!v2WorkspaceBound)return;
   const busy=galleryTaskImageIds();
-  for(const id of deletedIds)busy.delete(id);
+  for(const id of v2WorkspaceDeletedImages)busy.delete(id);
   for(const id of v2WorkspaceImages.keys())if(!busy.has(id))v2WorkspaceImages.delete(id);
   for(const id of busy)rememberV2WorkspaceImage(id,v2WorkspaceTitle(id));
   const current=editorAIWorkspace(),changed=current!==v2WorkspaceTracked;

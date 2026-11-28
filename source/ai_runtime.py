@@ -1,4 +1,4 @@
-"""Observable AI response state; only public API text/summary is retained."""
+"""Observable AI request/response state with user input and public API text."""
 import copy
 import json
 import threading
@@ -70,7 +70,7 @@ class RequestTrace:
                 state['usage'].update(value)
                 if value.get('speed'):
                     state['speed'] = value['speed']
-            elif kind in ('finish_reason', 'service_tier', 'speed', 'request_options'):
+            elif kind in ('finish_reason', 'service_tier', 'speed', 'request_options', 'input_text'):
                 state[kind] = copy.deepcopy(value)
             else:
                 self._stage(kind)
