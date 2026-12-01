@@ -338,7 +338,7 @@ class ChatGPTClient:
             raise ValueError('ChatGPT 账号不存在，请重新选择')
         return profile
 
-    def public_state(self, profile_id=None):
+    def public_state(self, profile_id=None, include_history=True):
         with self.lock:
             if profile_id is None:
                 profile_id = self.state['active']
@@ -351,7 +351,7 @@ class ChatGPTClient:
                     'profiles': [{'id': p['client_id'], 'label': str(i + 1) + ' · ' + p.get('email', '待完成登录')}
                                  for i, p in enumerate(self.state['profiles'])],
                     'welcome': bool(active and active.get('access_token') and not active.get('welcomed', False)),
-                    'prompt': instruction_state(self.store)['prompt'], 'history': public_history(read_history(self.store, 'chatgpt')),
+                    'prompt': instruction_state(self.store)['prompt'], 'history': public_history(read_history(self.store, 'chatgpt')) if include_history else [],
                     'model': self.store.get('chatgpt_models_selected', {}).get(profile_id, ''),
                     'reasoning': self.store.get('chatgpt_reasoning_selected', {}).get(profile_id, {})}
 

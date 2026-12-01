@@ -26,17 +26,17 @@ async function bindCharacterSorting(){
   $('characterSortMode').onchange=change;$('generatedCharacterSort').onchange=change;
   characterSortSettings=await api.character_sort_settings();characterSortSettingsReady=true;syncCharacterSortingUI();
 }
-function captureGeneratedCharacterSort(){
-  if(!characterSortSettings.auto_generate)return null;
-  try{if(!characterSortSettingsReady)throw new Error('角色归档设置尚未读取');return imageNamingSelection(true);}
+async function captureGeneratedCharacterSort(){
+  const state=imageNamingState?clone(imageNamingState):null,settings=characterSortSettingsReady?{...characterSortSettings}:null;
+  const ready=!!state&&imageNamingOptions?.pid===state.active&&imageNamingOptions?.model===state.profiles[state.active]?.model;
+  try{return await api.generated_character_sort_options(state,settings,ready);}
   catch(error){return {error:error.message||String(error)};}
 }
-function queueGeneratedCharacterSort(ids,options,title){
-  if(!options)return;
-  for(const id of ids){
+function queueGeneratedCharacterSort(jobs,title){
+  for(const {image_id:id,request_id:requestId,options} of jobs){
     if(generatedCharacterSortIds.has(id))continue;generatedCharacterSortIds.add(id);
     if(options.error){toast('图片已生成；自动归档未提交：'+options.error,true);continue;}
-    void runImageAIAction({id,title},options,true,true).catch(error=>toast('图片已生成；归档状态更新失败：'+(error.message||String(error)),true));
+    void runImageAIAction({id,title},{...options,requestId},true,true).catch(error=>toast('图片已生成；归档状态更新失败：'+(error.message||String(error)),true));
   }
 }
 function characterSortBadge(image){

@@ -1,0 +1,111 @@
+// 界面整理：只调整 AI 助手区域元素的位置与分组，所有按钮和功能保留；反推显示示例缩略图与看图能力提示
+let reverseThumbKey='',reverseThumbEpoch=0;
+
+function tidyAIPanel(){
+  const panel=$('chatPanel');if(!panel||panel.dataset.tidy)return;
+  panel.dataset.tidy='1';
+  // 连接卡：平台 / 模型 / 模型选项 / 快捷预设
+  const card=document.createElement('section');card.className='ai-connect-card';card.setAttribute('aria-label','AI 连接与模型');
+  const sourceRow=panel.querySelector('.ai-source-row');
+  sourceRow.before(card);
+  const label=panel.querySelector('.ai-source-label');if(label)card.append(label);
+  card.append(sourceRow,$('apiModelControls'),$('chatModelControls'),$('aiSettingsDetails'));
+  if($('aiQuickPresetBar'))card.append($('aiQuickPresetBar'));
+  const settingsLabel=document.createElement('span');settingsLabel.className='ai-settings-label';settingsLabel.textContent='更多设置';
+  settingsLabel.title='模式、思考、速度、账号、手填模型 ID';
+  $('aiSettingsSummary').before(settingsLabel);
+  // 手填模型 ID 不常用，收进“更多设置”
+  if($('apiCustomModel')){
+    $('aiSettingsDetails').querySelector('.ai-settings-body').prepend($('apiCustomModel'));
+    // 只对 API 连接显示，跟随原模型区的显示状态
+    const sync=()=>{$('apiCustomModel').hidden=$('apiModelControls').hidden;};
+    new MutationObserver(sync).observe($('apiModelControls'),{attributes:true,attributeFilter:['hidden']});sync();
+  }
+  // 当前对话标题与“对话”列表中高亮的一项相同（列表内也有改名），收起这一行节省高度
+  panel.querySelector('.chat-conversation-current')?.classList.add('tidy-collapsed');
+  // 输入工具行：附件 / 固定指令 / 参考当前图片 / AI 填入后生图
+  const composer=panel.querySelector('.v2-ai-composer');
+  const tools=document.createElement('div');tools.className='ai-composer-tools';
+  const controls=composer.querySelector('.chat-controls'),current=composer.querySelector('.prompt-paste-tool-row');
+  controls.before(tools);
+  tools.append(...controls.children);
+  if(current)tools.append(...current.children);
+  const auto=panel.querySelector('.ai-auto-generation');if(auto)tools.append(auto);
+  controls.remove();if(current)current.remove();
+  // 反推：缩略图与能力提示
+  const drop=$('reversePromptDrop');
+  if(drop&&!$('reverseExampleThumb')){
+    const thumb=document.createElement('div');thumb.className='reverse-thumb';
+    thumb.innerHTML='<img id="reverseExampleThumb" alt="示例图" hidden><span id="reverseThumbEmpty">拖入 / 粘贴</span>';
+    drop.prepend(thumb);
+    const hint=document.createElement('div');hint.id='reverseCapability';hint.className='reverse-capability';
+    const model=$('reversePromptModel');model.replaceWith(hint);hint.append(model);
+    const badge=document.createElement('span');badge.id='reverseSummaryBadge';badge.className='reverse-summary-badge';
+    $('reversePromptPanel').querySelector('summary').append(badge);
+  }
+}
+
+function reverseCapabilityState(){
+  const model=currentAIModel();
+  if(!model)return {level:'warn',text:'先在上方选择看图模型'};
+  const input=aiOptions&&aiOptions.model===model?aiOptions.image_input:undefined;
+  if(input===false)return {level:'error',text:'当前模型不支持看图，请在上方换一个支持看图的模型'};
+  if(input===true)return {level:'ok',text:'用 '+model+' 看图'};
+  return {level:'warn',text:model+' 未声明看图能力，可以尝试'};
+}
+
+function tidyReverseUI(){
+  const panel=$('reversePromptPanel');if(!panel||!$('reverseExampleThumb'))return;
+  const state=typeof reversePromptContext==='function'?reversePromptContext():null;
+  const cap=reverseCapabilityState();
+  const hint=$('reverseCapability');hint.dataset.level=cap.level;$('reversePromptModel').textContent=cap.text;
+  if(cap.level==='error')$('reversePromptStart').disabled=true;
+  $('reverseSummaryBadge').textContent=state?(state.example_missing?'示例缺失':state.example_title):'';
+  const key=state&&!state.example_missing?state.example_id:'';
+  if(key===reverseThumbKey)return;
+  reverseThumbKey=key;const epoch=++reverseThumbEpoch;
+  const img=$('reverseExampleThumb'),empty=$('reverseThumbEmpty');
+  img.hidden=true;img.removeAttribute('src');empty.hidden=false;empty.title='';empty.textContent=key?'读取中…':'拖入 / 粘贴';
+  if(!key)return;
+  api.image(key).then(row=>{
+    if(epoch!==reverseThumbEpoch)return;
+    if(row.missing){empty.textContent='原图缺失';return;}
+    img.src=row.image;img.hidden=false;$('reverseThumbEmpty').hidden=true;
+  }).catch(error=>{
+    if(epoch!==reverseThumbEpoch)return;
+    empty.textContent='预览读取失败';empty.title=error.message||String(error);
+  });
+}
+
+function bindUITidy(){
+  tidyAIPanel();
+  if(typeof syncReversePromptUI==='function'){
+    const original=syncReversePromptUI;
+    syncReversePromptUI=function(...args){const result=original.apply(this,args);tidyReverseUI();return result;};
+  }
+  if(typeof renderAIOptionChoices==='function'){
+    const original=renderAIOptionChoices;
+    renderAIOptionChoices=function(...args){const result=original.apply(this,args);tidyReverseUI();return result;};
+  }
+  // 反推区展开时可直接 Ctrl+V 粘贴示例图（焦点不在输入框时）
+  document.addEventListener('paste',event=>{
+    const panel=$('reversePromptPanel');if(!panel||!panel.open)return;
+    const active=document.activeElement;
+    if(active&&(/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)||active.isContentEditable))return;
+    if(document.querySelector('dialog[open]'))return;
+    const file=[...(event.clipboardData?.files||[])].find(f=>/^image\/(png|jpeg|webp)$/.test(f.type));
+    if(!file)return;
+    event.preventDefault();
+    void importReversePromptImage(file).catch(error=>toast(error.message||String(error),true));
+  });
+  tidyReverseUI();
+}
+
+window.addEventListener('pywebviewready',()=>{
+  const wait=(tries=0)=>{
+    if(api&&$('reversePromptPanel')&&$('aiQuickPresetBar')&&document.querySelector('.v2-ai-composer')&&$('aiAutoGenerate'))bindUITidy();
+    else if(tries<200)setTimeout(()=>wait(tries+1),30);
+    else bindUITidy();
+  };
+  wait();
+});

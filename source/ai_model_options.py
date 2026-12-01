@@ -29,6 +29,12 @@ def _claude_family(model, names):
 def external_capabilities(profile, model, metadata):
     provider = profile['provider']
     result = {'modes': ['default'], 'efforts': ['default'], 'speeds': ['default']}
+    if provider == 'responses':
+        return openai_capabilities({
+            'supported_reasoning_levels': metadata.get('supported_reasoning_levels', []),
+            'supported_reasoning_modes': metadata.get('supported_reasoning_modes', []),
+            'service_tiers': metadata.get('service_tiers', []),
+        })
     if provider == 'compatible':
         return result
     if provider == 'grok':

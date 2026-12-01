@@ -33,7 +33,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   filter_outbound_draft, filter_outbound_context,
                                   has_outbound_protection)
 
-VERSION = '2.0.18-public.1'
+VERSION = '2.0.29-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -809,6 +809,7 @@ class Api:
         self._attachments = Attachments()
         from generation_queue import GenerationQueue
         self._generation_queue = GenerationQueue()
+        self._generated_character_sorts = {}
 
     def bootstrap(self):
         with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
@@ -836,6 +837,10 @@ class Api:
 
     def chatgpt_state(self, profile_id=None):
         return self._chatgpt.public_state(profile_id)
+
+    def chatgpt_status(self, profile_id=None):
+        # 切图时只需账号与模型状态；不读取旧版全局对话记录，避免每次解析大段历史
+        return self._chatgpt.public_state(profile_id, include_history=False)
 
     def chatgpt_sign_in(self, profile_id=None):
         return self._chatgpt.sign_in(profile_id)
@@ -1195,7 +1200,9 @@ class Api:
                     result['image'] = self.image(image_id)
         except Exception as error:
             self._record_character_sort(image_id, {'status':'error','message':str(error),'source_mode':source_mode,'model':model,'request_id':request_id})
-            self._ai.applied(pid,request_id,False,'角色归档失败：'+str(error),workspace_id)
+            state = self._ai.request_status(pid, request_id, workspace_id)
+            if state and state['status'] == 'ready':
+                self._ai.applied(pid,request_id,False,'角色归档失败：'+str(error),workspace_id)
             raise
         self._ai.applied(pid,request_id,result['classified'],result['message'],workspace_id)
         return result
@@ -1887,6 +1894,109 @@ class Api:
             path = self._store.image_paths(row)['image.png']
             return ReferenceImages(self._store.root).import_image(path.name, path.read_bytes())
 
+    def _artist_styles(self):
+        from artist_styles import ArtistStyles
+        if getattr(self, '_artists', None) is None:
+            self._artists = ArtistStyles(self._store)
+        return self._artists
+
+    def artist_styles(self):
+        return self._artist_styles().list()
+
+    def artist_style_example(self, sid):
+        return self._artist_styles().example(sid)
+
+    def artist_style_save(self, value, image_source=None):
+        data = None
+        if image_source is not None:
+            if not isinstance(image_source, dict):
+                raise ValueError('例图来源无效')
+            kind = image_source.get('kind')
+            if kind == 'gallery':
+                with self._store.lock:
+                    rows = self._store.run('SELECT id,title,filename FROM images WHERE id=?', (image_source.get('id'),))
+                    if not rows:
+                        raise ValueError('选中的图片已删除')
+                    data = self._store.image_paths(rows[0])['image.png'].read_bytes()
+            elif kind == 'file':
+                import webview
+                paths = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                                       file_types=('图片 (*.png;*.webp;*.jpg;*.jpeg)',))
+                if not paths:
+                    return None
+                data = Path(paths[0]).read_bytes()
+            elif kind == 'bytes':
+                encoded = image_source.get('data')
+                if not isinstance(encoded, str):
+                    raise ValueError('例图数据无效')
+                data = base64.b64decode(encoded.split(',', 1)[-1], validate=True)
+            else:
+                raise ValueError('例图来源无效')
+            value = {**value, 'image': 'replace'}
+        return self._artist_styles().save(value, data)
+
+    def artist_open_quicktag(self):
+        import webview
+        from quicktag import SITE_URL, INJECT_JS
+        window = getattr(self, '_quicktag_window', None)
+        if window is not None:
+            try:
+                window.restore()
+                window.show()
+                return True
+            except Exception:
+                self._quicktag_window = None
+        window = webview.create_window('法典图鉴 · 画师串', url=SITE_URL, js_api=QuickTagBridge(self),
+                                       width=1320, height=880, min_size=(900, 600), text_select=True)
+        window.events.loaded += lambda: window.evaluate_js(INJECT_JS)
+
+        def closed():
+            self._quicktag_window = None
+        window.events.closed += closed
+        self._quicktag_window = window
+        return True
+
+    def _quicktag_save(self, url):
+        from quicktag import QuickTagCatalog
+        if getattr(self, '_quicktag', None) is None:
+            self._quicktag = QuickTagCatalog(self._store.root)
+        info = self._quicktag.lookup(url)
+        artists = self._artist_styles()
+        existing = artists.find_text(info['text'])
+        if existing and artists.has_example(existing['id']):
+            status = 'exists'
+        else:
+            data = self._quicktag.fetch_image(url)
+            value = {'id': existing['id'] if existing else '', 'name': existing['name'] if existing else info['name'],
+                     'text': info['text'], 'image': 'replace', 'source': info['filename']}
+            artists.save(value, data)
+            status = 'updated' if existing else 'saved'
+        try:
+            self._window.evaluate_js("typeof loadArtistStyles==='function'&&loadArtistStyles()")
+        except Exception:
+            pass
+        return {'status': status, 'name': info['name'], 'text': info['text']}
+
+    def _quicktag_send(self, url):
+        from quicktag import QuickTagCatalog
+        if getattr(self, '_quicktag', None) is None:
+            self._quicktag = QuickTagCatalog(self._store.root)
+        entry = self._quicktag.entry(url)
+        entry['image'] = data_url(self._quicktag.fetch_image(url), 'image/jpeg' if url.split('?')[0].lower().endswith(('.jpg', '.jpeg')) else 'image/png')
+        self._window.evaluate_js('typeof receiveQuickTagEntry===\'function\'&&receiveQuickTagEntry(' + json.dumps(entry, ensure_ascii=False) + ')')
+        try:
+            self._window.restore()
+            self._window.show()
+        except Exception:
+            pass
+        return {'status': 'sent', 'title': entry['title']}
+
+    def artist_style_delete(self, sid):
+        return self._artist_styles().delete(sid)
+
+    def artist_style_move(self, sid, offset):
+        return self._artist_styles().move(sid, offset)
+
     def precise_reference_thumbnails(self, ids):
         from precise_reference import ReferenceImages
         return ReferenceImages(self._store.root).thumbnails(ids)
@@ -2015,9 +2125,81 @@ class Api:
     def cancel_generation(self, request_ids):
         return self._generation_queue.cancel(request_ids)
 
-    def generate(self, draft, max_cost=0, send_filter=None, destination=None, request_id=None, source_image_id=None):
+    def generated_character_sort_options(self, state=None, settings=None, options_ready=True):
+        settings = self.character_sort_settings() if settings is None else settings
+        if (not isinstance(settings, dict) or set(settings) != {'mode', 'auto_generate'}
+                or settings['mode'] not in ('auto', 'image', 'prompt') or type(settings['auto_generate']) is not bool):
+            raise ValueError('生成后归档设置无效')
+        if not settings['auto_generate']:
+            return None
+        if state is None:
+            state = self._ai.workspace_state('image-naming', inherit_preset=False)
+            options_ready = True
+        if not isinstance(state, dict) or not isinstance(state.get('profiles'), dict):
+            raise ValueError('请在 AI 命名 / 角色归档中选择模型')
+        pid = state.get('active')
+        profile = state['profiles'].get(pid)
+        if (not isinstance(pid, str) or not pid or not isinstance(profile, dict)
+                or not isinstance(profile.get('model'), str) or not profile['model'].strip()):
+            raise ValueError('请在 AI 命名 / 角色归档中选择模型')
+        profile_id = profile.get('profile_id') if pid == 'chatgpt' else None
+        if pid == 'chatgpt' and (not isinstance(profile_id, str) or not profile_id):
+            raise ValueError('请选择命名归档使用的 ChatGPT 账号')
+        reasoning = profile['options'] if options_ready else self._ai.model_options(pid, profile['model'], profile_id)['selected']
+        return {'selection': {'pid': pid, 'model': profile['model'], 'reasoning': copy.deepcopy(reasoning),
+                              'workspace_id': 'image-naming'}, 'mode': settings['mode'], 'profileId': profile_id}
+
+    def _queue_generated_character_sort(self, ids, options):
+        from concurrent.futures import Future
+        if options is None:
+            return []
+        submitted = []
+        for image_id in dict.fromkeys(ids):
+            with self._store.lock:
+                job = self._generated_character_sorts.get(image_id)
+                if job is None:
+                    job = {'image_id': image_id, 'request_id': secrets.token_hex(16),
+                           'options': copy.deepcopy(options), 'future': Future(), 'thread': None}
+                    self._generated_character_sorts[image_id] = job
+                    job['thread'] = threading.Thread(target=self._run_generated_character_sort, args=(job,),
+                                                     name='generated-character-sort-' + image_id)
+                    job['thread'].start()
+                submitted.append({key: copy.deepcopy(job[key]) for key in ('image_id', 'request_id', 'options')})
+        return submitted
+
+    def _run_generated_character_sort(self, job):
+        options = job['options']
+        try:
+            if 'error' in options:
+                raise ValueError(options['error'])
+            selection = options['selection']
+            result = self.ai_sort_image_by_character(selection['pid'], job['image_id'], selection['model'],
+                selection['reasoning'], job['request_id'], options['mode'], options['profileId'], 'image:' + job['image_id'])
+        except Exception as error:
+            job['future'].set_exception(error)
+            self._record_character_sort(job['image_id'], {'status': 'error', 'message': str(error),
+                'source_mode': options.get('mode', 'auto'), 'model': options.get('selection', {}).get('model', ''),
+                'request_id': job['request_id']})
+        else:
+            job['future'].set_result(result)
+
+    def generated_character_sort_result(self, image_id, request_id):
+        with self._store.lock:
+            job = self._generated_character_sorts[image_id]
+            if job['request_id'] != request_id:
+                raise ValueError('归档请求不属于这张生成图片')
+        return job['future'].result()
+
+    def _wait_generated_character_sorts(self):
+        with self._store.lock:
+            threads = [job['thread'] for job in self._generated_character_sorts.values()]
+        for thread in threads:
+            thread.join()
+
+    def generate(self, draft, max_cost=0, send_filter=None, destination=None, request_id=None, source_image_id=None, character_sort=None):
         from image_lineage import capture_parent
         parent_id = capture_parent(self._store, source_image_id)
+        character_sort = copy.deepcopy(character_sort)
         draft = copy.deepcopy(draft)
         draft.setdefault('precise_references', [])
         send_filter = copy.deepcopy(send_filter)
@@ -2061,9 +2243,40 @@ class Api:
                     raise ValueError('返回结果中没有图片')
                 if 'workflow' in draft:
                     self._workflows.attach(draft['workflow']['project_id'], draft['workflow']['scene_id'], ids)
-            return {'status': 'generated', 'ids': ids}
+            try:
+                sorts = self._queue_generated_character_sort(ids, character_sort)
+            except Exception as error:
+                return {'status': 'generated', 'ids': ids, 'character_sorts': [], 'character_sort_error': str(error)}
+            return {'status': 'generated', 'ids': ids, 'character_sorts': sorts}
         return self._generation_queue.run(token, request_id, execute)
 
+
+
+
+class QuickTagBridge:
+    """法典图鉴窗口只能调用这三个方法，不暴露主程序其他接口。"""
+
+    def __init__(self, api):
+        self._api = api
+
+    def save_artist(self, image_url):
+        return self._api._quicktag_save(image_url)
+
+    def saved_sources(self):
+        return self._api._artist_styles().sources()
+
+    def send_entry(self, image_url):
+        return self._api._quicktag_send(image_url)
+
+
+def live_ui_dir():
+    """打包版优先使用程序旁 source\\ui 的界面文件，界面更新重启即生效；缺少时用打包内置版本。"""
+    bundled = Path(__file__).parent / 'ui'
+    if getattr(sys, 'frozen', False):
+        live = Path(sys.executable).resolve().parent / 'source' / 'ui'
+        if (live / 'index.html').is_file() and (live / 'ui-manifest.json').is_file():
+            return live
+    return bundled
 
 
 def main():
@@ -2074,32 +2287,21 @@ def main():
     data = args.data_dir or DEFAULT_DATA_DIR
     api = Api(data)
     import webview
-    ui = Path(__file__).parent / 'ui'
+    ui = live_ui_dir()
+    order = json.loads((ui / 'ui-manifest.json').read_text(encoding='utf-8'))
     html = (ui / 'index.html').read_text(encoding='utf-8')
-    html = html.replace('/* APP_CSS */', '\n'.join((ui / name).read_text(encoding='utf-8') for name in ('style.css', 'workspace-tabs.css', 'prompt-inspector.css', 'prompt-compare.css', 'v2.css', 'v2-parameter-diff.css', 'prompt-tags.css', 'image-naming.css', 'workflow-core.css', 'ai-auto-generation.css', 'precise-reference.css', 'gallery-layout.css', 'image-lineage.css', 'ai-quick-tools.css', 'image-prompt-reverse.css')))
-    html = html.replace('// SEND_FILTER_JS', (ui / 'send-filter.js').read_text(encoding='utf-8'))
-    html = html.replace('// APP_JS', (ui / 'app.js').read_text(encoding='utf-8'))
-    html = html.replace('// WORKFLOW_JS', (ui / 'workflow.js').read_text(encoding='utf-8'))
-    html = html.replace('// PROMPT_IMPORT_JS', (ui / 'prompt-import.js').read_text(encoding='utf-8'))
-    html = html.replace('// PROMPT_CORE_JS', (ui / 'prompt-core.js').read_text(encoding='utf-8'))
-    html = html.replace('// PROMPT_CHUNKS_JS', (ui / 'prompt-chunks.js').read_text(encoding='utf-8'))
-    html = html.replace('// CHATGPT_JS', (ui / 'chatgpt.js').read_text(encoding='utf-8'))
-    html = html.replace('// AI_INTEGRATIONS_JS', (ui / 'ai-integrations.js').read_text(encoding='utf-8'))
-    html = html.replace('// AI_STATUS_JS', (ui / 'ai-status.js').read_text(encoding='utf-8'))
-    html = html.replace('// AI_WORKSPACES_JS', (ui / 'ai-workspaces.js').read_text(encoding='utf-8'))
-    html = html.replace('// ADVANCED_PROMPTS_JS', (ui / 'advanced-prompts.js').read_text(encoding='utf-8'))
-    html = html.replace('// AI_PROMPT_VERSIONS_JS', (ui / 'ai-prompt-versions.js').read_text(encoding='utf-8'))
-    html = html.replace('// PRECISE_REFERENCE_JS', (ui / 'precise-reference.js').read_text(encoding='utf-8'))
-    for name in ('workspace-tabs', 'prompt-inspector', 'prompt-compare', 'v2-input', 'v2-ai-composer', 'v2-parameter-diff', 'prompt-tags', 'image-naming', 'workflow-core', 'preset-undo', 'ai-auto-generation', 'gallery-layout', 'image-lineage', 'character-sorting', 'ai-quick-tools', 'folder-removal', 'image-prompt-reverse'):
-        html = html.replace('// ' + name.upper().replace('-', '_') + '_JS', (ui / (name + '.js')).read_text(encoding='utf-8'))
+    html = html.replace('/* APP_CSS */', '\n'.join((ui / name).read_text(encoding='utf-8') for name in order['styles']))
+    for marker, name in order['scripts']:
+        html = html.replace('// ' + marker, (ui / name).read_text(encoding='utf-8'))
     api._window = webview.create_window('NovelAI Desk', html=html, js_api=api,
                                         width=1440, height=900, min_size=(1080, 720),
-                                        background_color='#161514', text_select=True)
+                                        background_color='#f3f1ec', text_select=True)
     closing = False
     def finish_close():
         api._generation_queue.close()
         api._window.evaluate_js("typeof draft === 'undefined' ? null : flush()")
         api._generation_queue.wait_idle()
+        api._wait_generated_character_sorts()
         api._window.events.closing -= save_on_close
         api._window.destroy()
     def save_on_close():

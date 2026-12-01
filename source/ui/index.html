@@ -7,14 +7,14 @@
 <title>NovelAI Desk</title>
 <style>/* APP_CSS */</style>
 </head>
-<body class="workspace26 workspace-v2">
+<body class="workspace26 workspace-v2 ui-polish">
 <header class="topbar">
   <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong><span class="branch-badge">v2</span></div><nav class="lineage-major-tabs" aria-label="客户端大类"><button id="lineageEditorTab" class="active" aria-pressed="true">编辑工作台</button><button id="lineageBrowseTab" aria-pressed="false">图谱系</button></nav><label class="advanced-prompts-toggle"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="高级提示词"><span class="advanced-prompts-track" aria-hidden="true"></span><span>高级提示词</span></label></div>
   <div class="top-actions"><button id="toggleAI" class="quiet" type="button" aria-pressed="true">AI 助手</button><button id="focusEditor" class="quiet" type="button" aria-pressed="false">专注编辑</button><span class="save-status" id="saveStatus">本地工作台</span><button id="workflowToggle" class="accent-btn">分镜工作流</button><button id="importBtn" class="quiet">↥ 导入图片</button><button id="historyBtn" class="quiet">草稿历史</button><button id="accountBtn" class="account"><i></i><span id="accountLabel">连接账号</span></button></div>
 </header>
 <main class="workspace">
   <aside class="left-sidebar panel" id="leftSidebar" data-tab="chat">
-    <nav class="segmented sidebar-tabs" role="tablist" aria-label="左侧面板"><button type="button" data-left-tab="chat" class="active" role="tab" aria-selected="true">AI 助手</button><button type="button" data-left-tab="chunks" role="tab" aria-selected="false">词块</button><button type="button" data-left-tab="presets" role="tab" aria-selected="false">预设</button><button type="button" data-left-tab="story" id="leftStoryTab" role="tab" aria-selected="false">分镜</button></nav>
+    <nav class="segmented sidebar-tabs" role="tablist" aria-label="左侧面板"><button type="button" data-left-tab="chat" class="active" role="tab" aria-selected="true">AI 助手</button><button type="button" data-left-tab="chunks" role="tab" aria-selected="false">词块</button><button type="button" data-left-tab="presets" role="tab" aria-selected="false">预设</button><button type="button" data-left-tab="artists" role="tab" aria-selected="false" title="画师串 · Alt+A">画师</button><button type="button" data-left-tab="story" id="leftStoryTab" role="tab" aria-selected="false">分镜</button></nav>
     <section id="chatPanel" class="chat-panel">
       <div id="imagePromptVersions" class="segmented image-prompt-versions" aria-label="图片提示词版本" hidden><button id="imagePromptOriginal" type="button" aria-pressed="false">原图提示词</button><button id="imagePromptAI" type="button" class="active" aria-pressed="true">AI 编辑版</button></div>
       <label class="ai-source-label" for="aiProvider">平台</label><div class="ai-source-row"><select id="aiProvider" aria-label="选择 AI 连接"><option value="chatgpt">ChatGPT · 订阅</option></select><button id="aiSettings" type="button" class="quiet" title="管理 AI 连接">连接</button></div>
@@ -64,6 +64,12 @@
     <div class="library-footer"><button id="trashBtn">清空旧回收站</button><button id="folderBtn" title="打开分支图库">▱ 图库 ↗</button></div>
   </section>
 
+  <section id="artistPanel" class="artist-panel">
+    <div class="panel-heading"><h2>画师串 <span id="artistCount" class="counter">0</span></h2><div class="inline-actions"><button type="button" id="artistQuicktag" class="text-btn" title="在法典图鉴里悬停例图点“存入画师串”或按 S">法典图鉴 ↗</button><button type="button" id="artistNew" class="text-btn">＋ 新建</button></div></div>
+    <input id="artistSearch" class="chunk-search" placeholder="查找画师串" aria-label="查找画师串">
+    <div id="artistList" class="artist-list"></div>
+  </section>
+
   <section id="workflowPanel" class="workflow-panel">
     <div class="panel-heading"><h2>故事分镜</h2><button id="newWorkflow" class="text-btn">＋ 新故事</button></div>
     <select id="workflowSelect" aria-label="选择故事"></select>
@@ -79,7 +85,7 @@
   </aside>
   <div id="leftDivider" class="workspace-divider" role="separator" aria-orientation="vertical" aria-label="调整左侧宽度" title="拖动调整宽度 · 双击复位" tabindex="0"></div>
   <section class="editor panel">
-    <div class="editor-quickbar"><button id="promptPasteBtn" class="accent-btn">整段粘贴</button><button id="copyAll" class="accent-btn">⧉ 复制给 AI</button><button id="coreExportBtn" class="quiet" type="button">完整导出</button><button id="aiPasteBtn" type="button" class="accent-btn">AI 分框贴入</button></div>
+    <div class="editor-quickbar"><button id="promptPasteBtn" class="accent-btn">整段粘贴</button><button id="copyAll" class="accent-btn">⧉ 复制给 AI</button><button id="coreExportBtn" class="quiet" type="button">完整导出</button><button id="aiPasteBtn" type="button" class="accent-btn">AI 分框贴入</button><button id="artistQuickBtn" type="button" class="accent-btn" title="展开画师串 · Alt+A">画师串</button></div>
     <div class="editor-scroll">
     <div class="editor-heading"><input id="draftTitle" placeholder="未命名画稿" aria-label="画稿名称"><div class="inline-actions"><button id="promptEditorBtn" class="quiet" title="大窗口编辑与查找 · Ctrl+F">展开提示词</button><button id="saveFull" class="quiet">存为整套</button></div></div>
     <section id="workflowEditor" class="workflow-editor">
@@ -140,7 +146,7 @@
     <div class="image-filebar"><input id="imageTitle" aria-label="图片名称" placeholder="图片名称 · 回车保存" maxlength="124" autocomplete="off" disabled><button id="renameImageBtn" class="quiet" title="保存图片名称 · Enter" disabled>改名</button><button id="locateImageBtn" class="quiet" title="打开所在文件夹并选中图片" disabled>定位</button></div>
     <div id="imageStage" class="image-stage"><div id="imageEmpty" class="empty-stage"><div class="empty-frame"><span>＋</span></div><h3>把图片放进来</h3><button id="emptyImport" class="quiet">导入图片</button></div><img id="mainImage" alt="当前图片" hidden></div>
     <div class="image-toolbar"><span id="imageSummary">—</span><button id="zoomImageBtn" class="quiet" disabled>放大预览</button><button id="inspectBtn" class="quiet" disabled>提示词参数</button><button id="reuseBtn" class="accent-btn" disabled>载入 ↗</button></div>
-    <div class="gallery-heading"><h2>图库 <span id="imageCount" class="counter">0</span></h2><div><input id="imageSearch" placeholder="搜索图片 / 提示词" aria-label="搜索图片"><button id="favoriteFilter" class="icon-btn" title="只看收藏">☆</button></div></div>
+    <div class="gallery-heading"><h2>图库 <span id="imageCount" class="counter">0</span></h2><div><input id="imageSearch" type="search" placeholder="搜索图片 / 提示词" aria-label="搜索图片"><button id="favoriteFilter" class="icon-btn" title="只看收藏">☆</button></div></div>
     <div class="folder-controls"><label>浏览<select id="galleryFolder" aria-label="浏览角色文件夹"></select></label><button id="deleteFolderBtn" class="icon-btn" title="删除当前分类，图片移到未分类" aria-label="删除当前分类" disabled>⌫</button><label>存入<select id="archiveFolder" aria-label="新图片保存到"></select></label><button id="newFolderBtn" class="quiet" title="新建角色文件夹">＋文件夹</button><button id="openGalleryFolder" class="icon-btn" title="打开当前文件夹">↗</button></div>
     <div class="gallery-selection-heading"><span title="拖动图片排序；点击载入；Ctrl+点击多选，Shift+点击连选">图库</span><label class="lineage-picker">谱系筛选<select id="galleryLineage" aria-label="图谱系快速分类"></select></label><button id="showImageLineage" class="quiet" disabled>同系</button><button id="manageImageLineage" class="quiet" disabled>归系</button><button id="batchSelectBtn" class="quiet" title="Ctrl+点击多选 · Shift+点击连选">多选</button></div>
     <div id="batchBar" class="batch-bar" hidden><span id="batchCount">已选 0</span><button id="selectAllImages" class="quiet">全选当前列表</button><button id="clearImageSelection" class="quiet">清除选择</button><button id="moveBatchBtn" class="quiet" disabled>移至文件夹</button><button id="deleteBatchBtn" class="quiet danger" disabled>永久删除</button><button id="cancelImageSelection" class="quiet">取消</button></div>
@@ -156,6 +162,31 @@
 </section>
 
 <div id="toast" role="status" hidden></div>
+<dialog id="artistDialog" class="artist-dialog"><div class="modal-content">
+  <div class="modal-heading"><h2 id="artistDialogTitle">新建画师串</h2><button type="button" class="close" data-close="artistDialog" aria-label="关闭">×</button></div>
+  <div class="artist-edit">
+    <div id="artistDropZone" class="artist-drop" title="点击、拖入或粘贴例图"><img id="artistEditImage" alt="例图" hidden><span id="artistEditEmpty">＋ 例图</span></div>
+    <div class="artist-edit-fields">
+      <label>名称<input id="artistName" maxlength="80" autocomplete="off" placeholder="可留空"></label>
+      <label>画师串<textarea id="artistText" spellcheck="false" placeholder="artist:inoino, ..."></textarea></label>
+      <div class="artist-edit-tools"><button type="button" id="artistUseCurrent" class="quiet">使用当前图片</button><button type="button" id="artistImport" class="quiet">导入图片</button><button type="button" id="artistRemoveImage" class="text-btn" hidden>移除例图</button><button type="button" id="artistFromPrompt" class="text-btn" hidden>从当前提示词提取</button></div>
+      <input id="artistFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+    </div>
+  </div>
+  <div id="artistStatus" class="chat-status error" role="status"></div>
+  <div class="modal-actions"><button type="button" id="artistDelete" class="quiet danger" hidden>删除</button><button type="button" id="artistSave" class="primary" title="Ctrl+Enter">保存</button></div>
+</div></dialog>
+<dialog id="quicktagDialog" class="quicktag-dialog"><div class="modal-content">
+  <div class="modal-heading"><div class="qt-heading"><h2 id="qtTitle"></h2><span id="qtPath" class="subtle"></span></div><button type="button" class="close" data-close="quicktagDialog" aria-label="关闭">×</button></div>
+  <div class="qt-body"><img id="qtImage" alt="例图"><div class="qt-side"><div class="qt-pickbar"><span id="qtPickCount"></span><button type="button" id="qtPickAll" class="quiet">全选</button><button type="button" id="qtOnlyArtist" class="quiet">只要画师串</button><button type="button" id="qtPickNone" class="text-btn">清空</button></div><div id="qtBlocks" class="qt-blocks"></div></div></div>
+  <div class="modal-actions"><button type="button" id="qtCopyAll" class="text-btn">复制所选</button><button type="button" id="qtSaveArtist" class="quiet" hidden>存为画师串</button><button type="button" id="qtRefer" class="quiet">引用给 AI</button><button type="button" id="qtApply" class="primary">填入所选…</button></div>
+</div></dialog>
+<dialog id="artistPreviewDialog" class="artist-preview-dialog"><div class="modal-content">
+  <div class="modal-heading"><h2 id="artistPreviewTitle"></h2><button type="button" class="close" data-close="artistPreviewDialog" aria-label="关闭">×</button></div>
+  <img id="artistPreviewImage" alt="例图">
+  <code id="artistPreviewText"></code>
+  <div class="modal-actions"><button type="button" id="artistPreviewEdit" class="text-btn">编辑</button><button type="button" id="artistPreviewAI" class="quiet">引用给 AI</button><button type="button" id="artistPreviewInsert" class="quiet">插入</button><button type="button" id="artistPreviewCopy" class="primary">复制画师串</button></div>
+</div></dialog>
 
 
 <dialog id="imagePreviewDialog" class="image-preview-dialog" aria-label="图片放大预览"><header class="preview-heading"><strong id="previewTitle"></strong><span id="previewDimensions"></span><button id="previewClose" class="close" data-close="imagePreviewDialog" aria-label="关闭放大预览">×</button></header><div id="previewViewport" class="preview-viewport"><div class="preview-canvas"><img id="previewImage" alt="放大图片" draggable="false"></div></div><footer class="preview-controls"><button id="previewPrevious" class="quiet" title="上一张 · ←">←</button><button id="previewNext" class="quiet" title="下一张 · →">→</button><button id="previewDelete" class="quiet danger" title="永久删除当前图片 · Delete">永久删除</button><span class="preview-tip">滚轮缩放 · 拖动平移 · Esc 关闭</span><button id="previewZoomOut" class="quiet" aria-label="缩小">−</button><span id="previewZoom">100%</span><button id="previewZoomIn" class="quiet" aria-label="放大">＋</button><button id="previewFit" class="quiet">适应窗口</button><button id="previewActual" class="quiet">100%</button></footer></dialog>
@@ -192,14 +223,14 @@
 <dialog id="aiSettingsDialog" class="ai-settings-dialog"><div class="modal-content">
 <div class="modal-heading"><h2>AI 连接</h2><button type="button" class="close" data-close="aiSettingsDialog" aria-label="关闭">×</button></div>
 <div class="ai-settings-grid"><nav id="aiConnectionList" aria-label="已保存连接"></nav><form id="aiConnectionForm">
-<label>平台<select id="aiConfigProvider"><option value="grok">Grok</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option><option value="compatible">OpenAI 兼容</option></select></label>
+<label>平台<select id="aiConfigProvider"><option value="grok">Grok</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option><option value="compatible">OpenAI 兼容 · Chat Completions</option><option value="responses">合聚 API · 自动协议</option></select></label>
 <label>连接名称<input id="aiConfigName" maxlength="80" required></label>
-<label>API 地址<input id="aiConfigURL" placeholder="https://" required></label>
+<label>API 地址<input id="aiConfigURL" placeholder="https://www.hejuapi.com/v1（不是控制台网址）" required></label>
 <label>API Key<input id="aiConfigKey" type="password" autocomplete="off" placeholder="在本机加密保存"></label>
 <label>模型 ID<input id="aiConfigModel" placeholder="保存后可获取模型列表"></label>
 <label id="aiWorkspaceLabel" hidden>Workspace ID<input id="aiConfigWorkspace" placeholder="未限定工作区的 Claude Key 需要填写"></label>
 <div id="aiSettingsStatus" class="chat-status" role="status"></div>
-<div class="modal-actions"><button id="aiDeleteConnection" type="button" class="quiet danger" hidden>删除连接</button><button id="aiSaveConnection" type="submit" class="primary">保存连接</button></div>
+<div class="modal-actions"><button id="aiDeleteConnection" type="button" class="quiet danger" hidden>删除连接</button><button id="aiSaveConnection" type="submit" class="primary">保存并获取模型</button></div>
 </form></div></div></dialog>
 <dialog id="aiPasteDialog" class="ai-paste-dialog"><div class="modal-content">
 <div class="modal-heading"><h2>粘贴识别与分区</h2><span id="aiPasteModel" class="subtle"></span><button type="button" id="aiPasteClose" class="close" aria-label="关闭">×</button></div>
@@ -249,4 +280,6 @@
 <script>// PRESET_UNDO_JS</script>
 <script>// AI_AUTO_GENERATION_JS</script>
 <script>// PRECISE_REFERENCE_JS</script>
+<script>// ARTIST_STYLES_JS</script>
+<script>// UI_TIDY_JS</script>
 </body></html>

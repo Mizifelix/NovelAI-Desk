@@ -37,6 +37,7 @@ def public_files(root):
         for path in paths:
             if path.is_file() and path.suffix in extensions:
                 files[path.relative_to(root).as_posix()] = path
+    files['source/ui/ui-manifest.json'] = source / 'ui/ui-manifest.json'
     files['source/ui/tokenizers/SOURCES.json'] = source / 'ui/tokenizers/SOURCES.json'
     for path in (root / 'third_party/licenses').rglob('*'):
         if path.is_file():
@@ -54,7 +55,7 @@ def public_files(root):
 
 def verify_public_build(source, executable, version):
     for path in (source / 'ui').rglob('*'):
-        if path.is_file() and path.suffix not in ('.js', '.css', '.html') and path.relative_to(source / 'ui').as_posix() != 'tokenizers/SOURCES.json':
+        if path.is_file() and path.suffix not in ('.js', '.css', '.html') and path.relative_to(source / 'ui').as_posix() not in ('tokenizers/SOURCES.json', 'ui-manifest.json'):
             raise ValueError('Public source contains an excluded UI resource: ' + path.name)
     profile = ast.parse((source / 'deepseek_profile.py').read_text(encoding='utf-8'))
     instructions = next(node for node in profile.body if isinstance(node, ast.FunctionDef) and node.name == 'instructions_for_model')

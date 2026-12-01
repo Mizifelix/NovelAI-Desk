@@ -369,7 +369,7 @@ function renderGallery() {
   $('imageCount').textContent = images.length;
   batchSelection = new Set([...batchSelection].filter(id => images.some(im => im.id === id)));
   $('gallery').classList.toggle('batch-selecting', batchSelecting);
-  $('gallery').innerHTML = images.length ? galleryDisplayImages().map(im => `<div class="thumb-item ${batchSelection.has(im.id) ? 'checked' : ''}"><button class="thumbnail ${selected && selected.id === im.id ? 'active' : ''}" data-image="${im.id}" draggable="${!batchSelecting&&!taskImages.has(im.id)}" title="${escapeHTML(im.title)}${taskImages.has(im.id)?' · 任务进行中':' · 拖动排序'}" ${batchSelecting ? `aria-pressed="${batchSelection.has(im.id)}"` : ''}><img draggable="false" src="${im.thumb}" alt="${escapeHTML(im.title)}"><small class="thumb-caption">${escapeHTML(im.title)}</small>${characterSortBadge(im)}${imageLineageBadge(im)}${im.favorite ? '<span>★</span>' : ''}${batchSelecting ? `<i class="thumb-check" aria-hidden="true">${batchSelection.has(im.id) ? '✓' : ''}</i>` : ''}</button>${batchSelecting ? '' : `<button class="thumb-delete" data-delete-image="${im.id}" title="永久删除图片" aria-label="永久删除 ${escapeHTML(im.title)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg></button>`}</div>`).join('') : '<div class="empty-small">图片会保存在这里</div>';
+  $('gallery').innerHTML = images.length ? galleryDisplayImages().map(im => `<div class="thumb-item ${batchSelection.has(im.id) ? 'checked' : ''}"><button class="thumbnail ${selected && selected.id === im.id ? 'active' : ''}" data-image="${im.id}" draggable="${!batchSelecting&&!taskImages.has(im.id)}" title="${escapeHTML(im.title)}${taskImages.has(im.id)?' · 任务进行中':' · 拖动排序'}" ${batchSelecting ? `aria-pressed="${batchSelection.has(im.id)}"` : ''}><img draggable="false" src="${im.thumb}" alt="${escapeHTML(im.title)}"><small class="thumb-caption">${escapeHTML(im.title)}</small>${characterSortBadge(im)}${imageLineageBadge(im)}${im.favorite ? '<span>★</span>' : ''}${batchSelecting ? `<i class="thumb-check" aria-hidden="true">${batchSelection.has(im.id) ? '✓' : ''}</i>` : ''}</button>${batchSelecting ? '' : `<button class="thumb-delete" data-delete-image="${im.id}" title="永久删除图片" aria-label="永久删除 ${escapeHTML(im.title)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg></button>`}</div>`).join('') : '<div class="empty-small">'+($('imageSearch').value.trim()||favoriteOnly||galleryFolder!==null||galleryLineage?'没有符合筛选条件的图片':'图片会保存在这里')+'</div>';
   $('batchBar').hidden = !batchSelecting;
   $('batchSelectBtn').textContent = batchSelecting ? '取消多选' : '多选';
   $('batchSelectBtn').setAttribute('aria-pressed', String(batchSelecting));
@@ -483,7 +483,9 @@ async function refreshImages(background = false) {
   if (background && (galleryDrag || galleryOrderBusy)) return;
   clearGalleryDrag();
   const view=galleryView(),key=JSON.stringify(view),serial=++galleryRefreshSerial;
-  const result=await api.images(view.query,view.favorite,view.folder,view.lineage),nextFolders=await api.folders(),nextLineages=await api.image_lineages();
+  const [result,nextFolders,nextLineages]=await Promise.all([
+    api.images(view.query,view.favorite,view.folder,view.lineage),api.folders(),api.image_lineages()
+  ]);
   if(serial!==galleryRefreshSerial||key!==JSON.stringify(galleryView()))return;
   if (background && (galleryDrag || galleryOrderBusy)) return;
   const moveTarget = $('moveDialog').open ? $('moveFolder').value : null;
@@ -832,16 +834,19 @@ async function reuseImage(original = false) {
   if (workflowActive) return useWorkflowImage();
   const imageId = selected.id;
   await flush();
+  let aiSwitch=null;
   const load=async()=>{
     if(original)await api.switch_image_prompt_version(imageId,'original');
     draft=ensurePromptCores(await api.load_image_draft(imageId));
     draftImageId=imageId;activeCharacter=0;sourceIds={};
-    if(aiWorkspaceReady)await switchAIWorkspace(editorAIWorkspace());
+    // 先切换 AI 工作区归属（同步部分立即完成），提示词立即显示，AI 面板随后恢复
+    if(aiWorkspaceReady)aiSwitch=switchAIWorkspace(editorAIWorkspace());
   };
   saveChain=saveChain.then(load,load);await saveChain;
   renderDraft(); renderPresets(); persist();
   $('inspectDialog').close();
   toast('已载入图片参数');
+  if(aiSwitch)await aiSwitch;
 }
 function showRecord() {
   const d = composePromptCores(archivedPromptDraft(selected.snapshot));
@@ -1035,6 +1040,7 @@ async function runGenerationTask(task,saveDraft) {
   renderGenerationJobs();
   let message = '';
   try {
+    const characterSortOptions=await characterSorting;
     if(saveDraft)await flush();
     const quote = await api.quote_cost({...clone(job),count:task.count}, true);
     setAccount(quote.account);
@@ -1049,7 +1055,7 @@ async function runGenerationTask(task,saveDraft) {
       try{
         while (!task.cancelled) {
           let result;task.pending.add(requestId);watchGenerationStatus();renderGenerationJobs();
-          try{result=await api.generate(frame, approved, task.filter, {folder:task.folder},requestId,task.imageId??task.job.workflow?.scene.image_id??null);}
+          try{result=await api.generate(frame, approved, task.filter, {folder:task.folder},requestId,task.imageId??task.job.workflow?.scene.image_id??null,characterSortOptions);}
           finally{task.pending.delete(requestId);delete task.states[requestId];renderGenerationJobs();}
           if(result.status==='cancelled')return;
           if (result.status === 'insufficient') throw new Error(`点数不足：下一张预计 ${result.quote.per_image} 点，余额 ${result.quote.balance} 点`);
@@ -1062,11 +1068,12 @@ async function runGenerationTask(task,saveDraft) {
           }
           if (result.status !== 'generated') throw new Error('生成结果状态异常');
           generated=true;task.completed++;
+          queueGeneratedCharacterSort(result.character_sorts,frame.title||'生成图片');
+          if(result.character_sort_error)toast('图片已生成；自动归档未提交：'+result.character_sort_error,true);
           void refreshReversePromptResults(task.imageId,result.ids).catch(error=>toast('图片已生成；对比更新失败：'+error.message,true));
           renderGenerationJobs();
-          await refreshImages(true);
-          queueGeneratedCharacterSort(result.ids,characterSorting,frame.title||'生成图片');
-          if (projectId !== null) await refreshWorkflowOutputs(projectId);
+          await refreshImages(true).catch(error=>toast('图片已生成；图库刷新失败：'+error.message,true));
+          if (projectId !== null) await refreshWorkflowOutputs(projectId).catch(error=>toast('图片已生成；分镜刷新失败：'+error.message,true));
           return;
         }
       }catch(error){if(!generated)task.failed.push(clone(frame));throw error;}

@@ -2,7 +2,7 @@
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.18-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.29-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
@@ -85,3 +85,7 @@ py -3.12 -m venv .venv
 [PolyForm Noncommercial 1.0.0](LICENSE.md) permits noncommercial use, modification and distribution. Commercial use is not permitted. Preserve the license and copyright notice when distributing.
 
 [Copyright](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Data and privacy](docs/PRIVACY.md)
+
+## 2.0.29 update
+
+Heju API connections select Responses or Chat Completions using model endpoint metadata before sending. Model errors remain visible; saved model options remain usable when listing fails. This release also adds the light workspace and artist-style library, parallel gallery reads and clearer reference-preview states. Existing public data isolation and licensing are unchanged.

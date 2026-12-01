@@ -1,0 +1,60 @@
+/* 界面整理：AI 助手分组与反推（使用全局浅色色板变量） */
+.chat-panel .ai-connect-card{display:flex;flex-direction:column;gap:7px;padding:9px;border:1px solid var(--line-soft);border-radius:10px;background:#faf8f4;flex-shrink:0}
+.chat-panel .ai-connect-card .ai-source-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.chat-panel .ai-connect-card .ai-source-row{display:flex;gap:6px;margin:0}
+.chat-panel .ai-connect-card .ai-source-row>select{flex:1;min-width:0;height:32px}
+.chat-panel .ai-connect-card .ai-source-row>button{height:32px;padding:0 10px}
+.chat-panel .ai-connect-card .api-model-controls,.chat-panel .ai-connect-card .chat-model-controls{margin:0;padding:0;border:0;background:none}
+.chat-panel .ai-connect-card .api-model-row{display:flex;gap:6px;align-items:flex-end}
+.chat-panel .ai-connect-card .api-model-row label{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+.chat-panel .ai-connect-card .api-model-row select{flex:1;min-width:0;height:30px;padding-top:0;padding-bottom:0}
+.chat-panel .ai-connect-card .api-model-row button{height:30px;padding:0 9px}
+.chat-panel .ai-connect-card #apiCustomModel{font-size:11.5px;color:var(--muted);margin-top:4px}
+.chat-panel .ai-connect-card #apiCustomModel summary{display:inline-block}
+.chat-panel .ai-connect-card .chat-model-select{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+.chat-panel .ai-connect-card .chat-model-select select{flex:1;min-width:0;height:30px;padding-top:0;padding-bottom:0}
+.chat-panel .ai-connect-card .ai-settings-fold{border:0;background:none;margin:0;padding:0}
+.chat-panel .ai-connect-card .ai-settings-fold>summary{min-height:0;padding:2px 0;font-size:11.5px;color:var(--muted)}
+.chat-panel .ai-connect-card .ai-settings-label{margin-right:6px;color:#7a6542;font-weight:600}
+.chat-panel .ai-connect-card .ai-settings-fold>summary #aiSettingsSummary{opacity:.8}
+.chat-panel .ai-connect-card .ai-settings-fold[open]>summary{margin-bottom:6px}
+.chat-panel .ai-connect-card .ai-settings-body{padding:0}
+.chat-panel .ai-connect-card #aiQuickPresetBar{margin:0;padding-top:7px;border-top:1px dashed #e4ddd0}
+.chat-panel .ai-connect-card #aiQuickPresetBar .ai-quick-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px}
+.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickPreset{width:100%}
+.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickSaveNew,.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickLibraryToggle{height:24px;min-height:24px;border:0;background:none;color:var(--muted);font-size:11.5px;padding:0 2px}
+.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickSaveNew{justify-self:start}
+.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickSaveNew:hover,.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickLibraryToggle:hover{color:#a8721f}
+.chat-panel .ai-connect-card #aiQuickPresetBar .ai-quick-row>*{height:30px;min-height:30px;font-size:12px;padding-top:0;padding-bottom:0}
+.chat-panel .ai-connect-card #aiQuickPresetBar .ai-quick-row>button{padding:0 8px}
+.chat-panel .chat-conversations{padding:7px 8px;flex-shrink:0}
+.chat-panel .chat-empty-state{min-height:40px;flex:1 1 40px}
+/* 输入工具行 */
+.v2-ai-composer .ai-composer-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:12px;color:#5e574b}
+.v2-ai-composer .ai-composer-tools>button{height:26px;padding:0 2px;font-size:12px}
+.v2-ai-composer .ai-composer-tools>label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
+.v2-ai-composer .ai-composer-tools>label input{margin:0}
+.v2-ai-composer .ai-composer-tools .ai-auto-generation{min-height:26px;height:26px;padding:0 9px;margin-left:auto;border-radius:999px;font-size:12px}
+/* 反推 */
+.reverse-prompt-panel>summary{display:flex;align-items:center;gap:8px}
+.reverse-summary-badge{margin-left:auto;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:400;color:var(--muted)}
+.reverse-prompt-panel .reverse-prompt-drop{display:grid!important;grid-template-columns:64px minmax(0,1fr);grid-template-rows:auto auto;column-gap:10px;row-gap:6px;align-items:center}
+.reverse-prompt-drop .reverse-thumb{grid-row:1/3;width:64px;height:80px;border-radius:8px;overflow:hidden;display:grid;place-items:center;background-color:#f3f0ea;background-image:conic-gradient(#ebe7df 25%,transparent 0 50%,#ebe7df 0 75%,transparent 0);background-size:12px 12px;border:1px solid var(--line-soft)}
+.reverse-prompt-drop .reverse-thumb img{width:100%;height:100%;object-fit:cover}
+.reverse-prompt-drop .reverse-thumb span{font-size:10.5px;color:var(--muted);text-align:center;line-height:1.3;padding:0 4px}
+.reverse-prompt-drop #reversePromptSource{font-size:12px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.reverse-prompt-drop .reverse-prompt-actions{display:flex;gap:6px;margin:0}
+.reverse-prompt-drop .reverse-prompt-actions button{flex:1;height:28px;font-size:12px}
+.reverse-capability{display:flex;align-items:center;gap:6px;font-size:11.5px;padding:5px 8px;border-radius:7px;background:#f3efe7;color:#6a6255}
+.reverse-capability::before{content:'●';font-size:9px}
+.reverse-capability[data-level=ok]{background:#eaf5ee;color:#2a7a52}
+.reverse-capability[data-level=warn]{background:#fbf3e2;color:#86591a}
+.reverse-capability[data-level=error]{background:#fbebe7;color:#a8321f}
+.reverse-capability .reverse-prompt-model{font-size:inherit;color:inherit}
+.image-prompt-versions #promptCompareOpen{flex:0 0 auto;padding:0 10px}
+
+.chat-panel .chat-conversation-current.tidy-collapsed{display:none}
+.chat-panel .ai-connect-card .ai-settings-body #apiCustomModel{margin:0 0 6px}
+.chat-panel .ai-connect-card .ai-settings-body #apiCustomModel input{width:100%;height:30px;margin-top:4px}
+.chat-panel .chat-conversations .chat-conversation-heading{min-height:26px}
+.chat-panel .chat-conversations .chat-conversation-list{max-height:112px;overflow:auto}

@@ -54,7 +54,7 @@ async function restoreAIWorkspace(){
   $('apiModel').value=currentAI()==='chatgpt'?'':currentAIProfile().model;
   $('apiCustomModel').open=false;renderAPIModelPicker();renderAIOptionChoices();renderChatState(chatState);
   try{
-    const profile=aiWorkspaceProfile('chatgpt'),chat=await api.chatgpt_state(profile.profile_id);
+    const profile=aiWorkspaceProfile('chatgpt'),chat=await (api.chatgpt_status?api.chatgpt_status(profile.profile_id):api.chatgpt_state(profile.profile_id));
     if(!isAIWorkspaceCurrent(id,revision))return;
     chatState=chat;if(profile.model)chatState.model=profile.model;chatModels=[];
     renderChatState(chatState);restoreAIWorkspaceView();
@@ -64,7 +64,9 @@ async function restoreAIWorkspace(){
     if(!isAIWorkspaceCurrent(id,revision))return;
     await rememberAIWorkspaceSelection();
     if(!isAIWorkspaceCurrent(id,revision))return;
-    aiWorkspaceRestoredId=id;chatStatus('');await loadAIActivity();
+    aiWorkspaceRestoredId=id;
+    if(!aiModelsError&&(!currentAIModel()||aiOptionsReady()))chatStatus('');
+    await loadAIActivity();
     if(isAIWorkspaceCurrent(id,revision))await stageDefaultAIInstruction(id,revision);
     if(isAIWorkspaceCurrent(id,revision))syncAIQuickWorkspacePreset();
   }finally{

@@ -10,11 +10,11 @@ import urllib.parse
 import urllib.request
 from ai_attachments import content_blocks, public_history
 import chat_sessions
-from ai_model_options import DEFAULT, external_capabilities, saved_selection, validate_options, apply_external_options, efforts_by_mode
+from ai_model_options import DEFAULT, external_capabilities, saved_selection, validate_options, apply_external_options, efforts_by_mode, apply_openai_options
 from ai_paste import (FILTER_INSTRUCTIONS, PASTE_INSTRUCTIONS, filter_input,
                       filter_schema, paste_input, paste_schema, validate_filter,
                       validate_routes)
-from chatgpt_client import response_schema, parse_prompt_reply, prompt_result_has_text, decode_reply_json
+from chatgpt_client import response_schema, parse_prompt_reply, prompt_result_has_text, decode_reply_json, read_completed_response
 from assistant_settings import assistant_instructions, reference_free_history
 from send_filter_settings import filter_outbound_history
 from deepseek_profile import instructions_for_model
@@ -30,13 +30,34 @@ PRESETS = {
     'deepseek': {'label':'DeepSeek','base_url':'https://api.deepseek.com'},
     'claude': {'label':'Claude','base_url':'https://api.anthropic.com/v1'},
     'compatible': {'label':'OpenAI 兼容','base_url':''},
+    'responses': {'label':'合聚 API · 自动协议','base_url':'https://www.hejuapi.com/v1'},
 }
+
+def is_heju_auto(profile):
+    return profile['provider']=='responses' and urllib.parse.urlsplit(profile['base_url']).hostname in (
+        'www.hejuapi.com','hejuapi.com','hk.hejuapi.com','origin.hejuapi.com')
+
+def model_request_profile(profile, metadata):
+    if not is_heju_auto(profile):
+        return profile
+    endpoints=metadata.get('supported_endpoint_types')
+    if endpoints is None:
+        return profile
+    if not isinstance(endpoints,list) or any(not isinstance(item,str) for item in endpoints):
+        raise ValueError('模型接口声明的协议列表格式无效')
+    if 'openai-response' in endpoints:
+        return profile
+    if 'openai' in endpoints:
+        return {**profile,'provider':'compatible'}
+    raise ValueError('当前模型未声明支持 Responses 或 Chat Completions；请使用服务商指定的协议连接')
 
 def validate_url(value):
     value = value.strip().rstrip('/')
     parts = urllib.parse.urlsplit(value)
     if (parts.scheme != 'https' and not (parts.scheme == 'http' and parts.hostname in ('localhost','127.0.0.1','::1'))) or not parts.netloc or parts.username or parts.password or parts.query or parts.fragment:
         raise ValueError('API 地址须为 HTTPS；本机服务可用 HTTP')
+    if parts.path.startswith('/console'):
+        raise ValueError('这是控制台页面，不是 API 地址；合聚 API 请填写 https://www.hejuapi.com/v1')
     if any(parts.path.endswith('/'+name) for name in ('messages','chat/completions','models','responses')):
         raise ValueError('请填写基础地址，不要带 messages 或 chat/completions')
     return value
@@ -128,7 +149,7 @@ class AIProviders:
     def state(self):
         with self.lock:
             return {'active':self.store.get('ai_active','chatgpt'), 'presets':PRESETS,
-                    'profiles':[{k:v for k,v in p.items() if k!='key'} | {'has_key':bool(p['key'])}
+                    'profiles':[{k:v for k,v in p.items() if k!='key'} | {'has_key':bool(p['key']), 'name':PRESETS['responses']['label'] if is_heju_auto(p) and p['name']=='合聚 API · Responses' else p['name']}
                                 for p in self.config['profiles']]}
 
     def workspace_state(self, workspace_id, inherit_preset=True):
@@ -269,6 +290,8 @@ class AIProviders:
                     emit('waiting')
                     if response.headers.get_content_type()!='text/event-stream':
                         raise AIReplyError('error','接口未返回事件流：'+response.headers.get_content_type())
+                    if profile['provider']=='responses':
+                        return read_completed_response(response,emit)
                     return read_claude_stream(response,emit) if profile['provider']=='claude' else read_chat_stream(response,emit)
                 return json.load(response)
         except urllib.error.HTTPError as error:
@@ -287,6 +310,8 @@ class AIProviders:
         with self.lock:
             profile=dict(self._profile(pid))
         result=self._request(profile,'/models')
+        if not isinstance(result,dict):
+            raise ValueError('模型接口未返回 JSON 对象，请检查 API 地址')
         items=result.get('data')
         if not isinstance(items,list):
             raise ValueError('模型列表格式不正确')
@@ -309,7 +334,7 @@ class AIProviders:
             models.append({'id':item['id'],'name':item.get('display_name') or item.get('name') or item['id'],
                            'input_modalities':modalities if isinstance(modalities,list) else None,
                            'image_input':image_input_capability(item),
-                           **{key:item[key] for key in ('effort','capabilities') if key in item},
+                           **{key:item[key] for key in ('effort','capabilities','supported_reasoning_levels','supported_reasoning_modes','service_tiers','supported_endpoint_types') if key in item},
                            **({'max_output_tokens':limit} if limit is not None else {})})
         self.models[pid]=models
         return models
@@ -397,10 +422,16 @@ class AIProviders:
         # Visual utility requests never inherit prompt-editing instructions.
         if schema['name'] not in ('image_title', 'image_organization', 'image_character_sort', 'workflow_visual_core'):
             instructions=instructions_for_model(instructions,model)
-        provider=profile['provider']
-        protocol='claude' if provider=='claude' else 'chat'
         catalog=self.models.get(profile['id'],[])
         info=next((m for m in catalog if m['id']==model),None)
+        if is_heju_auto(profile) and (info is None or 'supported_endpoint_types' not in info):
+            metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
+            if not isinstance(metadata,dict) or metadata.get('id')!=model:
+                raise ValueError('无法确认当前模型的接口协议，请刷新模型列表或核对令牌权限')
+            info={**(info or {}),**metadata}
+        profile=model_request_profile(profile,info or {})
+        provider=profile['provider']
+        protocol='responses' if provider=='responses' else 'claude' if provider=='claude' else 'chat'
         output_limit=info.get('max_output_tokens') if info else None
         if output_limit is None and provider=='deepseek' and urllib.parse.urlsplit(profile['base_url']).hostname=='api.deepseek.com' and model in ('deepseek-flash','deepseek-v4-flash','deepseek-v4-pro'):
             # Documented service maximum; never apply it to unknown compatible models.
@@ -411,11 +442,18 @@ class AIProviders:
             if type(output_limit) is not int or output_limit <= 0:
                 raise ValueError('接口未提供该模型必需的输出上限，请刷新模型列表或检查服务商模型接口')
         images=any(a['kind']=='image' for m in messages for a in m.get('attachments',[]))
-        if images and info and (info.get('image_input') is False or info['input_modalities'] is not None and 'image' not in info['input_modalities']):
+        if images and info and (info.get('image_input') is False or info.get('input_modalities') is not None and 'image' not in info['input_modalities']):
             raise ValueError('当前模型不支持图片，请换视觉模型或移除图片')
         formatted=[{'role':m['role'],'content':content_blocks(m['content'],m.get('attachments',[]),protocol)
                     if m['role']=='user' else m['content']} for m in messages]
-        if provider=='claude':
+        if provider=='responses':
+            payload={'model':model,'instructions':instructions,'input':formatted,
+                     'text':{'format':schema},'stream':True,'store':False}
+            if output_limit is not None:
+                payload['max_output_tokens']=output_limit
+            apply_openai_options(payload,options)
+            path='/responses'
+        elif provider=='claude':
             payload={'model':model,'max_tokens':output_limit,'system':instructions,'messages':formatted,'stream':True,
                      'output_config':{'format':{'type':'json_schema','schema':schema['schema']}}}
             apply_external_options(payload,provider,options)
@@ -452,6 +490,8 @@ class AIProviders:
                         raise AIReplyError('error','AI 没有返回完整 JSON；未填入，原文可在返回详情中查看') from error
             if attempt == 1:
                 raise AIReplyError('incomplete','回复达到输出上限，自动重试后仍未返回完整 JSON；原提示词未修改')
+            if provider=='responses':
+                raise AIReplyError('incomplete','Responses 回复不完整；未填入，未自动重发，请查看返回详情')
             payload['messages'].append({'role':'user','content':'上一轮回复未完整结束。请重新返回完整 JSON，不要续接残缺片段。不要省略、压缩或缩短用户要求的内容；保留全部必需字段、已有角色、待处理项和锁定内容，不要添加代码块。'})
             emit('retrying')
 

@@ -73,6 +73,8 @@ async function loadAIModelOptions(){
     const saved=aiWorkspaceProfile(pid);
     if(saved?.model===model&&Object.keys(saved.options).length)options.selected=clone(saved.options);
     aiOptions={...options,pid,model};renderAIOptionChoices();
+  }catch(error){
+    if(isAIWorkspaceCurrent(workspace,revision)&&request===aiOptionsRequest)chatStatus('模型设置读取失败，发送暂不可用：'+(error.message||String(error)),true);
   }finally{
     if(isAIWorkspaceCurrent(workspace,revision)&&request===aiOptionsRequest){aiOptionsLoading=false;renderAIOptionChoices();renderChatState(chatState);}
   }
@@ -107,7 +109,7 @@ function renderAIControls(){
   if(!aiState)return;
   const external=currentAI()!=='chatgpt',busy=chatActionsBusy();
   $('aiProvider').innerHTML='<option value="chatgpt">ChatGPT · 订阅</option>'+aiState.profiles.map(p=>'<option value="'+escapeHTML(p.id)+'">'+escapeHTML(p.name)+' · API</option>').join('');
-  for(const provider of ['grok','deepseek','claude'])if(!aiState.profiles.some(p=>p.provider===provider))$('aiProvider').add(new Option('＋ 连接 '+aiState.presets[provider].label,'setup:'+provider));
+  for(const provider of ['grok','deepseek','claude','responses','compatible'])if(!aiState.profiles.some(p=>p.provider===provider))$('aiProvider').add(new Option('＋ 连接 '+aiState.presets[provider].label,'setup:'+provider));
   $('aiProvider').value=currentAI();
   for(const selector of ['.chat-accounts','#chatSignIn','#chatCancelLogin','#chatModelControls','#chatPlan']){
     const item=document.querySelector(selector);
@@ -171,10 +173,11 @@ async function refreshAPIModels(force=true){
     if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiModelsRequest||currentAI()!==pid)return;
     aiModelCatalog=models;aiModelCatalogs.set(pid,models);
     await loadAIModelOptions();
-    if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid)chatStatus(models.length?'':'接口未返回模型，可手填模型 ID',!models.length);
+    if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid&&(!currentAIModel()||aiOptionsReady()))chatStatus(models.length?'已获取 '+models.length+' 个模型，请选择；是否支持看图以模型声明为准':'接口未返回模型，可手填模型 ID',!models.length);
   }catch(error){
     if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiModelsRequest||currentAI()!==pid)return;
-    aiModelsError=true;chatStatus(error.message||String(error),true);
+    aiModelsError=true;chatStatus('模型列表读取失败：'+(error.message||String(error)),true);
+    if(currentAIModel()&&!aiOptionsReady())await loadAIModelOptions();
   }finally{
     if(isAIWorkspaceCurrent(workspace,revision)&&request===aiModelsRequest&&currentAI()===pid){aiModelsLoading=false;renderAPIModelPicker();renderChatState(chatState);}
   }
@@ -188,7 +191,7 @@ async function chooseAPIModel(model){
     profile.model=model;$('apiModel').value=model;await rememberAIWorkspaceSelection();
     if(!isAIWorkspaceCurrent(workspace,revision)||pid!==currentAI())return;
     await loadAIModelOptions();
-    if(isAIWorkspaceCurrent(workspace,revision))chatStatus('');
+    if(isAIWorkspaceCurrent(workspace,revision)&&aiOptionsReady())chatStatus('');
   }catch(error){if(isAIWorkspaceCurrent(workspace,revision)){$('apiModel').value=profile.model;chatStatus(error.message||String(error),true);}}
   finally{if(isAIWorkspaceCurrent(workspace,revision)){aiModelSaving=false;renderAPIModelPicker();renderAIControls();}}
 }

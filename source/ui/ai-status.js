@@ -152,7 +152,7 @@ async function loadAIActivity(){
   }else if(canSelect)selectCurrentAIRequest();
 }
 function beginAIRequest(selection,operation,snapshot={}){
-  const id=newPromptCoreId(),cid=snapshot.cid??chatConversations.active,workspaceId=snapshot.workspaceId??currentAIWorkspace();
+  const id=snapshot.requestId??newPromptCoreId(),cid=snapshot.cid??chatConversations.active,workspaceId=snapshot.workspaceId??currentAIWorkspace();
   const request={...snapshot,inputText:snapshot.message??snapshot.paste?.text??'',pid:selection.pid,id,cid,workspaceId,model:selection.model,operation,owned:true,running:true,
     conversationTitle:snapshot.conversationTitle??(workspaceId===currentAIWorkspace()&&selection.pid===currentAI()?chatConversations.items.find(item=>item.id===cid)?.title||cid:cid),workspaceTitle:snapshot.workspaceTitle||snapshot.target?.draft?.title||workspaceId,
     watchEpoch:0,activityRevision:0,sequence:++aiRequestSequence,

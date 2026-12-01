@@ -1,0 +1,151 @@
+"""画师串库：保存画师串文本及其例图，供生图时快速查看、复制和插入。"""
+import base64
+import io
+import os
+from pathlib import Path
+import secrets
+import threading
+import time
+
+from PIL import Image, ImageOps
+
+KEY = 'artist_styles_v1'
+MAX_TEXT = 4000
+MAX_NAME = 80
+EXAMPLE_SIZE = 1024
+THUMB_SIZE = 360
+MAX_UPLOAD = 40 * 1024 * 1024
+
+
+def _data_url(data, mime):
+    return 'data:' + mime + ';base64,' + base64.b64encode(data).decode('ascii')
+
+
+class ArtistStyles:
+    def __init__(self, store):
+        self.store = store
+        self.root = store.root / 'artist-examples'
+        self.lock = threading.RLock()
+
+    def _items(self):
+        items = self.store.get(KEY, [])
+        if not isinstance(items, list):
+            raise ValueError('画师串数据格式不正确')
+        return items
+
+    def _paths(self, sid):
+        if not isinstance(sid, str) or len(sid) != 24 or any(c not in '0123456789abcdef' for c in sid):
+            raise ValueError('画师串编号无效')
+        return self.root / (sid + '.webp'), self.root / (sid + '-thumb.jpg')
+
+    def _public(self, item):
+        example, thumb = self._paths(item['id'])
+        return {**item, 'thumb': _data_url(thumb.read_bytes(), 'image/jpeg') if thumb.is_file() else None,
+                'has_example': example.is_file()}
+
+    def list(self):
+        with self.lock:
+            return [self._public(item) for item in self._items()]
+
+    def example(self, sid):
+        example, _ = self._paths(sid)
+        if not example.is_file():
+            raise ValueError('这个画师串没有例图')
+        return _data_url(example.read_bytes(), 'image/webp')
+
+    def _write_images(self, sid, data):
+        if not isinstance(data, (bytes, bytearray)) or not data or len(data) > MAX_UPLOAD:
+            raise ValueError('例图为空或超过 40MB')
+        try:
+            with Image.open(io.BytesIO(data)) as opened:
+                image = ImageOps.exif_transpose(opened).convert('RGB')
+        except Exception as error:
+            raise ValueError('无法读取例图：' + str(error)) from error
+        self.root.mkdir(parents=True, exist_ok=True)
+        example_path, thumb_path = self._paths(sid)
+        example = image.copy()
+        example.thumbnail((EXAMPLE_SIZE, EXAMPLE_SIZE), Image.LANCZOS)
+        thumb = image.copy()
+        thumb.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.LANCZOS)
+        for picture, path, fmt, options in ((example, example_path, 'WEBP', {'quality': 90}),
+                                            (thumb, thumb_path, 'JPEG', {'quality': 86})):
+            buffer = io.BytesIO()
+            picture.save(buffer, fmt, **options)
+            temporary = path.with_name(path.name + '.new')
+            temporary.write_bytes(buffer.getvalue())
+            os.replace(temporary, path)
+
+    def save(self, value, image_bytes=None):
+        if not isinstance(value, dict):
+            raise ValueError('画师串设置不完整')
+        text = value.get('text')
+        name = value.get('name', '')
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError('请填写画师串')
+        if not isinstance(name, str):
+            raise ValueError('名称须为文本')
+        text, name = text.strip(), name.strip()
+        if len(text) > MAX_TEXT or len(name) > MAX_NAME:
+            raise ValueError('画师串或名称过长')
+        image_action = value.get('image', 'keep')
+        if image_action not in ('keep', 'replace', 'remove'):
+            raise ValueError('例图操作无效')
+        with self.lock, self.store.lock:
+            items = self._items()
+            sid = value.get('id') or ''
+            now = time.time()
+            if sid:
+                item = next((entry for entry in items if entry['id'] == sid), None)
+                if item is None:
+                    raise ValueError('这个画师串已删除')
+            else:
+                sid = secrets.token_hex(12)
+                item = {'id': sid, 'created': now}
+                items.insert(0, item)
+            if image_action == 'replace':
+                self._write_images(sid, image_bytes)
+            elif image_action == 'remove':
+                for path in self._paths(sid):
+                    path.unlink(missing_ok=True)
+            item.update({'name': name, 'text': text, 'updated': now})
+            source = value.get('source')
+            if isinstance(source, str) and source and len(source) <= 500:
+                item['source'] = source
+            self.store.put(KEY, items)
+            return self._public(item)
+
+    def find_text(self, text):
+        with self.lock:
+            return next((dict(item) for item in self._items() if item.get('text') == text), None)
+
+    def has_example(self, sid):
+        return self._paths(sid)[0].is_file()
+
+    def sources(self):
+        with self.lock:
+            return [item['source'] for item in self._items() if item.get('source')]
+
+    def delete(self, sid):
+        with self.lock, self.store.lock:
+            items = self._items()
+            remaining = [item for item in items if item['id'] != sid]
+            if len(remaining) == len(items):
+                raise ValueError('这个画师串已删除')
+            self.store.put(KEY, remaining)
+            for path in self._paths(sid):
+                path.unlink(missing_ok=True)
+            return True
+
+    def move(self, sid, offset):
+        if offset not in (-1, 1):
+            raise ValueError('移动方向无效')
+        with self.lock, self.store.lock:
+            items = self._items()
+            index = next((i for i, item in enumerate(items) if item['id'] == sid), None)
+            if index is None:
+                raise ValueError('这个画师串已删除')
+            target = index + offset
+            if 0 <= target < len(items):
+                items[index], items[target] = items[target], items[index]
+                self.store.put(KEY, items)
+            return [item['id'] for item in items]

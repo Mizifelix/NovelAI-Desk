@@ -130,13 +130,14 @@ async function runImageAIAction(image,options,organize,character=false){
   const {selection,mode,profileId}=options,workspaceId='image:'+imageId;
   let request=null,job=null,failure=null;
   try{
-    request=beginAIRequest(selection,character?'character_sort':'image_name',{workspaceId,cid:'',conversationTitle:'',
+    request=beginAIRequest(selection,character?'character_sort':'image_name',{requestId:options.requestId,workspaceId,cid:'',conversationTitle:'',
       workspaceTitle:image.title,target:{kind:'image',image_id:imageId},profileId});
     job={request,organize,character,result:null,error:null,inputTitle:selected?.id===imageId?$('imageTitle').value:null,
       message:character?'正在识别主要角色…':(mode==='image'?'正在看图':'正在按提示词')+(organize?'命名和分类…':'命名…')};
     imageNameJobs.set(imageId,job);syncImageNamingUI();request.dispatched=true;
     const method=character?'ai_sort_image_by_character':organize?'ai_organize_image':'ai_name_image';
-    const result=await api[method](selection.pid,imageId,selection.model,selection.reasoning,request.id,mode,profileId,workspaceId);
+    const result=options.requestId?await api.generated_character_sort_result(imageId,options.requestId)
+      :await api[method](selection.pid,imageId,selection.model,selection.reasoning,request.id,mode,profileId,workspaceId);
     job.result=result;
     const applied=imageActionApplied(result,organize,character);
     job.message=character?characterSourceLabel(result.source_mode)+' · '+result.message:applied?(organize?'已整理到 '+result.folder+'：':'已命名：')+result.title
