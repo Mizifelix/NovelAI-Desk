@@ -232,11 +232,7 @@ function showChunkSuggestions(area){
 function bindPromptChunks(){
   chunksReady=true;
   for(const [id,title] of Object.entries(PROMPT_FIELDS)){
-    const area=$(id),label=area.closest('.prompt'),button=document.createElement('button');
-    button.type='button';button.className='prompt-chunks-button';button.innerHTML=CHUNK_ICON;button.title='提示词块 · @ 调用';button.setAttribute('aria-label',title+'提示词块');
-    button.onpointerdown=e=>{e.preventDefault();rememberChunkTarget(area);};
-    button.onclick=e=>{e.preventDefault();rememberChunkTarget(area);showLeftPanel('chunks');renderChunkTargets();};
-    label.querySelector('.prompt-tools').append(button);
+    const area=$(id);
     if(!Object.hasOwn(CORE_FIELDS,id)){
       const strip=document.createElement('div');strip.className='prompt-chunk-strip';strip.dataset.chunkStrip=id;strip.hidden=true;area.before(strip);
     }
@@ -244,7 +240,6 @@ function bindPromptChunks(){
   const isPromptArea=target=>target.id==='promptEditorText'||Object.hasOwn(PROMPT_FIELDS,target.id);
   document.addEventListener('focusin',e=>{if(isPromptArea(e.target))rememberChunkTarget(e.target);});
   document.addEventListener('select',e=>{if(isPromptArea(e.target))rememberChunkTarget(e.target);},true);
-  document.addEventListener('input',e=>{if(isPromptArea(e.target))showChunkSuggestions(e.target);});
   document.addEventListener('click',e=>{if(!e.target.closest('#chunkSuggest')&&!isPromptArea(e.target))hideChunkSuggestions();});
   document.addEventListener('keydown',e=>{
     if(e.isComposing||!chunkSuggestion||!isPromptArea(e.target))return;

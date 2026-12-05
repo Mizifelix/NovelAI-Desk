@@ -14,8 +14,8 @@ function ensurePromptCores(d) {
   for(const c of d.characters){c.core ??= emptyPromptCore();c.core_id ??= newPromptCoreId();ensureChunkOwner(c);}
   return d;
 }
-function hasLockedCore(owner) { return (!!owner.core && (owner.core.positive_locked || owner.core.negative_locked)) || hasLockedChunks(owner); }
-function hasPromptCore(owner) { return (!!owner.core && !!(owner.core.positive || owner.core.negative || hasLockedCore(owner))) || hasPromptChunks(owner); }
+function hasLockedCore(owner,enabled=advancedPromptsActive()) { return (enabled && !!owner.core && (owner.core.positive_locked || owner.core.negative_locked)) || hasLockedChunks(owner); }
+function hasPromptCore(owner,enabled=advancedPromptsActive()) { return (enabled && !!owner.core && !!(owner.core.positive || owner.core.negative || hasLockedCore(owner,enabled))) || hasPromptChunks(owner); }
 function coreUnits(text) {
   const ranges=promptProtectedRanges(text), parts=[]; let start=0;
   for(const m of text.matchAll(/[,，\n]/g)){
@@ -48,15 +48,14 @@ function ordinaryPromptPrefix(coreOwner,side,enabled=advancedPromptsActive()) {
   const core=coreOwner.core?coreOwner.core[side].trim():'';
   return !enabled&&core?core.length+2:0;
 }
-function setOrdinaryPromptText(variableOwner,coreOwner,side,value,enabled=advancedPromptsActive(),preserveLocked=false) {
+function setOrdinaryPromptText(variableOwner,coreOwner,side,value,enabled=advancedPromptsActive()) {
   if(value===ordinaryPromptText(variableOwner,coreOwner,side,enabled))return;
   if(enabled){variableOwner[side]=value;return;}
   const core=coreOwner.core?coreOwner.core[side]:'',parts=coreUnits(core);
   const present=new Set(coreUnits(value).map(p=>coreKey(p.text)).filter(Boolean));
   const kept=parts.filter(p=>!p.text.trim()||present.has(coreKey(p.text)));
-  const changed=kept.length!==parts.length,locked=!!coreOwner.core?.[side+'_locked'];
-  if(changed&&locked&&!preserveLocked)throw new Error('核心已锁定，请开启高级提示词并解锁后再修改');
-  const next=locked||!changed?core:kept.map(p=>p.raw).join('').trim().replace(/[,，]\s*$/,'');
+  const changed=kept.length!==parts.length;
+  const next=!changed?core:kept.map(p=>p.raw).join('').trim().replace(/[,，]\s*$/,'');
   if(coreOwner.core)coreOwner.core[side]=next;
   variableOwner[side]=exactCoreVariable(value,next);
 }
@@ -107,8 +106,8 @@ function coreOwnerConflicts(owner) {
 function retainOwnerCore(incoming, before,enabled=advancedPromptsActive()) {
   const result=clone(incoming);
   if(before && before.core){
-    result.core=clone(incoming.core || before.core);
-    for(const side of ['positive','negative'])if(before.core[side+'_locked']){
+    result.core=clone(incoming.core || (enabled?before.core:emptyPromptCore()));
+    for(const side of ['positive','negative'])if(enabled&&before.core[side+'_locked']){
       result.core[side]=before.core[side];result.core[side+'_locked']=true;
     }
     if(before.core_id)result.core_id=before.core_id;
@@ -124,11 +123,11 @@ function replacePromptDraft(incoming,before,enabled=advancedPromptsActive()) {
     if(match)used.add(match);
     return retainOwnerCore(c,match,enabled);
   });
-  for(const c of before.characters)if(hasPromptCore(c)&&!used.has(c))result.characters.push(clone(c));
+  for(const c of before.characters)if(hasPromptCore(c,enabled)&&!used.has(c))result.characters.push(clone(c));
   return ensurePromptCores(result);
 }
 function replacePromptCharacter(incoming,before) {
-  if(before && hasLockedCore(before) && incoming.name!==before.name)throw new Error(hasLockedChunks(before)?'请先解锁当前角色提示词块，再替换为其他角色':advancedPromptsActive()?'请先解锁当前角色核心，再替换为其他角色':'开启高级提示词并解锁角色核心后再替换');
+  if(before && hasLockedCore(before) && incoming.name!==before.name)throw new Error(hasLockedChunks(before)?'请先解锁当前角色提示词块，再替换为其他角色':'请先解锁当前角色核心，再替换为其他角色');
   return retainOwnerCore(incoming,before);
 }
 function coreWorkspace() { return workflowActive?workflowScene().basis:draft; }

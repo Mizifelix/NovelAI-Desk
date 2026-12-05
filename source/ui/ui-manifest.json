@@ -19,7 +19,8 @@
     "theme-light.css",
     "light-tune.css",
     "artist-styles.css",
-    "ui-tidy.css"
+    "ui-tidy.css",
+    "continuous-generation.css"
   ],
   "scripts": [
     [
@@ -149,6 +150,10 @@
     [
       "UI_TIDY_JS",
       "ui-tidy.js"
+    ],
+    [
+      "CONTINUOUS_GENERATION_JS",
+      "continuous-generation.js"
     ]
   ]
 }

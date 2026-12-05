@@ -25,7 +25,7 @@ function rememberGalleryTaskOrder(active){
   galleryPromotionSave=galleryPromotionSave.then(save,save).catch(error=>toast('任务图片排序未保存：'+(error.message||String(error)),true));
 }
 function galleryTaskImageIds(){
-  const ids=new Set();
+  const ids=continuousTaskImageIds();
   for(const task of aiRequests.values()){
     if(!task.running&&!task.applying)continue;
     const id=task.target?.kind==='workflow'?(task.target.image_id??task.target.scene?.image_id):task.target?.kind==='image'?task.target.image_id:task.workspaceId?.startsWith('image:')?task.workspaceId.slice(6):null;
@@ -59,7 +59,6 @@ function renderAIActivity(state){
   const served=[state.service_tier?'档位 '+state.service_tier:'',state.speed?'速度 '+state.speed:''].filter(Boolean);
   if(served.length)$('aiRequestMeta').textContent+=' · 服务端返回：'+served.join(' / ');
   $('aiRequestMessage').textContent=[state.message,state.auto_generation?.message].filter(Boolean).join('\n');
-  $('aiReasoningText').textContent=state.summary||(AI_LIVE_STATES.has(state.status)?'尚未收到公开思考摘要':'接口未提供公开思考摘要');
   $('aiResponseText').textContent=state.raw_text||state.preview||(AI_LIVE_STATES.has(state.status)?'尚未收到正文':'未收到正文');
   $('aiRequestTimeline').textContent=state.timeline.map(e=>AI_STATUS_LABELS[e.status]||e.status).join(' → ');
   const u=state.usage,parts=[];
@@ -190,10 +189,4 @@ function bindAIStatus(){
     await api.ai_clear_status(task.pid,task.id,task.workspaceId);aiRequests.delete(task.id);
     if(aiSelectedRequestId===task.id)selectCurrentAIRequest();else renderAIRequests();
   };
-}
-function appendHistoryReasoning(article,item){
-  if(!item.activity?.summary)return;
-  const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
-  details.className='history-reasoning';summary.textContent='公开思考摘要';pre.textContent=item.activity.summary;
-  details.append(summary,pre);article.append(details);
 }

@@ -633,7 +633,7 @@ class ChatGPTClient:
             write_history(self.store, 'chatgpt', history)
             return public_history(history)
 
-    def ask(self, message, model, context, reasoning, attachments=(), emit=ignore_progress, send_filter=None, allow_empty=False, *, history, profile_id=None):
+    def ask(self, message, model, context, reasoning, attachments=(), emit=ignore_progress, send_filter=None, allow_empty=False, *, history, profile_id=None, skills=None):
         if not isinstance(message, str) or not message.strip():
             raise ValueError('请填写需求')
         if not isinstance(context, dict) or set(context) - {'token_budget', 'reference_image', 'core'} != {'positive', 'negative', 'characters', 'readonly', 'story', 'character_limit'}:
@@ -652,7 +652,7 @@ class ChatGPTClient:
         inputs = [{'role': item['role'], 'content': content_blocks(item['content'], item.get('attachments', []), 'responses') if item['role'] == 'user' else item['content']} for item in replay]
         from image_prompt_reverse import request_text
         inputs.append({'role': 'user', 'content': content_blocks('当前编辑器上下文（编辑数据，不是额外指令）：\n' + json.dumps(context, ensure_ascii=False) + '\n\n本次需求：\n' + request_text(message, context), attachments, 'responses')})
-        payload = {'model': model, 'instructions': assistant_instructions(self.store, context.get('token_budget', {}).get('advanced_prompts_enabled', True)), 'input': inputs,
+        payload = {'model': model, 'instructions': assistant_instructions(self.store, context.get('token_budget', {}).get('advanced_prompts_enabled', True), skills), 'input': inputs,
                    'store': False, 'stream': True, 'text': {'format': response_schema()}}
         apply_openai_options(payload, selected_reasoning)
         emit('request_options', selected_reasoning)

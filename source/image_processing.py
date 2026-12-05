@@ -1,6 +1,26 @@
 """Successful image utility actions, independent of folder names and AI models."""
 import json
 import time
+from contextlib import contextmanager
+
+
+class ImageActionBusy(ValueError):
+    pass
+
+
+@contextmanager
+def claim_image_action(api, image_id):
+    if not isinstance(image_id, str) or not image_id:
+        raise ValueError('请选择要处理的图片')
+    with api._store.lock:
+        if image_id in api._image_actions:
+            raise ImageActionBusy('这张图片正在命名或整理，未重复调用 AI；请等待原任务完成')
+        api._image_actions.add(image_id)
+    try:
+        yield
+    finally:
+        with api._store.lock:
+            api._image_actions.remove(image_id)
 
 
 def completed_actions(store):

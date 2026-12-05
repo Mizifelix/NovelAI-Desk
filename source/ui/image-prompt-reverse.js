@@ -11,7 +11,8 @@ function reverseResultId(state){
 function syncReversePromptUI(){
   const panel=$('reversePromptPanel');if(!panel)return;
   const state=reversePromptContext(),busy=reverseImportBusy||switchingImage||chatActionsBusy();
-  const ready=!!state&&!state.example_missing&&!$('chatSend').disabled&&!busy;
+  const imageSupported=!(aiOptions&&aiOptions.model===currentAIModel()&&aiOptions.image_input===false);
+  const ready=!!state&&!state.example_missing&&!$('chatSend').disabled&&!busy&&imageSupported;
   $('reversePromptUse').disabled=!selected||selected.missing||workflowActive||busy;
   $('reversePromptImport').disabled=reverseImportBusy;
   $('reversePromptStart').disabled=!ready;$('reversePromptRefine').disabled=!ready||!state.results.length;

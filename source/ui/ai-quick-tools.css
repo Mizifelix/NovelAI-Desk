@@ -22,3 +22,8 @@
 
 #aiQuickPresetBar{flex-shrink:0;margin:0}
 #aiQuickPresetBar>.ai-quick-row{margin:0}
+#aiSkillDialog{width:min(520px,92vw);max-height:80vh;overflow:auto;padding:16px;border:1px solid var(--line);border-radius:7px;background:var(--panel)}
+#aiSkillDialog>.ai-quick-row:first-child{justify-content:space-between;margin-bottom:10px}
+.ai-skill-item{display:flex;align-items:flex-start;gap:9px;padding:10px;border:1px solid var(--line);border-radius:7px;margin:7px 0}
+.ai-skill-item input{width:auto;margin-top:3px}.ai-skill-item span{display:grid;gap:3px}.ai-skill-item small,.ai-skill-note{color:var(--muted);line-height:1.45}
+#aiSkillSummary{white-space:nowrap}

@@ -44,9 +44,10 @@ CORE_DISABLED_PROTOCOL = """本次高级提示词已关闭，以下普通编辑�
 成功时 status 为 ok、message 为空，返回完整普通提示词；不可将所有字段留空声称成功。无法提供时 status 为 refused 或 needs_input 并在 message 说明。token_budget 是实际计数，不是阻断条件；允许超预算完整返回，不按字数或 Token 上限裁剪、拒绝或要求补充信息。"""
 
 
-def assistant_instructions(store, advanced_enabled=True):
+def assistant_instructions(store, advanced_enabled=True, skills=None):
+    from ai_skills import instructions
     protocol = PROTOCOL_INSTRUCTIONS if advanced_enabled else CORE_DISABLED_PROTOCOL
-    return instruction_state(store)['prompt'] + '\n\n' + protocol
+    return instruction_state(store)['prompt'] + '\n\n' + protocol + instructions([] if skills is None else skills)
 
 
 def fold_context_core(owner):

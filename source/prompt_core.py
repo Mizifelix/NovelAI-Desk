@@ -102,12 +102,12 @@ def compose_prompt_cores(draft):
     return result
 
 
-def validate_core_change(before, after):
+def validate_core_change(before, after, enabled=True):
     for owner in [after] + after['characters']:
         validate_owner_chunks(owner)
     for old, new in [(before, after)] + [(c, next((n for n in after['characters'] if n.get('core_id') == c.get('core_id')), None)) for c in before['characters'] if c.get('core_id')]:
         validate_chunk_change(old, new)
-        if 'core' not in old:
+        if not enabled or 'core' not in old:
             continue
         for side in SIDES:
             if old['core'][side + '_locked']:

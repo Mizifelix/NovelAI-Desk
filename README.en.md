@@ -1,8 +1,15 @@
 # NovelAI Desk
 
+## Current release: 2.0.49-public.1
+
+Saving QuickTag/community entries now saves in the background without raising the main window or changing the current view. Use the separate D / apply action to open the editor. Full positive/negative prompts and all character slots are retained, with source-based library categories.
+This release also includes central artist previews, fast gallery character/folder selection, independent continuous-generation scopes, advanced-prompt locking fixes, and conversation-bound reference images.
+The old left-side prompt block/preset, focus-editor, draft-history, and public reasoning-summary controls have been removed as requested; stored data and AI connection presets remain. This current behavior supersedes older UI descriptions below. See the [release notes](docs/RELEASE_NOTES.md).
+
+
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.29-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.49-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 

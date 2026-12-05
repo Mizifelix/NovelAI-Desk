@@ -36,7 +36,7 @@ function applyChatCore(owner,changes,source,scope,settings,enabled=advancedPromp
     const value=changes[side];
     if(value===undefined||value===null)continue;
     if(typeof value!=='string')throw new Error('核心回复内容无效，未替换');
-    if(owner.core[side+'_locked'])continue;
+    if(enabled&&owner.core[side+'_locked'])continue;
     owner.core[side]=restoreOutboundField(value,source.core[side],scope+'_'+side,settings);
   }
 }
@@ -53,7 +53,7 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
     if(c.id!==i+1||typeof c.name!=='string'||typeof c.positive!=='string'||typeof c.negative!=='string'||(i<owners.length&&c.name!==owners[i].name))throw new Error('人物对应不一致，未替换');
   });
   const source=protectionSource||(scene?{positive:scene.positive,negative:scene.negative,characters:scene.actions}:current);
-  result=restoreOutboundResult(result,source,filterSettings);
+  result=restoreOutboundResult(result,source,filterSettings,scene?scene.basis:current);
   const validate=proposed=>{
     const coreReply=[result,...result.characters].some(o=>o.core!==undefined);
     const content=coreReply?composePromptCores(proposed,enabled):result;
@@ -70,11 +70,11 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
     result.characters.forEach((c,i)=>applyChatCore(next.basis.characters[i],c.core,scene.basis.characters[i],'character',filterSettings,enabled));
     for(const key of Object.keys(next.parameters))next.parameters[key]=current[key];
     for(const key of ['positive','negative']) {
-      setOrdinaryPromptText(next,next.basis,key,promptWithoutBasis(chatOrdinaryPromptText(result,next.basis,key,enabled),next.basis[key]),enabled,true);
+      setOrdinaryPromptText(next,next.basis,key,promptWithoutBasis(chatOrdinaryPromptText(result,next.basis,key,enabled),next.basis[key]),enabled);
       next[key]=variableWithoutCore(promptWithoutBasis(next[key],next.basis[key]),ownerProtectedText(next.basis,key,enabled));
       result.characters.forEach((c,i)=>{
         const base=next.basis.characters[i];
-        setOrdinaryPromptText(next.actions[i],base,key,promptWithoutBasis(chatOrdinaryPromptText(c,base,key,enabled),base[key]),enabled,true);
+        setOrdinaryPromptText(next.actions[i],base,key,promptWithoutBasis(chatOrdinaryPromptText(c,base,key,enabled),base[key]),enabled);
         next.actions[i][key]=variableWithoutCore(promptWithoutBasis(next.actions[i][key],base[key]),ownerProtectedText(base,key,enabled));
       });
     }
@@ -91,7 +91,7 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
   result.characters.forEach((c,i)=>applyChatCore(next.characters[i],c.core,current.characters[i]||{core:emptyPromptCore()},'character',filterSettings,enabled));
   for(const [index,owner] of [next,...next.characters].entries()){
     const output=index?result.characters[index-1]:result;
-    for(const side of ['positive','negative'])setOrdinaryPromptText(owner,owner,side,chatOrdinaryPromptText(output,owner,side,enabled),enabled,true);
+    for(const side of ['positive','negative'])setOrdinaryPromptText(owner,owner,side,chatOrdinaryPromptText(output,owner,side,enabled),enabled);
     cleanOwnerVariables(owner,enabled);
   }
   validate(next);
@@ -138,6 +138,10 @@ function stashChatConversationDraft(){
   chatInputDrafts.set(key,$('chatInput').value);
   chatAttachmentDrafts.set(key,[...aiAttachments]);
 }
+function setChatConversationListOpen(open) {
+  $('chatConversationList').hidden=!open;
+  $('chatConversationToggle').setAttribute('aria-expanded',String(open));
+}
 function renderChatConversations(state,replaceHistory=true,preserveScroll=false) {
   const workspaceId=currentAIWorkspace(),pid=currentAI(),changed=chatConversationWorkspace!==workspaceId||chatConversationProvider!==pid||chatConversations.active!==state.active;
   if(changed)++chatRefreshEpoch;
@@ -158,7 +162,7 @@ function renderChatConversations(state,replaceHistory=true,preserveScroll=false)
     row.className='chat-conversation-row';row.classList.toggle('active',item.id===state.active);
     button.type='button';button.className='chat-conversation-item';button.dataset.chatConversation=item.id;
     button.classList.toggle('active',item.id===state.active);button.setAttribute('aria-current',item.id===state.active?'true':'false');
-    button.title=item.title;button.onpointerdown=keepChatRenameFocus;button.onclick=()=>changeChatConversation(item.id);
+    button.title=item.title;button.onpointerdown=keepChatRenameFocus;button.onclick=async()=>{await changeChatConversation(item.id);if(chatConversations.active===item.id)setChatConversationListOpen(false);};
     title.className='chat-conversation-name';title.textContent=item.title;
     count.className='chat-conversation-count';count.dataset.chatConversationCount=item.id;count.dataset.turns=String(item.turns);
     rename.type='button';rename.className='text-btn chat-conversation-rename';rename.dataset.renameConversation=item.id;
@@ -178,7 +182,10 @@ function renderChatConversations(state,replaceHistory=true,preserveScroll=false)
   }
   chatRenameRendering=false;
   if(refocus){editing.input.focus({preventScroll:true});editing.input.setSelectionRange(...selection);}
-  $('chatConversationTitle').textContent=state.items.find(item=>item.id===state.active).title;
+  const currentTitle=state.items.find(item=>item.id===state.active).title;
+  $('chatConversationTitle').textContent=currentTitle;
+  $('chatCurrentConversationLabel').textContent=currentTitle;
+  $('chatConversationToggle').title='切换对话 · '+state.items.length+' 段';
   list.scrollTop=editing||preserveScroll?scrollTop:list.querySelector('[aria-current="true"]').offsetTop;
   if(replaceHistory){chatHistory=state.history;renderChatHistory();}
   renderChatSessionControls();renderChatTaskCounts();
@@ -308,7 +315,7 @@ function renderChatHistory() {
         article.append(settings);
       }
     } else article.textContent=item.content;
-    appendHistoryAttachments(article,item);appendHistoryReasoning(article,item);
+    appendHistoryAttachments(article,item);
     list.append(article);
   }
   list.scrollTop=list.scrollHeight;
@@ -410,14 +417,16 @@ async function sendChatPrompt(reverseImages=null) {
   if(!message.trim()){$('chatInput').focus();return;}
   let request=null,failure=null;
   try {
-    const workspaceId=currentAIWorkspace(),selection=clone(aiRequestSelection()),{pid,model,reasoning}=selection,profileId=pid==='chatgpt'?chatState.active:null;
+    if(aiAttachmentPending.has(aiAttachmentScope().key))throw new Error('例图正在读取，请等附件显示后再发送');
+    const workspaceId=currentAIWorkspace(),selection=clone(aiRequestSelection()),{pid,model,reasoning}=selection,profileId=pid==='chatgpt'?chatState.active:null,skills=aiSkillSelection();
     const enabled=advancedPromptsActive(),filterSettings=effectiveSendFilter(sendFilter,enabled),context=chatContext(enabled),budgetDraft={...clone(currentCoreReviewDraft()),advanced_prompts_enabled:enabled};
     const protectionSource=workflowActive?clone({positive:workflowScene().positive,negative:workflowScene().negative,characters:workflowScene().actions}):clone(draft);
     const imageId=!reverseImages&&$('chatUseCurrentImage').checked?(selected?selected.id:null):null;
     if(!reverseImages&&$('chatUseCurrentImage').checked&&!imageId)throw new Error('请先选择要参考的图片');
     if(imageId&&selected.missing)throw new Error('当前图片文件缺失，请重新选择图片');
+    if(aiOptions.image_input===false&&(imageId||reverseImages||aiAttachments.some(item=>item.kind==='image')))throw new Error('当前模型不支持图片，请换看图模型或移除图片；输入和附件已保留');
     const cid=chatConversations.active,target=captureChatTarget(),attachmentIds=aiAttachments.map(a=>a.id);
-    request=beginAIRequest(selection,'prompt',{workspaceId,cid,target,profileId,filterSettings,protectionSource,context,budgetDraft,attachmentIds,imageId,message,reverseImages});
+    request=beginAIRequest(selection,'prompt',{workspaceId,cid,target,profileId,filterSettings,protectionSource,context,budgetDraft,attachmentIds,imageId,message,reverseImages,skills});
     stashChatConversationDraft();
     await rememberSentAIInstruction(message);
     const sentDraftKey=chatDraftKey(workspaceId,pid,cid);
@@ -432,7 +441,7 @@ async function sendChatPrompt(reverseImages=null) {
     }
     await flush();
     request.dispatched=true;
-    const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId,reverseImages);
+    const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId,reverseImages,skills);
     request.result=reply.prompts;request.conversationDeleted=reply.conversation_deleted;
     if(currentAIWorkspace()===workspaceId&&currentAI()===pid&&chatConversations.active===cid)await refreshChatConversations();
     const applied=await applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource,request);
@@ -499,6 +508,7 @@ async function saveChatInstructions(reset=false) {
   } finally {controls.forEach(id=>$(id).disabled=false);}
 }
 async function bindChatGPT() {
+  $('chatConversationToggle').onclick=()=>setChatConversationListOpen($('chatConversationList').hidden);
   const state=await api.chatgpt_state();chatHistory=state.history;
   renderChatState(state);renderChatHistory();showLeftPanel('chat');
   for(const button of document.querySelectorAll('[data-left-tab]'))button.onclick=()=>showLeftPanel(button.dataset.leftTab);

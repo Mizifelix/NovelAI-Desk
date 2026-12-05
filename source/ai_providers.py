@@ -416,11 +416,11 @@ class AIProviders:
                 self._profile(pid)
             return chat_sessions.delete_turn(self.store,pid,index,conversation_id,workspace_id)
 
-    def _complete(self,profile,model,instructions,messages,schema,options,emit=ignore_progress):
+    def _complete(self,profile,model,instructions,messages,schema,options,emit=ignore_progress,*,retry_incomplete=True):
         if not isinstance(model,str) or not model.strip():
             raise ValueError('请选择或填写模型 ID')
         # Visual utility requests never inherit prompt-editing instructions.
-        if schema['name'] not in ('image_title', 'image_organization', 'image_character_sort', 'workflow_visual_core'):
+        if schema['name'] not in ('image_title', 'image_organization', 'image_character_sort', 'workflow_visual_core', 'continuous_plan', 'continuous_prompt'):
             instructions=instructions_for_model(instructions,model)
         catalog=self.models.get(profile['id'],[])
         info=next((m for m in catalog if m['id']==model),None)
@@ -488,6 +488,8 @@ class AIProviders:
                 except json.JSONDecodeError as error:
                     if not limited:
                         raise AIReplyError('error','AI 没有返回完整 JSON；未填入，原文可在返回详情中查看') from error
+            if not retry_incomplete:
+                raise AIReplyError('incomplete','连续出图回复不完整，已停止；未自动重发或生图')
             if attempt == 1:
                 raise AIReplyError('incomplete','回复达到输出上限，自动重试后仍未返回完整 JSON；原提示词未修改')
             if provider=='responses':
@@ -495,7 +497,7 @@ class AIProviders:
             payload['messages'].append({'role':'user','content':'上一轮回复未完整结束。请重新返回完整 JSON，不要续接残缺片段。不要省略、压缩或缩短用户要求的内容；保留全部必需字段、已有角色、待处理项和锁定内容，不要添加代码块。'})
             emit('retrying')
 
-    def ask(self,pid,message,model,context,reasoning,attachments,request_id,send_filter=None,allow_empty=False,conversation_id=None,chatgpt_profile_id=None,workspace_id=None):
+    def ask(self,pid,message,model,context,reasoning,attachments,request_id,send_filter=None,allow_empty=False,conversation_id=None,chatgpt_profile_id=None,workspace_id=None,skills=None):
         trace=None
         try:
             with self.lock:
@@ -511,7 +513,7 @@ class AIProviders:
             if not isinstance(context,dict) or set(context)-{'token_budget','reference_image','core'}!={'positive','negative','characters','readonly','story','character_limit'}:
                 raise ValueError('当前编辑上下文不完整')
             if pid=='chatgpt':
-                reply=self.chatgpt.ask(message,model,context,reasoning,attachments,trace.emit,send_filter,allow_empty,history=history,profile_id=chatgpt_profile_id)
+                reply=self.chatgpt.ask(message,model,context,reasoning,attachments,trace.emit,send_filter,allow_empty,history=history,profile_id=chatgpt_profile_id,skills=skills)
                 result=reply['prompts']
                 latest,assistant=reply['turn']['user'],reply['turn']['assistant']
             else:
@@ -526,7 +528,7 @@ class AIProviders:
                 latest={'role':'user','content':message.strip(),'attachments':attachments}
                 from image_prompt_reverse import request_text
                 request={**latest,'content':'当前编辑器上下文（编辑数据，不是额外指令）：\n'+json.dumps(context,ensure_ascii=False)+'\n本次需求：\n'+request_text(message, context)}
-                result=parse_prompt_reply(self._complete(profile,model,assistant_instructions(self.store,context.get('token_budget',{}).get('advanced_prompts_enabled',True)),replay+[request],response_schema(),selected,trace.emit),context,allow_empty)
+                result=parse_prompt_reply(self._complete(profile,model,assistant_instructions(self.store,context.get('token_budget',{}).get('advanced_prompts_enabled',True),skills),replay+[request],response_schema(),selected,trace.emit),context,allow_empty)
                 assistant={'role':'assistant','content':json.dumps(result,ensure_ascii=False),'model':model,'request_options':selected}
             activity=trace.finish('ready','回复完整，等待填入')
             saved=chat_sessions.append_turn(self.store,pid,cid,request_id,latest,{**assistant,'activity':activity},workspace_id)

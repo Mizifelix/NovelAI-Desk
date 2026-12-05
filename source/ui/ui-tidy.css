@@ -34,7 +34,10 @@
 .v2-ai-composer .ai-composer-tools>button{height:26px;padding:0 2px;font-size:12px}
 .v2-ai-composer .ai-composer-tools>label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
 .v2-ai-composer .ai-composer-tools>label input{margin:0}
-.v2-ai-composer .ai-composer-tools .ai-auto-generation{min-height:26px;height:26px;padding:0 9px;margin-left:auto;border-radius:999px;font-size:12px}
+.v2-ai-composer .ai-composer-tools .ai-prompt-tools{display:flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0}
+.v2-ai-composer .ai-prompt-tools #chatFixedPrompt{min-height:36px;padding:6px 10px;white-space:nowrap;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel);color:var(--text);font-size:12px}
+.v2-ai-composer .ai-prompt-tools #chatFixedPrompt:hover{border-color:var(--gold-line)}
+.v2-ai-composer .ai-composer-tools .ai-auto-generation{min-height:26px;height:26px;padding:0 9px;margin-left:0;border-radius:999px;font-size:12px;white-space:nowrap}
 /* 反推 */
 .reverse-prompt-panel>summary{display:flex;align-items:center;gap:8px}
 .reverse-summary-badge{margin-left:auto;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:400;color:var(--muted)}
@@ -58,3 +61,16 @@
 .chat-panel .ai-connect-card .ai-settings-body #apiCustomModel input{width:100%;height:30px;margin-top:4px}
 .chat-panel .chat-conversations .chat-conversation-heading{min-height:26px}
 .chat-panel .chat-conversations .chat-conversation-list{max-height:112px;overflow:auto}
+
+/* 紧凑对话入口：历史列表按需展开，模型/账号快捷预设保持独立。 */
+.chat-panel .chat-conversations{padding:0;border:0;background:none}
+.chat-conversation-toolbar{display:flex;align-items:center;gap:6px}
+.chat-conversation-toolbar .chat-conversation-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1;min-width:0;height:32px;text-align:left;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 10px;font-size:12px}
+#chatCurrentConversationLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-conversation-toolbar #chatNew{height:32px;width:32px;min-width:32px;padding:0;font-size:18px}
+.chat-conversation-list[hidden]{display:none!important}
+.chat-panel .chat-conversation-list{max-height:160px;margin-top:6px;overflow:auto}
+.chat-conversation-row .chat-conversation-rename,.chat-conversation-row .chat-conversation-delete{opacity:0}
+.chat-conversation-row:hover .chat-conversation-rename,.chat-conversation-row:hover .chat-conversation-delete,.chat-conversation-row:focus-within .chat-conversation-rename,.chat-conversation-row:focus-within .chat-conversation-delete{opacity:1}
+.chat-panel .chat-request-settings{font-size:10px;opacity:.7}
+.chat-panel .chat-message{padding:9px 10px}

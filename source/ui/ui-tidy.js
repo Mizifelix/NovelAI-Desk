@@ -1,4 +1,4 @@
-// 界面整理：只调整 AI 助手区域元素的位置与分组，所有按钮和功能保留；反推显示示例缩略图与看图能力提示
+// AI 助手连接与输入分组；按用户要求精简侧栏及对话入口，保留现有任务链路。
 let reverseThumbKey='',reverseThumbEpoch=0;
 
 function tidyAIPanel(){
@@ -30,7 +30,11 @@ function tidyAIPanel(){
   controls.before(tools);
   tools.append(...controls.children);
   if(current)tools.append(...current.children);
-  const auto=panel.querySelector('.ai-auto-generation');if(auto)tools.append(auto);
+  const auto=panel.querySelector('.ai-auto-generation');
+  if(auto){
+    const promptTools=document.createElement('div');promptTools.className='ai-prompt-tools';
+    promptTools.append($('chatFixedPrompt'),auto);tools.append(promptTools);
+  }
   controls.remove();if(current)current.remove();
   // 反推：缩略图与能力提示
   const drop=$('reversePromptDrop');
@@ -59,7 +63,6 @@ function tidyReverseUI(){
   const state=typeof reversePromptContext==='function'?reversePromptContext():null;
   const cap=reverseCapabilityState();
   const hint=$('reverseCapability');hint.dataset.level=cap.level;$('reversePromptModel').textContent=cap.text;
-  if(cap.level==='error')$('reversePromptStart').disabled=true;
   $('reverseSummaryBadge').textContent=state?(state.example_missing?'示例缺失':state.example_title):'';
   const key=state&&!state.example_missing?state.example_id:'';
   if(key===reverseThumbKey)return;
@@ -85,7 +88,7 @@ function bindUITidy(){
   }
   if(typeof renderAIOptionChoices==='function'){
     const original=renderAIOptionChoices;
-    renderAIOptionChoices=function(...args){const result=original.apply(this,args);tidyReverseUI();return result;};
+    renderAIOptionChoices=function(...args){const result=original.apply(this,args);syncReversePromptUI();return result;};
   }
   // 反推区展开时可直接 Ctrl+V 粘贴示例图（焦点不在输入框时）
   document.addEventListener('paste',event=>{

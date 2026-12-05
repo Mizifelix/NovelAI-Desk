@@ -22,6 +22,7 @@ function presetMatchingCharacter(character,characters,used=new Set()) {
 }
 function presetAppliedPayload(preset,before,index) {
   const next=clone(before);
+  if(!advancedPromptsActive()&&!preset.payload.core)next.core=emptyPromptCore();
   if(preset.kind==='base') {
     Object.assign(next,retainOwnerCore({...next,...presetOwnerPayload(preset.payload)},before));
   } else if(preset.kind==='character') {
@@ -61,7 +62,7 @@ function assertPresetUndoLocks(current,restored,after) {
     const next=index===0?nextOwners[0]:presetMatchingCharacter(owner,nextOwners.slice(1));
     const applied=index===0?afterOwners[0]:presetMatchingCharacter(owner,afterOwners.slice(1));
     for(const side of ['positive','negative']) {
-      if(owner.core[side+'_locked']&&(!next||next.core[side]!==owner.core[side]||!next.core[side+'_locked'])
+      if(advancedPromptsActive()&&owner.core[side+'_locked']&&(!next||next.core[side]!==owner.core[side]||!next.core[side+'_locked'])
         &&(!applied||!applied.core[side+'_locked']||applied.core[side]!==owner.core[side]))
         throw new Error('提示词核心在写入后已锁定，请先解锁再撤回预设');
       for(const chunk of owner.prompt_chunks[side])if(chunk.locked) {
@@ -124,7 +125,7 @@ function presetUnlockForRestore(current,restored) {
   for(const [index,owner] of owners.entries()){
     const next=index===0?nextOwners[0]:presetMatchingCharacter(owner,nextOwners.slice(1));
     for(const side of ['positive','negative']){
-      if(owner.core[side+'_locked']&&(!next||next.core[side]!==owner.core[side]))owner.core[side+'_locked']=false;
+      if(advancedPromptsActive()&&owner.core[side+'_locked']&&(!next||next.core[side]!==owner.core[side]))owner.core[side+'_locked']=false;
       for(const chunk of owner.prompt_chunks[side])if(chunk.locked){
         const nextChunk=next?.prompt_chunks[side].find(c=>c.id===chunk.id);
         if(!nextChunk||['source_id','name','text','enabled'].some(key=>chunk[key]!==nextChunk[key]))chunk.locked=false;

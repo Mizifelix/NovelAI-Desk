@@ -72,11 +72,21 @@ function filterOutboundContext(value,settings=sendFilter) {
 function restoreOutboundField(target,source,key,settings=sendFilter) {
   return settings.enabled?restoreSendTags(target,source,outboundFilterKeywords(key,settings)):target;
 }
-function restoreOutboundResult(result,current,settings=sendFilter) {
+function restoreOutboundResult(result,current,settings=sendFilter,coreSource=current) {
   const next=clone(result);
-  for(const side of ['positive','negative'])next[side]=restoreOutboundField(next[side],current[side],'scene_'+side,settings);
+  if(!settings.enabled)return next;
+  const restoreOwner=(owner,before,fixed,scope)=>{
+    for(const side of ['positive','negative']) {
+      // Remove echoed protected tags across variable/core fields before restoring their original slots.
+      const sources=[before[side],fixed.core?.[side]||'',fixed[side]===before[side]?'':fixed[side],...activePromptChunks(fixed,side).map(chunk=>chunk.text)];
+      const [text,core]=restoreSendTagFields([owner[side],owner.core?.[side]],sources,outboundFilterKeywords(scope+'_'+side,settings));
+      owner[side]=text;
+      if(typeof owner.core?.[side]==='string')owner.core[side]=core;
+    }
+  };
+  restoreOwner(next,current,coreSource,'scene');
   next.characters.forEach((owner,index)=>{
-    if(index<current.characters.length)for(const side of ['positive','negative'])owner[side]=restoreOutboundField(owner[side],current.characters[index][side],'character_'+side,settings);
+    if(index<current.characters.length)restoreOwner(owner,current.characters[index],coreSource.characters[index],'character');
   });
   return next;
 }
@@ -155,8 +165,8 @@ function persist() {
   saveTimer = setTimeout(flush, 250);
   renderV2ParameterDiff();
 }
-async function saveBoundDraft(snapshot,imageId) {
-  const result=await api.save_draft(snapshot,imageId);
+async function saveBoundDraft(snapshot,imageId,enabled=null) {
+  const result=await api.save_draft(snapshot,imageId,enabled);
   if(result.saved&&draftImageId===imageId)draftImageId=result.image_id;
   if(result.saved&&result.image_id!==null)savedImagePromptVersion(snapshot,imageId,result);
   return result.saved;
@@ -205,7 +215,7 @@ async function applyChatTargetPlan(target,plan,request=null) {
       const next={...local.scene};
       for(const key of ['basis','positive','negative','actions'])next[key]=clone(plan.scene[key]);
       workflow.scenes[workflow.scenes.findIndex(s=>s.id===target.scene_id)]=next;
-      snapshot=clone(workflow);write=()=>api.save_workflow(snapshot).then(()=>true);
+      snapshot=clone(workflow);write=()=>api.save_workflow(snapshot,target.draft.advanced_prompts_enabled).then(()=>true);
       if(workflowActive&&workflow.id===target.project_id&&workflow.active===target.scene_id) {
         draft=composeWorkflowDraft();renderDraft();void renderWorkflow(false);
       }
@@ -214,7 +224,7 @@ async function applyChatTargetPlan(target,plan,request=null) {
       for(const key of ['positive','negative','core','prompt_chunks','characters'])if(Object.hasOwn(plan.draft,key))next[key]=clone(plan.draft[key]);
       if(workflowActive)normalDraft=next;
       else {draft=next;sourceIds={};renderDraft();renderPresets();}
-      snapshot=clone(next);write=()=>saveBoundDraft(snapshot,target.image_id);
+      snapshot=clone(next);write=()=>saveBoundDraft(snapshot,target.image_id,target.draft.advanced_prompts_enabled);
     }
     await api.checkpoint(before,'AI 填入对应任务前');
     return write();
@@ -249,7 +259,7 @@ function renderCharacters() {
   $('characterPositive').value = c ? ordinaryPromptText(c,c,'positive') : '';
   $('characterNegative').value = c ? ordinaryPromptText(c,c,'negative') : '';
   $('removeCharacter').disabled = !c || hasLockedCore(c);
-  $('removeCharacter').title = c&&hasLockedChunks(c)?'先解锁角色提示词块':c&&hasLockedCore(c)?advancedPromptsActive()?'先解锁角色核心':'开启高级提示词并解锁角色核心后可移出画面':'';
+  $('removeCharacter').title = c&&hasLockedChunks(c)?'先解锁角色提示词块':c&&hasLockedCore(c)?'先解锁角色核心':'';
   renderCoreFields();
   schedulePromptTokens();
   refreshPromptTags();
@@ -369,7 +379,7 @@ function renderGallery() {
   $('imageCount').textContent = images.length;
   batchSelection = new Set([...batchSelection].filter(id => images.some(im => im.id === id)));
   $('gallery').classList.toggle('batch-selecting', batchSelecting);
-  $('gallery').innerHTML = images.length ? galleryDisplayImages().map(im => `<div class="thumb-item ${batchSelection.has(im.id) ? 'checked' : ''}"><button class="thumbnail ${selected && selected.id === im.id ? 'active' : ''}" data-image="${im.id}" draggable="${!batchSelecting&&!taskImages.has(im.id)}" title="${escapeHTML(im.title)}${taskImages.has(im.id)?' · 任务进行中':' · 拖动排序'}" ${batchSelecting ? `aria-pressed="${batchSelection.has(im.id)}"` : ''}><img draggable="false" src="${im.thumb}" alt="${escapeHTML(im.title)}"><small class="thumb-caption">${escapeHTML(im.title)}</small>${characterSortBadge(im)}${imageLineageBadge(im)}${im.favorite ? '<span>★</span>' : ''}${batchSelecting ? `<i class="thumb-check" aria-hidden="true">${batchSelection.has(im.id) ? '✓' : ''}</i>` : ''}</button>${batchSelecting ? '' : `<button class="thumb-delete" data-delete-image="${im.id}" title="永久删除图片" aria-label="永久删除 ${escapeHTML(im.title)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg></button>`}</div>`).join('') : '<div class="empty-small">'+($('imageSearch').value.trim()||favoriteOnly||galleryFolder!==null||galleryLineage?'没有符合筛选条件的图片':'图片会保存在这里')+'</div>';
+  $('gallery').innerHTML = images.length ? galleryDisplayImages().map(im => `<div class="thumb-item ${batchSelection.has(im.id) ? 'checked' : ''}"><button class="thumbnail ${selected && selected.id === im.id ? 'active' : ''}" data-image="${im.id}" draggable="${!batchSelecting&&!taskImages.has(im.id)}" title="${escapeHTML(im.title)}${taskImages.has(im.id)?' · 任务进行中':' · 拖动排序'}" ${batchSelecting ? `aria-pressed="${batchSelection.has(im.id)}"` : ''}><img draggable="false" src="${im.thumb}" alt="${escapeHTML(im.title)}"><small class="thumb-caption">${escapeHTML(im.title)}</small>${characterSortBadge(im)}${imageLineageBadge(im)}${im.favorite ? '<span>★</span>' : ''}${batchSelecting ? `<i class="thumb-check" aria-hidden="true">${batchSelection.has(im.id) ? '✓' : ''}</i>` : ''}</button>${batchSelecting ? '' : `<button class="thumb-delete" data-delete-image="${im.id}" title="永久删除图片" aria-label="永久删除 ${escapeHTML(im.title)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg></button>`}</div>`).join('') : '<div class="empty-small">'+($('imageSearch').value.trim()||favoriteOnly||galleryFolder!==null||galleryLineage||galleryCharacter!==null?'没有符合筛选条件的图片':'图片会保存在这里')+'</div>';
   $('batchBar').hidden = !batchSelecting;
   $('batchSelectBtn').textContent = batchSelecting ? '取消多选' : '多选';
   $('batchSelectBtn').setAttribute('aria-pressed', String(batchSelecting));
@@ -385,9 +395,9 @@ function renderGallery() {
   if(taskIds.some(id=>!previousTaskIds.has(id)))$('gallery').scrollTop=0;
   refreshV2WorkspaceTabs();
   syncImageNamingUI();
-  renderImageLineageControls();
+  renderImageLineageControls();renderGalleryNavigation();
 }
-function galleryView() {return {query:$('imageSearch').value.trim(),favorite:favoriteOnly,folder:galleryFolder,lineage:galleryLineage};}
+function galleryView() {return {query:$('imageSearch').value.trim(),favorite:favoriteOnly,folder:galleryFolder,lineage:galleryLineage,character:galleryCharacter};}
 function galleryDropOrder(ids,source,target,after) {
   if(source===target)return ids.slice();
   const next=ids.filter(id=>id!==source),index=next.indexOf(target);
@@ -413,7 +423,7 @@ async function saveGalleryOrder(ids,view) {
   if(galleryOrderBusy)return;
   galleryOrderBusy=true;const serial=++galleryRefreshSerial,key=JSON.stringify(view);
   try {
-    const ordered=await api.reorder_images(ids,view.query,view.favorite,view.folder,view.lineage);
+    const ordered=await api.reorder_images(ids,view.query,view.favorite,view.folder,view.lineage,view.character);
     if(serial===galleryRefreshSerial&&key===JSON.stringify(galleryView())) {
       images=ordered;galleryLoadedView=key;renderGallery();toast('顺序已保存');
     } else await refreshImages();
@@ -466,6 +476,7 @@ function renderFolders() {
   $('archiveFolder').value = JSON.stringify(archiveFolder);
   $('moveFolder').value = JSON.stringify(selected ? selected.folder : '');
   if (workflowActive) renderWorkflowFolder();
+  renderGalleryNavigation();
 }
 function clearImage() {
   selected = null;
@@ -483,13 +494,13 @@ async function refreshImages(background = false) {
   if (background && (galleryDrag || galleryOrderBusy)) return;
   clearGalleryDrag();
   const view=galleryView(),key=JSON.stringify(view),serial=++galleryRefreshSerial;
-  const [result,nextFolders,nextLineages]=await Promise.all([
-    api.images(view.query,view.favorite,view.folder,view.lineage),api.folders(),api.image_lineages()
+  const [result,nextFolders,nextLineages,nextCharacters]=await Promise.all([
+    api.images(view.query,view.favorite,view.folder,view.lineage,view.character),api.folders(),api.image_lineages(),api.gallery_characters()
   ]);
   if(serial!==galleryRefreshSerial||key!==JSON.stringify(galleryView()))return;
   if (background && (galleryDrag || galleryOrderBusy)) return;
   const moveTarget = $('moveDialog').open ? $('moveFolder').value : null;
-  images=result;folders=nextFolders;imageLineages=nextLineages;galleryLoadedView=key;
+  images=result;folders=nextFolders;imageLineages=nextLineages;galleryCharacters=nextCharacters;galleryLoadedView=key;
   renderFolders();
   if (moveTarget !== null) $('moveFolder').value = moveTarget;
   renderGallery();
@@ -656,8 +667,11 @@ async function revealImage(id) {
   }
   await refreshImages();
 }
-async function selectImage(id) {
-  selected = await api.image(id);
+async function selectImage(id,keepContinuousWindow=false) {
+  const image = await api.image(id);
+  const continuousPanel = $('continuousPanel');
+  if(!keepContinuousWindow&&selected?.id!==id&&continuousPanel&&!continuousPanel.hidden)setContinuousPanelVisible(false);
+  selected = image;
   if (!selected.missing) $('mainImage').src = selected.image;
   $('mainImage').hidden = selected.missing; $('imageEmpty').hidden = !selected.missing;
   $('zoomImageBtn').disabled = selected.missing;
@@ -674,13 +688,13 @@ async function selectImage(id) {
   syncPreciseReferenceSource();
   void loadReversePromptState(id).catch(error=>toast('示例图状态读取失败：'+error.message,true));
 }
-async function activateGalleryImage(id) {
+async function activateGalleryImage(id,keepContinuousWindow=false) {
   showLineageEditor();
   return queueV2WorkspaceNavigation(async()=>{
   switchingImage = true;
   try {
     if (workflowActive) await leaveWorkflow();
-    await selectImage(id);
+    await selectImage(id,keepContinuousWindow);
     await reuseImage(true);
     await flush();
     if ($('imagePreviewDialog').open) {
@@ -1010,6 +1024,7 @@ function watchGenerationStatus() {
   },600);
 }
 async function stopGenerationJobs() {
+  await Promise.all([...continuousViews.values()].filter(view=>view.busy).map(view=>stopContinuousGeneration(view)));
   const ids=[];
   for (const task of generationJobs.values()) {task.cancelled=true;ids.push(...task.pending);}
   renderGenerationJobs();
@@ -1034,7 +1049,7 @@ async function generate() {
   return runGenerationTask(task,true);
 }
 async function runGenerationTask(task,saveDraft) {
-  const characterSorting=captureGeneratedCharacterSort();
+  const characterSorting=Object.hasOwn(task,'characterSortOptions')?Promise.resolve(task.characterSortOptions):captureGeneratedCharacterSort();
   const job = task.job, projectId = job.workflow ? job.workflow.project_id : null;
   generationJobs.set(task.id, task);
   renderGenerationJobs();
@@ -1055,7 +1070,7 @@ async function runGenerationTask(task,saveDraft) {
       try{
         while (!task.cancelled) {
           let result;task.pending.add(requestId);watchGenerationStatus();renderGenerationJobs();
-          try{result=await api.generate(frame, approved, task.filter, {folder:task.folder},requestId,task.imageId??task.job.workflow?.scene.image_id??null,characterSortOptions);}
+          try{result=task.generateFrame?await task.generateFrame(frame,approved,requestId):await api.generate(frame, approved, task.filter, {folder:task.folder},requestId,task.imageId??task.job.workflow?.scene.image_id??null,characterSortOptions);}
           finally{task.pending.delete(requestId);delete task.states[requestId];renderGenerationJobs();}
           if(result.status==='cancelled')return;
           if (result.status === 'insufficient') throw new Error(`点数不足：下一张预计 ${result.quote.per_image} 点，余额 ${result.quote.balance} 点`);
@@ -1068,6 +1083,7 @@ async function runGenerationTask(task,saveDraft) {
           }
           if (result.status !== 'generated') throw new Error('生成结果状态异常');
           generated=true;task.completed++;
+          if(task.resultIds)task.resultIds.push(...result.ids);
           queueGeneratedCharacterSort(result.character_sorts,frame.title||'生成图片');
           if(result.character_sort_error)toast('图片已生成；自动归档未提交：'+result.character_sort_error,true);
           void refreshReversePromptResults(task.imageId,result.ids).catch(error=>toast('图片已生成；对比更新失败：'+error.message,true));
@@ -1091,7 +1107,7 @@ async function runGenerationTask(task,saveDraft) {
     throw new Error(message, {cause:error});
   } finally {
     generationJobs.delete(task.id);
-    if(task.failed.length)failedGenerationJobs.set(task.id,{id:task.id,imageId:task.imageId,job:clone(job),filter:clone(task.filter),folder:task.folder,frames:task.failed,inFlight:false});
+    if(task.failed.length&&!task.continuous)failedGenerationJobs.set(task.id,{id:task.id,imageId:task.imageId,job:clone(job),filter:clone(task.filter),folder:task.folder,frames:task.failed,inFlight:false});
     if(![...generationJobs.values()].some(task=>task.pending.size)){clearTimeout(generationStatusTimer);generationStatusTimer=null;generationStatusError='';}
     renderGenerationJobs(message);
     scheduleCost();
@@ -1119,21 +1135,14 @@ async function connect() {
 }
 
 function bindV2EditorFocus() {
-  const body=document.body,focus=$('focusEditor'),toggleAI=$('toggleAI');
+  const body=document.body,toggleAI=$('toggleAI');
+  body.classList.remove('focus-editor');
   const sync=()=>{
-    const focused=body.classList.contains('focus-editor'),aiVisible=!focused&&!body.classList.contains('ai-hidden');
-    focus.setAttribute('aria-pressed',String(focused));
-    focus.querySelector('span').textContent=focused?'退出专注':'专注编辑';
-    focus.title=focused?'退出专注编辑，恢复原布局':'隐藏 AI 助手和预览，后台任务继续运行';
-    toggleAI.setAttribute('aria-pressed',String(aiVisible));
-    toggleAI.title=aiVisible?'隐藏 AI 助手':'显示 AI 助手';
+    const visible=!body.classList.contains('ai-hidden');
+    toggleAI.setAttribute('aria-pressed',String(visible));
+    toggleAI.title=visible?'隐藏 AI 助手':'显示 AI 助手';
   };
-  focus.onclick=()=>{body.classList.toggle('focus-editor');sync();};
-  toggleAI.onclick=()=>{
-    if(body.classList.contains('focus-editor'))body.classList.remove('focus-editor','ai-hidden');
-    else body.classList.toggle('ai-hidden');
-    sync();
-  };
+  toggleAI.onclick=()=>{body.classList.toggle('ai-hidden');sync();};
   sync();
 }
 
@@ -1180,9 +1189,6 @@ async function bindWorkspaceLayout() {
   let resizeFrame=0;
   new ResizeObserver(()=>{if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;render();});}).observe(workspace);render();
 }
-function renderDraftHistory(records) {
-  $('historyList').innerHTML=records.length?records.map(r=>`<div class="history-row"><button data-revision="${r.id}"><span>${escapeHTML(r.label)}</span><small>${new Date(r.created*1000).toLocaleString('zh-CN')}</small></button><button class="text-btn" data-delete-revision="${r.id}" title="永久删除这条历史记录">删除</button></div>`).join(''):'<div class="empty-small">还没有历史记录</div>';
-}
 function bind() {
   bindPreciseReferences();
   $('sendFilterEnabled').addEventListener('change',()=>{sendFilter.enabled=$('sendFilterEnabled').checked;persistSendFilter();});
@@ -1220,7 +1226,7 @@ function bind() {
     activeCharacter=draft.characters.length-1;sourceIds.character=null;renderCharacters();renderPresets();persist();$('characterName').focus();
   };
   $('removeCharacter').onclick=async()=>{
-    if(hasLockedCore(character())){toast('先解锁角色核心再移出画面');return;}
+    if(hasLockedCore(character())){toast(hasLockedChunks(character())?'先解锁角色提示词块再移出画面':'先解锁角色核心再移出画面');return;}
     await checkpoint('移出角色前');draft.characters.splice(activeCharacter,1);activeCharacter=Math.max(0,activeCharacter-1);renderCharacters();persist();
   };
   $('presetTabs').onclick=e=>{const b=e.target.closest('[data-kind]');if(b){kind=b.dataset.kind;renderPresets();}};
@@ -1269,8 +1275,8 @@ function bind() {
   $('deleteCancel').onclick=()=>$('deleteDialog').close();
   $('deleteDialog').addEventListener('cancel',e=>{if(deletingImage)e.preventDefault();});
   $('deleteDialog').addEventListener('close',()=>{pendingDelete=null;});
-  $('imageSearch').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(refreshImages,250);};
-  $('favoriteFilter').onclick=()=>{favoriteOnly=!favoriteOnly;$('favoriteFilter').textContent=favoriteOnly?'★':'☆';refreshImages();};
+  $('imageSearch').oninput=()=>{clearTimeout(searchTimer);renderGalleryNavigation();searchTimer=setTimeout(refreshImages,250);};
+  $('favoriteFilter').onclick=()=>{favoriteOnly=!favoriteOnly;$('favoriteFilter').textContent=favoriteOnly?'★':'☆';renderGalleryNavigation();refreshImages();};
   $('favoriteBtn').onclick=async()=>{selected.favorite=!selected.favorite;await api.favorite(selected.id,selected.favorite);$('favoriteBtn').textContent=selected.favorite?'★':'☆';await refreshImages();};
   const reuseSelectedImage=()=>{
     const imageId=selected.id;
@@ -1316,22 +1322,6 @@ function bind() {
   };
   $('generationRetryConfirm').onclick=confirmGenerationRetry;
   $('generationRetryDialog').addEventListener('close',()=>{generationRetryTarget=null;});
-  $('historyBtn').onclick=async()=>{
-    const records=await api.revisions();
-    renderDraftHistory(records);
-    $('historyDialog').showModal();
-  };
-  $('historyList').onclick=async e=>{
-    const remove=e.target.closest('[data-delete-revision]');
-    if(remove){
-      remove.disabled=true;
-      try{renderDraftHistory(await api.delete_revision(Number(remove.dataset.deleteRevision)));}
-      catch(error){remove.disabled=false;toast(error.message||String(error));}
-      return;
-    }
-    const b=e.target.closest('[data-revision]');if(!b)return;
-    await checkpoint('恢复历史前');draft=replacePromptDraft(await api.revision(Number(b.dataset.revision)),draft);delete draft.workflow;activeCharacter=0;sourceIds={};renderDraft();renderPresets();persist();$('historyDialog').close();toast('已恢复');
-  };
   document.addEventListener('keydown',e=>{
     if(e.isComposing)return;
     if(e.key==='F2' && selected && !selected.missing && !e.target.closest('input,textarea,select,[contenteditable]') && !document.querySelector('dialog[open]')) {e.preventDefault();$('imageTitle').focus();$('imageTitle').select();return;}
@@ -1437,7 +1427,7 @@ function showPromptEntry(id, focus = true) {
   $('promptEditorUnlock').hidden = !entry.readOnly && !entry.isCore && !entry.isChunk;
   $('promptEditorUnlock').textContent=entry.isChunk?(entry.readOnly?'解锁词块':'锁定词块'):entry.isCore?(entry.readOnly?'解锁核心':'锁定核心'):'解锁本镜基础';
   $('promptEditorUnlock').disabled = false;
-  $('promptEditorMode').textContent = entry.readOnly?'基础已锁定':'修改自动保存';
+  $('promptEditorMode').textContent = entry.readOnly?(entry.isChunk?'提示词块已锁定':entry.isCore?'核心已锁定':'本镜基础已锁定'):'修改自动保存';
   renderPromptNav(); renderPromptHighlights(); renderPromptTokenLabels();
   renderChunkInstances();
   $('promptEditorText').scrollTop=0;
@@ -1688,7 +1678,7 @@ window.addEventListener('pywebviewready',async()=>{
   imageModelAliases=initial.model_aliases;
   draftImageId=initial.draft_image_id;draft=initial.draft;presets=initial.presets;images=initial.images;promptChunkLibrary=initial.prompt_chunks;sendFilter=initial.send_filter;
   imageLineages=initial.image_lineages;
-  folders=initial.folders;galleryFolder=initial.gallery_folder;archiveFolder=initial.archive_folder;
+  folders=initial.folders;galleryFolder=initial.gallery_folder;archiveFolder=initial.archive_folder;galleryCharacters=initial.gallery_characters;
   galleryLoadedView=JSON.stringify(galleryView());
   $('model').innerHTML=Object.entries(initial.models).map(([value,label])=>`<option value="${value}">${label}</option>`).join('');
   if(initial.connected)$('accountLabel').textContent='连接中…';
@@ -1715,6 +1705,7 @@ window.addEventListener('pywebviewready',async()=>{
   bindV2AIComposer();
   await bindAIQuickTools();
   bindReversePrompt();
+  await bindContinuousGeneration();
   bindPromptTags();
   bindImageNaming();
   await bindGalleryLayout();

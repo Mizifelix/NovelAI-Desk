@@ -153,7 +153,8 @@ async function runImageAIAction(image,options,organize,character=false){
     if(character&&selected?.id===imageId)selected.character_sort=result.classification;
     if(applied&&organize)batchSelection.delete(imageId);
     await refreshImages(true);
-    toast(job.message,!applied);
+    const unknown=character&&result.classification?.status==='unrecognized';
+    if(!unknown||!options.requestId)toast(job.message,!applied&&!unknown);
   }catch(error){
     failure=error;
     const applied=imageActionApplied(job?.result,organize,character);
@@ -215,6 +216,11 @@ async function requestImageAIBatchOrganize(organize=true,all=false,character=fal
     batch.queued.clear();batch.running=false;syncImageNamingUI();
   }
 }
+function stopImageOrganizingBatch(batch){
+  batch.cancelled=true;
+  for(const id of batch.queued)imageOrganizeQueued.delete(id);
+  batch.queued.clear();syncImageNamingUI();
+}
 function syncImageParallelUI(){
   const button=$('imageAIParallelStart');if(!button)return;
   const running=!!imageParallelBatch?.running;
@@ -245,7 +251,7 @@ function bindImageParallel(){
   };
   for(const id of ['imageAIRepeatMode','imageAIParallelCount','imageAIParallelOperation','imageAIParallelScope'])$(id).onchange=change;
   $('imageAIParallelStart').onclick=()=>requestImageAIBatchOrganize(imageOrganizingSettings.operation!=='name',imageOrganizingSettings.scope==='all',imageOrganizingSettings.operation==='character',false,true);
-  $('imageAIParallelStop').onclick=()=>{imageParallelBatch.cancelled=true;syncImageNamingUI();};
+  $('imageAIParallelStop').onclick=()=>stopImageOrganizingBatch(imageParallelBatch);
 }
 
 async function bindImageNaming(){
@@ -287,7 +293,7 @@ async function bindImageNaming(){
   const allCharacter=document.createElement('button');allCharacter.id='imageAICharacterAll';allCharacter.type='button';allCharacter.className='quiet';allCharacter.textContent='全部按角色归档';
   allCharacter.title='识别整个图库每张图片的主要角色，归入角色文件夹；使用所选模型，不改名';allCharacter.onclick=()=>requestImageAIBatchOrganize(true,true,true);
   const stop=document.createElement('button');stop.id='imageAINameBatchStop';stop.type='button';stop.className='quiet';stop.textContent='停止后续';stop.hidden=true;
-  stop.onclick=()=>{if(imageOrganizeBatch){imageOrganizeBatch.cancelled=true;syncImageNamingUI();}};
+  stop.onclick=()=>{if(imageOrganizeBatch)stopImageOrganizingBatch(imageOrganizeBatch);};
   const allStatus=document.createElement('span');allStatus.id='imageAINameBatchStatus';allStatus.setAttribute('role','status');
   allRow.append(allName,allOrganize,allCharacter,stop,allStatus);
   const tools=document.createElement('details');tools.id='imageAITools';tools.className='image-ai-tools';

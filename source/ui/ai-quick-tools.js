@@ -1,6 +1,27 @@
 let aiQuickTools={instructions:[],presets:[],default_preset:null},aiQuickApplying=false,aiQuickSaveSnapshot=null,aiQuickSaving=false;
+let aiSkills={items:[],enabled:[]},aiSkillsSaving=false;
 const aiDefaultInstructionsStaged=new Set(),aiQuickWorkspacePresets=new Map();
 let aiQuickPresetChange=Promise.resolve();
+function aiSkillSelection(){return [...aiSkills.enabled];}
+function renderAISkills(){
+  if(!$('aiSkillList'))return;
+  $('aiSkillList').replaceChildren(...aiSkills.items.map(item=>{
+    const label=document.createElement('label'),input=document.createElement('input'),body=document.createElement('span'),title=document.createElement('strong'),description=document.createElement('small');
+    label.className='ai-skill-item';input.type='checkbox';input.value=item.id;input.checked=aiSkills.enabled.includes(item.id);input.disabled=aiSkillsSaving;
+    title.textContent=item.title;description.textContent=item.description;body.append(title,description);label.append(input,body);
+    input.onchange=()=>saveAISkills();return label;
+  }));
+  const names=aiSkills.items.filter(item=>aiSkills.enabled.includes(item.id)).map(item=>item.title);
+  $('aiSkillSummary').textContent=names.length?'技能：'+names.join('、'):'技能：未启用';
+}
+async function saveAISkills(){
+  if(aiSkillsSaving)return;
+  const enabled=[...$('aiSkillList').querySelectorAll('input:checked')].map(input=>input.value);
+  aiSkillsSaving=true;renderAISkills();
+  try{aiSkills=await api.save_ai_skills(enabled);renderAISkills();}
+  catch(error){quickToolError(error);aiSkills=await api.ai_skills();renderAISkills();}
+  finally{aiSkillsSaving=false;renderAISkills();}
+}
 function renderAIQuickTools(){
   if(!$('aiQuickPreset'))return;
   const preset=$('aiQuickPreset').value,managed=$('aiQuickManagePreset').value,instruction=$('aiSavedInstruction').value;
@@ -102,7 +123,8 @@ function quickToolError(error){
 }
 async function bindAIQuickTools(){
   const panel=document.createElement('div');panel.id='aiQuickPresetBar';panel.className='ai-quick-tools';
-  panel.innerHTML=`<div class="ai-quick-row"><select id="aiQuickPreset" aria-label="调用 AI 快捷预设"><option value="">选择 AI 快捷预设</option></select><button id="aiQuickApply" type="button" class="quiet">调用</button><button id="aiQuickSaveNew" type="button" class="quiet">存为预设</button><button id="aiQuickLibraryToggle" type="button" class="quiet">管理 / 指令</button></div>
+  panel.innerHTML=`<div class="ai-quick-row"><select id="aiQuickPreset" aria-label="调用 AI 快捷预设"><option value="">选择 AI 快捷预设</option></select><button id="aiQuickApply" type="button" class="quiet">调用</button><button id="aiQuickSaveNew" type="button" class="quiet">存为预设</button><button id="aiSkillToggle" type="button" class="quiet"><span id="aiSkillSummary">技能：未启用</span></button><button id="aiQuickLibraryToggle" type="button" class="quiet">管理 / 指令</button></div>
+  <dialog id="aiSkillDialog" aria-label="AI 技能"><div class="ai-quick-row"><strong>AI 技能</strong><button id="aiSkillClose" type="button" class="quiet">关闭</button></div><div id="aiSkillList"></div><small class="ai-skill-note">所选技能适用于任意 AI 连接的提示词生成、改写、看图反推和连续出图；不改变图片命名与角色归档。</small><div id="aiSkillStatus" class="chat-status error"></div></dialog>
   <dialog id="aiQuickLibrary" aria-label="指令库与 AI 预设"><div class="ai-quick-row"><strong>AI 快捷预设</strong><button id="aiQuickLibraryClose" type="button" class="quiet">关闭</button></div>
     <select id="aiQuickManagePreset" size="4" aria-label="管理已保存的 AI 预设"></select>
     <div id="aiQuickManagedSummary" class="ai-quick-summary"></div><div id="aiQuickManagedInstruction" class="ai-quick-instruction"></div>
@@ -122,12 +144,14 @@ async function bindAIQuickTools(){
     <div class="ai-quick-row"><button id="aiQuickSaveCancel" type="button" class="quiet">取消</button><button id="aiQuickSave" type="submit">保存为新预设</button></div>
   </form></dialog>`;
   $('aiProvider').closest('.ai-source-row').after(panel);
-  document.body.append($('aiQuickLibrary'),$('aiQuickSaveDialog'));
+  document.body.append($('aiSkillDialog'),$('aiQuickLibrary'),$('aiQuickSaveDialog'));
   const run=fn=>async()=>{try{await fn();}catch(error){quickToolError(error);}};
   $('aiQuickLibraryToggle').onclick=()=>{
     if($('aiQuickPreset').value)$('aiQuickManagePreset').value=$('aiQuickPreset').value;
     $('aiQuickManagerStatus').textContent='';syncAIQuickPreset();$('aiQuickLibrary').showModal();
   };
+  $('aiSkillToggle').onclick=()=>{$('aiSkillStatus').textContent='';renderAISkills();$('aiSkillDialog').showModal();};
+  $('aiSkillClose').onclick=()=>$('aiSkillDialog').close();
   $('aiQuickLibraryClose').onclick=()=>$('aiQuickLibrary').close();
   $('aiQuickSaveNew').onclick=run(()=>openAIQuickPresetSave());
   $('aiQuickSaveForm').onsubmit=e=>{e.preventDefault();return saveAIQuickPreset();};
@@ -154,5 +178,5 @@ async function bindAIQuickTools(){
     else{aiQuickTools=await api.default_ai_shortcut(null);renderAIQuickTools();}
   });
   $('aiQuickDelete').onclick=run(async()=>{aiQuickTools=await api.delete_ai_shortcut('presets',$('aiQuickManagePreset').value);renderAIQuickTools();});
-  aiQuickTools=await api.ai_quick_tools();renderAIQuickTools();syncAIQuickWorkspacePreset();
+  [aiQuickTools,aiSkills]=await Promise.all([api.ai_quick_tools(),api.ai_skills()]);renderAIQuickTools();renderAISkills();syncAIQuickWorkspacePreset();
 }

@@ -326,7 +326,7 @@ function planPromptImport(parsed,draft,scene=null,enabled=advancedPromptsActive(
     const next=promptCopy(scene),used=new Set();
     for(const key of Object.keys(next.parameters))next.parameters[key]=draft[key];
     for(const key of ['positive','negative']) if(Object.hasOwn(parsed,key)){
-      setOrdinaryPromptText(next,next.basis,key,promptWithoutBasis(parsed[key],next.basis[key]),enabled,true);
+      setOrdinaryPromptText(next,next.basis,key,promptWithoutBasis(parsed[key],next.basis[key]),enabled);
       next[key]=variableWithoutCore(promptWithoutBasis(next[key],next.basis[key]),ownerProtectedText(next.basis,key,enabled));
     }
     for(const c of parsed.characters) {
@@ -336,7 +336,7 @@ function planPromptImport(parsed,draft,scene=null,enabled=advancedPromptsActive(
       used.add(index);
       for(const key of ['positive','negative']) if(Object.hasOwn(c,key)){
         const base=next.basis.characters[index];
-        setOrdinaryPromptText(next.actions[index],base,key,promptWithoutBasis(c[key],base[key]),enabled,true);
+        setOrdinaryPromptText(next.actions[index],base,key,promptWithoutBasis(c[key],base[key]),enabled);
         next.actions[index][key]=variableWithoutCore(promptWithoutBasis(next.actions[index][key],base[key]),ownerProtectedText(base,key,enabled));
       }
     }
@@ -344,12 +344,12 @@ function planPromptImport(parsed,draft,scene=null,enabled=advancedPromptsActive(
   }
   const next=promptCopy(draft),max=draft.model.startsWith('nai-diffusion-5-')?22:6;
   if(parsed.characters.length>max)throw new Error(`当前模型最多 ${max} 个角色`);
-  for(const key of ['positive','negative'])if(Object.hasOwn(parsed,key))setOrdinaryPromptText(next,next,key,parsed[key],enabled,true);
+  for(const key of ['positive','negative'])if(Object.hasOwn(parsed,key))setOrdinaryPromptText(next,next,key,parsed[key],enabled);
   if(parsed.characters.length)next.characters=parsed.characters.map(c=>{
     const existing=c.explicitName?draft.characters.find(old=>old.name.trim()===c.name.trim()):draft.characters[c.slot-1];
     const character=existing?promptCopy(existing):{name:c.name,positive:'',negative:'',centers:[{x:.5,y:.5}]};
     if(c.explicitName||!existing)character.name=c.name;
-    for(const key of ['positive','negative'])if(Object.hasOwn(c,key))setOrdinaryPromptText(character,character,key,c[key],enabled,true);
+    for(const key of ['positive','negative'])if(Object.hasOwn(c,key))setOrdinaryPromptText(character,character,key,c[key],enabled);
     return character;
   });
   const protectedDraft=replacePromptDraft(next,draft,enabled);
@@ -409,7 +409,7 @@ function addPromptPositiveTags() {addPromptTags('positive','promptPositiveTagInp
 function addPromptNegativeTags() {addPromptTags('negative','promptNegativeTagInput','画面负面');}
 function openPromptPaste(text='') {
   $('promptPasteInput').value=text;
-  $('promptPasteMode').textContent=workflowActive?'填入本镜场景与动作 · 锁定的角色基础和画风不变':'只填入可变提示词 · 核心和生成参数保留';
+  $('promptPasteMode').textContent=workflowActive?'填入本镜场景与动作 · 锁定的角色基础和画风不变':advancedPromptsActive()?'只填入可变提示词 · 核心和生成参数保留':'填入普通正负面与角色提示词 · 生成参数及独立锁定的提示词块保留';
   previewPromptImport();$('promptPasteDialog').showModal();$('promptPasteInput').focus();
 }
 async function applyPromptPaste() {

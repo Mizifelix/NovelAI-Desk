@@ -99,6 +99,22 @@ function filterSendTags(text,keywords) {
   });
   return {text:protectedItems.length?renderSendTags(kept):text,removed:protectedItems.map(item=>item.text),protected:protectedItems};
 }
+function restoreSendTagFields(targets,sources,keywords) {
+  const selectors=sendTagSelectors(keywords),active={plain:new Set(),weighted:new Set()};
+  const protectedKeys=sources.map(source=>new Set(sendTagLeaves(source).filter(leaf=>matchesSendTag(leaf,selectors)).map(leaf=>leaf.key)));
+  for(const source of sources)for(const leaf of sendTagLeaves(source)) {
+    if(selectors.plain.has(leaf.key))active.plain.add(leaf.key);
+    const weighted=sendTagKey(renderSendTags([leaf]));
+    if(selectors.weighted.has(weighted))active.weighted.add(weighted);
+  }
+  if(!active.plain.size&&!active.weighted.size)return targets;
+  return targets.map((target,index)=>{
+    if(typeof target!=='string')return target;
+    const leaves=sendTagLeaves(target),kept=leaves.filter(leaf=>!matchesSendTag(leaf,active)
+      &&!protectedKeys.some((keys,slot)=>slot!==index&&keys.has(leaf.key)));
+    return restoreSendTags(kept.length===leaves.length?target:renderSendTags(kept),sources[index],keywords);
+  });
+}
 function restoreSendTags(target,source,keywords) {
   const selectors=sendTagSelectors(keywords),original=sendTagLeaves(source);
   const protectedItems=original.map((leaf,index)=>({leaf,index})).filter(item=>matchesSendTag(item.leaf,selectors));

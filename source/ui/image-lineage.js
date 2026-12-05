@@ -19,7 +19,7 @@ function renderImageLineageControls(){
 }
 async function browseImageLineage(root){
   // A quick family view spans folders; normal folder browsing resets this filter.
-  galleryLineage=root;galleryFolder=null;favoriteOnly=false;$('imageSearch').value='';
+  galleryLineage=root;galleryFolder=null;galleryCharacter=null;favoriteOnly=false;$('imageSearch').value='';
   $('favoriteFilter').textContent='☆';
   clearGalleryDrag();
   const serial=++galleryBrowseSerial,write=()=>api.set_gallery_folder(null);

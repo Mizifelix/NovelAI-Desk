@@ -11,3 +11,23 @@ body.gallery-resizing,body.gallery-resizing *{cursor:row-resize!important;user-s
 .workspace26.workspace-v2 .gallery .thumbnail{display:flex;flex-direction:column;align-items:center;padding:0;overflow:hidden;background:#171613}
 .workspace26.workspace-v2 .gallery .thumbnail img{display:block;width:100%;height:calc(100% - 21px);min-height:0;flex:1;object-fit:contain}
 .workspace26.workspace-v2 .thumb-caption{display:block;width:100%;flex:0 0 21px;line-height:21px;padding:0 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;text-align:left;background:#24211d;color:#cfc4b1}
+
+.gallery-quick-filters{display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:4px 10px;flex-shrink:0;min-width:0}
+.gallery-quick-filters>button{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gallery-quick-filters>button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft,#fff2d9)}
+.gallery-recent-filters{display:flex;gap:5px;overflow-x:auto;width:100%;min-width:0}
+.gallery-recent-filters[hidden]{display:none}
+.gallery-recent-filters button{flex-shrink:0;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gallery-browse-dialog{width:min(590px,92vw);max-height:80vh;padding:16px;overflow:hidden}
+.gallery-browse-dialog[open]{display:flex;flex-direction:column;gap:10px}
+.gallery-browse-dialog .dialog-heading{display:flex;justify-content:space-between;align-items:center}
+.gallery-browse-dialog h2{margin:0;font-size:16px}
+.gallery-browse-tabs{display:flex;gap:6px}
+.gallery-browse-tabs button[aria-pressed="true"],.gallery-browse-option[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft,#fff2d9)}
+.gallery-browse-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;overflow-y:auto;min-height:80px;max-height:50vh}
+.gallery-browse-option{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;min-width:0;padding:10px}
+.gallery-browse-option span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gallery-browse-option small{flex-shrink:0;color:var(--muted)}
+.gallery-browse-list>.empty-small{grid-column:1/-1}
+
+.gallery-quick-filters>#galleryFilterReset{flex:0 0 auto}

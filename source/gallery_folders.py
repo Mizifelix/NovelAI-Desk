@@ -6,8 +6,12 @@ from contextlib import closing
 from pathlib import Path
 
 
+def removed_category(store, name):
+    return bool(name) and name.casefold() in {value.casefold() for value in store.get('removed_gallery_folders_v1', [])} and not store.folder_path(name).exists()
+
+
 def archive_destination(store, name):
-    if name and name in store.get('removed_gallery_folders_v1', []) and not store.folder_path(name).exists():
+    if removed_category(store, name):
         return ''
     return name
 

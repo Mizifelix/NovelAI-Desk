@@ -15,7 +15,7 @@ function bindAdvancedPrompts(enabled){
 async function setAdvancedPromptsEnabled(enabled){
   const control=$('advancedPromptsToggle');control.disabled=true;
   try{
-    await flush();
+    if(await flush()===false)return;
     advancedPromptsEnabled=await api.save_advanced_prompts(enabled);
     renderAdvancedPrompts();
     await refreshAdvancedPromptUI();

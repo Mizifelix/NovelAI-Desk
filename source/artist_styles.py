@@ -8,6 +8,8 @@ import threading
 import time
 
 from PIL import Image, ImageOps
+from artist_sections import CATEGORY_IDS, SECTIONS_KEY
+from prompt_bundle import BUNDLES_KEY, MAX_BUNDLE, prompt_bundle
 
 KEY = 'artist_styles_v1'
 MAX_TEXT = 4000
@@ -38,14 +40,23 @@ class ArtistStyles:
             raise ValueError('画师串编号无效')
         return self.root / (sid + '.webp'), self.root / (sid + '-thumb.jpg')
 
-    def _public(self, item):
+    def _public(self, item, sections=None, bundles=None):
         example, thumb = self._paths(item['id'])
-        return {**item, 'thumb': _data_url(thumb.read_bytes(), 'image/jpeg') if thumb.is_file() else None,
+        if sections is None:
+            sections = self.store.get(SECTIONS_KEY, {})
+        section = sections.get(item['id'], {})
+        if bundles is None:
+            bundles = self.store.get(BUNDLES_KEY, {})
+        bundle = bundles.get(item['id'])
+        return {**item, **section, 'prompt_data': bundle, 'category': section.get('category', 'pending'),
+                'section_known': bool(section), 'thumb': _data_url(thumb.read_bytes(), 'image/jpeg') if thumb.is_file() else None,
                 'has_example': example.is_file()}
 
     def list(self):
         with self.lock:
-            return [self._public(item) for item in self._items()]
+            sections = self.store.get(SECTIONS_KEY, {})
+            bundles = self.store.get(BUNDLES_KEY, {})
+            return [self._public(item, sections, bundles) for item in self._items()]
 
     def example(self, sid):
         example, _ = self._paths(sid)
@@ -78,6 +89,7 @@ class ArtistStyles:
     def save(self, value, image_bytes=None):
         if not isinstance(value, dict):
             raise ValueError('画师串设置不完整')
+        bundle = prompt_bundle(value['prompt_data']) if 'prompt_data' in value else None
         text = value.get('text')
         name = value.get('name', '')
         if not isinstance(text, str) or not text.strip():
@@ -85,8 +97,11 @@ class ArtistStyles:
         if not isinstance(name, str):
             raise ValueError('名称须为文本')
         text, name = text.strip(), name.strip()
-        if len(text) > MAX_TEXT or len(name) > MAX_NAME:
+        if len(text) > (MAX_BUNDLE if bundle is not None else MAX_TEXT) or len(name) > MAX_NAME:
             raise ValueError('画师串或名称过长')
+        category = value.get('category')
+        if category is not None and category not in CATEGORY_IDS:
+            raise ValueError('收藏分区无效')
         image_action = value.get('image', 'keep')
         if image_action not in ('keep', 'replace', 'remove'):
             raise ValueError('例图操作无效')
@@ -112,11 +127,54 @@ class ArtistStyles:
             if isinstance(source, str) and source and len(source) <= 500:
                 item['source'] = source
             self.store.put(KEY, items)
+            if bundle is not None:
+                bundles = self.store.get(BUNDLES_KEY, {})
+                bundles[sid] = bundle
+                self.store.put(BUNDLES_KEY, bundles)
+            if category is not None:
+                sections = self.store.get(SECTIONS_KEY, {})
+                sections[sid] = {**sections.get(sid, {}), 'category': category, 'mode': 'manual'}
+                self.store.put(SECTIONS_KEY, sections)
             return self._public(item)
 
-    def find_text(self, text):
+    def set_section(self, sid, section):
+        with self.lock, self.store.lock:
+            sections = self.store.get(SECTIONS_KEY, {})
+            if sections.get(sid, {}).get('mode') != 'manual':
+                sections[sid] = section
+                self.store.put(SECTIONS_KEY, sections)
+            return sections[sid]
+
+    def classify_saved(self, catalog):
+        with self.lock, self.store.lock:
+            sections = self.store.get(SECTIONS_KEY, {})
+            snapshot = {item['id']: item for item in self._items()
+                        if item['id'] not in sections or
+                        (sections[item['id']]['category'] == 'pending' and sections[item['id']].get('mode') != 'manual')}
+        resolved = catalog.classify_saved(list(snapshot.values())) if snapshot else {}
+        changed = 0
+        with self.lock, self.store.lock:
+            current = {item['id']: item for item in self._items()}
+            latest = self.store.get(SECTIONS_KEY, {})
+            for sid, section in resolved.items():
+                if current.get(sid) == snapshot[sid] and latest.get(sid) == sections.get(sid) and latest.get(sid) != section:
+                    latest[sid] = section
+                    changed += 1
+            if changed:
+                self.store.put(SECTIONS_KEY, latest)
+            pending = sum(latest.get(sid, {}).get('category', 'pending') == 'pending' for sid in current)
+        return {'changed': changed, 'pending': pending}
+
+    def find_text(self, text, category=None, source=None):
         with self.lock:
-            return next((dict(item) for item in self._items() if item.get('text') == text), None)
+            sections = self.store.get(SECTIONS_KEY, {})
+            return next((dict(item) for item in self._items() if item.get('text') == text and
+                         (category is None or (source and item.get('source') == source) or
+                          sections.get(item['id'], {}).get('category', 'pending') in (category, 'pending'))), None)
+
+    def find_source(self, source):
+        with self.lock:
+            return next((self._public(item) for item in self._items() if item.get('source') == source), None)
 
     def has_example(self, sid):
         return self._paths(sid)[0].is_file()
@@ -132,6 +190,14 @@ class ArtistStyles:
             if len(remaining) == len(items):
                 raise ValueError('这个画师串已删除')
             self.store.put(KEY, remaining)
+            bundles = self.store.get(BUNDLES_KEY, {})
+            if sid in bundles:
+                del bundles[sid]
+                self.store.put(BUNDLES_KEY, bundles)
+            sections = self.store.get(SECTIONS_KEY, {})
+            if sid in sections:
+                del sections[sid]
+                self.store.put(SECTIONS_KEY, sections)
             for path in self._paths(sid):
                 path.unlink(missing_ok=True)
             return True

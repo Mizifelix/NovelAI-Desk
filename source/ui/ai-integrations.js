@@ -2,7 +2,7 @@
 let aiState=null,aiConfigId='',aiAttachments=[],aiModelCatalog=[],aiPasteResult=null,aiPasteTarget=null,aiPasteViewId='',aiPasteRevision=0;
 let aiSelecting=false,aiModelSaving=false,aiModelsLoading=false,aiModelsError=false,aiModelsRequest=0;
 let aiOptions=null,aiOptionsLoading=false,aiOptionsSaving=false,aiOptionsRequest=0;
-const aiModelCatalogs=new Map();
+const aiModelCatalogs=new Map(),aiAttachmentPending=new Map();
 const AI_FIELD_NAMES={positive:'画面正面',negative:'画面负面',character_positive:'人物正面',character_negative:'人物负面',skip:'不填入（标题 / 说明）',review:'待选择'};
 const AI_FILTER_DEFAULT_KEYWORDS={
   positiveAdult:[
@@ -107,6 +107,7 @@ function aiRequestSelection(){
 }
 function renderAIControls(){
   if(!aiState)return;
+  if($('continuousPanel'))syncContinuousWorkspace();
   const external=currentAI()!=='chatgpt',busy=chatActionsBusy();
   $('aiProvider').innerHTML='<option value="chatgpt">ChatGPT · 订阅</option>'+aiState.profiles.map(p=>'<option value="'+escapeHTML(p.id)+'">'+escapeHTML(p.name)+' · API</option>').join('');
   for(const provider of ['grok','deepseek','claude','responses','compatible'])if(!aiState.profiles.some(p=>p.provider===provider))$('aiProvider').add(new Option('＋ 连接 '+aiState.presets[provider].label,'setup:'+provider));
@@ -121,7 +122,7 @@ function renderAIControls(){
   $('chatSend').disabled=busy||!aiOptionsReady()||(external?!$('apiModel').value.trim():!chatState.sharing||!$('chatModel').value);
   $('apiModelPicker').disabled=busy||aiModelsLoading;
   $('apiRefreshModels').disabled=busy||aiModelsLoading;
-  renderChatSessionControls();
+  renderChatSessionControls();renderAIAttachments();
   document.querySelectorAll('[data-ai-remove]').forEach(b=>b.disabled=busy);
 }
 function renderAPIModelPicker(){
@@ -229,6 +230,9 @@ function renderAIAttachments(){
       await api.ai_remove_attachment(item.id);updateAIAttachments(scope,items=>items.filter(a=>a.id!==item.id));
     };chip.append(remove);list.append(chip);
   }
+  if(aiOptionsReady()&&aiOptions.image_input===false&&aiAttachments.some(item=>item.kind==='image')){
+    const notice=document.createElement('small');notice.textContent='当前模型不支持图片，请换看图模型或移除图片；附件已保留';list.append(notice);
+  }
 }
 function aiAttachmentScope(){
   const workspace=currentAIWorkspace(),pid=currentAI(),cid=chatConversations.active;
@@ -240,17 +244,20 @@ function updateAIAttachments(scope,update){
   chatAttachmentDrafts.set(scope.key,[...items]);
   if(visible){aiAttachments=items;renderAIAttachments();}
 }
+async function importAIFiles(files,scope){
+  for(const file of files){
+    if(file.size>20*1024*1024)throw new Error(file.name+' 超过 20 MB');
+    const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
+    const attachment=await api.ai_import_attachment_bytes(file.name,encoded,scope.workspace);
+    updateAIAttachments(scope,items=>[...items,attachment]);
+  }
+}
 async function addAIFiles(files){
   if(chatActionsBusy())return;
   const scope=aiAttachmentScope();
   chatBusy=true;renderChatState(chatState);
   try {
-    for(const file of files){
-      if(file.size>20*1024*1024)throw new Error(file.name+' 超过 20 MB');
-      const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
-      const attachment=await api.ai_import_attachment_bytes(file.name,encoded,scope.workspace);
-      updateAIAttachments(scope,items=>[...items,attachment]);
-    }
+    await importAIFiles(files,scope);
   } finally {if(isAIWorkspaceCurrent(scope.workspace,scope.revision)){chatBusy=false;renderChatState(chatState);}}
 }
 function appendHistoryAttachments(article,item){
@@ -508,11 +515,11 @@ function planAIPaste(result,current,scene=null,enabled=advancedPromptsActive()){
     if(scene){
       const basis=slot?nextScene.basis.characters[slot-1]:nextScene.basis;
       const target=slot?nextScene.actions[slot-1]:nextScene;
-      setOrdinaryPromptText(target,basis,side,promptWithoutBasis(value,basis[side]),enabled,true);
+      setOrdinaryPromptText(target,basis,side,promptWithoutBasis(value,basis[side]),enabled);
       target[side]=variableWithoutCore(promptWithoutBasis(target[side],basis[side]),ownerProtectedText(basis,side,enabled));
       owner.core=clone(basis.core);owner[side]=joinPrompts(basis[side],target[side]);
     }else{
-      setOrdinaryPromptText(owner,owner,side,value,enabled,true);
+      setOrdinaryPromptText(owner,owner,side,value,enabled);
       owner[side]=variableWithoutCore(owner[side],ownerProtectedText(owner,side,enabled));
     }
   }
@@ -673,11 +680,10 @@ const WORKBENCH_ICONS={
 };
 function wbIcon(name){return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+WORKBENCH_ICONS[name]+'</svg>';}
 function bindWorkbench(){
-  for(const [id,icon,label] of [['toggleAI','panel','AI 助手'],['focusEditor','expand','专注编辑'],['copyAll','copy','复制给 AI'],['promptPasteBtn','paste','整段粘贴'],['importBtn','upload','导入图片'],['aiAttach','clip','附件'],['advancedBtn','settings',''],['swapSize','swap',''],['randomSeed','refresh',''],['openGalleryFolder','folder','']]){
+  for(const [id,icon,label] of [['toggleAI','panel','AI 助手'],['copyAll','copy','复制给 AI'],['promptPasteBtn','paste','整段粘贴'],['importBtn','upload','导入图片'],['aiAttach','clip','附件'],['advancedBtn','settings',''],['swapSize','swap',''],['randomSeed','refresh',''],['openGalleryFolder','folder','']]){
     $(id).innerHTML=wbIcon(icon)+(label?'<span>'+label+'</span>':'');$(id).classList.add('aligned-icon');
   }
-  $('toggleAI').onclick=()=>{document.body.classList.remove('focus-editor');document.body.classList.toggle('ai-hidden');$('toggleAI').setAttribute('aria-pressed',String(!document.body.classList.contains('ai-hidden')));$('focusEditor').setAttribute('aria-pressed','false');};
-  $('focusEditor').onclick=()=>{document.body.classList.toggle('focus-editor');$('focusEditor').setAttribute('aria-pressed',String(document.body.classList.contains('focus-editor')));};
+  $('toggleAI').onclick=()=>{document.body.classList.remove('focus-editor');document.body.classList.toggle('ai-hidden');$('toggleAI').setAttribute('aria-pressed',String(!document.body.classList.contains('ai-hidden')));};
   for(const id of Object.keys(CORE_FIELDS)){
     const block=$(id).closest('.core-inline'),head=block.querySelector(':scope > span'),b=document.createElement('button');
     b.type='button';b.className='core-fold';b.setAttribute('aria-label','折叠核心');b.title='折叠 / 展开核心';b.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m7 10 5 5 5-5"/></svg>';

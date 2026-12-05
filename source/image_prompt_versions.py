@@ -78,7 +78,7 @@ def switch(store, image_id, version):
     return draft
 
 
-def save(store, image_id, draft):
+def save(store, image_id, draft, enabled=None):
     original, working, state = read(store, image_id)
     before = selected(working, original, state)
     draft = normalized(draft, image_id)
@@ -87,7 +87,7 @@ def save(store, image_id, draft):
         if draft['prompt_revision'] > state['revision'] or digest(draft) != draft.get('prompt_digest'):
             raise ValueError('图片提示词已更新，请切换到最新版本后重新编辑')
         draft.update(fields(before))
-    validate_core_change(before, draft)
+    validate_core_change(before, draft, store.get('advanced_prompts_enabled', False) if enabled is None else enabled)
     changed = fields(draft) != fields(before)
     if changed:
         state['ai'] = fields(draft)
@@ -116,7 +116,7 @@ def apply(store, target, plan, checkpoint):
     for name in FIELDS:
         if name in plan['draft']:
             updated[name] = copy.deepcopy(plan['draft'][name])
-    validate_core_change(source, updated)
+    validate_core_change(source, updated, target['draft']['advanced_prompts_enabled'])
     checkpoint(before, 'AI 填入图片编辑版前')
     state['ai'] = fields(updated)
     state['active'] = 'ai'

@@ -15,7 +15,7 @@ function mergeWorkflowCore(scene,proposal,{overwrite=false,targets=null,unlock=f
   const fill=(owner,source)=>{
     for(const side of ['positive','negative']){
       if((!overwrite&&!source[side].trim())||owner.core[side]===source[side])continue;
-      if(owner.core[side+'_locked']||(!overwrite&&owner.core[side].trim())){++skipped;continue;}
+      if((advancedPromptsActive()&&owner.core[side+'_locked'])||(!overwrite&&owner.core[side].trim())){++skipped;continue;}
       owner.core[side]=source[side];++changed;
     }
   };
