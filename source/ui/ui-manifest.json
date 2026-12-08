@@ -20,7 +20,8 @@
     "light-tune.css",
     "artist-styles.css",
     "ui-tidy.css",
-    "continuous-generation.css"
+    "continuous-generation.css",
+    "app-guide.css"
   ],
   "scripts": [
     [
@@ -154,6 +155,10 @@
     [
       "CONTINUOUS_GENERATION_JS",
       "continuous-generation.js"
+    ],
+    [
+      "APP_GUIDE_JS",
+      "app-guide.js"
     ]
   ]
 }

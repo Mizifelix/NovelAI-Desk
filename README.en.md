@@ -1,15 +1,27 @@
 # NovelAI Desk
 
-## Current release: 2.0.49-public.1
+## Current release: 2.0.70-public.1
 
-Saving QuickTag/community entries now saves in the background without raising the main window or changing the current view. Use the separate D / apply action to open the editor. Full positive/negative prompts and all character slots are retained, with source-based library categories.
-This release also includes central artist previews, fast gallery character/folder selection, independent continuous-generation scopes, advanced-prompt locking fixes, and conversation-bound reference images.
-The old left-side prompt block/preset, focus-editor, draft-history, and public reasoning-summary controls have been removed as requested; stored data and AI connection presets remain. This current behavior supersedes older UI descriptions below. See the [release notes](docs/RELEASE_NOTES.md).
+### December 9–11, 2026 updates
 
+- **Top-bar filtering and settings:** “总过滤” controls outbound AI keyword filtering independently; “设置” groups global/per-character four-region rules, minor-protection options, presets and AI review connections. “高级提示词” is now “核心锁定” (Core lock), off by default, without locking ordinary editing.
+- **Large-preview concise mode:** the default left/middle/right split is **19% / 27% / 54%**, still adjustable. Collapse the gallery to focus on the image. Left-side shortcuts include review/release terms, AI only after rejection, generate after applying, artist strings, direct delete, and `＋新窗` / `删窗`. Enable “删旧” to remove old chat windows when starting a new one and reduce subsequent history tokens; images remain intact.
+- **Style and viewpoint changes:** “换风清冲突” is on by default; “换此画风” replaces the old style block, removes conflicts and aligns weight density with the new style. “换视角” changes the viewpoint. General viewpoint/action/multi-character rules remain active in every toggle combination: restore protected terms by numbered return slots without saving slot numbers as identities or mixing appearances; remove close over-shoulder framing for full-body shots and invisible facial details for back/distant views; isolate directional negatives per character and reverse-check all four prompt regions. Camera-conflict hints are read-only.
+- **Persistent per-image filters:** generated children receive deep copies of their source image's local rules. Parent, children and siblings stay independent, survive restart, and have their corresponding rules cleaned atomically on deletion.
+- **Two clicks in place to delete:** thumbnails, toolbars, batch/image-viewer deletion, ordinary-chat `×`, custom skills and folders use two consecutive clicks at the same control, without a confirmation dialog or banner. Pending state survives redraw; repeated `Delete` presses coordinate with card highlighting. Direct-delete mode keeps one-click deletion. Image deletion is permanent; folder deletion still preserves images in Uncategorized.
+- **Artist browsing and faster image operations:** click an example for high-resolution zoom/pan/paging; click adjacent text for details and the full prompt. Image activation uses the single-transaction `activate_image_draft`, avoids redundant history snapshots, and uses a 12-image LRU cache with neighbor preloading. Deletion skips redundant writes of the departing image, updates the UI incrementally and synchronizes lineage in the background. The file rollback path supports exFAT with O(1) additional memory per file, not constant total batch time.
+
+- **Custom AI skills:** create, edit, rename in place (including IME input), and delete with two clicks in place; selected skills apply to external APIs, ChatGPT and continuous generation.
+- **Zero-credit multi-character recognition:** learn from existing folders and renamed images, fill all recognized character slots, and archive by the first character. Three primary AI naming/organizing actions, similar-image reference naming, batch unified titles and background naming during generation simplify the workflow.
+- **Searchable quick guide and linked gallery zoom:** a non-modal “?” guide, synchronized gallery height/64–220px thumbnails, two-level folders, character renaming, empty-folder cleanup and first-character reorganization.
+- **Novel-to-image generation:** split prose into 1–50 queued scenes; continuous generation supports 2–50 images. Drag artist cards/reference images into the gallery, with improved QuickTag/community imports.
+- **End-to-end outbound filtering:** scene and character prompts, cores, history, continuous generation and final HTTP checks; optional independent AI review and failure analysis preserve local originals and NovelAI drawing prompts.
+
+See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the separate public data directory, on-demand tokenizers and user-configured model instructions remain unchanged. No private accounts, keys, images or conversations are included. Earlier baseline descriptions below are retained; this section takes precedence where behavior has changed.
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.49-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.70-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 

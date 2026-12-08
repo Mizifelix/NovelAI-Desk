@@ -31,7 +31,7 @@ def public_files(root):
     source = root / 'source'
     files = {name: root / name for name in ROOT_FILES + BUILD_FILES + DOCUMENTS}
     files.update({'source/' + name: source / name for name in REQUIREMENTS})
-    for directory, extensions in [('source', {'.py'}), ('source/ui', {'.js', '.css', '.html'})]:
+    for directory, extensions in [('source', {'.py', '.js'}), ('source/ui', {'.js', '.css', '.html'})]:
         base = root / directory
         paths = base.glob('*') if directory == 'source' else base.rglob('*')
         for path in paths:

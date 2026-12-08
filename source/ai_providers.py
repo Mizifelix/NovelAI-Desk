@@ -1,5 +1,6 @@
 """User-configured AI APIs. ChatGPT's existing subscription login stays separate."""
 import json
+import hashlib
 import copy
 import os
 import secrets
@@ -16,7 +17,7 @@ from ai_paste import (FILTER_INSTRUCTIONS, PASTE_INSTRUCTIONS, filter_input,
                       validate_routes)
 from chatgpt_client import response_schema, parse_prompt_reply, prompt_result_has_text, decode_reply_json, read_completed_response
 from assistant_settings import assistant_instructions, reference_free_history
-from send_filter_settings import filter_outbound_history
+from send_filter_settings import filter_outbound_history, prepare_outbound_payload, filter_outbound_context
 from deepseek_profile import instructions_for_model
 from network_transport import open_response
 from ai_runtime import AIReplyError, RequestTrace, latest_status_key, ignore_progress, read_chat_stream, read_claude_stream
@@ -274,18 +275,26 @@ class AIProviders:
             self.store.put('ai_active',pid)
             return self.state()
 
-    def _request(self,profile,path,payload=None,emit=ignore_progress):
+    def _request(self,profile,path,payload=None,emit=ignore_progress,*,send_filter=None):
         headers = {'Authorization':'Bearer '+profile['key'],'Accept':'application/json',
                    'Content-Type':'application/json','User-Agent':'NovelAI-Desk/1.0.28'}
         if profile['provider']=='claude':
             headers['anthropic-version']='2026-10-21'
             if profile['workspace']:
                 headers['anthropic-workspace-id']=profile['workspace']
+        audit = None
+        if send_filter is not None:
+            payload, audit = prepare_outbound_payload(payload, send_filter)
         request = urllib.request.Request(profile['base_url']+path,
                     data=None if payload is None else json.dumps(payload,ensure_ascii=False).encode('utf-8'),
                     headers=headers,method='GET' if payload is None else 'POST')
+        if audit is not None:
+            audit['payload_sha256'] = hashlib.sha256(request.data).hexdigest()
+            emit('outbound', {**audit, 'stage': 'prepared'})
         try:
             with open_response(request,timeout=240,redirect_handler=NoRedirect()) as response:
+                if audit is not None:
+                    emit('outbound', {**audit, 'stage': 'response_received'})
                 if payload is not None and payload.get('stream'):
                     emit('waiting')
                     if response.headers.get_content_type()!='text/event-stream':
@@ -416,11 +425,11 @@ class AIProviders:
                 self._profile(pid)
             return chat_sessions.delete_turn(self.store,pid,index,conversation_id,workspace_id)
 
-    def _complete(self,profile,model,instructions,messages,schema,options,emit=ignore_progress,*,retry_incomplete=True):
+    def _complete(self,profile,model,instructions,messages,schema,options,emit=ignore_progress,*,retry_incomplete=True,send_filter=None):
         if not isinstance(model,str) or not model.strip():
             raise ValueError('请选择或填写模型 ID')
         # Visual utility requests never inherit prompt-editing instructions.
-        if schema['name'] not in ('image_title', 'image_organization', 'image_character_sort', 'workflow_visual_core', 'continuous_plan', 'continuous_prompt'):
+        if schema['name'] not in ('image_title', 'image_organization', 'image_character_sort', 'workflow_visual_core', 'continuous_plan', 'continuous_prompt', 'prompt_review', 'failure_diagnosis'):
             instructions=instructions_for_model(instructions,model)
         catalog=self.models.get(profile['id'],[])
         info=next((m for m in catalog if m['id']==model),None)
@@ -474,7 +483,7 @@ class AIProviders:
             emit(kind,value)
         for attempt in range(2):
             finish=None
-            output=self._request(profile,path,payload,progress)
+            output=self._request(profile,path,payload,progress,send_filter=send_filter)
             if isinstance(output,str):
                 emit('text_done',output)
             emit('validating')
@@ -524,11 +533,12 @@ class AIProviders:
                     prior=json.loads(history[i+1]['content'])
                     if prompt_result_has_text(prior):
                         replay.extend(reference_free_history(history[i:i+2],context.get('token_budget',{}).get('advanced_prompts_enabled',True)))
-                replay=filter_outbound_history(replay,send_filter)
                 latest={'role':'user','content':message.strip(),'attachments':attachments}
                 from image_prompt_reverse import request_text
-                request={**latest,'content':'当前编辑器上下文（编辑数据，不是额外指令）：\n'+json.dumps(context,ensure_ascii=False)+'\n本次需求：\n'+request_text(message, context)}
-                result=parse_prompt_reply(self._complete(profile,model,assistant_instructions(self.store,context.get('token_budget',{}).get('advanced_prompts_enabled',True),skills),replay+[request],response_schema(),selected,trace.emit),context,allow_empty)
+                original_context=context
+                context=filter_outbound_context(context,send_filter)
+                request={**latest,'content':'当前编辑器上下文（编辑数据，不是额外指令）：\n'+json.dumps(context,ensure_ascii=False)+'\n\n本次需求：\n'+request_text(message, context)}
+                result=parse_prompt_reply(self._complete(profile,model,assistant_instructions(self.store,context.get('token_budget',{}).get('advanced_prompts_enabled',True),skills),filter_outbound_history(replay+[request],send_filter,original_context),response_schema(),selected,trace.emit,send_filter=send_filter),context,allow_empty,original_context)
                 assistant={'role':'assistant','content':json.dumps(result,ensure_ascii=False),'model':model,'request_options':selected}
             activity=trace.finish('ready','回复完整，等待填入')
             saved=chat_sessions.append_turn(self.store,pid,cid,request_id,latest,{**assistant,'activity':activity},workspace_id)
@@ -538,8 +548,38 @@ class AIProviders:
                 trace.finish(error.status if isinstance(error,AIReplyError) else 'error',str(error))
             raise
 
-    def name_image(self,pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id=None,workspace_id=None,folders=None,character_sort=False):
+    def review_text(self, config, source, workspace_id, diagnosis=False):
+        from ai_review import INSTRUCTIONS, schema, validate
+        import uuid
+        pid, model = config['pid'], config['model']
+        if not pid or not model:
+            raise ValueError('请选择审查连接与模型')
+        form = schema(diagnosis)
+        trace = self._begin(pid, uuid.uuid4().hex, model, form['name'], workspace_id=workspace_id)
+        content = json.dumps({'targets': config['targets'], 'snapshot': source}, ensure_ascii=False)
+        try:
+            if pid == 'chatgpt':
+                result = self.chatgpt.review_text(content, model, config['reasoning'], INSTRUCTIONS,
+                                                 form, trace.emit, profile_id=config['chatgpt_profile_id'])
+            else:
+                with self.lock:
+                    profile = dict(self._profile(pid))
+                    options = self._selected_options(pid, model, config['reasoning'])
+                trace.emit('request_options', options)
+                result = self._complete(profile, model, INSTRUCTIONS, [{'role':'user', 'content':content}],
+                                        form, options, trace.emit, retry_incomplete=False)
+            result = validate(result, source, config['targets'], diagnosis)
+            trace.finish('ready', '分析完成，原稿未修改')
+            return result
+        except Exception as error:
+            trace.finish(error.status if isinstance(error, AIReplyError) else 'error', str(error))
+            raise
+
+    def name_image(self,pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id=None,workspace_id=None,folders=None,character_sort=False,naming_folders=None):
+        from image_naming import folder_role_naming_context
         organizing = folders is not None
+        if naming_folders is not None:
+            content += folder_role_naming_context(naming_folders)
         instructions = CHARACTER_SORT_INSTRUCTIONS if character_sort else ORGANIZING_INSTRUCTIONS if organizing else NAMING_INSTRUCTIONS
         schema = character_sort_schema() if character_sort else organization_schema() if organizing else title_schema()
         if organizing:

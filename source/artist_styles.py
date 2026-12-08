@@ -64,6 +64,16 @@ class ArtistStyles:
             raise ValueError('这个画师串没有例图')
         return _data_url(example.read_bytes(), 'image/webp')
 
+    def export_record(self, sid):
+        with self.lock, self.store.lock:
+            item = next((entry for entry in self._items() if entry['id'] == sid), None)
+            if item is None:
+                raise ValueError('这个画师串已删除')
+            example, _ = self._paths(sid)
+            if not example.is_file():
+                raise ValueError('这个画师串没有例图，无法拖入右侧图片')
+            return self._public(item), example.read_bytes()
+
     def _write_images(self, sid, data):
         if not isinstance(data, (bytes, bytearray)) or not data or len(data) > MAX_UPLOAD:
             raise ValueError('例图为空或超过 40MB')

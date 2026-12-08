@@ -1,6 +1,7 @@
 'use strict';
 let aiWorkspaceId='draft',aiWorkspaceRevision=0,aiWorkspaceReady=false,aiWorkspaceDefaults=null,aiWorkspaceRestoredId='';
 const aiWorkspaceStates=new Map(),aiWorkspaceSaves=new Map(),aiWorkspaceViews=new Map();
+const aiWorkspaceChatCatalogs=new Map();
 function currentAIWorkspace(){return aiWorkspaceId;}
 function isAIWorkspaceCurrent(id,revision){return id===aiWorkspaceId&&revision===aiWorkspaceRevision;}
 async function initializeAIWorkspace(id){
@@ -23,6 +24,7 @@ function aiWorkspaceProfile(pid){
   return aiWorkspaceStates.get(currentAIWorkspace()).profiles[pid]||aiWorkspaceDefaults?.profiles[pid];
 }
 function stashAIWorkspaceView(){
+  if(chatState.sharing&&chatModels.length)aiWorkspaceChatCatalogs.set(chatState.active,chatModels);
   aiWorkspaceViews.set(currentAIWorkspace(),{
     text:$('aiPasteInput').value,model:$('aiPasteModel').textContent,status:$('aiPasteStatus').textContent,
     request:aiPasteRequest,viewId:aiPasteViewId,result:aiPasteResult,target:aiPasteTarget,
@@ -56,11 +58,15 @@ async function restoreAIWorkspace(){
   try{
     const profile=aiWorkspaceProfile('chatgpt'),chat=await (api.chatgpt_status?api.chatgpt_status(profile.profile_id):api.chatgpt_state(profile.profile_id));
     if(!isAIWorkspaceCurrent(id,revision))return;
-    chatState=chat;if(profile.model)chatState.model=profile.model;chatModels=[];
+    chatState=chat;if(profile.model)chatState.model=profile.model;chatModels=aiWorkspaceChatCatalogs.get(chatState.active)||[];
+    $('chatModel').replaceChildren(...chatModels.map(model=>new Option(model.name,model.slug)));
+    $('chatModel').value=chatState.model;
     renderChatState(chatState);restoreAIWorkspaceView();
     await refreshChatConversations();
     if(!isAIWorkspaceCurrent(id,revision))return;
-    await loadSelectedAIModels();
+    if(currentAI()!=='chatgpt'&&aiModelCatalogs.has(currentAI())){
+      aiModelCatalog=aiModelCatalogs.get(currentAI());renderAPIModelPicker();await loadAIModelOptions();
+    }else await loadSelectedAIModels();
     if(!isAIWorkspaceCurrent(id,revision))return;
     await rememberAIWorkspaceSelection();
     if(!isAIWorkspaceCurrent(id,revision))return;
@@ -73,7 +79,16 @@ async function restoreAIWorkspace(){
     if(isAIWorkspaceCurrent(id,revision)){aiSelecting=false;aiWorkspaceReady=true;renderChatState(chatState);}
   }
 }
-async function switchAIWorkspace(id){
+function switchAIWorkspace(id){
+  const pending=restoreNextAIWorkspace(id),revision=aiWorkspaceRevision;
+  if(!switchingImage)return pending;
+  // Navigation (including leaving a workflow) only waits for the local document.
+  void pending.catch(error=>{
+    if(isAIWorkspaceCurrent(id,revision))toast('AI 工作区切换失败：'+error.message,true);
+  });
+  return Promise.resolve();
+}
+async function restoreNextAIWorkspace(id){
   if(id===currentAIWorkspace())return;
   let saved=Promise.resolve();
   if(aiWorkspaceRestoredId===currentAIWorkspace()){
@@ -84,11 +99,11 @@ async function switchAIWorkspace(id){
   aiSelecting=true;chatBusy=false;chatLoginBusy=false;chatRenameTarget=null;++aiModelsRequest;++aiOptionsRequest;++aiPasteRevision;
   $('chatCancelLogin').hidden=true;$('chatDeleteDialog').close();
   aiOptions=null;renderAIOptionChoices();$('aiPasteDialog').close();renderChatState(chatState);
-  await saved;
+  void saved.catch(error=>toast('AI 工作区选择保存失败：'+error.message,true));
   if(!isAIWorkspaceCurrent(id,revision))return;
   await aiQuickPresetChange;
   if(!isAIWorkspaceCurrent(id,revision))return;
-  aiWorkspaceStates.set(id,await api.ai_workspace_state(id));
+  if(!aiWorkspaceStates.has(id))aiWorkspaceStates.set(id,await api.ai_workspace_state(id));
   if(!isAIWorkspaceCurrent(id,revision))return;
   await restoreAIWorkspace();
 }

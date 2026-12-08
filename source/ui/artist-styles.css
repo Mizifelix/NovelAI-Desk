@@ -46,7 +46,12 @@
 .artist-body strong{font-size:12.5px;font-weight:650;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .artist-body code{font:11px/1.45 'Cascadia Mono',Consolas,'Microsoft YaHei UI',monospace;color:#86591a;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;white-space:normal}
 .artist-card .artist-body:hover strong{color:#a8721f}
-.artist-actions{display:flex;align-items:center;gap:4px;padding:4px 7px 8px}
+.artist-actions{display:flex;align-items:center;flex-wrap:nowrap;min-width:0;gap:3px;padding:4px 5px 8px}
+.artist-card .artist-actions button{white-space:nowrap}
+.artist-card .artist-actions button.artist-delete-x{flex:0 0 22px;height:26px;padding:0;text-align:center;font-size:18px;border-radius:5px;box-sizing:border-box}
+.artist-card .artist-actions button.artist-delete-x.is-armed,#artistDelete.is-armed{color:#fff;background:#a52c24;box-shadow:inset 0 0 0 2px #ffbf69}
+.artist-card:has(.artist-delete-x.is-armed){border-color:#c95536}
+.artist-card .artist-actions button.artist-delete-x:disabled{opacity:.5;cursor:wait}
 .artist-card .artist-actions button.quiet{flex:1;min-width:0;height:26px;border:1px solid var(--line);border-radius:6px;text-align:center;font-size:11.5px;background:#fff}
 .artist-card .artist-actions button.quiet:hover{border-color:var(--gold-line);background:#fcf3e2;color:#6c4a14}
 .artist-card .artist-actions button.text-btn{padding:0 4px;font-size:11.5px;color:var(--muted)}
@@ -102,3 +107,28 @@
 .artist-prompt-region+ .artist-prompt-region{border-top:1px solid var(--line-soft);padding-top:8px;margin-top:8px}
 .artist-prompt-region strong{font:600 11px/1.5 system-ui;color:var(--text)}
 .artist-prompt-region pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:4px 0 0;color:var(--text)}
+.artist-card.artist-draggable{cursor:grab}
+.artist-card.artist-draggable:active,.artist-card.dragging{cursor:grabbing;opacity:.62}
+.artist-draggable .artist-thumb,#artistPreviewImage[draggable=true]{cursor:zoom-in}
+#artistPreviewImage.dragging{cursor:grabbing;opacity:.62}
+section.viewer{position:relative}
+section.viewer.artist-drop-ready{outline:2px dashed var(--gold-line,#d3a14d);outline-offset:-3px}
+section.viewer.artist-drop-hover{outline:3px solid var(--accent,#d8a956);outline-offset:-3px;box-shadow:inset 0 0 0 999px rgba(216,169,86,.09)}
+section.viewer .folder-capsule.artist-folder-hover{border-color:var(--accent,#d8a956);background:rgba(216,169,86,.22);transform:scale(1.03)}
+.artist-gallery-drop-hint{position:sticky;bottom:10px;z-index:20;margin:8px 10px 0;padding:8px 12px;border-radius:8px;border:1.5px solid var(--accent,#d8a956);background:rgba(34,29,21,.92);color:#fff6dc;font-size:12.5px;font-weight:600;text-align:center;pointer-events:none;box-shadow:0 8px 20px rgba(0,0,0,.28)}
+.artist-gallery-drop-hint[hidden]{display:none!important}
+
+/* Flex/grid children must shrink to the concise editor's actual width. */
+.editor>.artist-panel{min-width:0;max-width:100%;box-sizing:border-box;container-type:inline-size}
+.artist-panel :is(.panel-heading,.inline-actions,.artist-search-row,.artist-sections,.artist-list,.artist-preview-panel){min-width:0;max-width:100%;box-sizing:border-box}
+.artist-panel .artist-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,145px),1fr))}
+.artist-sections button{max-width:100%;overflow-wrap:anywhere}
+.artist-search-row{flex-wrap:wrap}
+.artist-search-row input{width:0;flex-basis:100px}
+.artist-preview-panel{background:var(--panel)}
+.artist-preview-controls #artistPreviewText{overflow-wrap:anywhere}
+@container (max-width:320px){
+  .artist-preview-content{grid-template-columns:minmax(0,1fr);gap:8px}
+  .artist-panel>.panel-heading .inline-actions{gap:4px}
+  .artist-panel>.panel-heading button{padding:3px 6px;font-size:11px}
+}

@@ -494,7 +494,7 @@ function renderAIPaste(){
   }
   $('aiPasteApply').hidden=false;
 }
-function planAIPaste(result,current,scene=null,enabled=advancedPromptsActive()){ 
+function planAIPaste(result,current,scene=null,enabled=advancedPromptsActive()){
   const fields=new Map(),limit=current.model.startsWith('nai-diffusion-5-')?22:6;
   for(const group of result.groups){
     if(group.field==='review')throw new Error('还有待选择的片段，请指定填入位置');

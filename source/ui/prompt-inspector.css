@@ -19,3 +19,12 @@
 .prompt-inspector-status{font-size:12px;line-height:1.5;flex:1;min-width:140px}
 .prompt-inspector-empty{padding:20px 0;text-align:center;color:var(--muted,#9eacbb);font-size:13px}
 @media(max-width:650px){.prompt-inspector-dialog{padding:14px}.prompt-inspector-footer{align-items:flex-start}.prompt-inspector-footer .prompt-inspector-actions{width:100%;justify-content:flex-end}}
+
+.ai-review-card{border:1px solid var(--line,#555);border-radius:7px;padding:8px;margin:6px 0;min-width:0;overflow-wrap:anywhere}
+.ai-review-controls,.ai-review-actions{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin:5px 0}
+.ai-review-card label{display:inline-flex;align-items:center;gap:4px;font-size:12px}
+.ai-review-card input[type=checkbox]{width:13px;height:13px;margin:0;flex:0 0 13px;accent-color:var(--accent)}
+.ai-review-card select,.ai-review-card input:not([type=checkbox]){min-width:0;max-width:100%;width:145px}
+.ai-review-result{padding:6px 0;border-top:1px solid var(--line,#555)}
+.ai-review-result code{white-space:pre-wrap}
+.ai-review-message{font-size:12px;color:var(--muted);white-space:pre-wrap}

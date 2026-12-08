@@ -1,12 +1,23 @@
-.continuous-panel{width:100%;max-height:min(50vh,420px);overflow:auto;flex:none;border:1px solid var(--line);border-radius:8px;padding:9px;background:var(--panel);color:var(--text);min-width:0}
-.continuous-window-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.continuous-launch{white-space:nowrap}
+.continuous-launch-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;width:100%}
+.continuous-launch{white-space:nowrap}
+.continuous-launch[aria-expanded=true]{border-color:var(--accent);color:var(--text)}
+.continuous-launch.is-running{border-color:var(--accent)}
+.continuous-panel{width:100%;max-height:min(54vh,460px);overflow:auto;flex:none;border:1px solid var(--line);border-radius:8px;padding:9px;background:var(--panel);color:var(--text);min-width:0}
+.continuous-window-title{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.novel-base-badge{font-size:11px;color:var(--muted);max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
 .continuous-fields{display:grid;gap:8px;padding-top:8px;min-width:0}
-.continuous-fields>label,#continuousSteps label{display:grid;gap:4px;min-width:0}
+.continuous-fields>label,#continuousSteps label,#novelSteps label{display:grid;gap:4px;min-width:0}
+.novel-label-row{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .continuous-fields textarea{width:100%;min-height:54px;resize:vertical;box-sizing:border-box}
+#novelText{min-height:118px;line-height:1.5}
 .continuous-row{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
 .continuous-row label,.continuous-fields>.continuous-follow{display:flex;align-items:center;gap:4px}
-#continuousCount{width:66px}.continuous-fields small{color:var(--muted);line-height:1.5}
-#continuousSteps{display:grid;gap:8px}
-#continuousSteps textarea[aria-invalid=true]{border-color:#b75c48}
-#continuousStatus{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
-#continuousStatus.error{color:var(--rose)}
+.continuous-count-row button.active{border-color:var(--accent);background:rgba(218,175,92,.2);color:var(--text);font-weight:600}
+.continuous-custom-count{display:inline-flex;align-items:center;gap:6px;flex:1 1 160px;min-width:0}
+.continuous-custom-count input[type=range]{flex:1 1 72px;min-width:60px;max-width:130px;accent-color:var(--accent)}
+#continuousCount,#novelCount{width:62px;flex:none}
+.continuous-fields small{color:var(--muted);line-height:1.5}
+#continuousSteps,#novelSteps{display:grid;gap:8px}
+#continuousSteps textarea[aria-invalid=true],#novelSteps textarea[aria-invalid=true]{border-color:#b75c48}
+#continuousStatus,#novelStatus{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+#continuousStatus.error,#novelStatus.error{color:var(--rose)}

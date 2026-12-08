@@ -200,3 +200,84 @@ function bindPromptCores() {
   },true);
   renderCoreFields();
 }
+
+// Read-only; never rewrite prompts or block generation. Keep rules in sync with Python.
+function detectPromptViewConflicts(draft) {
+  const back=['from behind','back view','view from behind','over-the-shoulder','back of head','seen from behind',
+    'behind-the-back view','camera behind','camera positioned directly behind','camera directly behind',
+    'camera positioned behind','back to viewer','rear view'];
+  const rules=[
+    ['back',back,['full back view','back of head only',"girl's face hidden",'head completely turned away',
+      'back turned','facing away','back view','seen from behind','back to viewer','rear view']],
+    ['front',['facing the camera','front view','seen from the front','facing viewer'],['facing the camera','front view']],
+    ['distance',['in the distance','far from camera','smaller figure in the distance'],['distant tiny character']],
+  ];
+  const full=['full body shot','full body','full-length'];
+  const close=['over-the-shoulder framing','over-the-shoulder composition','over-the-shoulder shot','over-the-shoulder',
+    'foreground character back occupies frame edge','upper body','cowboy shot','out-of-focus foreground','portrait','close-up'];
+  const explicitBack=back.filter(term=>term!=='over-the-shoulder');
+  const facePattern=/\b(?:cheek and (?:one )?[^,;]*?eye (?:are|is) visible|slight three-quarter back view|[a-z-]*irises|iris|catchlights?|eyelashes|eyebrows|cheeks?|nose|lips)\b/g;
+  const slotPattern=/\bcharacter\s*[1-9][0-9]*\b|角色\s*[1-9][0-9]*/g;
+  const fields=(owner,path,side)=>{
+    const result=[[path+side,owner[side]||'']];
+    if(owner.core!=null)result.push([path+'core.'+side,owner.core[side]||'']);
+    for(const [i,chunk] of (owner.prompt_chunks?.[side]||[]).entries())
+      if(chunk.enabled)result.push([path+'prompt_chunks.'+side+'['+i+']',chunk.text||'']);
+    return result;
+  };
+  const atoms=text=>text.toLowerCase().replace(/[-+]?\d+(?:\.\d+)?::|::|[{}\[\]]/g,'').split(/[,，\n;；]/).map(part=>part.replace(/[_\s]+/g,' ').trim());
+  const positives=(owner,path)=>fields(owner,path,'positive').map(([key,text])=>
+    [key,atoms(text).filter(part=>! /\b(no|not|without|avoid|never|exclude)\b|[|<>]/.test(part))]);
+  const match=(clauses,terms)=>terms.find(term=>clauses.some(part=>new RegExp('(^|[^a-z])'+term+'(?![a-z])').test(part)));
+  const result=[];
+  // Preserve the existing five-field wire format; the opposite field can be positive.
+  const add=(kind,positive_path,positive_term,negative_path,negative_term)=>result.push({kind,positive_path,positive_term,negative_path,negative_term});
+  const globalNegative=fields(draft,'','negative'),globalPositive=positives(draft,'');
+  for(const [index,owner] of [draft,...draft.characters].entries()){
+    const path=index?'characters['+(index-1)+'].':'',negatives=index?[...globalNegative,...fields(owner,path,'negative')]:globalNegative;
+    const local=positives(owner,path);
+    for(const [positive_path,clauses] of local){
+      for(const [kind,wants,opposes] of rules){
+        const positive_term=match(clauses,wants);
+        if(!positive_term)continue;
+        for(const [negative_path,negative] of negatives){
+          const terms=atoms(negative);
+          for(const term of opposes)if(terms.includes(term))add(kind,positive_path,positive_term,negative_path,term);
+        }
+      }
+    }
+    for(const [positive_path,positive] of fields(owner,path,'positive'))
+      for(const term of new Set([...positive.toLowerCase().matchAll(slotPattern)].map(m=>m[0])))
+        add('slot_id',positive_path,term,'','请改用 foreground/opponent 等通用空间关系（不写槽位编号，不串写他角外貌）');
+    const context=index?[...globalPositive,...local]:local,localPaths=new Set(local.map(([key])=>key));
+    for(const [fullPath,clauses] of context){
+      const fullTerm=match(clauses,full);
+      if(!fullTerm)continue;
+      for(const [closePath,closeClauses] of context){
+        if(index&&!localPaths.has(fullPath)&&!localPaths.has(closePath))continue;
+        for(const term of close)if(match(closeClauses,[term])){
+          if(term==='over-the-shoulder'&&match(closeClauses,close.slice(0,3)))continue;
+          add('framing',fullPath,fullTerm,closePath,term);
+        }
+      }
+    }
+    let rear=local.map(([key,clauses])=>[key,match(clauses,explicitBack)]).filter(([,term])=>term);
+    if(!rear.length&&index&&!local.some(([,clauses])=>match(clauses,rules[1][1])))
+      rear=globalPositive.map(([key,clauses])=>[key,match(clauses,explicitBack)]).filter(([,term])=>term);
+    const lookingBack=context.some(([,clauses])=>clauses.some(part=>/\blooking (?:back|(?:back )?over (?:the )?shoulder)\b/.test(part)));
+    if(rear.length&&!lookingBack){
+      const [rearPath,rearTerm]=rear[0];
+      for(const [detailPath,clauses] of context){
+        if(index&&!localPaths.has(rearPath)&&!localPaths.has(detailPath))continue;
+        const terms=new Set(clauses.flatMap(part=>[...part.matchAll(facePattern)].map(m=>m[0])));
+        for(const term of terms)add('face_detail',rearPath,rearTerm,detailPath,term);
+      }
+    }
+  }
+  return result;
+}
+function formatPromptViewConflict(item) {
+  const first=item.positive_path+'「'+item.positive_term+'」';
+  return item.kind==='slot_id'?first+'：'+item.negative_term
+    :first+' ↔ '+item.negative_path+'「'+item.negative_term+'」';
+}

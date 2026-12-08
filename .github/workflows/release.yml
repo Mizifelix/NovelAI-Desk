@@ -29,6 +29,11 @@ jobs:
       - name: Install build dependencies
         shell: pwsh
         run: python -m pip install -r source/requirements-build.txt -r source/requirements-ai.txt -r source/requirements-prompt-tokens.txt
+      - name: Offline tests
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: python -B -m unittest discover -s source -p "test_*.py" -v
       - name: Build
         shell: pwsh
         run: python -B source/build.py

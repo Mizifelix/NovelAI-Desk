@@ -1,6 +1,7 @@
 'use strict';
 let chatState, chatBusy=false, chatLoginBusy=false, chatPending=null, chatPendingFilter=null;
 let chatEditorRevision=0;
+let aiNewChatReplaceOldEnabled=false;
 let chatHistory=[], chatLeftTab='chat', chatModels=[];
 let chatConversations={active:'',items:[]},chatRenameTarget=null,chatDeleteTarget=null;
 let chatConversationProvider='',chatConversationWorkspace='',chatRenameRendering=false,chatRefreshEpoch=0;
@@ -27,7 +28,7 @@ function chatContext(enabled=advancedPromptsActive()) {
   };
 }
 function chatEditorStamp() {
-  return JSON.stringify({revision:chatEditorRevision,workflow:workflowActive,selected:selected?selected.id:null,draft:currentCoreReviewDraft(),send_filter:sendFilter,advanced_prompts_enabled:advancedPromptsActive()});
+  return JSON.stringify({revision:chatEditorRevision,workflow:workflowActive,selected:selected?selected.id:null,draft:currentCoreReviewDraft(),send_filter:effectiveSendFilter(),advanced_prompts_enabled:advancedPromptsActive()});
 }
 function applyChatCore(owner,changes,source,scope,settings,enabled=advancedPromptsActive()) {
   if(changes===undefined||changes===null)return;
@@ -47,19 +48,17 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
   if(!result||typeof result.positive!=='string'||typeof result.negative!=='string'||!Array.isArray(result.characters))throw new Error('回复格式不完整，未替换');
   const owners=scene?scene.basis.characters:current.characters;
   if(scene&&result.characters.length!==owners.length)throw new Error('分镜中请先通过管理角色添加或移除人物，未替换');
-  if(result.characters.length<owners.length)throw new Error('回复缺少已有角色，未替换');
   if(result.characters.length>(current.model.startsWith('nai-diffusion-5-')?22:6))throw new Error('回复人物超过当前模型数量限制');
-  result.characters.forEach((c,i)=>{
-    if(c.id!==i+1||typeof c.name!=='string'||typeof c.positive!=='string'||typeof c.negative!=='string'||(i<owners.length&&c.name!==owners[i].name))throw new Error('人物对应不一致，未替换');
-  });
   const source=protectionSource||(scene?{positive:scene.positive,negative:scene.negative,characters:scene.actions}:current);
   result=restoreOutboundResult(result,source,filterSettings,scene?scene.basis:current);
+  if(scene&&result.characters.some((c,i)=>c.source_index!==i))throw new Error('分镜中请先通过管理角色添加或移除人物，未替换');
   const validate=proposed=>{
     const coreReply=[result,...result.characters].some(o=>o.core!==undefined);
     const content=coreReply?composePromptCores(proposed,enabled):result;
     if(![content,...content.characters].some(o=>o.positive.trim()||o.negative.trim())) {
-      const full=composePromptCores(current,enabled);
-      const protectedFixed=!coreReply&&[full,...full.characters].some((owner,index)=>['positive','negative'].some(side=>filterOutboundText(owner[side],(index?'character':'scene')+'_'+side,filterSettings).removed.length));
+      const retained={...current,characters:result.characters.filter(c=>c.source_index!==null).map(c=>current.characters[c.source_index])};
+      const full=composePromptCores(retained,enabled);
+      const protectedFixed=hasOutboundProtection(full,filterSettings)||hasOutboundProtection(scene?scene.basis:retained,filterSettings);
       if(!protectedFixed)throw new Error('AI 返回的提示词全部为空，未替换');
     }
   };
@@ -67,7 +66,7 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
     const next=clone(scene);
     ensurePromptCores(next.basis);
     applyChatCore(next.basis,result.core,scene.basis,'scene',filterSettings,enabled);
-    result.characters.forEach((c,i)=>applyChatCore(next.basis.characters[i],c.core,scene.basis.characters[i],'character',filterSettings,enabled));
+    result.characters.forEach((c,i)=>{next.basis.characters[i].name=c.name;applyChatCore(next.basis.characters[i],c.core,scene.basis.characters[i],'character',characterFilterSettings(filterSettings,i),enabled);});
     for(const key of Object.keys(next.parameters))next.parameters[key]=current[key];
     for(const key of ['positive','negative']) {
       setOrdinaryPromptText(next,next.basis,key,promptWithoutBasis(chatOrdinaryPromptText(result,next.basis,key,enabled),next.basis[key]),enabled);
@@ -85,10 +84,10 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
     return {scene:next,draft:combined};
   }
   const next=clone(current);
-  next.characters=result.characters.map((c,i)=>clone(current.characters[i]||newPromptCharacter(c.name)));
+  next.characters=result.characters.map(c=>({...clone(c.source_index===null?newPromptCharacter(c.name):current.characters[c.source_index]),name:c.name}));
   ensurePromptCores(next);
   applyChatCore(next,result.core,current,'scene',filterSettings,enabled);
-  result.characters.forEach((c,i)=>applyChatCore(next.characters[i],c.core,current.characters[i]||{core:emptyPromptCore()},'character',filterSettings,enabled));
+  result.characters.forEach((c,i)=>applyChatCore(next.characters[i],c.core,c.source_index===null?{core:emptyPromptCore()}:current.characters[c.source_index],'character',characterFilterSettings(filterSettings,c.source_index??owners.length+i),enabled));
   for(const [index,owner] of [next,...next.characters].entries()){
     const output=index?result.characters[index-1]:result;
     for(const side of ['positive','negative'])setOrdinaryPromptText(owner,owner,side,chatOrdinaryPromptText(output,owner,side,enabled),enabled);
@@ -105,8 +104,29 @@ function showLeftPanel(tab) {
     button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));
   });
 }
+function bindChatNewReplaceOld(enabled=false) {
+  aiNewChatReplaceOldEnabled=enabled;
+  for(const id of ['chatNewReplaceOldToggle','conciseChatNewReplaceOldToggle']){
+    $(id).setAttribute('aria-checked',String(enabled));$(id).classList.toggle('is-on',enabled);
+  }
+}
+async function toggleChatNewReplaceOld() {
+  const buttons=['chatNewReplaceOldToggle','conciseChatNewReplaceOldToggle'].map($);
+  buttons.forEach(button=>button.disabled=true);
+  try{bindChatNewReplaceOld(await api.save_ai_new_chat_replace_old(!aiNewChatReplaceOldEnabled));}
+  catch(error){chatStatus(error.message||String(error),true);}
+  finally{buttons.forEach(button=>button.disabled=false);}
+}
+function appendChatViewWarning(next) {
+  const conflicts=detectPromptViewConflicts(next);
+  if(conflicts.length&&!$('chatStatus').textContent.includes('机位冲突')){
+    $('chatStatus').textContent+=' · 机位冲突 '+conflicts.length+' 处（提示词检查可查看，不阻断）';
+    $('chatStatus').title=conflicts.map(formatPromptViewConflict).join('\n');
+  }
+}
 function chatStatus(text,error=false) {
-  $('chatStatus').textContent=text;$('chatStatus').classList.toggle('error',error);
+  $('chatStatus').textContent=text;$('chatStatus').title='';$('chatStatus').classList.toggle('error',error);
+  if(!error&&draft&&/已填入|已保存到 AI 编辑版/.test(text))appendChatViewWarning(currentCoreReviewDraft());
 }
 function chatOutputText(result) {
   const coreText=(owner,name)=>owner.core?['positive','negative'].filter(side=>typeof owner.core[side]==='string').map(side=>'【'+name+'核心 · '+(side==='positive'?'正面':'负面')+(owner.core[side+'_locked']?' · 已锁定':'')+'】\n'+owner.core[side]):[];
@@ -120,6 +140,9 @@ function renderChatSessionControls() {
   const busy=chatActionsBusy();
   $('chatConversationList').querySelectorAll('button').forEach(button=>button.disabled=busy);
   $('chatNew').disabled=busy;
+  $('conciseChatPicker').disabled=busy||!chatConversations.active;
+  $('conciseChatNew').disabled=busy;
+  $('conciseChatDelete').disabled=busy||!chatConversations.active;
   $('chatRename').disabled=busy||!chatConversations.active;
   if(chatRenameTarget)chatRenameTarget.input.readOnly=busy;
 }
@@ -130,9 +153,19 @@ function renderChatTaskCounts() {
     const tasks=running.get(count.dataset.chatConversationCount)||0,turns=Number(count.dataset.turns);
     count.textContent=(turns?turns+' 轮':tasks?'':'空白')+(tasks?(turns?' · ':'')+tasks+' 进行中':'');
   }
+  const picker=$('conciseChatPicker');
+  for(const [index,item] of chatConversations.items.entries()){
+    if(index===picker.options.length)picker.add(new Option());
+    const option=picker.options[index],tasks=running.get(item.id)||0;
+    option.value=item.id;option.textContent=item.title+(tasks?' · '+tasks+' 进行中':'');
+  }
+  while(picker.options.length>chatConversations.items.length)picker.remove(picker.options.length-1);
+  picker.value=chatConversations.active;
+  picker.title=picker.selectedOptions[0]?.textContent||'切换 AI 对话窗口';
 }
 function chatDraftKey(workspaceId,pid,cid){return JSON.stringify([workspaceId,pid,cid]);}
 function stashChatConversationDraft(){
+  clearArmedDelete('chat');
   if(!chatConversationWorkspace||!chatConversationProvider||!chatConversations.active)return;
   const key=chatDraftKey(chatConversationWorkspace,chatConversationProvider,chatConversations.active);
   chatInputDrafts.set(key,$('chatInput').value);
@@ -143,6 +176,7 @@ function setChatConversationListOpen(open) {
   $('chatConversationToggle').setAttribute('aria-expanded',String(open));
 }
 function renderChatConversations(state,replaceHistory=true,preserveScroll=false) {
+  clearArmedDelete('chat');
   const workspaceId=currentAIWorkspace(),pid=currentAI(),changed=chatConversationWorkspace!==workspaceId||chatConversationProvider!==pid||chatConversations.active!==state.active;
   if(changed)++chatRefreshEpoch;
   if(replaceHistory&&changed) {
@@ -168,10 +202,14 @@ function renderChatConversations(state,replaceHistory=true,preserveScroll=false)
     rename.type='button';rename.className='text-btn chat-conversation-rename';rename.dataset.renameConversation=item.id;
     rename.textContent='改名';rename.title='重命名对话';rename.setAttribute('aria-label','重命名对话：'+item.title);
     rename.onclick=()=>openChatRename(item.id);
-    remove.type='button';remove.className='chat-conversation-delete';remove.dataset.deleteConversation=item.id;
+    remove.type='button';remove.className='chat-conversation-delete chat-conversation-remove';remove.dataset.deleteConversation=item.id;
     remove.title='删除对话';remove.setAttribute('aria-label','删除对话：'+item.title);
-    remove.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg>';
-    remove.onclick=()=>openChatDelete(item.id);
+    remove.textContent='×';remove.setAttribute('aria-pressed','false');
+    remove.onclick=()=>{
+      if(chatActionsBusy())return;
+      const target={workspaceId:currentAIWorkspace(),pid:currentAI(),id:item.id};
+      if(armDeleteButton(remove,'chat',JSON.stringify(target),null,'再点一次 × 确认删除'))return executeChatDelete(target);
+    };
     button.append(title,count);
     if(editing&&editing.id===item.id) {
       row.classList.add('renaming');
@@ -189,6 +227,7 @@ function renderChatConversations(state,replaceHistory=true,preserveScroll=false)
   list.scrollTop=editing||preserveScroll?scrollTop:list.querySelector('[aria-current="true"]').offsetTop;
   if(replaceHistory){chatHistory=state.history;renderChatHistory();}
   renderChatSessionControls();renderChatTaskCounts();
+  if(typeof renderConcisePromptFeed==='function')renderConcisePromptFeed();
 }
 async function refreshChatConversations(replaceHistory=true) {
   const workspaceId=currentAIWorkspace(),pid=currentAI(),cid=chatConversations.active,epoch=++chatRefreshEpoch,state=await api.ai_conversations(pid,workspaceId);
@@ -198,16 +237,33 @@ async function clearChatTransient() {
   selectCurrentAIRequest();renderAIAttachments();
 }
 async function changeChatConversation(id=null) {
+  clearArmedDelete('chat');
   if(chatActionsBusy())return;
   const workspaceId=currentAIWorkspace(),workspaceRevision=aiWorkspaceRevision,pid=currentAI();
   if(chatRenameTarget&&!await saveChatRename())return;
   if(currentAIWorkspace()!==workspaceId||aiWorkspaceRevision!==workspaceRevision||currentAI()!==pid||id===chatConversations.active)return;
+  const previous={workspaceId,pid,id:chatConversations.active};
+  const replaceOld=id===null&&aiNewChatReplaceOldEnabled;
+  const hasRunning=()=>[...aiRequests.values()].some(task=>task.workspaceId===previous.workspaceId&&task.pid===previous.pid&&task.cid===previous.id&&(task.running||task.applying));
+  const wasRunning=hasRunning();
   chatBusy=true;renderChatState(chatState);
   try {
     const state=id===null?await api.ai_new_chat(pid,workspaceId):await api.ai_select_chat(pid,id,workspaceId);
     if(currentAIWorkspace()!==workspaceId||aiWorkspaceRevision!==workspaceRevision||currentAI()!==pid)return;
     renderChatConversations(state);await clearChatTransient();
-    chatStatus(id===null?'已新建对话，旧记录已保留':'已切换对话');
+    if(currentAIWorkspace()!==workspaceId||aiWorkspaceRevision!==workspaceRevision||currentAI()!==pid)return;
+    if(replaceOld&&previous.id&&state.active!==previous.id&&chatConversations.active===state.active){
+      if(wasRunning||hasRunning()){
+        chatStatus('已新开窗口，旧窗口仍有任务进行中暂未删除');
+      }else{
+        const remaining=await api.ai_delete_chat(previous.pid,previous.id,previous.workspaceId);
+        const key=chatDraftKey(previous.workspaceId,previous.pid,previous.id);
+        chatInputDrafts.delete(key);chatAttachmentDrafts.delete(key);
+        if(currentAIWorkspace()!==workspaceId||aiWorkspaceRevision!==workspaceRevision||currentAI()!==pid)return;
+        renderChatConversations(remaining,false);await clearChatTransient();
+        chatStatus('已新开窗口并移除旧窗口');
+      }
+    }else chatStatus(id===null?'已新建对话，旧记录已保留':'已切换对话');
   } catch(error) {if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===workspaceRevision&&currentAI()===pid)chatStatus(error.message||String(error),true);}
   finally {if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===workspaceRevision){chatBusy=false;renderChatState(chatState);}}
 }
@@ -221,7 +277,14 @@ function openChatDelete(id) {
 }
 async function confirmChatDelete() {
   if(chatActionsBusy()||!chatDeleteTarget)return;
-  const target=chatDeleteTarget,workspaceRevision=aiWorkspaceRevision;
+  return executeChatDelete(chatDeleteTarget);
+}
+async function deleteChatConversationDirect(id=chatConversations.active) {
+  if(chatActionsBusy())return;
+  return executeChatDelete({workspaceId:currentAIWorkspace(),pid:currentAI(),id});
+}
+async function executeChatDelete(target) {
+  const workspaceRevision=aiWorkspaceRevision;
   if(target.workspaceId!==currentAIWorkspace()||target.pid!==currentAI()||!chatConversations.items.some(item=>item.id===target.id))return;
   const active=target.id===chatConversations.active;
   chatBusy=true;renderChatState(chatState);$('chatDeleteConfirm').disabled=true;$('chatDeleteCancel').disabled=true;
@@ -232,6 +295,7 @@ async function confirmChatDelete() {
     }
     const key=chatDraftKey(target.workspaceId,target.pid,target.id),attachments=chatAttachmentDrafts.get(key)||[];
     chatInputDrafts.delete(key);chatAttachmentDrafts.delete(key);
+    // Keep request lifecycles intact; the concise feed only shows the active cid.
     for(const item of attachments)await api.ai_remove_attachment(item.id);
     if(chatDeleteTarget===target)$('chatDeleteDialog').close();
     if(currentAIWorkspace()===target.workspaceId&&aiWorkspaceRevision===workspaceRevision&&currentAI()===target.pid&&active)await clearChatTransient();
@@ -243,6 +307,7 @@ function keepChatRenameFocus(event) {
   if(event.button===0&&chatRenameTarget&&document.activeElement===chatRenameTarget.input)event.preventDefault();
 }
 function openChatRename(id=chatConversations.active) {
+  clearArmedDelete('chat');
   if(chatActionsBusy())return;
   if(chatRenameTarget) {
     if(chatRenameTarget.workspaceId===currentAIWorkspace()&&chatRenameTarget.pid===currentAI()&&chatRenameTarget.id===id){chatRenameTarget.input.focus();chatRenameTarget.input.select();return;}
@@ -321,6 +386,7 @@ function renderChatHistory() {
   list.scrollTop=list.scrollHeight;
 }
 function renderChatState(state) {
+  clearArmedDelete('chat');
   chatState=state;
   const busy=chatActionsBusy();
   document.querySelector('.chat-accounts').hidden=false;
@@ -353,6 +419,7 @@ function renderChatState(state) {
   syncWorkflowCoreUI();
 }
 async function loadChatModels() {
+  clearArmedDelete('chat');
   const workspaceId=currentAIWorkspace(),workspaceRevision=aiWorkspaceRevision,profileId=chatState.active,request=++aiOptionsRequest;
   $('chatModel').replaceChildren();chatModels=[];aiOptions=null;aiOptionsLoading=chatState.sharing;
   renderAIOptionChoices();renderChatState(chatState);
@@ -407,6 +474,7 @@ async function applyChatResult(result, expectedStamp, filterSettings=effectiveSe
     renderDraft();renderPresets();
   }
   await flush();
+  appendChatViewWarning(plan.draft);
   return true;
 }
 async function sendChatPrompt(reverseImages=null) {
@@ -419,7 +487,7 @@ async function sendChatPrompt(reverseImages=null) {
   try {
     if(aiAttachmentPending.has(aiAttachmentScope().key))throw new Error('例图正在读取，请等附件显示后再发送');
     const workspaceId=currentAIWorkspace(),selection=clone(aiRequestSelection()),{pid,model,reasoning}=selection,profileId=pid==='chatgpt'?chatState.active:null,skills=aiSkillSelection();
-    const enabled=advancedPromptsActive(),filterSettings=effectiveSendFilter(sendFilter,enabled),context=chatContext(enabled),budgetDraft={...clone(currentCoreReviewDraft()),advanced_prompts_enabled:enabled};
+    const enabled=advancedPromptsActive(),filterSettings=effectiveSendFilter(sendFilter),context=chatContext(enabled),budgetDraft={...clone(currentCoreReviewDraft()),advanced_prompts_enabled:enabled};
     const protectionSource=workflowActive?clone({positive:workflowScene().positive,negative:workflowScene().negative,characters:workflowScene().actions}):clone(draft);
     const imageId=!reverseImages&&$('chatUseCurrentImage').checked?(selected?selected.id:null):null;
     if(!reverseImages&&$('chatUseCurrentImage').checked&&!imageId)throw new Error('请先选择要参考的图片');
@@ -448,7 +516,7 @@ async function sendChatPrompt(reverseImages=null) {
     request.applied=applied;
     request.message=applied?(target.kind==='image'?'已保存到 AI 编辑版':'已填入对应任务'):'原任务已编辑，结果已保留';
     await recordAIApply(request,applied,request.message);
-    if(aiSelectedRequestId===request.id)chatStatus(request.message);
+    if(aiSelectedRequestId===request.id&&!(request.activity?.auto_generation||request.autoGenerationTaskId||request.autoGenerationError||request.autoGenerationSkipped))chatStatus(request.message);
   }catch(error){
     failure=error;
     if(request){
@@ -561,6 +629,12 @@ async function bindChatGPT() {
   });
   $('chatNew').onpointerdown=keepChatRenameFocus;
   $('chatNew').onclick=()=>changeChatConversation();
+  for(const id of ['chatNewReplaceOldToggle','conciseChatNewReplaceOldToggle'])$(id).onclick=toggleChatNewReplaceOld;
+  $('conciseChatPicker').onchange=()=>changeChatConversation($('conciseChatPicker').value);
+  $('conciseChatNew').onpointerdown=keepChatRenameFocus;
+  $('conciseChatNew').onclick=()=>changeChatConversation();
+  $('conciseChatDelete').onpointerdown=keepChatRenameFocus;
+  $('conciseChatDelete').onclick=()=>deleteChatConversationDirect();
   $('chatRename').onclick=()=>openChatRename();
   $('chatDeleteConfirm').onclick=confirmChatDelete;
   $('chatDeleteCancel').onclick=()=>$('chatDeleteDialog').close();
@@ -577,4 +651,10 @@ async function bindChatGPT() {
     try {await loadChatModels();renderChatState(chatState);chatStatus('已连接 ChatGPT');}
     catch(error){chatStatus(error.message||String(error),true);}
   }
+}
+
+function aiReviewWorkspaceContext(){
+  const context=clone(chatContext(true));
+  context.associated_history=currentAIWorkspace()===editorAIWorkspace()?chatHistory.map(item=>({role:item.role,content:item.content})):[];
+  return context;
 }

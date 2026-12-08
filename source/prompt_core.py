@@ -121,3 +121,103 @@ def variable_basis(basis):
         for key in ('core', 'core_id', 'core_review', 'prompt_chunks'):
             owner.pop(key, None)
     return result
+
+
+def detect_prompt_view_conflicts(draft):
+    """Read-only advice; opposite_path may be positive for positive/positive clashes."""
+    back = ('from behind', 'back view', 'view from behind', 'over-the-shoulder', 'back of head', 'seen from behind',
+            'behind-the-back view', 'camera behind', 'camera positioned directly behind', 'camera directly behind',
+            'camera positioned behind', 'back to viewer', 'rear view')
+    rules = (
+        ('back', back, ('full back view', 'back of head only', "girl's face hidden", 'head completely turned away',
+                       'back turned', 'facing away', 'back view', 'seen from behind', 'back to viewer', 'rear view')),
+        ('front', ('facing the camera', 'front view', 'seen from the front', 'facing viewer'), ('facing the camera', 'front view')),
+        ('distance', ('in the distance', 'far from camera', 'smaller figure in the distance'), ('distant tiny character',)),
+    )
+    full = ('full body shot', 'full body', 'full-length')
+    close = ('over-the-shoulder framing', 'over-the-shoulder composition', 'over-the-shoulder shot', 'over-the-shoulder',
+             'foreground character back occupies frame edge', 'upper body', 'cowboy shot', 'out-of-focus foreground', 'portrait', 'close-up')
+    explicit_back = tuple(term for term in back if term != 'over-the-shoulder')
+    face_pattern = r'\b(?:cheek and (?:one )?[^,;]*?eye (?:are|is) visible|slight three-quarter back view|[a-z-]*irises|iris|catchlights?|eyelashes|eyebrows|cheeks?|nose|lips)\b'
+    slot_pattern = r'\bcharacter\s*[1-9][0-9]*\b|角色\s*[1-9][0-9]*'
+
+    def fields(owner, path, side):
+        result = [(path + side, owner.get(side) or '')]
+        if owner.get('core') is not None:
+            result.append((path + 'core.' + side, owner['core'].get(side) or ''))
+        for i, chunk in enumerate((owner.get('prompt_chunks') or {}).get(side) or []):
+            if chunk['enabled']:
+                result.append((path + 'prompt_chunks.' + side + '[' + str(i) + ']', chunk.get('text') or ''))
+        return result
+
+    def atoms(text):
+        text = re.sub(r'[-+]?\d+(?:\.\d+)?::|::|[{}\[\]]', '', text.lower())
+        return [re.sub(r'[_\s]+', ' ', part).strip() for part in re.split(r'[,，\n;；]', text)]
+
+    def positives(owner, path):
+        return [(key, [part for part in atoms(text) if not re.search(r'\b(no|not|without|avoid|never|exclude)\b|[|<>]', part)])
+                for key, text in fields(owner, path, 'positive')]
+
+    def match(clauses, terms):
+        return next((term for term in terms if any(re.search(r'(?<![a-z])' + re.escape(term) + r'(?![a-z])', part)
+                                                  for part in clauses)), None)
+
+    result = []
+
+    def add(kind, path, term, other_path, other_term):
+        # Preserve the existing five-field wire format for all advisory kinds.
+        result.append(dict(kind=kind, positive_path=path, positive_term=term,
+                           negative_path=other_path, negative_term=other_term))
+
+    global_negative = fields(draft, '', 'negative')
+    global_positive = positives(draft, '')
+    for index, owner in enumerate([draft, *draft['characters']]):
+        path = 'characters[' + str(index - 1) + '].' if index else ''
+        negatives = global_negative + fields(owner, path, 'negative') if index else global_negative
+        local = positives(owner, path)
+        for positive_path, clauses in local:
+            for kind, wants, opposes in rules:
+                positive_term = match(clauses, wants)
+                if positive_term is None:
+                    continue
+                for negative_path, negative in negatives:
+                    terms = atoms(negative)
+                    for term in opposes:
+                        if term in terms:
+                            add(kind, positive_path, positive_term, negative_path, term)
+        # Scan only prompt text (not names/ids), including enabled blocks and cores.
+        for positive_path, positive in fields(owner, path, 'positive'):
+            for term in dict.fromkeys(m.group() for m in re.finditer(slot_pattern, positive.lower())):
+                add('slot_id', positive_path, term, '', '请改用 foreground/opponent 等通用空间关系（不写槽位编号，不串写他角外貌）')
+        context = global_positive + local if index else local
+        local_paths = {key for key, _ in local}
+        for full_path, clauses in context:
+            full_term = match(clauses, full)
+            if full_term is None:
+                continue
+            for close_path, close_clauses in context:
+                if index and full_path not in local_paths and close_path not in local_paths:
+                    continue
+                for term in close:
+                    if match(close_clauses, (term,)):
+                        # Prefer a specific over-the-shoulder phrase over its substring.
+                        if term == 'over-the-shoulder' and match(close_clauses, close[:3]):
+                            continue
+                        add('framing', full_path, full_term, close_path, term)
+        # A local front-facing subject must not inherit another subject's global rear camera.
+        rear = [(key, match(clauses, explicit_back)) for key, clauses in local]
+        rear = [(key, term) for key, term in rear if term]
+        if not rear and index and not any(match(clauses, rules[1][1]) for _, clauses in local):
+            rear = [(key, match(clauses, explicit_back)) for key, clauses in global_positive]
+            rear = [(key, term) for key, term in rear if term]
+        looking_back = any(re.search(r'\blooking (?:back|(?:back )?over (?:the )?shoulder)\b', part)
+                           for _, clauses in context for part in clauses)
+        if rear and not looking_back:
+            rear_path, rear_term = rear[0]
+            for detail_path, clauses in context:
+                if index and rear_path not in local_paths and detail_path not in local_paths:
+                    continue
+                terms = dict.fromkeys(m.group() for part in clauses for m in re.finditer(face_pattern, part))
+                for term in terms:
+                    add('face_detail', rear_path, rear_term, detail_path, term)
+    return result

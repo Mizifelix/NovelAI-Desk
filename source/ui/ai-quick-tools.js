@@ -1,26 +1,131 @@
 let aiQuickTools={instructions:[],presets:[],default_preset:null},aiQuickApplying=false,aiQuickSaveSnapshot=null,aiQuickSaving=false;
-let aiSkills={items:[],enabled:[]},aiSkillsSaving=false;
+let aiSkills={items:[],enabled:[]},aiSkillsSaving=false,aiSkillInlineEditId=null,aiSkillEditingId=null;
 const aiDefaultInstructionsStaged=new Set(),aiQuickWorkspacePresets=new Map();
 let aiQuickPresetChange=Promise.resolve();
 function aiSkillSelection(){return [...aiSkills.enabled];}
+function setAISkillStatus(message,isError=false){
+  if(!$('aiSkillStatus'))return;
+  $('aiSkillStatus').className=isError?'chat-status error':'chat-status';
+  $('aiSkillStatus').textContent=message||'';
+}
 function renderAISkills(){
+  clearArmedDelete('skill');
   if(!$('aiSkillList'))return;
   $('aiSkillList').replaceChildren(...aiSkills.items.map(item=>{
-    const label=document.createElement('label'),input=document.createElement('input'),body=document.createElement('span'),title=document.createElement('strong'),description=document.createElement('small');
-    label.className='ai-skill-item';input.type='checkbox';input.value=item.id;input.checked=aiSkills.enabled.includes(item.id);input.disabled=aiSkillsSaving;
-    title.textContent=item.title;description.textContent=item.description;body.append(title,description);label.append(input,body);
-    input.onchange=()=>saveAISkills();return label;
+    const card=document.createElement('div'),checkWrap=document.createElement('label'),input=document.createElement('input'),body=document.createElement('div'),head=document.createElement('div'),badge=document.createElement('span'),actions=document.createElement('div');
+    card.className='ai-skill-item';card.dataset.skillId=item.id;
+    checkWrap.className='ai-skill-check';input.type='checkbox';input.value=item.id;input.checked=aiSkills.enabled.includes(item.id);input.disabled=aiSkillsSaving;
+    input.setAttribute('aria-label','启用技能：'+item.title);
+    input.onchange=()=>saveAISkills();checkWrap.append(input);
+    body.className='ai-skill-body';head.className='ai-skill-head';
+    if(aiSkillInlineEditId===item.id){
+      const nameInput=document.createElement('input');
+      nameInput.type='text';nameInput.className='ai-skill-inline-name';nameInput.value=item.title;nameInput.maxLength=80;nameInput.autocomplete='off';
+      nameInput.setAttribute('aria-label','技能名称');nameInput.disabled=aiSkillsSaving;
+      let finished=false;
+      const finish=async cancel=>{
+        if(finished)return;finished=true;
+        const next=nameInput.value.trim();
+        if(cancel||!next||next===item.title){aiSkillInlineEditId=null;renderAISkills();return;}
+        aiSkillInlineEditId=null;aiSkillsSaving=true;renderAISkills();
+        try{
+          aiSkills=await api.rename_ai_skill(item.id,next);
+          setAISkillStatus('已更名为：'+next);
+        }catch(error){
+          setAISkillStatus(error.message||String(error),true);
+          aiSkills=await api.ai_skills();
+        }finally{aiSkillsSaving=false;renderAISkills();}
+      };
+      nameInput.onblur=()=>finish(false);
+      nameInput.onkeydown=event=>{
+        if(event.isComposing)return;
+        if(event.key==='Enter'||event.key==='Escape'){event.preventDefault();event.stopPropagation();void finish(event.key==='Escape');}
+      };
+      head.append(nameInput);
+      queueMicrotask(()=>{if(document.contains(nameInput)){nameInput.focus();nameInput.select();}});
+    }else{
+      const titleBtn=document.createElement('button');
+      titleBtn.type='button';titleBtn.className='ai-skill-title-btn';titleBtn.textContent=item.title;titleBtn.title='点击直接改名';
+      titleBtn.disabled=aiSkillsSaving;
+      titleBtn.onclick=()=>{aiSkillInlineEditId=item.id;setAISkillStatus('');renderAISkills();};
+      head.append(titleBtn);
+    }
+    badge.className='ai-skill-badge '+(item.builtin?'builtin':'custom');
+    badge.textContent=item.builtin?'内置':'自定义';
+    head.append(badge);
+    actions.className='ai-skill-actions';
+    if(!item.builtin){
+      const editBtn=document.createElement('button'),delBtn=document.createElement('button');
+      editBtn.type='button';editBtn.className='quiet ai-skill-edit-btn';editBtn.textContent=aiSkillEditingId===item.id?'收起':'编辑';editBtn.disabled=aiSkillsSaving;
+      delBtn.type='button';delBtn.className='quiet ai-skill-del-btn';delBtn.textContent='删除';delBtn.disabled=aiSkillsSaving;delBtn.setAttribute('aria-pressed','false');
+      editBtn.onclick=()=>{aiSkillInlineEditId=null;aiSkillEditingId=aiSkillEditingId===item.id?null:item.id;setAISkillStatus('');renderAISkills();};
+      delBtn.onclick=()=>{if(!aiSkillsSaving&&armDeleteButton(delBtn,'skill',item.id,'再点删除','再点一次删除该技能'))return deleteAISkill(item.id);};
+      actions.append(editBtn,delBtn);
+      head.append(actions);
+    }
+    body.append(head);
+    if(item.description){
+      const description=document.createElement('small');
+      description.className='ai-skill-desc';description.textContent=item.description;
+      body.append(description);
+    }
+    if(aiSkillEditingId===item.id&&!item.builtin){
+      const editor=document.createElement('div');
+      editor.className='ai-skill-inline-editor';
+      const titleInput=document.createElement('input'),descInput=document.createElement('input'),instArea=document.createElement('textarea'),row=document.createElement('div'),saveBtn=document.createElement('button'),cancelBtn=document.createElement('button');
+      titleInput.type='text';titleInput.className='ai-skill-edit-title';titleInput.maxLength=80;titleInput.value=item.title;titleInput.placeholder='技能名称';titleInput.setAttribute('aria-label','编辑技能名称');
+      descInput.type='text';descInput.className='ai-skill-edit-desc';descInput.maxLength=200;descInput.value=item.description||'';descInput.placeholder='一句话简介（选填）';descInput.setAttribute('aria-label','编辑技能简介');
+      instArea.className='ai-skill-edit-instruction';instArea.rows=3;instArea.maxLength=8000;instArea.value=item.instruction||'';instArea.placeholder='技能规则 / 提示词';instArea.setAttribute('aria-label','编辑技能规则');
+      row.className='ai-quick-row ai-skill-editor-actions';
+      saveBtn.type='button';saveBtn.className='ai-skill-edit-save';saveBtn.textContent='保存修改';saveBtn.disabled=aiSkillsSaving;
+      cancelBtn.type='button';cancelBtn.className='quiet ai-skill-edit-cancel';cancelBtn.textContent='取消';cancelBtn.disabled=aiSkillsSaving;
+      saveBtn.onclick=()=>saveCustomAISkill({skillId:item.id,title:titleInput.value,description:descInput.value,instruction:instArea.value});
+      cancelBtn.onclick=()=>{aiSkillEditingId=null;renderAISkills();};
+      row.append(cancelBtn,saveBtn);editor.append(titleInput,descInput,instArea,row);
+      body.append(editor);
+    }
+    card.append(checkWrap,body);
+    return card;
   }));
   const names=aiSkills.items.filter(item=>aiSkills.enabled.includes(item.id)).map(item=>item.title);
   $('aiSkillSummary').textContent=names.length?'技能：'+names.join('、'):'技能：未启用';
 }
 async function saveAISkills(){
   if(aiSkillsSaving)return;
-  const enabled=[...$('aiSkillList').querySelectorAll('input:checked')].map(input=>input.value);
+  const enabled=[...$('aiSkillList').querySelectorAll('input[type="checkbox"]:checked')].map(input=>input.value);
   aiSkillsSaving=true;renderAISkills();
   try{aiSkills=await api.save_ai_skills(enabled);renderAISkills();}
   catch(error){quickToolError(error);aiSkills=await api.ai_skills();renderAISkills();}
   finally{aiSkillsSaving=false;renderAISkills();}
+}
+async function saveCustomAISkill({skillId=null,title,description,instruction,autoEnable=true}){
+  if(aiSkillsSaving)return;
+  aiSkillsSaving=true;setAISkillStatus('');renderAISkills();
+  try{
+    aiSkills=await api.save_ai_skill(title,instruction,description,skillId,autoEnable);
+    if(skillId){aiSkillEditingId=null;setAISkillStatus('技能已保存');}
+    else{
+      if($('aiNewSkillTitle'))$('aiNewSkillTitle').value='';
+      if($('aiNewSkillDesc'))$('aiNewSkillDesc').value='';
+      if($('aiNewSkillInstruction'))$('aiNewSkillInstruction').value='';
+      setAISkillStatus('已添加技能：'+title.trim());
+    }
+  }catch(error){
+    quickToolError(error);
+    aiSkills=await api.ai_skills();
+  }finally{aiSkillsSaving=false;renderAISkills();}
+}
+async function deleteAISkill(skillId){
+  if(aiSkillsSaving)return;
+  aiSkillsSaving=true;setAISkillStatus('');renderAISkills();
+  try{
+    aiSkills=await api.delete_ai_skill(skillId);
+    if(aiSkillEditingId===skillId)aiSkillEditingId=null;
+    setAISkillStatus('技能已删除');
+  }catch(error){
+    quickToolError(error);
+    aiSkills=await api.ai_skills();
+  }finally{aiSkillsSaving=false;renderAISkills();}
 }
 function renderAIQuickTools(){
   if(!$('aiQuickPreset'))return;
@@ -36,6 +141,7 @@ function renderAIQuickTools(){
   if([...$('aiSavedInstruction').options].some(x=>x.value===instruction))$('aiSavedInstruction').value=instruction;
   else if($('aiSavedInstruction').options.length)$('aiSavedInstruction').selectedIndex=0;
   syncAIQuickPreset();
+  if(typeof renderConcisePromptFeed==='function')renderConcisePromptFeed();
 }
 function aiQuickSelectionLabel(selection){
   return selection.model+' · '+aiOptionLabel('mode',selection.options.mode)+' · '+aiOptionLabel('effort',selection.options.effort)+' · '+aiOptionLabel('speed',selection.options.speed);
@@ -120,11 +226,12 @@ async function applyAIQuickPreset(iid=$('aiQuickPreset').value){
 function quickToolError(error){
   const message=error.message||String(error);chatStatus(message,true);
   if($('aiQuickLibrary').open)$('aiQuickManagerStatus').textContent=message;
+  if($('aiSkillDialog')?.open)setAISkillStatus(message,true);
 }
 async function bindAIQuickTools(){
   const panel=document.createElement('div');panel.id='aiQuickPresetBar';panel.className='ai-quick-tools';
-  panel.innerHTML=`<div class="ai-quick-row"><select id="aiQuickPreset" aria-label="调用 AI 快捷预设"><option value="">选择 AI 快捷预设</option></select><button id="aiQuickApply" type="button" class="quiet">调用</button><button id="aiQuickSaveNew" type="button" class="quiet">存为预设</button><button id="aiSkillToggle" type="button" class="quiet"><span id="aiSkillSummary">技能：未启用</span></button><button id="aiQuickLibraryToggle" type="button" class="quiet">管理 / 指令</button></div>
-  <dialog id="aiSkillDialog" aria-label="AI 技能"><div class="ai-quick-row"><strong>AI 技能</strong><button id="aiSkillClose" type="button" class="quiet">关闭</button></div><div id="aiSkillList"></div><small class="ai-skill-note">所选技能适用于任意 AI 连接的提示词生成、改写、看图反推和连续出图；不改变图片命名与角色归档。</small><div id="aiSkillStatus" class="chat-status error"></div></dialog>
+  panel.innerHTML=`<div class="ai-quick-row"><select id="aiQuickPreset" aria-label="调用 AI 快捷预设"><option value="">选择 AI 快捷预设</option></select><button id="aiQuickApply" type="button" class="quiet">调用</button><button id="aiQuickSaveNew" type="button" class="quiet">存为预设</button><button id="aiSkillToggle" type="button" class="quiet" title="勾选启用、新建或点技能名称无缝改名"><span id="aiSkillSummary">技能：未启用</span></button><button id="aiQuickLibraryToggle" type="button" class="quiet">管理 / 指令</button></div>
+  <dialog id="aiSkillDialog" aria-label="AI 技能"><div class="ai-quick-row"><strong>AI 技能</strong><small class="ai-skill-tip">点名称可直接改名 · 可新建自定义技能</small><button id="aiSkillClose" type="button" class="quiet">关闭</button></div><div id="aiSkillList"></div><div class="ai-skill-add-box"><div class="ai-quick-row"><strong>＋ 新增自定义技能</strong></div><div class="ai-quick-row"><input id="aiNewSkillTitle" maxlength="80" placeholder="技能名称（例如：映画光影 / 赛博霓虹细节）" aria-label="新技能名称"><input id="aiNewSkillDesc" maxlength="200" placeholder="一句话简介（选填）" aria-label="新技能简介"></div><textarea id="aiNewSkillInstruction" rows="3" maxlength="8000" placeholder="写明给 AI 遵守的规则或风格偏好（例如：场景必须带环境光散射、先定焦距再写质感…）" aria-label="新技能规则"></textarea><div class="ai-quick-row ai-skill-add-footer"><label class="ai-quick-default"><input id="aiNewSkillAutoEnable" type="checkbox" checked>添加后立即启用</label><button id="aiNewSkillAdd" type="button">＋ 添加技能</button></div></div><small class="ai-skill-note">所选技能适用于任意 AI 连接的提示词生成、改写、看图反推和连续出图；不改变图片命名与角色归档。</small><div id="aiSkillStatus" class="chat-status"></div></dialog>
   <dialog id="aiQuickLibrary" aria-label="指令库与 AI 预设"><div class="ai-quick-row"><strong>AI 快捷预设</strong><button id="aiQuickLibraryClose" type="button" class="quiet">关闭</button></div>
     <select id="aiQuickManagePreset" size="4" aria-label="管理已保存的 AI 预设"></select>
     <div id="aiQuickManagedSummary" class="ai-quick-summary"></div><div id="aiQuickManagedInstruction" class="ai-quick-instruction"></div>
@@ -150,8 +257,17 @@ async function bindAIQuickTools(){
     if($('aiQuickPreset').value)$('aiQuickManagePreset').value=$('aiQuickPreset').value;
     $('aiQuickManagerStatus').textContent='';syncAIQuickPreset();$('aiQuickLibrary').showModal();
   };
-  $('aiSkillToggle').onclick=()=>{$('aiSkillStatus').textContent='';renderAISkills();$('aiSkillDialog').showModal();};
+  $('aiSkillToggle').onclick=()=>{aiSkillInlineEditId=null;aiSkillEditingId=null;setAISkillStatus('');renderAISkills();$('aiSkillDialog').showModal();};
   $('aiSkillClose').onclick=()=>$('aiSkillDialog').close();
+  $('aiNewSkillAdd').onclick=()=>saveCustomAISkill({
+    title:$('aiNewSkillTitle').value,
+    description:$('aiNewSkillDesc').value,
+    instruction:$('aiNewSkillInstruction').value,
+    autoEnable:$('aiNewSkillAutoEnable').checked,
+  });
+  $('aiNewSkillInstruction').onkeydown=event=>{
+    if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();$('aiNewSkillAdd').click();}
+  };
   $('aiQuickLibraryClose').onclick=()=>$('aiQuickLibrary').close();
   $('aiQuickSaveNew').onclick=run(()=>openAIQuickPresetSave());
   $('aiQuickSaveForm').onsubmit=e=>{e.preventDefault();return saveAIQuickPreset();};

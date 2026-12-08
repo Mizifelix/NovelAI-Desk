@@ -273,6 +273,12 @@ dialog::backdrop{background:#f5f4f19c}
 .workspace26 .chat-conversation-title-input{border:1px solid #278792;background:#d8eaf2;color:#17676e}
 .workspace26 .chat-conversation-title-input[aria-invalid=true]{border-color:#a41a36}
 .send-filter-box{background:#e6eef757}
+.filter-pill{background:#edf2f7;color:#4a5562;border-color:#c6d0db}
+.filter-pill.on{background:#e7f3e9;color:#1f6132;border-color:#74b384}
+.filter-pill.warn{background:#fdf0e4;color:#8c4a16;border-color:#d49d6a}
+.send-filter-ai-card{background:#f5f8fc}
+.send-filter-ai-card.on{background:#eef7f0;border-color:#7fb38d}
+#promptInspectorAIAuditBtn.is-on{border-color:#2c8d70;color:#17664f}
 .advanced-prompts-track{border:1px solid #c0b9ac;background:#e0ddd5}
 .advanced-prompts-track::after{background:#5f5645}
 .advanced-prompts-toggle input:checked+.advanced-prompts-track{background:#ccc6b9;border-color:#5aa6b1}
@@ -606,6 +612,7 @@ body.workspace26.workspace-v2.ui-polish{--bg:#f0f0ee;--panel:#ecebe9;--panel-2:#
 .workspace26.workspace-v2.ui-polish .image-toolbar>span{color:#817b70}
 .workspace26.workspace-v2.ui-polish .gallery-divider::after{background:#dbd7cf}
 .workspace26.workspace-v2.ui-polish .gallery-section{background:#ededeb}
+.workspace26.workspace-v2.ui-polish .viewer.gallery-collapsed #galleryDivider:hover{color:#6e4f16;background:#f3ead8}
 .workspace26.workspace-v2.ui-polish .gallery-heading h2 .counter{background:#33291a09}
 .workspace26.workspace-v2.ui-polish .gallery-heading input{background:#f0efed}
 .workspace26.workspace-v2.ui-polish .folder-controls>label{color:#756f62}
@@ -626,3 +633,27 @@ body.workspace26.workspace-v2.ui-polish{--bg:#f0f0ee;--panel:#ecebe9;--panel-2:#
 .workspace26.workspace-v2.ui-polish .primary:not(:disabled):hover{background:linear-gradient(#7d5e1a,#b5903c);border-color:#7d5e1a}
 .workspace26.workspace-v2.ui-polish #toast{background:#e9e6e0ee;border-color:#cec8bc;color:#77550e;box-shadow:0 12px 32px #2b241a31}
 .workspace26.workspace-v2.ui-polish #toast.error{background:#ebd5d1ee;border-color:#d4ada2;color:#851f00}
+
+.workspace26.workspace-v2 #galleryBrowseDialog.gallery-browse-popover,.workspace26.workspace-v2 .ai-review-card{background:#fffaf2;color:#302b24;border-color:#d5c8b4}.workspace26.workspace-v2 .ai-review-message{color:#61594e}
+.workspace26.workspace-v2 .gallery-folder-context{background:#fff;border-color:#d5c8b4;color:#302b24}
+.workspace26.workspace-v2 .seamless-delete-bar{background:#f7e5e4;border-color:#c68d89;color:#5c1e1a}
+
+/* Concise-mode surface follows the light theme without changing layout. */
+body.workspace26.workspace-v2.concise-mode-on{--concise-surface:#faf8f4}
+body.workspace26.workspace-v2.concise-mode-on #conciseChatDelete:not(:disabled):hover{border-color:#b58b8e;color:#865158;background:#b58b8e12}
+body.workspace26.workspace-v2.concise-mode-on .concise-prompt-status{background:#c89d5424;color:#6e4f16}
+body.workspace26.workspace-v2.concise-mode-on :is(.concise-prompt-card,.concise-prompt-empty){background:#fffdf9}
+body.workspace26.workspace-v2.concise-mode-on :is(.concise-audit-toggle,.concise-mini-toggle).is-on{border-color:#a87e34;color:#6e4f16;background:rgba(200,157,84,.16)}
+
+.workspace26.workspace-v2 .workspace-pane-handle{background:transparent;color:var(--muted);border-color:transparent}
+
+.workspace26.workspace-v2 .concise-audit-popover{background:#fffaf2;color:#302b24;border-color:#d5c8b4;box-shadow:0 8px 26px #302b2426}
+.workspace26.workspace-v2 :is(.draft-context-tag,.generate-dest-hint){color:#736a5d}
+
+.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{color:#393126;border-color:#95846b;background:#fffaf1;opacity:1}
+.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button:not(:disabled):hover{color:#503509;border-color:#77551f;background:#f6ead2}
+
+.workspace26.workspace-v2.ui-polish #v2ReplaceCleanToggle.is-on{color:#503509;background:#f4dfae;border-color:#876223}
+
+.workspace26.workspace-v2.ui-polish .chat-new-replace-toggle{color:#393126;background:#fffaf1;border-color:#95846b}
+.workspace26.workspace-v2.ui-polish .chat-new-replace-toggle.is-on{color:#503509;background:#f3dfb5;border-color:#77551f}

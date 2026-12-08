@@ -255,3 +255,29 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .basis-summary strong{color:#2a7a52}
 .workspace26.workspace-v2.ui-polish .workflow-heading #sceneTitle{background:transparent;color:var(--ink);font-weight:650}
 .workspace26.workspace-v2.ui-polish .scene-state-label textarea{background:#fff}
+
+/* 2.0.61: high-contrast light-theme drop targets and selected preset chips. */
+body.workspace26.workspace-v2.ui-polish{--drop-line:#226549;--drop-bg:#d5f2e2;--drop-text:#123b28}
+.workspace26.workspace-v2.ui-polish .gallery-recent-filters.folder-drop-active{--drop-line:#226549;--drop-bg:#d5f2e2;--drop-text:#123b28;background:#eff7f2;border-color:#45815f}
+.workspace26.workspace-v2.ui-polish .folder-drop-hover .folder-drop-action{background:#18583a;color:#fff}
+.workspace26.workspace-v2.ui-polish .send-filter-preset-chips label{background:#fff;color:#423c32}
+.workspace26.workspace-v2.ui-polish .send-filter-preset-chips label:has(input:checked){background:#e0efe6;border-color:#397352;color:#173d29}
+.workspace26.workspace-v2.ui-polish .send-filter-preset-chips label:has(input:indeterminate){border-color:#397352}
+.workspace26.workspace-v2.ui-polish .continuous-count-row button.active{background:#e0efe6;border-color:#397352;color:#173d29}
+.workspace26.workspace-v2.ui-polish .continuous-launch[aria-expanded=true]{background:#e0efe6;border-color:#397352;color:#173d29}
+.workspace26.workspace-v2.ui-polish section.viewer.artist-drop-ready{outline-color:#397352}
+.workspace26.workspace-v2.ui-polish section.viewer.artist-drop-hover{outline-color:#226549;box-shadow:inset 0 0 0 999px rgba(57,115,82,.09)}
+.workspace26.workspace-v2.ui-polish .artist-gallery-drop-hint{border-color:#226549;background:#18583a;color:#fff}
+
+.workspace26.workspace-v2.ui-polish #characterTabs .character-tab-name{background:#fffaf0;color:#4a443a;border-color:#b69b62}
+
+.workspace26.workspace-v2.ui-polish .character-filter-list button.active{background:#e0efe6;border-color:#397352;color:#173d29}
+.workspace26.workspace-v2.ui-polish #characterSendFilterPreview{background:#fff;color:#423c32}
+
+.workspace26.workspace-v2.ui-polish #galleryBrowseDialog.gallery-browse-popover{background:#fffdf8;color:#302b24;box-shadow:0 8px 24px #392a1829}
+
+.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{color:#393126;border-color:#95846b;background:#fffaf1;opacity:1}
+.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button:not(:disabled):hover{color:#503509;border-color:#77551f;background:#f6ead2}
+
+.workspace26.workspace-v2.ui-polish .chat-new-replace-toggle{color:#393126;background:#fffaf1;border-color:#95846b}
+.workspace26.workspace-v2.ui-polish .chat-new-replace-toggle.is-on{color:#503509;background:#f3dfb5;border-color:#77551f}

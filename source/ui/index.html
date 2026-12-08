@@ -9,16 +9,38 @@
 </head>
 <body class="workspace26 workspace-v2 ui-polish">
 <header class="topbar">
-  <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong><span class="branch-badge">v2</span></div><nav class="lineage-major-tabs" aria-label="客户端大类"><button id="lineageEditorTab" class="active" aria-pressed="true">编辑工作台</button><button id="lineageBrowseTab" aria-pressed="false">图谱系</button></nav><label class="advanced-prompts-toggle"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="高级提示词"><span class="advanced-prompts-track" aria-hidden="true"></span><span>高级提示词</span></label></div>
-  <div class="top-actions"><button id="toggleAI" class="quiet" type="button" aria-pressed="true">AI 助手</button><span class="save-status" id="saveStatus">本地工作台</span><button id="workflowToggle" class="accent-btn">分镜工作流</button><button id="importBtn" class="quiet">↥ 导入图片</button><button id="accountBtn" class="account"><i></i><span id="accountLabel">连接账号</span></button></div>
+  <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong><span class="branch-badge">v2</span></div><nav class="lineage-major-tabs" aria-label="客户端大类"><button id="lineageEditorTab" class="active" aria-pressed="true">编辑工作台</button><button id="lineageBrowseTab" aria-pressed="false">图谱系</button></nav><label class="advanced-prompts-toggle" title="开启后显示画风/角色核心词与🔒锁定、词块、精确参考与完整导出；关闭后原有核心仍参与生图且不受锁定拦截。发送过滤已独立移至「总过滤」"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="核心锁定"><span class="advanced-prompts-track" aria-hidden="true"></span><span>核心锁定</span></label><label class="advanced-prompts-toggle concise-mode-toggle" title="隐藏繁杂工具与高级选项，保留左侧选模型发 AI、中间基础正负面与右侧图片图库；全部原有功能与数据仍在后台完整保留"><input id="conciseModeToggle" type="checkbox" role="switch" aria-label="简洁模式"><span class="advanced-prompts-track" aria-hidden="true"></span><span>简洁模式</span></label><div class="top-send-filter-group"><label class="advanced-prompts-toggle" title="总过滤独立于核心锁定；简洁模式下与左侧审查过滤同步"><input id="topSendFilterToggle" type="checkbox" role="switch" aria-label="总过滤"><span class="advanced-prompts-track" aria-hidden="true"></span><span>总过滤</span></label><button id="topSendFilterSettingsBtn" class="quiet" type="button" aria-controls="sendFilterDialog" aria-expanded="false" hidden>设置</button></div></div>
+  <div class="top-actions"><button id="toggleAI" class="quiet" type="button" aria-pressed="true">AI 助手</button><button id="appGuideBtn" class="quiet app-guide-btn" type="button" aria-expanded="false" aria-controls="appGuidePopover" title="用白话查看软件各功能的用途与位置（不遮挡界面）">？速览</button><span class="save-status" id="saveStatus">本地工作台</span><button id="workflowToggle" class="accent-btn">分镜工作流</button><button id="importBtn" class="quiet">↥ 导入图片</button><button id="accountBtn" class="account"><i></i><span id="accountLabel">连接账号</span></button></div>
 </header>
+<dialog id="sendFilterDialog" aria-labelledby="sendFilterDialogTitle"><header class="send-filter-dialog-header"><h2 id="sendFilterDialogTitle">总过滤设置</h2><button id="sendFilterDialogClose" type="button" class="quiet" aria-label="关闭过滤设置" autofocus>关闭</button></header><p class="send-filter-role-note">只过滤发给 AI 的副本，不改本地原稿与 NovelAI 生图提示词。设置即时保存，无需开启核心锁定。</p><details id="sendFilterBox" class="send-filter-box" open><summary id="sendFilterSummary"><span class="send-filter-summary-title">总规则与 AI 接口</span><span id="sendFilterBadges" class="send-filter-badges"></span></summary>
+<div class="send-filter-controls"><label><input id="sendFilterEnabled" type="checkbox">启用发送过滤</label><label><input id="sendFilterMinorProtection" type="checkbox" checked>未成年人保护合规增强</label></div>
+<div id="sendFilterAIHub" class="send-filter-ai-hub"></div>
+<details id="sendFilterPresets" class="send-filter-presets" open><summary>预设过滤词</summary>
+<div class="send-filter-preset-tools"><label>同步到<select id="sendFilterPresetTarget" aria-label="预设过滤词同步区域"><option value="positive">画面＋角色正面</option><option value="all">全部四区</option><option value="scene_positive">画面正面</option><option value="scene_negative">画面负面</option><option value="character_positive">角色正面</option><option value="character_negative">角色负面</option></select></label><button type="button" id="sendFilterPresetAll" class="quiet">全选</button><button type="button" id="sendFilterPresetNone" class="quiet">取消全选</button><span id="sendFilterPresetCount" aria-live="polite"></span></div>
+<div id="sendFilterPresetGroups"></div></details>
+<div class="send-filter-fields"><label>画面正面提示词过滤<textarea id="sendFilterScenePositive" rows="3" spellcheck="false" aria-label="画面正面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label>
+<label>画面负面提示词过滤<textarea id="sendFilterSceneNegative" rows="3" spellcheck="false" aria-label="画面负面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label>
+<label>角色正面提示词过滤<textarea id="sendFilterCharacterPositive" rows="3" spellcheck="false" aria-label="角色正面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label>
+<label>角色负面提示词过滤<textarea id="sendFilterCharacterNegative" rows="3" spellcheck="false" aria-label="角色负面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label></div>
+<details id="sendFilterPreview" class="send-filter-preview"><summary>发送内容预览</summary><select id="sendFilterPreviewTarget" aria-label="预览发送目标"><option value="context">AI 修改</option><option value="draft">图片生成</option></select><pre id="sendFilterPreviewContent" aria-live="polite"></pre></details>
+</details>
+<details id="characterSendFilterBox" class="send-filter-box">
+        <summary id="characterSendFilterSummary">角色过滤（含角色名与正/负面）</summary>
+        <div class="send-filter-controls"><label><input id="characterSendFilterEnabled" type="checkbox">启用发送过滤</label><label><input id="characterSendFilterMinorProtection" type="checkbox">未成年人保护合规增强</label></div>
+        <p class="send-filter-role-note">总开关与顶部「总过滤」共用；仅需对某个角色槽单独设词或查看过滤预览时再展开此处。</p>
+        <div id="characterSendFilterList" class="character-filter-list" aria-label="已创建角色过滤清单"></div>
+        <div class="send-filter-fields"><label>全局角色正面过滤<textarea id="characterFilterPositive" spellcheck="false"></textarea></label><label>全局角色负面过滤<textarea id="characterFilterNegative" spellcheck="false"></textarea></label><label>当前槽位专属正面过滤<textarea id="characterRulePositive" spellcheck="false"></textarea></label><label>当前槽位专属负面过滤<textarea id="characterRuleNegative" spellcheck="false"></textarea></label></div>
+        <details class="send-filter-presets"><summary>预设词</summary><div class="send-filter-preset-tools"><select id="characterFilterPresetTarget" aria-label="角色过滤预设作用范围"><option value="character_positive">全局角色正面</option><option value="character_negative">全局角色负面</option><option value="positive">当前槽位正面</option><option value="negative">当前槽位负面</option></select></div><div id="characterFilterPresets" class="send-filter-preset-chips"></div></details>
+        <details class="send-filter-preview"><summary>已创建角色 · 发送预览</summary><pre id="characterSendFilterPreview"></pre></details>
+      </details></dialog>
 <main class="workspace">
-  <aside class="left-sidebar panel" id="leftSidebar" data-tab="chat">
+  <aside class="left-sidebar panel" id="leftSidebar" data-tab="chat" data-workspace-pane="ai">
+    <button type="button" class="workspace-pane-handle" draggable="true" data-pane-grip="ai" title="拖到另一栏交换位置 · 左右方向键调换" aria-label="拖动 AI 助手栏换位">⠿ AI 助手<span>拖动换位</span></button>
     <nav class="segmented sidebar-tabs" role="tablist" aria-label="左侧面板"><button type="button" data-left-tab="chat" class="active" role="tab" aria-selected="true">AI 助手</button><button type="button" data-left-tab="story" id="leftStoryTab" role="tab" aria-selected="false">分镜</button></nav>
     <section id="chatPanel" class="chat-panel">
       <div id="imagePromptVersions" class="segmented image-prompt-versions" aria-label="图片提示词版本" hidden><button id="imagePromptOriginal" type="button" aria-pressed="false">原图提示词</button><button id="imagePromptAI" type="button" class="active" aria-pressed="true">AI 编辑版</button></div>
       <label class="ai-source-label" for="aiProvider">平台</label><div class="ai-source-row"><select id="aiProvider" aria-label="选择 AI 连接"><option value="chatgpt">ChatGPT · 订阅</option></select><button id="aiSettings" type="button" class="quiet" title="管理 AI 连接">连接</button></div>
-      <section class="chat-conversations" aria-label="独立对话"><div class="chat-conversation-toolbar"><button type="button" id="chatConversationToggle" class="chat-conversation-toggle" aria-expanded="false" aria-controls="chatConversationList"><span id="chatCurrentConversationLabel">新对话</span><span aria-hidden="true">⌄</span></button><button type="button" id="chatNew" class="quiet" title="新建对话" aria-label="新建对话">＋</button></div><nav id="chatConversationList" class="chat-conversation-list" aria-label="选择历史对话" hidden></nav></section>
+      <section class="chat-conversations" aria-label="独立对话"><div class="chat-conversation-toolbar"><button type="button" id="chatConversationToggle" class="chat-conversation-toggle" aria-expanded="false" aria-controls="chatConversationList"><span id="chatCurrentConversationLabel">新对话</span><span aria-hidden="true">⌄</span></button><button type="button" id="chatNew" class="quiet" title="新建对话" aria-label="新建对话">＋</button><button type="button" id="chatNewReplaceOldToggle" class="quiet chat-new-replace-toggle" role="switch" aria-checked="false" aria-label="开新窗口自动去掉旧窗口" title="开启后，点「＋」新开窗口会自动去掉上一个旧对话窗口（减少旧历史重复耗 Token）">删旧</button></div><nav id="chatConversationList" class="chat-conversation-list" aria-label="选择历史对话" hidden></nav></section>
       <details id="aiSettingsDetails" class="ai-settings-fold"><summary><span id="aiSettingsSummary">模型与账号</span></summary><div class="ai-settings-body">
       <div id="apiModelControls" class="api-model-controls" hidden><div class="api-model-row"><label>模型<select id="apiModelPicker" aria-label="选择 API 模型"><option value="">选择模型…</option></select></label><button id="apiRefreshModels" type="button" class="quiet" title="刷新模型列表" aria-label="刷新模型列表">刷新</button></div><details id="apiCustomModel"><summary>手填模型 ID</summary><input id="apiModel" list="apiModelList" placeholder="自定义模型 ID" aria-label="自定义 API 模型 ID"><datalist id="apiModelList"></datalist></details></div>
       <div class="chat-accounts"><select id="chatProfiles" aria-label="ChatGPT 账号" hidden></select><button type="button" id="chatAddAccount" class="text-btn" aria-label="添加 ChatGPT 账号">＋ 账号</button><button type="button" id="chatLogout" class="text-btn" hidden>退出</button></div>
@@ -30,10 +52,21 @@
       <div id="chatPlan" class="chat-plan" hidden><span>使用 ChatGPT 订阅</span><button type="button" id="chatManageUsage" class="text-btn">管理用量 ↗</button></div>
       <div id="apiBilling" class="chat-plan" hidden>使用所选 API 额度</div>
       </div></details>
+      <section id="concisePromptFeed" class="concise-prompt-feed" aria-label="本次指令与进度">
+        <header><strong>本次指令与进度</strong><span id="concisePromptContext"></span></header>
+        <div class="concise-chat-bar">
+          <select id="conciseChatPicker" aria-label="切换 AI 对话窗口"></select>
+          <button type="button" id="conciseChatNew" class="quiet" title="无痕新开空白 AI 对话窗口（保留当前输入框提示词与旧窗口记录）">＋新窗</button><button type="button" id="conciseChatNewReplaceOldToggle" class="quiet chat-new-replace-toggle" role="switch" aria-checked="false" aria-label="开新窗口自动去掉旧窗口" title="开启后，点「＋」新开窗口会自动去掉上一个旧对话窗口（减少旧历史重复耗 Token）">删旧</button>
+          <button type="button" id="conciseChatDelete" class="quiet" title="直接删除当前选中的 AI 对话窗口（免确认弹窗）">删窗</button>
+        </div>
+        <div id="concisePromptList" aria-label="已发送的指令"></div>
+      </section>
       <section id="aiRequestPanel" class="ai-request-panel" hidden aria-live="polite">
+<div id="aiFailureAnalysis" class="ai-review-card" hidden></div>
         <select id="aiRequestSelect" aria-label="查看 AI 任务"></select>
         <div class="ai-request-heading"><strong id="aiRequestState"></strong><span id="aiRequestTime"></span><button id="aiStatusClear" type="button" title="清除这次状态" aria-label="清除这次状态">×</button></div>
         <div id="aiRequestMeta"></div><div id="aiRequestMessage"></div><button id="aiRequestPaste" type="button" class="quiet" hidden>查看分框结果</button><button id="aiRequestInputCopy" type="button" class="quiet" hidden>复制我的指令</button><button id="aiRequestCopy" type="button" class="quiet" hidden>复制结果</button>
+        <details id="aiOutboundDetails" hidden><summary>实际发送正文</summary><pre id="aiOutboundText"></pre></details>
         <details><summary>返回详情</summary><div id="aiRequestTimeline"></div><div id="aiRequestUsage"></div><pre id="aiResponseText"></pre></details>
       </section>
       <div class="chat-conversation-current"><strong id="chatConversationTitle">新对话</strong><button type="button" id="chatRename" class="text-btn">改名</button></div>
@@ -42,6 +75,14 @@
       <div id="aiAttachments" class="ai-attachments" hidden></div>
       <div class="chat-controls"><button type="button" id="aiAttach" class="text-btn">添加附件</button><button type="button" id="chatFixedPrompt" class="text-btn" title="查看和编辑 AI 助手的系统提示词">系统提示词</button></div>
       <div class="prompt-paste-tool-row"><label><input type="checkbox" id="chatUseCurrentImage">参考当前图片</label></div>
+      <div class="concise-audit-row">
+      <button type="button" id="conciseAuditToggle" class="quiet concise-audit-toggle is-on" aria-pressed="true" title="开启后平时走正常本地规则过滤（不采用 AI），仅在未通过/被拒后才自动启用 AI 分析填入当前图过滤（免手动、不弹窗，不改动原提示词）">审查过滤 · 已开</button>
+        <button type="button" id="conciseAuditPeekBtn" class="quiet" aria-controls="conciseAuditPopover" aria-expanded="false">查看</button>
+      </div>
+      <div class="concise-quick-options">
+        <button type="button" id="conciseFailAutoAIToggle" class="quiet concise-mini-toggle is-on" aria-pressed="true" title="开启后平时不调用 AI，仅当发送未通过或被拒后才自动启用 AI 分析并将疑似词加入当前图过滤">没过才用 AI · 开</button>
+        <button type="button" id="conciseAutoGenToggle" class="quiet concise-mini-toggle" aria-pressed="false" title="开启后，AI 返回并写入提示词后立即按当前参数自动生图；关闭时只写入提示词，需手动点生成图片">填入后生图 · 关</button>
+      </div>
       <textarea id="chatInput" aria-label="告诉 AI 画面需求" spellcheck="false" placeholder="描述画面，或说要改哪里…"></textarea>
       <div id="chatStatus" class="chat-status" role="status" aria-live="polite"></div>
       <button type="button" id="chatManualApply" class="quiet" hidden>填入对应任务</button>
@@ -63,15 +104,16 @@
   </section>
   </aside>
   <div id="leftDivider" class="workspace-divider" role="separator" aria-orientation="vertical" aria-label="调整左侧宽度" title="拖动调整宽度 · 双击复位" tabindex="0"></div>
-  <section class="editor panel">
-    <div class="editor-quickbar"><button id="promptPasteBtn" class="accent-btn">整段粘贴</button><button id="copyAll" class="accent-btn">⧉ 复制给 AI</button><button id="coreExportBtn" class="quiet" type="button">完整导出</button><button id="aiPasteBtn" type="button" class="accent-btn">AI 分框贴入</button><button id="artistQuickBtn" type="button" class="accent-btn" title="在中间浏览画师串与例图 · Alt+A" aria-expanded="false" aria-controls="artistPanel">画师串</button></div>
+  <section class="editor panel" data-workspace-pane="editor">
+    <button type="button" class="workspace-pane-handle" draggable="true" data-pane-grip="editor" title="拖到另一栏交换位置 · 左右方向键调换" aria-label="拖动提示词编辑栏换位">⠿ 提示词编辑<span>拖动换位</span></button>
+    <div class="editor-quickbar"><button id="artistQuickBtn" type="button" class="accent-btn" title="在中间浏览画师串与例图 · Alt+A" aria-expanded="false" aria-controls="artistPanel">画师串</button><button id="copyAll" class="accent-btn">⧉ 复制给 AI</button><button id="coreExportBtn" class="quiet" type="button">完整导出</button><button id="aiPasteBtn" type="button" class="accent-btn">AI 分框贴入</button><button id="promptPasteBtn" class="accent-btn">整段粘贴</button></div>
   <section id="artistPanel" class="artist-panel" hidden>
     <div class="panel-heading"><h2>画师串 <span id="artistCount" class="counter">0</span></h2><div class="inline-actions"><button type="button" id="artistQuicktag" class="text-btn" title="在法典图鉴里悬停例图点“存入画师串”或按 S">法典图鉴 ↗</button><button type="button" id="artistImportNew" class="text-btn">导入例图</button><button type="button" id="artistBack" class="quiet">返回编辑</button><button type="button" id="artistNew" class="text-btn">＋ 新建</button></div></div>
     <nav id="artistSections" class="artist-sections" aria-label="收藏分区"></nav>
     <div class="artist-search-row"><input id="artistSearch" class="chunk-search" placeholder="搜索收藏或网页目录" aria-label="搜索收藏"><button type="button" id="artistClassify" class="text-btn">整理已有</button></div>
 <section id="artistPreviewPanel" class="artist-preview-panel" hidden aria-label="收藏例图预览">
   <div class="artist-preview-heading"><strong id="artistPreviewTitle"></strong><button type="button" id="artistPreviewClose" class="text-btn" aria-label="返回收藏列表">返回列表</button></div>
-  <div class="artist-preview-content"><img id="artistPreviewImage" alt="收藏例图"><div class="artist-preview-controls">
+  <div class="artist-preview-content"><img id="artistPreviewImage" alt="收藏例图" role="button" tabindex="0" title="点击放大观看 · 可拖到右侧图库导入"><div class="artist-preview-controls">
   <div class="artist-preview-actions"><button type="button" id="artistPreviewInsert" class="accent-btn">填入画稿</button><button type="button" id="artistPreviewAI" class="quiet">引用给 AI</button><button type="button" id="artistPreviewCopy" class="quiet">复制</button><button type="button" id="artistPreviewEdit" class="text-btn">编辑</button></div>
   <details><summary>查看完整提示词</summary><div id="artistPreviewText"></div></details>
   </div></div>
@@ -79,7 +121,7 @@
     <div id="artistList" class="artist-list"></div>
   </section>
     <div class="editor-scroll">
-    <div class="editor-heading"><input id="draftTitle" placeholder="未命名画稿" aria-label="画稿名称"><div class="inline-actions"><button id="promptEditorBtn" class="quiet" title="大窗口编辑与查找 · Ctrl+F">展开提示词</button><button id="saveFull" class="quiet">存为整套</button></div></div>
+    <div class="editor-heading"><input id="draftTitle" placeholder="新出图预设名称（改现图看右栏）" title="只作用于点「生成图片」生成的新图文件名；要直接给右边已有图片改名，请用右侧名称栏「改名」或多选「分配角色并命名」" aria-label="画稿名称"><span id="draftContextTag" class="draft-context-tag">独立新画稿</span><div class="inline-actions"><button id="promptEditorBtn" class="quiet" title="大窗口编辑与查找 · Ctrl+F">展开提示词</button><button id="saveFull" class="quiet">存为整套</button></div></div>
     <section id="workflowEditor" class="workflow-editor">
       <div class="workflow-heading"><span id="sceneNumber" class="counter">第 1 镜</span><input id="sceneTitle" aria-label="分镜名称" placeholder="分镜名称"><span id="sceneStatus" class="counter">草稿</span></div>
       <button id="basisBtn" class="basis-summary"><strong id="basisLabel">🔒 角色基础与画风已锁定</strong><span id="basisSummary"></span><small>查看基础 ↗</small></button>
@@ -99,14 +141,7 @@
         <div class="prompt-parts"><label class="prompt core-inline positive"><span>画风核心正面<button type="button" class="core-lock" id="lockstyleCorePositive"></button></span><textarea id="styleCorePositive" spellcheck="false"></textarea></label><label class="prompt positive"><span><span class="prompt-help-caption"><span class="prompt-help-text">正面</span><button type="button" class="feature-help-mark" data-help-id="positive" aria-label="查看正面说明"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/></svg></button></span><button type="button" class="copy" data-copy="positive" title="复制正面提示词">复制</button></span><textarea id="positive" placeholder="场景、光线、构图…" spellcheck="false"></textarea></label></div>
         <div class="prompt-parts"><label class="prompt core-inline negative"><span>画风核心负面<button type="button" class="core-lock" id="lockstyleCoreNegative"></button></span><textarea id="styleCoreNegative" spellcheck="false"></textarea></label><label class="prompt negative"><span><span class="prompt-help-caption"><span class="prompt-help-text">负面</span><button type="button" class="feature-help-mark" data-help-id="negative" aria-label="查看负面说明"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/></svg></button></span><button type="button" class="copy" data-copy="negative" title="复制负面提示词">复制</button></span><textarea id="negative" placeholder="不希望出现的内容…" spellcheck="false"></textarea></label></div>
       </div>
-      <details class="send-filter-box"><summary>AI 发送端关键词过滤</summary>
-<div class="send-filter-controls"><label><input id="sendFilterEnabled" type="checkbox">启用发送过滤</label></div>
-<div class="send-filter-fields"><label>画面正面提示词过滤<textarea id="sendFilterScenePositive" rows="3" spellcheck="false" aria-label="画面正面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label>
-<label>画面负面提示词过滤<textarea id="sendFilterSceneNegative" rows="3" spellcheck="false" aria-label="画面负面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label>
-<label>角色正面提示词过滤<textarea id="sendFilterCharacterPositive" rows="3" spellcheck="false" aria-label="角色正面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label>
-<label>角色负面提示词过滤<textarea id="sendFilterCharacterNegative" rows="3" spellcheck="false" aria-label="角色负面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label></div>
-<details id="sendFilterPreview" class="send-filter-preview"><summary>发送内容预览</summary><select id="sendFilterPreviewTarget" aria-label="预览发送目标"><option value="context">AI 修改</option><option value="draft">图片生成</option></select><pre id="sendFilterPreviewContent" aria-live="polite"></pre></details>
-</details>
+
     </section>
     <section class="character-section">
       <div class="section-heading"><h2><span class="section-number">02</span>角色</h2><div class="inline-actions"><button id="removeCharacter" class="text-btn">移出画面</button><button id="addCharacter" class="text-btn">＋ 添加</button></div></div>
@@ -116,6 +151,7 @@
         <div class="prompt-parts"><label class="prompt core-inline positive"><span>角色核心正面<button type="button" class="core-lock" id="lockcharacterCorePositive"></button></span><textarea id="characterCorePositive" spellcheck="false"></textarea></label><label class="prompt positive"><span><span class="prompt-help-caption"><span class="prompt-help-text">角色正面</span><button type="button" class="feature-help-mark" data-help-id="characterPositive" aria-label="查看角色正面说明"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/></svg></button></span><button type="button" class="copy" data-copy="characterPositive">复制</button></span><textarea id="characterPositive" placeholder="外貌、服装、动作…" spellcheck="false"></textarea></label></div>
         <div class="prompt-parts"><label class="prompt core-inline negative"><span>角色核心负面<button type="button" class="core-lock" id="lockcharacterCoreNegative"></button></span><textarea id="characterCoreNegative" spellcheck="false"></textarea></label><label class="prompt negative"><span><span class="prompt-help-caption"><span class="prompt-help-text">角色负面</span><button type="button" class="feature-help-mark" data-help-id="characterNegative" aria-label="查看角色负面说明"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/></svg></button></span><button type="button" class="copy" data-copy="characterNegative">复制</button></span><textarea id="characterNegative" placeholder="该角色要排除的内容…" spellcheck="false"></textarea></label></div>
       </div>
+
     </section>
     <details id="preciseReferencePanel" class="precise-reference-panel"><summary>精确参考 <span id="preciseReferenceCount" class="counter">0</span></summary>
       <div class="precise-reference-toolbar"><button id="preciseReferenceImport" type="button" class="quiet">＋ 导入参考图</button><button id="preciseReferenceCurrent" type="button" class="quiet" disabled>使用当前图片</button><span id="preciseReferenceCost" class="precise-reference-cost"></span></div>
@@ -127,37 +163,49 @@
       <div class="sampling-controls"><label>采样器<select id="sampler" aria-label="采样器"><option value="k_euler_ancestral">Euler Ancestral</option><option value="k_euler">Euler</option><option value="k_dpmpp_2m">DPM++ 2M</option><option value="k_dpmpp_sde">DPM++ SDE</option><option value="k_dpmpp_2s_ancestral">DPM++ 2S Ancestral</option></select></label><label>噪声调度<select id="noise_schedule" aria-label="噪声调度" title="Native 为原生调度；噪声调度没有关闭选项"><option value="karras">Karras</option><option value="native">Native（原生）</option><option value="exponential">Exponential</option><option value="polyexponential">Polyexponential</option></select></label></div>
     </section>
     </details></div><footer class="editor-footer">
+    <div id="generateDestHint" class="generate-dest-hint"></div>
     <div id="costPanel" class="cost-panel" aria-live="polite"><div class="cost-heading"><strong id="costTotal">连接后显示预计点数</strong><button id="refreshBalance" class="text-btn">刷新余额</button></div><div id="costDetail" class="cost-detail">模型 · 尺寸 · Steps · 张数联动</div><div id="costBalance" class="cost-detail"></div><div class="cost-actions"><button id="stepCostBtn" class="text-btn">1–50 Steps 费用对照 ↗</button><button id="freePreset" class="text-btn" hidden>Opus 0 点设置 ↗</button></div></div>
     <div class="generate-bar"><label class="batch">张数<input id="count" type="number" min="1" max="50" value="1"></label><button id="generateBtn" class="primary">生成图片 <span>Ctrl ↵</span></button><button id="stopBtn" class="quiet" hidden>停止后续</button></div>
     <div id="generationStatus" class="generation-status">就绪</div><div id="failedGenerationJobs" class="generation-failed-list" hidden></div></footer>
   </section>
 
   <div id="rightDivider" class="workspace-divider" role="separator" aria-orientation="vertical" aria-label="调整预览宽度" title="拖动调整宽度 · 双击复位" tabindex="0"></div>
-  <section class="viewer panel">
-    <div class="viewer-heading"><div><h2>图片</h2></div><div class="inline-actions"><button id="favoriteBtn" class="icon-btn" title="收藏" disabled>☆</button><button id="moveImageBtn" class="quiet" disabled>移动</button><button id="exportBtn" class="quiet" disabled>导出</button><button id="deleteImageBtn" class="quiet danger" title="永久删除当前图片 · Delete" disabled>永久删除</button></div></div>
+  <section class="viewer panel" data-workspace-pane="viewer">
+    <button type="button" class="workspace-pane-handle" draggable="true" data-pane-grip="viewer" title="拖到另一栏交换位置 · 左右方向键调换" aria-label="拖动图片与图库栏换位">⠿ 图片与图库<span>拖动换位</span></button>
+    <div class="viewer-heading"><div><h2>图片</h2></div><div class="inline-actions"><button id="favoriteBtn" class="icon-btn" title="收藏" disabled>☆</button><button id="moveImageBtn" class="quiet" disabled>移动</button><button id="exportBtn" class="quiet" disabled>导出</button><label class="seamless-delete-toggle" title="开启后删图不再二次确认，直接删除"><input id="seamlessDirectDelete" type="checkbox">直删</label><button id="deleteImageBtn" class="quiet danger" title="永久删除当前图片 · Delete" disabled>永久删除</button></div></div>
     <div class="image-filebar"><input id="imageTitle" aria-label="图片名称" placeholder="图片名称 · 回车保存" maxlength="124" autocomplete="off" disabled><button id="renameImageBtn" class="quiet" title="保存图片名称 · Enter" disabled>改名</button><button id="locateImageBtn" class="quiet" title="打开所在文件夹并选中图片" disabled>定位</button></div>
+    <div id="seamlessDeleteBar" class="seamless-delete-bar" role="region" aria-label="删除确认" hidden><div id="seamlessDeleteSummary" class="seamless-delete-summary"></div><div id="seamlessDeletePreviews" class="seamless-delete-previews"></div><div class="seamless-delete-actions"><button id="seamlessDeleteConfirm" type="button" class="primary danger-solid">确认永久删除</button><button id="seamlessDeleteCancel" type="button" class="quiet">取消</button></div></div>
     <div id="imageStage" class="image-stage"><div id="imageEmpty" class="empty-stage"><div class="empty-frame"><span>＋</span></div><h3>把图片放进来</h3><button id="emptyImport" class="quiet">导入图片</button></div><img id="mainImage" alt="当前图片" hidden></div>
-    <div class="image-toolbar"><span id="imageSummary">—</span><button id="zoomImageBtn" class="quiet" disabled>放大预览</button><button id="inspectBtn" class="quiet" disabled>提示词参数</button><button id="reuseBtn" class="accent-btn" disabled>载入 ↗</button></div>
+    <div class="image-toolbar"><span id="imageSummary">—</span><button id="promptAutoNameBtn" class="quiet" title="免费对照图库已有角色与手动命名提示词，补全全部角色名与图名，命中已有角色夹时按首角色顺手归档（不调用 AI）" disabled>提示词命名</button><button id="zoomImageBtn" class="quiet" disabled>放大预览</button><button id="inspectBtn" class="quiet" disabled>提示词参数</button><button id="reuseBtn" class="accent-btn" disabled>载入 ↗</button><button type="button" id="quickRegenBtn" class="quiet" title="用当前画稿再生成 1 张；保留原张数与费用确认">再来一张</button><button type="button" id="galleryCollapseBtn" class="quiet" aria-pressed="false" title="收起或展开下方图库，专注查看当前大图">收起图库</button></div>
     <div class="gallery-heading"><h2>图库 <span id="imageCount" class="counter">0</span></h2><div><input id="imageSearch" type="search" placeholder="搜索图片 / 提示词" aria-label="搜索图片"><button id="favoriteFilter" class="icon-btn" title="只看收藏">☆</button></div></div>
     <div id="galleryQuickFilters" class="gallery-quick-filters">
-      <button type="button" id="galleryCharacterBrowse" class="quiet" title="按已保存角色名及成功归档记录筛选；不调用 AI">角色：全部 ▾</button>
       <button type="button" id="galleryFolderBrowse" class="quiet">文件夹：全部 ▾</button>
+      <button type="button" id="galleryCharacterBrowse" class="quiet" title="按已保存角色名及成功归档记录筛选；不调用 AI">角色：全部 ▾</button>
       <button type="button" id="galleryFilterReset" class="text-btn" title="清除角色、文件夹、搜索、收藏和谱系筛选，不改图片或存入位置">清除</button>
-      <div id="galleryRecentFilters" class="gallery-recent-filters" hidden></div>
     </div>
-    <div class="folder-controls"><label>浏览<select id="galleryFolder" aria-label="浏览角色文件夹"></select></label><button id="deleteFolderBtn" class="icon-btn" title="删除当前分类，图片移到未分类" aria-label="删除当前分类" disabled>⌫</button><label>存入<select id="archiveFolder" aria-label="新图片保存到"></select></label><button id="newFolderBtn" class="quiet" title="新建角色文件夹">＋文件夹</button><button id="openGalleryFolder" class="icon-btn" title="打开当前文件夹">↗</button></div>
-    <details class="gallery-library-tools"><summary>图库工具</summary><div class="library-footer"><button id="trashBtn">清空旧回收站</button><button id="folderBtn" title="打开分支图库">▱ 图库 ↗</button></div></details>
+    <div id="galleryFolderContextBar" class="gallery-folder-context" hidden><span id="galleryFolderContextName"></span><input id="folderRoleInlineInput" maxlength="120" aria-label="文件夹角色名" placeholder="角色名"><button id="renameFolderRoleBtn" type="button" class="quiet">一键改角色名</button></div>
+    <div class="folder-controls gallery-folder-controls"><label>存入<select id="archiveFolder" aria-label="新图片保存到"></select></label><label class="archive-subfolder-toggle" title="按角色自动存入时，首个角色作父级文件夹、后续/变种作子级文件夹"><input type="checkbox" id="archiveSubfolderMode">子级分层</label><label class="auto-cleanup-toggle archive-subfolder-toggle"><input id="autoCleanupEmptyFolders" type="checkbox" checked>0图自动删夹</label><button id="newFolderBtn" class="quiet" title="新建角色文件夹">＋新建</button><button id="openGalleryFolder" class="icon-btn" title="打开当前浏览文件夹或图库目录" aria-label="打开当前文件夹">↗</button></div>
+    <div id="galleryDropHint" class="gallery-drop-hint" role="status" hidden></div>
+    <div id="galleryRecentFilters" class="gallery-recent-filters" aria-label="常用和最近文件夹，可拖入图片" hidden></div>
+    <details class="gallery-library-tools"><summary>整理与维护…</summary><div class="library-footer"><button id="trashBtn">清空旧回收站</button><button id="galleryReclassifyBtn" type="button" title="将有角色记录的图片按首个角色重新归类，避免双角色分到各自或多余组合文件夹">按首角色重整</button><button id="folderBtn" title="打开分支图库">▱ 图库 ↗</button></div></details>
     <div class="gallery-selection-heading"><span title="拖动图片排序；点击载入；Ctrl+点击多选，Shift+点击连选">图库</span><label class="lineage-picker">谱系筛选<select id="galleryLineage" aria-label="图谱系快速分类"></select></label><button id="showImageLineage" class="quiet" disabled>同系</button><button id="manageImageLineage" class="quiet" disabled>归系</button><button id="batchSelectBtn" class="quiet" title="Ctrl+点击多选 · Shift+点击连选">多选</button></div>
-    <div id="batchBar" class="batch-bar" hidden><span id="batchCount">已选 0</span><button id="selectAllImages" class="quiet">全选当前列表</button><button id="clearImageSelection" class="quiet">清除选择</button><button id="moveBatchBtn" class="quiet" disabled>移至文件夹</button><button id="deleteBatchBtn" class="quiet danger" disabled>永久删除</button><button id="cancelImageSelection" class="quiet">取消</button></div>
-    <div id="gallery" class="gallery"></div>
+    <div id="batchBar" class="batch-bar" hidden><span id="batchCount">已选 0</span><small class="batch-move-hint">可点“移至文件夹”或直接拖动所选图到上方文件夹</small><button id="selectAllImages" class="quiet">全选当前列表</button><button id="clearImageSelection" class="quiet">清除选择</button><button id="moveBatchBtn" class="quiet" disabled>移至文件夹</button><button id="deleteBatchBtn" class="quiet danger" disabled>永久删除</button><button id="cancelImageSelection" class="quiet">取消</button></div>
+    <div id="gallery" class="gallery" tabindex="0" aria-label="图库"></div>
   </section>
 </main>
-<dialog id="galleryBrowseDialog" class="gallery-browse-dialog">
-  <div class="dialog-heading"><h2>快速选择</h2><button type="button" id="galleryBrowseClose" class="icon-btn" aria-label="关闭快速选择">×</button></div>
+<section id="conciseAuditPopover" class="concise-audit-popover" role="region" aria-label="当前图额外屏蔽词" hidden>
+  <header><strong>当前图屏蔽词</strong><button type="button" id="conciseAuditClose" aria-label="关闭当前词">×</button></header>
+  <p id="conciseAuditRuleNote" class="concise-audit-rule-note"></p>
+  <div id="conciseAuditTerms"></div>
+  <button type="button" id="conciseAuditClear" class="text-btn">清空本图屏蔽</button>
+</section>
+<div id="galleryBrowseDialog" class="gallery-browse-dialog gallery-browse-popover" role="region" aria-label="图库快选" hidden>
+  <div class="dialog-heading"><h2>快速选择</h2><button type="button" id="galleryBrowseManage" class="text-btn" aria-pressed="false">管理</button><button type="button" id="galleryBrowseClose" class="icon-btn" aria-label="关闭快速选择">×</button></div>
   <div class="gallery-browse-tabs" role="group" aria-label="选择类型"><button type="button" id="galleryBrowseCharacters" class="quiet">角色</button><button type="button" id="galleryBrowseFolders" class="quiet">文件夹</button></div>
   <input id="galleryBrowseSearch" type="search" placeholder="搜索角色名" aria-label="搜索角色或文件夹" autocomplete="off">
+  <div id="galleryFolderTools" class="folder-management-tools" hidden><select id="galleryFolderSort" aria-label="文件夹排序"><option value="count">置顶优先 · 图片数从多到少</option><option value="name">置顶优先 · 名称排序</option></select><button type="button" id="cleanupFoldersBtn" class="quiet">清理空夹</button><button type="button" id="reclassifyFirstCharBtn" class="quiet" title="按首个角色重整已有图库并清理空夹">首角色重整</button></div>
   <div id="galleryBrowseList" class="gallery-browse-list" aria-label="筛选选项"></div>
-</dialog>
+</div>
 <div id="legacyPromptLibraries" hidden inert aria-hidden="true">
     <section id="chunksPanel" class="chunks-panel">
       <div class="panel-heading"><h2>Prompt Chunks <span id="chunkCount" class="counter">0</span></h2><button type="button" id="chunkNew" class="text-btn">＋ 新建</button></div>
@@ -215,8 +263,8 @@
 <dialog id="generationRetryDialog"><div class="modal-content"><div class="modal-heading"><h2>重试失败图片</h2><button class="close" data-close="generationRetryDialog">×</button></div><p id="generationRetryStatus" aria-live="polite"></p><p class="subtle">上次请求可能已扣点，再次发送可能重复扣点。</p><div class="modal-actions"><button class="quiet" data-close="generationRetryDialog">取消</button><button id="generationRetryConfirm" class="primary" disabled>确认重试</button></div></div></dialog>
 <dialog id="advancedDialog"><div class="modal-content"><div class="modal-heading"><h2>参数</h2><button class="close" data-close="advancedDialog">×</button></div><div class="settings-grid"><label>宽<input id="width" type="number" min="64" max="2048" step="64"></label><label>高<input id="height" type="number" min="64" max="2048" step="64"></label><label>Guidance Rescale<input id="cfg_rescale" type="number" min="0" max="1" step="0.01"></label></div><p id="advancedCost" class="subtle" aria-live="polite"></p><div class="modal-actions"><button id="applyAdvanced" class="primary">应用</button></div></div></dialog>
 <dialog id="inspectDialog" class="inspect-dialog"><div class="modal-content"><div class="modal-heading"><h2>图片记录</h2><button class="close" data-close="inspectDialog">×</button></div><div id="inspectContent" class="inspect-content"></div><div class="modal-actions"><button id="copyRecord" class="quiet">复制给 AI</button><button id="inspectReuse" class="primary">载入这张图</button></div></div></dialog>
-<dialog id="folderDialog"><form class="modal-content"><div class="modal-heading"><h2>新建角色文件夹</h2><button type="button" class="close" data-close="folderDialog">×</button></div><label>角色 / 文件夹名称<input id="folderName" maxlength="64" autocomplete="off" required></label><div class="modal-actions"><button id="confirmFolder" type="button" class="primary">创建并存入</button></div></form></dialog>
-<dialog id="moveDialog"><form class="modal-content"><div class="modal-heading"><h2 id="moveDialogTitle">移动图片</h2><button type="button" id="moveDialogClose" class="close" data-close="moveDialog" aria-label="关闭">×</button></div><div class="move-folder-picker"><label>移至<select id="moveFolder" aria-label="移动到文件夹"></select></label><button type="button" id="moveCreateFolder" class="quiet">＋新建文件夹</button></div><label id="moveNewFolderRow" hidden>新文件夹名称<input id="moveNewFolder" maxlength="64" autocomplete="off"></label><div class="modal-actions"><button type="button" id="confirmMove" class="primary">移动</button></div></form></dialog>
+<dialog id="folderDialog"><form class="modal-content"><div class="modal-heading"><h2>新建文件夹</h2><button type="button" class="close" data-close="folderDialog">×</button></div><label>所属角色文件夹（父级）<select id="folderParent"></select></label><label>名称<input id="folderName" maxlength="129" autocomplete="off" required></label><output id="folderPathPreview" class="folder-path-preview"></output><div class="modal-actions"><button id="confirmFolder" type="button" class="primary">创建并存入</button></div></form></dialog>
+<dialog id="moveDialog" class="move-folder-dialog"><form class="modal-content"><div class="modal-heading"><h2 id="moveDialogTitle">移至文件夹</h2><button type="button" id="moveDialogClose" class="close" data-close="moveDialog" aria-label="关闭">×</button></div><input id="moveFolderSearch" type="search" maxlength="64" aria-label="搜索或新建文件夹" autocomplete="off" placeholder="搜索文件夹，或输入新名称"><button type="button" id="moveCreateTarget" class="quiet" hidden></button><div id="moveFolderMatches" class="move-folder-matches" aria-label="点击文件夹直接移入"></div></form></dialog>
 <dialog id="imageLineageDialog"><div class="modal-content"><div class="modal-heading"><h2>图谱系</h2><button type="button" class="close" data-close="imageLineageDialog" aria-label="关闭">×</button></div><strong id="lineageEditCount"></strong><label id="lineageBranchNameRow">母系 / 分支名称<input id="lineageBranchName" maxlength="120" placeholder="留空沿用图片名称" autocomplete="off"></label><label>上级图片<input id="lineageParentSearch" placeholder="搜索图片名称" autocomplete="off"><select id="lineageParent" aria-label="选择上级图片或独立母图"></select></label><div id="lineageEditStatus" class="chat-status error" role="status"></div><div id="imageLineageTree" class="image-lineage-tree"></div><div class="modal-actions"><button type="button" id="lineageSave" class="primary">保存归属</button></div></div></dialog>
 <dialog id="stepCostDialog" class="step-cost-dialog"><div class="modal-content"><div class="modal-heading"><h2>Steps 费用对照 · 点击应用</h2><button class="close" data-close="stepCostDialog">×</button></div><p id="stepCostContext" class="subtle"></p><div id="stepCosts" class="step-costs"></div><p class="subtle">预计点数按当前账号计算；V5 额度耗尽后按点数计费。</p></div></dialog>
 <dialog id="trashDialog" class="trash-dialog"><div class="modal-content"><div class="modal-heading"><h2>清空旧回收站</h2><button class="close" data-close="trashDialog">×</button></div><div id="trashList" class="trash-list"></div><div class="modal-actions"><button id="emptyTrashBtn" class="quiet danger">全部永久删除</button></div></div></dialog>
@@ -302,4 +350,5 @@
 <script>// ARTIST_STYLES_JS</script>
 <script>// UI_TIDY_JS</script>
 <script>// CONTINUOUS_GENERATION_JS</script>
+<script>// APP_GUIDE_JS</script>
 </body></html>

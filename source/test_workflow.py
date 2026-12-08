@@ -15,6 +15,10 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.api = Api(self.temp.name)
+        token = patch.object(self.api, '_token', return_value='offline-fixture')
+        token.start(); self.addCleanup(token.stop)
+        account = patch.object(self.api, 'account', return_value=copy.deepcopy(ACCOUNT))
+        account.start(); self.addCleanup(account.stop)
         self.draft = dict(copy.deepcopy(DEFAULT), model='nai-diffusion-5-full', positive='watercolor', negative='photorealistic',
                           characters=[{'name': '角色甲', 'positive': 'silver hair', 'negative': 'black hair', 'centers': [{'x': .3, 'y': .5}]}])
         self.iid = self.api._store.archive(fixture()[0], '第一镜', self.draft)
@@ -172,7 +176,7 @@ class WorkflowTests(unittest.TestCase):
         with zipfile.ZipFile(out, 'w') as archive:
             archive.writestr('frame.png', fixture(color='#447733')[0])
         self.api.set_archive_folder(None)
-        with patch.object(self.api, 'account', return_value=ACCOUNT), patch.object(self.api, '_request', return_value=out.getvalue()):
+        with patch.object(self.api, '_token', return_value='offline-fixture'), patch.object(self.api, 'account', return_value=ACCOUNT), patch.object(self.api, '_request', return_value=out.getvalue()):
             result = self.api.generate(draft)
         self.assertEqual(result['status'], 'generated')
         im = self.api.image(result['ids'][0])
@@ -193,7 +197,7 @@ class WorkflowTests(unittest.TestCase):
         s['parameters']['steps'] = 40
         self.save()
         before = self.api.workflow(self.project['id'])
-        with patch.object(self.api, 'account', return_value=ACCOUNT), patch.object(self.api, '_request') as request:
+        with patch.object(self.api, '_token', return_value='offline-fixture'), patch.object(self.api, 'account', return_value=ACCOUNT), patch.object(self.api, '_request') as request:
             result = self.api.generate(compose_workflow(self.project, s['id']), 0)
         self.assertEqual(result['status'], 'approval_required')
         request.assert_not_called()
@@ -201,7 +205,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_generation_failure_retains_previous_scene(self):
         s = self.next()
-        with patch.object(self.api, 'account', return_value=ACCOUNT), patch.object(self.api, '_request', side_effect=RuntimeError('fixture network error')):
+        with patch.object(self.api, '_token', return_value='offline-fixture'), patch.object(self.api, 'account', return_value=ACCOUNT), patch.object(self.api, '_request', side_effect=RuntimeError('fixture network error')):
             with self.assertRaisesRegex(RuntimeError, 'fixture network error'):
                 self.api.generate(compose_workflow(self.project, s['id']))
         self.assertEqual(self.api.workflow(self.project['id']), self.project)

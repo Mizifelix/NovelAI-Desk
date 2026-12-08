@@ -1,12 +1,14 @@
-.workspace26.workspace-v2 .gallery-section{display:flex;flex-direction:column;flex:0 0 var(--gallery-pane-height,280px);min-height:220px;min-width:0;overflow-y:auto;border-top:1px solid var(--line)}
-.workspace26.workspace-v2 .gallery-section>.gallery-heading,.workspace26.workspace-v2 .gallery-section>.folder-controls,.workspace26.workspace-v2 .gallery-section>.gallery-selection-heading,.workspace26.workspace-v2 .gallery-section>.batch-bar{flex-shrink:0}
-.workspace26.workspace-v2 .gallery-section .gallery{flex:1;height:auto;min-height:90px;max-height:none;grid-template-columns:repeat(auto-fill,minmax(var(--gallery-thumb-size,88px),1fr));grid-auto-rows:calc(var(--gallery-thumb-size,88px) + 22px);gap:8px;padding-top:5px;overflow-y:auto}
-.workspace26.workspace-v2 .gallery-divider{height:9px;min-height:9px;flex:0 0 9px;margin:0 11px;cursor:row-resize;touch-action:none;position:relative}
-.workspace26.workspace-v2 .gallery-divider::after{content:'';position:absolute;left:calc(50% - 22px);right:calc(50% - 22px);top:3px;height:3px;background:#75674d;border-radius:3px}
-.workspace26.workspace-v2 .gallery-divider:hover::after,.workspace26.workspace-v2 .gallery-divider:focus-visible::after{background:var(--accent)}
-body.gallery-resizing,body.gallery-resizing *{cursor:row-resize!important;user-select:none!important}
+.workspace26.workspace-v2 .image-stage{min-height:48px}
+.workspace26.workspace-v2 .gallery-section{display:flex;flex-direction:column;flex:0 1 var(--gallery-pane-height,280px);min-height:130px;min-width:0;overflow:hidden;border-top:1px solid var(--line)}
+.workspace26.workspace-v2 .gallery-section>.gallery-heading,.workspace26.workspace-v2 .gallery-section>.gallery-quick-filters,.workspace26.workspace-v2 .gallery-section>.gallery-folder-context,.workspace26.workspace-v2 .gallery-section>.folder-controls,.workspace26.workspace-v2 .gallery-section>.gallery-drop-hint,.workspace26.workspace-v2 .gallery-section>.gallery-recent-filters,.workspace26.workspace-v2 .gallery-section>.gallery-selection-heading,.workspace26.workspace-v2 .gallery-section>.batch-bar,.workspace26.workspace-v2 .gallery-section>.seamless-delete-bar{flex-shrink:0}
+.workspace26.workspace-v2 .gallery-section .gallery{flex:1;height:auto;min-height:70px;max-height:none;grid-template-columns:repeat(auto-fill,minmax(var(--gallery-thumb-size,88px),1fr));grid-auto-rows:calc(var(--gallery-thumb-size,88px) + 22px);gap:8px;padding-top:5px;overflow-y:auto}
+.workspace26.workspace-v2 .gallery-divider{height:12px;min-height:12px;flex:0 0 12px;margin:0 11px;cursor:ns-resize;touch-action:none;position:relative;user-select:none}
+.workspace26.workspace-v2 .gallery-divider::after{content:'';position:absolute;left:calc(50% - 34px);right:calc(50% - 34px);top:4px;height:4px;background:#75674d;border-radius:99px;transition:background-color .12s,transform .12s}
+.workspace26.workspace-v2 .gallery-divider:hover::after,.workspace26.workspace-v2 .gallery-divider:focus-visible::after{background:var(--accent);transform:scaleX(1.12)}
+body.gallery-resizing,body.gallery-resizing *{cursor:ns-resize!important;user-select:none!important}
 .workspace26.workspace-v2 .gallery-size-control{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;color:var(--muted)}
-.workspace26.workspace-v2 .gallery-size-control input{width:86px;padding:0;accent-color:var(--accent)}
+.workspace26.workspace-v2 .gallery-size-control input{width:96px;padding:0;accent-color:var(--accent);cursor:ew-resize}
+.workspace26.workspace-v2 .gallery-size-control em{font-style:normal;font-size:10px;min-width:30px;opacity:.8}
 .workspace26.workspace-v2 .gallery-selection-heading>span{display:none}
 .workspace26.workspace-v2 .gallery .thumbnail{display:flex;flex-direction:column;align-items:center;padding:0;overflow:hidden;background:#171613}
 .workspace26.workspace-v2 .gallery .thumbnail img{display:block;width:100%;height:calc(100% - 21px);min-height:0;flex:1;object-fit:contain}
@@ -31,3 +33,83 @@ body.gallery-resizing,body.gallery-resizing *{cursor:row-resize!important;user-s
 .gallery-browse-list>.empty-small{grid-column:1/-1}
 
 .gallery-quick-filters>#galleryFilterReset{flex:0 0 auto}
+
+/* Folder management is shown only after choosing 管理. */
+.folder-management-tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.folder-management-tools[hidden]{display:none}
+.folder-management-tools select{flex:1;min-width:180px}
+.gallery-browse-list.folder-management-list{grid-template-columns:minmax(0,1fr)}
+.folder-management-row{min-width:0;border:1px solid var(--line);border-radius:8px;padding:4px}
+.folder-management-row>.gallery-browse-option{width:100%;border:0}
+.folder-row-actions{display:flex;gap:4px;flex-wrap:wrap;padding:2px 5px}
+.folder-row-actions button{font-size:11px;padding:4px 6px}
+#folderManageDialog{max-width:min(480px,92vw)}
+#folderManageText{max-height:35vh;overflow:auto;overflow-wrap:anywhere}
+
+/* Compact gallery controls: one filter row, one archive row, one capsule strip. */
+.workspace26.workspace-v2.ui-polish .folder-controls.gallery-folder-controls{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:5px;flex-shrink:0}
+.workspace26.workspace-v2.ui-polish .folder-controls.gallery-folder-controls>label:first-child{grid-column:auto;min-width:0}
+.workspace26.workspace-v2.ui-polish .folder-controls.gallery-folder-controls>button{white-space:nowrap}
+.gallery-quick-filters{flex-wrap:nowrap}
+.gallery-recent-filters{padding:2px 10px 5px;box-sizing:border-box;flex-shrink:0;flex-wrap:nowrap;align-items:center;min-height:28px;scrollbar-width:thin}
+.gallery-recent-filters button{border-radius:12px;font-size:11px;padding:4px 8px;white-space:nowrap}
+.gallery-drop-hint{padding:6px 10px 4px;font-size:12px;font-weight:600;color:var(--accent);flex-shrink:0}
+.gallery-drop-hint[hidden]{display:none}
+.gallery-recent-filters.folder-drop-active{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:8px;padding:8px 10px 10px;max-height:190px;overflow-x:hidden;overflow-y:auto;background:var(--accent-soft,#fff2d9);border-top:1px dashed var(--accent);border-bottom:1px dashed var(--accent);outline:none}
+.gallery-recent-filters.folder-drop-active button.folder-drop-card{max-width:none;min-height:46px;padding:8px 10px;border-radius:10px;border:1.5px dashed var(--accent)!important;background:var(--panel,var(--bg,#fff));display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;text-align:left;font-size:13px;line-height:1.3;white-space:normal;transition:transform .08s ease,background-color .08s ease}
+.gallery-recent-filters.folder-drop-active .folder-drop-name{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.gallery-recent-filters.folder-drop-active .folder-drop-count{font-size:11px;color:var(--muted)}
+.folder-drop-ready{border:1.5px dashed var(--accent)!important}
+.gallery-recent-filters.folder-drop-active button.folder-drop-card.folder-drop-hover,.folder-drop-hover{background:var(--accent)!important;color:var(--bg,#fff)!important;border-style:solid!important;outline:2px solid var(--accent);outline-offset:-1px;transform:scale(1.02)}
+.gallery-recent-filters.folder-drop-active button.folder-drop-card.folder-drop-hover .folder-drop-count{color:var(--bg,#fff)!important;opacity:.9}
+#galleryBrowseManage{margin-left:auto;margin-right:8px}
+.batch-move-hint{flex-basis:100%;font-size:10px;color:var(--muted)}
+.move-folder-dialog{width:min(480px,92vw)}
+.move-folder-matches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:48vh;overflow:auto}
+.move-folder-matches>.empty-small{grid-column:1/-1}
+#moveCreateTarget{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+#moveCreateTarget[hidden]{display:none}
+
+/* Wide targets reserve the hover hint row; descendants never split the drag boundary. */
+.gallery-recent-filters.folder-drop-active{--drop-line:#f1c76c;--drop-bg:#59431c;--drop-text:#fff5d9;grid-template-columns:repeat(auto-fill,minmax(min(100%,152px),1fr));gap:10px;padding:12px;max-height:270px;background:#28251e}
+.gallery-recent-filters.folder-drop-active button.folder-drop-card{min-width:0;min-height:78px;padding:10px 12px;border-width:2px!important;overflow:visible;transition:transform .14s ease,background-color .14s ease,box-shadow .14s ease}
+.folder-drop-card *,.folder-drop-ready *{pointer-events:none}
+.folder-drop-action{display:block;visibility:hidden;min-height:18px;font-size:10px;font-weight:700;border-radius:5px;padding:2px 5px;line-height:1.4;background:#fff3;color:inherit}
+.folder-drop-hover .folder-drop-action{visibility:visible}
+.gallery-recent-filters.folder-drop-active button.folder-drop-card.folder-drop-hover,
+#galleryFolderBrowse.folder-drop-hover{position:relative;z-index:1;background:var(--drop-bg,#59431c)!important;color:var(--drop-text,#fff5d9)!important;border:2px solid var(--drop-line,#f1c76c)!important;outline:2px solid var(--drop-line,#f1c76c);outline-offset:1px;transform:scale(1.03);box-shadow:0 5px 16px #0005}
+.gallery-recent-filters.folder-drop-active button.folder-drop-card.folder-drop-hover .folder-drop-count{color:inherit!important;opacity:1}
+#galleryFolderBrowse.folder-drop-ready{min-height:58px;padding:10px 12px;border:2px dashed var(--drop-line,#f1c76c)!important;white-space:normal;overflow:visible;transition:transform .14s ease,background-color .14s ease,box-shadow .14s ease}
+#galleryFolderBrowse.folder-drop-hover::after{content:attr(data-drop-prompt);display:block;font-size:10px;font-weight:700;margin-top:4px}
+@media(prefers-reduced-motion:reduce){.gallery-recent-filters.folder-drop-active button.folder-drop-card,#galleryFolderBrowse.folder-drop-ready{transition:none;transform:none}}
+
+/* Two-level archive controls remain a single compact row in both themes. */
+.workspace26.workspace-v2.ui-polish .folder-controls.gallery-folder-controls{grid-template-columns:minmax(0,1fr) auto auto auto auto;gap:4px}
+.workspace26.workspace-v2.ui-polish .folder-controls.gallery-folder-controls>label.archive-subfolder-toggle{grid-column:auto;display:flex;align-items:center;flex-direction:row;gap:3px;white-space:nowrap;font-size:10px;margin:0;min-width:0}
+.workspace26.workspace-v2.ui-polish .folder-controls.gallery-folder-controls .archive-subfolder-toggle input{width:12px;height:12px;flex:0 0 12px;margin:0;accent-color:var(--accent)}
+.workspace26.workspace-v2.ui-polish .folder-controls.gallery-folder-controls #archiveFolder{min-width:0;width:100%;text-overflow:ellipsis}
+.folder-path-preview{display:block;max-width:100%;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gallery-browse-option.folder-child-option{padding-left:18px}
+
+.folder-inline-label{cursor:text}
+.gallery-browse-option .folder-inline-name{flex:1;min-width:0;width:100%;padding:3px 5px;border:1px solid var(--accent);border-radius:4px;font:inherit;background:var(--panel);color:inherit}
+
+/* Non-modal anchored quick picker; never a full-screen backdrop. */
+#galleryBrowseDialog.gallery-browse-popover{position:fixed;z-index:90;box-sizing:border-box;margin:0;padding:10px;border:1px solid var(--line,#555);border-radius:0 0 10px 10px;background:var(--panel,#24272e);color:var(--text,#eee);box-shadow:0 8px 22px #0005;overflow:auto;min-width:0}
+#galleryBrowseDialog[hidden]{display:none!important}
+.gallery-browse-popover .gallery-browse-list{max-height:32vh}
+.auto-cleanup-toggle{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;font-size:10px}
+.auto-cleanup-toggle input{width:12px;height:12px;margin:0;accent-color:var(--accent)}
+.gallery-folder-context{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 8px;margin-bottom:6px;border:1px solid var(--line);border-radius:7px;background:var(--field);font-size:11px}
+.gallery-folder-context span{color:var(--muted);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gallery-folder-context input{flex:1;min-width:90px;padding:3px 7px;font-size:11px;height:24px}
+.folder-inline-role{width:110px;padding:2px 6px;font-size:11px;height:22px}
+.folder-inline-confirm-note{font-size:11px;color:var(--muted)}
+.seamless-delete-toggle{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--muted);white-space:nowrap;cursor:pointer}
+.seamless-delete-toggle input{width:12px;height:12px;margin:0;accent-color:var(--accent)}
+.seamless-delete-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 9px;margin:6px 0;border:1px solid #c9626273;border-radius:8px;background:rgba(170,48,48,.12);font-size:12px}
+.seamless-delete-bar[hidden]{display:none!important}
+.seamless-delete-summary{font-weight:600}
+.seamless-delete-previews{display:flex;gap:4px;align-items:center;flex:1;min-width:0;overflow:hidden}
+.seamless-delete-previews img{width:28px;height:28px;object-fit:cover;border-radius:4px;border:1px solid var(--line)}
+.seamless-delete-actions{display:flex;gap:5px;margin-left:auto}

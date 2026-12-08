@@ -53,6 +53,7 @@ def record_success(store, image_id, action, model, request_id):
     state[action] = receipt
     if action == 'organize':
         state['name'] = receipt
+        state['character'] = receipt
     store.put(key, state)
 
 

@@ -19,6 +19,12 @@ class CostTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.api = Api(self.temp.name)
+        token = patch.object(self.api, '_token', return_value='offline-fixture')
+        token.start(); self.addCleanup(token.stop)
+        # The old assertion now observes the per-account queue, not a removed mutex.
+        from types import SimpleNamespace
+        self.api._generating = SimpleNamespace(locked=lambda: any(
+            task['status'] in ('queued', 'running') for task in self.api._generation_queue.tasks.values()))
         self.draft = dict(copy.deepcopy(DEFAULT), positive='fixture', seed=42)
         self.account = copy.deepcopy(ACCOUNT)
 

@@ -1,4 +1,8 @@
 import copy
+import json
+import sqlite3
+from types import SimpleNamespace
+from PIL import Image
 from pathlib import Path
 import tempfile
 import unittest
@@ -99,6 +103,445 @@ class GalleryToolsTests(unittest.TestCase):
         loaded = self.api.image(iid)['snapshot']
         self.assertEqual(loaded, draft)
         self.assertEqual(build_request(loaded)['parameters']['noise_schedule'], 'native')
+
+
+    def run_ai(self, operation, iid, folder, title='风景', enabled=None, effect=None):
+        suggestion={'character':'殇','folder':folder,'reason':'offline'} if operation=='character' else {'title':title,'folder':folder} if operation=='organize' else title
+        method={'character':self.api.ai_sort_image_by_character,'organize':self.api.ai_organize_image,'name':self.api.ai_name_image}[operation]
+        with patch.object(self.api._ai,'name_image',return_value=suggestion,side_effect=effect) as request, \
+             patch.object(self.api._ai,'applied'),patch.object(self.api._ai,'request_status',return_value=None):
+            result=method('offline',iid,'model',None,'request','prompt',workspace_id='image:'+iid,auto_rename_folder_role=enabled)
+        return result,request
+
+    def named_fixture(self, name, color='#abcd12'):
+        snapshot=dict(copy.deepcopy(self.draft),characters=[{'name':name,'positive':'2::red coat::','negative':'hat',
+            'core':{'positive':'core words','negative':'core negative','positive_locked':True,'negative_locked':True}}],
+            steps=31,scale=6.5,advanced_prompts_enabled=True)
+        return self.api._store.archive(fixture(color=color)[0],'原名',snapshot,folder=''),snapshot
+
+    def test_ai_folder_validators_share_two_level_rules(self):
+        from image_naming import validate_organization,validate_character_sort
+        for folder in ['殇','殇/变种','殇/殇 + 变种','a'*64+'/'+'b'*64]:
+            self.assertEqual(validate_organization({'title':'名称','folder':folder})['folder'],folder)
+            self.assertEqual(validate_character_sort({'character':'殇','folder':folder})['folder'],folder)
+            self.api._store.folder_path(folder)
+        for folder in ['','a/b/c','a\\b','/a','a/','a//b','a/.','a/..','a/CON','a/LPT1.txt',' a','a/ b','a/b ','a/b.','a/'+'x'*65,'a/x?','a/\x00']:
+            for validator,payload in [(validate_organization,{'title':'图','folder':folder}), (validate_character_sort,{'character':'殇','folder':folder})]:
+                with self.subTest(folder=folder),self.assertRaises(ValueError):validator(payload)
+        self.assertEqual(validate_character_sort({'character':'','folder':''})['folder'],'')
+
+    def test_role_rename_setting_old_and_new_contract_and_persistence(self):
+        self.assertFalse(self.api.character_sort_settings()['auto_rename_folder_role'])
+        self.api.save_character_sort_settings({'mode':'prompt','auto_generate':False,'auto_rename_folder_role':True})
+        self.assertTrue(Api(self.root).character_sort_settings()['auto_rename_folder_role'])
+        self.assertEqual(self.api.save_character_sort_settings({'mode':'auto','auto_generate':True}),{'mode':'auto','auto_generate':True,'auto_rename_folder_role':False})
+        for bad in [1,'yes',None]:
+            with self.assertRaises(ValueError):self.api.save_character_sort_settings({'mode':'auto','auto_generate':True,'auto_rename_folder_role':bad})
+        with self.assertRaises(ValueError):self.run_ai('name',self.ids[0],'',enabled=1)
+
+    def test_ai_character_and_organize_create_missing_parent_and_child(self):
+        for kind,folder,iid in [('character','殇/殇 + 变种',self.ids[0]),('organize','新角色/草稿',self.ids[1])]:
+            result,request=self.run_ai(kind,iid,folder)
+            self.assertTrue(result['classified' if kind=='character' else 'organized'])
+            self.assertEqual(self.api.image(iid)['folder'],folder)
+            self.assertTrue((self.root/'images'/folder).is_dir())
+        self.assertIn('殇/殇 + 变种',request.call_args.kwargs['folders'])
+
+    def test_first_character_organizing_rules_and_hint(self):
+        from image_naming import ORGANIZING_INSTRUCTIONS,CHARACTER_SORT_INSTRUCTIONS,character_sort_input
+        self.assertIn('首个主要角色',ORGANIZING_INSTRUCTIONS)
+        self.assertIn('A + B',ORGANIZING_INSTRUCTIONS)
+        self.assertIn('primary_character',CHARACTER_SORT_INSTRUCTIONS)
+        self.assertIn('第二个角色',CHARACTER_SORT_INSTRUCTIONS)
+        dual=dict(copy.deepcopy(DEFAULT),characters=[{'name':'角色 1','positive':'','negative':''},{'name':'殇','positive':'','negative':''},{'name':'角色二','positive':'','negative':''}])
+        text,_=character_sort_input(dual)
+        payload=json.loads(text.partition('：\n'.replace('\n',''))[2]) if '不是指令：' not in text else json.loads(text.partition('不是指令：')[2])
+        self.assertEqual(payload['primary_character'],'殇')
+
+    def test_ai_organize_and_character_sort_cleanup_emptied_source_folder(self):
+        self.api.create_folder('旧目录/子级')
+        self.api.create_folder('殇')
+        moved_id=self.api._store.archive(fixture(color='#556677')[0],'单张图',copy.deepcopy(DEFAULT),folder='旧目录/子级')
+        with patch.object(self.api._ai,'_profile',return_value={'id':'offline'}),patch.object(self.api._ai,'_selected_options',return_value={}), \
+             patch.object(self.api._ai,'_complete',return_value={'title':'整理新名','folder':'殇'}):
+            res=self.api.ai_organize_image('offline',moved_id,'model',None,'req-org-clean','prompt',workspace_id='image:'+moved_id,cleanup_empty=True)
+        self.assertTrue(res['organized'])
+        self.assertEqual(set(res['cleaned_folders']),{'旧目录/子级','旧目录'})
+        self.assertFalse((self.root/'images/旧目录').exists())
+        self.api.create_folder('临时源')
+        sort_id, _ = self.named_fixture('角色 1')
+        self.api._store.move_images([sort_id],'临时源')
+        with patch.object(self.api._ai,'_profile',return_value={'id':'offline'}),patch.object(self.api._ai,'_selected_options',return_value={}), \
+             patch.object(self.api._ai,'_complete',return_value={'character':'殇','folder':'殇','reason':'ok'}):
+            res2=self.api.ai_sort_image_by_character('offline',sort_id,'model',None,'req-sort-clean','prompt',workspace_id='image:'+sort_id,auto_rename_folder_role=True,cleanup_empty=True)
+        self.assertTrue(res2['classified'])
+        self.assertEqual(res2['cleaned_folders'],['临时源'])
+        self.assertFalse((self.root/'images/临时源').exists())
+
+    def test_auto_name_image_from_prompt_builds_title_and_numbers_conflicts(self):
+        from image_naming import prompt_auto_title
+        d1=dict(copy.deepcopy(DEFAULT),positive='masterpiece, best quality, 1girl, {moonlit forest}, 1.2::silver hair::',characters=[{'name':'殇','positive':'red dress','negative':''}])
+        d2=dict(copy.deepcopy(DEFAULT),positive='masterpiece, 1girl, {moonlit forest}, 1.2::silver hair::',characters=[{'name':'殇','positive':'red dress','negative':''}])
+        self.assertIn('殇 · red dress',prompt_auto_title(d1))
+        self.assertNotIn('masterpiece',prompt_auto_title(d1))
+        id1=self.api._store.archive(fixture(color='#778899')[0],'原1',d1,folder='殇')
+        id2=self.api._store.archive(fixture(color='#8899aa')[0],'原2',d2,folder='殇')
+        u1=self.api.auto_name_image_from_prompt(id1)
+        u2=self.api.auto_name_image_from_prompt(id2)
+        self.assertEqual(u1['title'],'殇 · red dress, moonlit forest, silver hair')
+        self.assertEqual(u2['title'],'殇 · red dress, moonlit forest, silver hair（2）')
+        with self.assertRaises(ValueError):
+            prompt_auto_title(dict(copy.deepcopy(DEFAULT),positive='masterpiece, 1girl',characters=[]))
+
+    def test_ai_target_creation_failure_cleans_only_new_empty_directories(self):
+        for kind,method,iid in [('character','move_images',self.ids[0]),('organize','rename_image',self.ids[1])]:
+            with patch.object(self.api._store,method,side_effect=PermissionError('offline move failure')):
+                with self.assertRaises(PermissionError):self.run_ai(kind,iid,'新角色/变种')
+            self.assertFalse((self.root/'images/新角色').exists())
+            self.assertEqual(self.api.image(iid)['folder'],'')
+        self.api.create_folder('殇');sentinel=self.root/'images/殇/keep.txt';sentinel.write_bytes(b'keep')
+        with patch.object(self.api._store,'rename_image',side_effect=PermissionError('offline rename failure')):
+            with self.assertRaises(PermissionError):self.run_ai('organize',self.ids[0],'殇/变种')
+        self.assertEqual(sentinel.read_bytes(),b'keep');self.assertFalse((self.root/'images/殇/变种').exists())
+
+    def test_ai_does_not_recreate_removed_parent_or_child(self):
+        self.api._store.put('removed_gallery_folders_v1',['已删','殇/旧分类'])
+        for kind,folder in [('character','已删/变种'),('organize','殇/旧分类')]:
+            result,_=self.run_ai(kind,self.ids[0],folder)
+            self.assertFalse(result['classified' if kind=='character' else 'organized'])
+            self.assertFalse((self.root/'images'/folder).exists())
+        self.assertEqual(self.api.image(self.ids[0])['folder'],'')
+
+    def test_character_sort_off_preserves_title_snapshot_and_bytes(self):
+        iid,snapshot=self.named_fixture('角色 1');self.api.create_folder('殇/殇 + 变种')
+        before=self.api.image(iid);data=Path(before['path']).read_bytes()
+        result,_=self.run_ai('character',iid,'殇/殇 + 变种',enabled=False)
+        after=self.api.image(iid)
+        self.assertTrue(result['classified']);self.assertFalse(result['renamed'])
+        self.assertEqual(after['title'],before['title']);self.assertEqual(after['snapshot'],snapshot)
+        self.assertEqual(Path(after['path']).read_bytes(),data)
+
+    def test_character_sort_on_existing_root_numbers_and_preserves_locked_fields(self):
+        iid,snapshot=self.named_fixture('角色 1');self.api.create_folder('殇')
+        target=self.root/'images/殇';(target/'殇.png').write_bytes(b'keep png');(target/'殇（2）.json').write_bytes(b'keep json')
+        self.api.save_character_sort_settings({'mode':'prompt','auto_generate':True,'auto_rename_folder_role':True})
+        result,_=self.run_ai('character',iid,'殇')
+        self.assertTrue(result['renamed']);self.assertEqual(result['title'],'殇（3）')
+        after=self.api.image(iid);expected=copy.deepcopy(snapshot);expected['characters'][0]['name']='殇'
+        self.assertEqual(after['snapshot'],expected)
+        path=Path(after['path']);self.assertEqual(json.loads(path.with_suffix('.json').read_text(encoding='utf-8'))['snapshot'],expected)
+        with Image.open(path) as image:self.assertEqual(json.loads(image.info['NovelAI Desk'])['snapshot'],expected)
+        self.assertEqual((target/'殇.png').read_bytes(),b'keep png');self.assertEqual((target/'殇（2）.json').read_bytes(),b'keep json')
+
+    def test_character_sort_on_existing_child_updates_only_placeholder(self):
+        self.api.create_folder('殇/殇 + 变种')
+        for i,name in enumerate(['character 1','角色','自定义名字']):
+            iid,snapshot=self.named_fixture(name,'#aabb0'+str(i))
+            result,_=self.run_ai('character',iid,'殇/殇 + 变种',enabled=True)
+            self.assertTrue(result['renamed']);self.assertTrue(result['title'].startswith('殇 + 变种'))
+            expected=copy.deepcopy(snapshot)
+            if name!='自定义名字':expected['characters'][0]['name']='殇'
+            self.assertEqual(self.api.image(iid)['snapshot'],expected)
+
+    def test_character_sort_new_folder_does_not_rename_even_when_enabled(self):
+        iid,snapshot=self.named_fixture('角色 1');result,_=self.run_ai('character',iid,'殇/殇 + 变种',enabled=True)
+        self.assertTrue(result['classified']);self.assertFalse(result['renamed'])
+        self.assertEqual(self.api.image(iid)['title'],'原名');self.assertEqual(self.api.image(iid)['snapshot'],snapshot)
+
+    def test_character_automatic_rename_io_and_db_failure_is_atomic(self):
+        iid,snapshot=self.named_fixture('角色 1');self.api.create_folder('殇/殇 + 变种')
+        before=self.api.image(iid);path=Path(before['path']);png=path.read_bytes();sidecar=path.with_suffix('.json');data=sidecar.read_bytes();unlink=Path.unlink
+        def fail(p,*args,**kwargs):
+            if p==sidecar:raise PermissionError('original sidecar failure')
+            return unlink(p,*args,**kwargs)
+        with patch.object(Path,'unlink',fail),self.assertRaises(PermissionError):self.run_ai('character',iid,'殇/殇 + 变种',enabled=True)
+        self.assertEqual(path.read_bytes(),png);self.assertEqual(sidecar.read_bytes(),data)
+        self.assertEqual(self.api.image(iid)['snapshot'],snapshot);self.assertEqual(self.api.image(iid)['path'],before['path'])
+        self.assertEqual(list((self.root/'images/殇/殇 + 变种').iterdir()),[])
+        self.api._store.run("CREATE TRIGGER deny_rename BEFORE UPDATE ON images BEGIN SELECT RAISE(ABORT,'fixture deny'); END")
+        with self.assertRaises(sqlite3.IntegrityError):self.run_ai('character',iid,'殇/殇 + 变种',enabled=True)
+        self.assertEqual(path.read_bytes(),png);self.assertEqual(sidecar.read_bytes(),data)
+
+    def test_organize_optional_existing_scheme_prefix_numbering_and_name_input(self):
+        self.api.create_folder('殇/殇 + 变种')
+        a,request=self.run_ai('organize',self.ids[0],'殇/殇 + 变种',enabled=True)
+        b,_=self.run_ai('organize',self.ids[1],'殇/殇 + 变种',enabled=True)
+        self.assertEqual(a['title'],'殇 + 变种 - 风景');self.assertEqual(b['title'],'殇 + 变种 - 风景（2）')
+        self.assertIn('殇/殇 + 变种',request.call_args.kwargs['naming_folders'])
+        off,request=self.run_ai('organize',self.ids[2],'殇/殇 + 变种',enabled=False)
+        self.assertEqual(off['title'],'风景');self.assertNotIn('naming_folders',request.call_args.kwargs)
+        _,request=self.run_ai('name',self.ids[0],'',title='殇 + 变种新图',enabled=True)
+        self.assertIn('殇/殇 + 变种',request.call_args.kwargs['naming_folders']);self.assertNotIn('folders',request.call_args.kwargs)
+        _,request=self.run_ai('name',self.ids[1],'',title='关闭命名',enabled=False)
+        self.assertNotIn('naming_folders',request.call_args.kwargs)
+
+    def test_provider_plain_naming_keeps_title_schema_and_supplies_scheme_context(self):
+        trace=SimpleNamespace(emit=lambda *args:None,finish=lambda *args:None)
+        with patch.object(self.api._ai,'_begin',return_value=trace),patch.object(self.api._ai,'_profile',return_value={}), \
+             patch.object(self.api._ai,'_selected_options',return_value={}),patch.object(self.api._ai,'_complete',return_value={'title':'殇 + 变种'}) as complete:
+            result=self.api._ai.name_image('offline','only image data',[],'model',None,'request',workspace_id='image:x',naming_folders=['殇','殇/殇 + 变种'])
+        self.assertEqual(result,'殇 + 变种')
+        args=complete.call_args.args;self.assertEqual(args[4]['schema']['required'],['title'])
+        self.assertIn('殇/殇 + 变种',args[3][0]['content']);self.assertIn('末端名称',args[3][0]['content'])
+
+    def test_role_option_is_captured_before_ai_and_old_two_key_generation_options(self):
+        iid,snapshot=self.named_fixture('角色 1');self.api.create_folder('殇')
+        self.api.save_character_sort_settings({'mode':'prompt','auto_generate':True,'auto_rename_folder_role':True})
+        def response(*args,**kwargs):
+            self.api.save_character_sort_settings({'mode':'prompt','auto_generate':True})
+            return {'character':'殇','folder':'殇','reason':'offline'}
+        result,_=self.run_ai('character',iid,'殇',effect=response)
+        self.assertTrue(result['renamed'])
+        state={'active':'offline','profiles':{'offline':{'model':'m','options':{}}}}
+        options=self.api.generated_character_sort_options(state,{'mode':'prompt','auto_generate':True})
+        self.assertFalse(options['autoRenameFolderRole'])
+        options=self.api.generated_character_sort_options(state,{'mode':'prompt','auto_generate':True,'auto_rename_folder_role':True})
+        self.assertTrue(options['autoRenameFolderRole'])
+
+    def test_pending_character_sort_does_not_overwrite_manual_snapshot_change(self):
+        iid,_=self.named_fixture('角色 1');self.api.create_folder('殇')
+        def response(*args,**kwargs):
+            row=self.api.image(iid)['snapshot'];row['characters'][0]['name']='手动'
+            self.api._store.run('UPDATE images SET snapshot=? WHERE id=?',(json.dumps(row),iid))
+            return {'character':'殇','folder':'殇','reason':'offline'}
+        result,_=self.run_ai('character',iid,'殇',enabled=True,effect=response)
+        self.assertFalse(result['classified']);self.assertEqual(self.api.image(iid)['snapshot']['characters'][0]['name'],'手动')
+
+    def test_unclassified_targets_include_uncategorized_and_unrecognized(self):
+        self.api.create_folder('殇')
+        unclassified_id=self.ids[0]
+        classified_id=self.api._store.archive(fixture(color='#445566')[0],'已分类',copy.deepcopy(self.draft),folder='殇')
+        unrecognized_id=self.api._store.archive(fixture(color='#556677')[0],'未识别',copy.deepcopy(self.draft),folder='殇')
+        self.api._record_character_sort(unrecognized_id,{'status':'unrecognized','source_mode':'prompt','message':'未能确定主要角色，保留原文件夹'})
+        self.api._record_character_sort(classified_id,{'status':'classified','source_mode':'prompt','folder':'殇'})
+        targets=self.api.ai_unclassified_image_targets()
+        target_ids=[x['id'] for x in targets]
+        self.assertIn(unclassified_id,target_ids)
+        self.assertIn(unrecognized_id,target_ids)
+        self.assertNotIn(classified_id,target_ids)
+
+    def test_organize_supports_auto_source_and_marks_character_and_generated_auto_organize(self):
+        self.assertIsNone(self.api.bootstrap()['generated_auto_organize'])
+        self.assertTrue(self.api.set_generated_auto_organize(True))
+        self.assertTrue(self.api.bootstrap()['generated_auto_organize'])
+        self.assertFalse(self.api.set_generated_auto_organize(False))
+        self.assertFalse(Api(self.root).bootstrap()['generated_auto_organize'])
+        with self.assertRaises(ValueError):
+            self.api.set_generated_auto_organize('yes')
+
+        self.api.create_folder('殇')
+        iid,_=self.named_fixture('殇','#667788')
+        with patch.object(self.api._ai,'_profile',return_value={'id':'offline','provider':'openai'}), \
+             patch.object(self.api._ai,'_selected_options',return_value={'mode':'auto'}), \
+             patch.object(self.api._ai,'_complete',return_value={'title':'红色礼服','folder':'殇'}) as complete:
+            res=self.api.ai_organize_image('offline',iid,'gpt-5.4-mini',None,'req-auto-org','auto',workspace_id='image:'+iid,auto_rename_folder_role=True,cleanup_empty=True)
+        self.assertTrue(res['organized'])
+        self.assertIn('首选归档角色：殇',complete.call_args.args[3][0]['content'])
+        from image_processing import completed_actions
+        done=completed_actions(self.api._store)
+        self.assertIn('organize',done[iid])
+        self.assertIn('character',done[iid])
+
+        state={'active':'offline','profiles':{'offline':{'model':'m','options':{}}}}
+        self.api.set_generated_auto_organize(True)
+        opts_default=self.api.generated_character_sort_options(state,{'mode':'prompt','auto_generate':True})
+        self.assertTrue(opts_default['autoOrganize'])
+        opts_true=self.api.generated_character_sort_options(state,{'mode':'prompt','auto_generate':True,'auto_rename_folder_role':True},auto_organize=True)
+        self.assertTrue(opts_true['autoOrganize'])
+        from concurrent.futures import Future
+        job={'image_id':iid,'request_id':'req-gen-org','options':opts_true,'future':Future()}
+        with patch.object(self.api,'ai_organize_image',return_value={'organized':True,'folder':'殇'}) as org_mock, \
+             patch.object(self.api,'ai_sort_image_by_character') as sort_mock:
+            self.api._run_generated_character_sort(job)
+        self.assertTrue(job['future'].result()['organized'])
+        org_mock.assert_called_once()
+        sort_mock.assert_not_called()
+
+    def test_prompt_matching_names_all_characters_titles_and_archives_existing_first_folder(self):
+        self.api.create_folder('殇')
+        self.api.create_folder('凛')
+        self.api.create_folder('待清理')
+        # Reference images: manual role name (even uncategorized) + folder role
+        ref1=dict(copy.deepcopy(DEFAULT),characters=[{'name':'殇','positive':'silver hair, crimson eyes, scarlet dress, rose hairpin','negative':''}])
+        ref2=dict(copy.deepcopy(DEFAULT),characters=[{'name':'凛','positive':'jet black hair, sapphire eyes, midnight kimono, paper umbrella','negative':''}])
+        self.api._store.archive(fixture(color='#221111')[0],'参考1',ref1,folder='')
+        self.api._store.archive(fixture(color='#112233')[0],'参考2',ref2,folder='凛')
+
+        # Reference without an existing folder should still name slots/title without creating a folder
+        ref3=dict(copy.deepcopy(DEFAULT),characters=[{'name':'未建夹角','positive':'emerald braid, alchemy satchel, amber goggles','negative':''}])
+        self.api._store.archive(fixture(color='#334422')[0],'参考3',ref3,folder='')
+
+        dual_snap=dict(copy.deepcopy(DEFAULT),positive='moonlit courtyard',characters=[
+            {'name':'角色 1','positive':'silver hair, scarlet dress, rose hairpin','negative':''},
+            {'name':'角色 2','positive':'jet black hair, midnight kimono, paper umbrella','negative':''},
+        ])
+        target_id=self.api._store.archive(fixture(color='#443355')[0],'双人原图',dual_snap,folder='待清理')
+        res=self.api.auto_name_image_from_prompt(target_id,cleanup_empty=True)
+        chars=self.api.image(target_id)['snapshot']['characters']
+        self.assertEqual([c['name'] for c in chars],['殇','凛'])
+        self.assertTrue(res['title'].startswith('殇、凛 · '))
+        self.assertEqual(res['folder'],'殇')
+        self.assertEqual(res['auto_archived_to'],'殇')
+        self.assertIn('待清理',res['cleaned_folders'])
+        self.assertFalse((self.root/'images/待清理').exists())
+
+        nofolder_snap=dict(copy.deepcopy(DEFAULT),positive='workshop table',characters=[
+            {'name':'角色 1','positive':'emerald braid, amber goggles','negative':''}
+        ])
+        nf_id=self.api._store.archive(fixture(color='#554422')[0],'无夹图',nofolder_snap,folder='')
+        nf_res=self.api.auto_name_image_from_prompt(nf_id,cleanup_empty=True)
+        self.assertEqual(nf_res['snapshot']['characters'][0]['name'],'未建夹角')
+        self.assertEqual(nf_res['folder'],'')
+        self.assertFalse((self.root/'images/未建夹角').exists())
+
+        b1=self.api._store.archive(fixture(color='#665544')[0],'批1',copy.deepcopy(dual_snap),folder='')
+        b2=self.api._store.archive(fixture(color='#776655')[0],'批2',copy.deepcopy(nofolder_snap),folder='')
+        batch=self.api.batch_auto_name_from_prompt([b1,b2],cleanup_empty=True)
+        self.assertEqual(batch['updated'],2)
+        self.assertEqual(batch['archived'],1)
+        self.assertEqual(batch['role_updated'],2)
+        self.assertEqual(self.api.image(b1)['folder'],'殇')
+        self.assertEqual([c['name'] for c in self.api.image(b1)['snapshot']['characters']],['殇','凛'])
+
+    def test_ai_organize_updates_all_returned_character_slots_and_keeps_first_folder(self):
+        self.api.create_folder('殇')
+        dual_snap=dict(copy.deepcopy(DEFAULT),positive='snowy lantern',characters=[
+            {'name':'角色 1','positive':'silver hair','negative':''},
+            {'name':'角色 2','positive':'black hair','negative':''},
+        ])
+        iid=self.api._store.archive(fixture(color='#887766')[0],'AI多人原图',dual_snap,folder='')
+        with patch.object(self.api._ai,'_profile',return_value={'id':'offline','provider':'openai'}), \
+             patch.object(self.api._ai,'_selected_options',return_value={'mode':'auto'}), \
+             patch.object(self.api._ai,'_complete',return_value={'title':'殇、凛 · 雪夜提灯','folder':'殇','characters':['殇','凛']}):
+            res=self.api.ai_organize_image('offline',iid,'gpt-5.4-mini',None,'req-ai-chars','prompt',workspace_id='image:'+iid,cleanup_empty=True)
+        self.assertTrue(res['organized'])
+        self.assertEqual(res['folder'],'殇')
+        self.assertEqual(len(res['role_changes']),2)
+        self.assertEqual([c['name'] for c in self.api.image(iid)['snapshot']['characters']],['殇','凛'])
+
+    def test_draft_named_image_feeds_ai_context_and_artist_noise_downweighted(self):
+        self.api.create_folder('殇')
+        ref_snap=dict(copy.deepcopy(DEFAULT),positive='artist:shared_artist, cinematic lighting, moonlit balcony',
+                      characters=[{'name':'角色 1','positive':'silver hair,crimson eyes,crimson ribbon','negative':''}])
+        ref_id=self.api._store.archive(fixture(color='#221133')[0],'旧名',copy.deepcopy(ref_snap),folder='')
+        # Simulate user renaming title + editing character name in active draft without regenerating or moving to folder yet.
+        self.api.rename_image(ref_id,'殇 · 月夜红裙')
+        edited_draft=copy.deepcopy(ref_snap)
+        edited_draft['characters'][0]['name']='殇'
+        self.api.save_draft(edited_draft,image_id=ref_id,advanced_enabled=True)
+
+        other_snap=dict(copy.deepcopy(DEFAULT),positive='artist:shared_artist, cinematic lighting, sunny meadow',
+                        characters=[{'name':'凛','positive':'black hair,gold eyes,fox ears','negative':''}])
+        self.api._store.archive(fixture(color='#112233')[0],'凛 · 日间草地',other_snap,folder='')
+
+        target_snap=dict(copy.deepcopy(DEFAULT),positive='artist:shared_artist, cinematic lighting, lantern street',
+                         characters=[{'name':'角色 1','positive':'{{{1.2::silver_hair::}}}, crimson eyes, crimson ribbon','negative':''}])
+        target_id=self.api._store.archive(fixture(color='#331122')[0],'新图未命名',copy.deepcopy(target_snap),folder='')
+
+        seen_prompts=[]
+        def fake_complete(*args,**kwargs):
+            seen_prompts.append(json.dumps(args[3],ensure_ascii=False) if len(args)>3 else '')
+            return {'title':'殇 · 提灯夜街','folder':'殇','characters':['']}
+        with patch.object(self.api._ai,'_profile',return_value={'id':'offline','provider':'openai'}), \
+             patch.object(self.api._ai,'_selected_options',return_value={'mode':'auto'}), \
+             patch.object(self.api._ai,'_complete',side_effect=fake_complete):
+            res=self.api.ai_organize_image('offline',target_id,'gpt-5.4-mini',None,'req-sim-org','prompt',workspace_id='image:'+target_id,cleanup_empty=True)
+        self.assertIn('殇',seen_prompts[-1])
+        self.assertIn('殇 · 月夜红裙',seen_prompts[-1])
+        # Even when AI returned [""], matched library role fills placeholder slot 0 cleanly.
+        self.assertEqual([c['name'] for c in self.api.image(target_id)['snapshot']['characters']],['殇'])
+        self.assertTrue(res['organized'])
+
+        name_prompts=[]
+        def fake_name(*args,**kwargs):
+            name_prompts.append(json.dumps(args[3],ensure_ascii=False) if len(args)>3 else '')
+            return {'title':'殇 · 夜市提灯'}
+        with patch.object(self.api._ai,'_profile',return_value={'id':'offline','provider':'openai'}), \
+             patch.object(self.api._ai,'_selected_options',return_value={'mode':'auto'}), \
+             patch.object(self.api._ai,'_complete',side_effect=fake_name):
+            self.api.ai_name_image('offline',target_id,'gpt-5.4-mini',None,'req-sim-name','prompt',workspace_id='image:'+target_id)
+        self.assertIn('殇 · 月夜红裙',name_prompts[-1])
+
+    def test_unify_naming_from_reference_and_batch_unify(self):
+        self.api.create_folder('殇')
+        self.api.create_folder('旧混夹')
+        ref_snap=dict(copy.deepcopy(DEFAULT),positive='moonlit balcony, crimson dress',
+                      characters=[{'name':'殇','positive':'silver hair, crimson eyes, crimson ribbon','negative':''}])
+        ref_id=self.api._store.archive(fixture(color='#221111')[0],'殇 · 月夜红裙',copy.deepcopy(ref_snap),folder='殇')
+
+        sim_exact=self.api._store.archive(fixture(color='#221112')[0],'乱名A',
+                                          dict(copy.deepcopy(DEFAULT),positive='moonlit balcony, crimson dress',
+                                               characters=[{'name':'角色 1','positive':'silver hair, crimson eyes, crimson ribbon','negative':''}]),
+                                          folder='旧混夹')
+        sim_exact2=self.api._store.archive(fixture(color='#221114')[0],'乱名A2',
+                                           dict(copy.deepcopy(DEFAULT),positive='moonlit balcony, crimson dress',
+                                                characters=[{'name':'角色 1','positive':'silver hair, crimson eyes, crimson ribbon','negative':''}]),
+                                           folder='旧混夹')
+        sim_scene=self.api._store.archive(fixture(color='#221113')[0],'乱名B',
+                                          dict(copy.deepcopy(DEFAULT),positive='library desk, candlelight',
+                                               characters=[{'name':'角色 1','positive':'silver hair, crimson eyes, crimson ribbon','negative':''}]),
+                                          folder='')
+        unrelated=self.api._store.archive(fixture(color='#113322')[0],'无关图',
+                                          dict(copy.deepcopy(DEFAULT),positive='cyberpunk rooftop, neon rain',
+                                               characters=[{'name':'角色 1','positive':'green hair, amber eyes, visor','negative':''}]),
+                                          folder='')
+        # Keep draft on sim_scene to verify draft character name sync.
+        self.api.save_draft(copy.deepcopy(self.api.image(sim_scene)['snapshot']),image_id=sim_scene,advanced_enabled=True)
+
+        unified=self.api.unify_naming_from_reference(ref_id,scope='all',cleanup_empty=True)
+        self.assertEqual(unified['matched'],3)
+        self.assertEqual(unified['archived'],3)
+        self.assertEqual(unified['role_updated'],3)
+        self.assertIn('旧混夹',unified['cleaned_folders'])
+        self.assertFalse((self.root/'images/旧混夹').exists())
+        self.assertEqual(self.api.image(sim_exact)['title'],'殇 · 月夜红裙')
+        self.assertEqual(self.api.image(sim_exact2)['title'],'殇 · 月夜红裙（2）')
+        self.assertTrue(self.api.image(sim_scene)['title'].startswith('殇 · '))
+        self.assertEqual(self.api.image(sim_exact)['folder'],'殇')
+        self.assertEqual(self.api.image(sim_exact2)['folder'],'殇')
+        self.assertEqual(self.api._store.get('image_draft:'+sim_scene,None)['characters'][0]['name'],'殇')
+        self.assertEqual(self.api.image(unrelated)['title'],'无关图')
+        self.assertEqual(self.api.image(unrelated)['folder'],'')
+
+        # Multi-select batch unified naming (with custom name & collision numbering).
+        self.api.create_folder('凛')
+        u1=self.api._store.archive(fixture(color='#334455')[0],'待统一1',
+                                   dict(copy.deepcopy(DEFAULT),positive='snow garden',characters=[{'name':'角色 1','positive':'black hair','negative':''}]),
+                                   folder='')
+        u2=self.api._store.archive(fixture(color='#334466')[0],'待统一2',
+                                   dict(copy.deepcopy(DEFAULT),positive='snow garden',characters=[{'name':'角色 1','positive':'black hair','negative':''}]),
+                                   folder='')
+        res=self.api.batch_unify_name_images([u1,u2],'凛 · 寒梅雪夜',cleanup_empty=True)
+        self.assertEqual(res['updated'],2)
+        self.assertEqual(res['archived'],2)
+        self.assertEqual(self.api.image(u1)['title'],'凛 · 寒梅雪夜')
+        self.assertEqual(self.api.image(u2)['title'],'凛 · 寒梅雪夜（2）')
+        self.assertEqual(self.api.image(u1)['folder'],'凛')
+        self.assertEqual(self.api.image(u1)['snapshot']['characters'][0]['name'],'凛')
+
+        # Multi-select custom role assignment (with empty title & even empty characters list + create_folder=True)
+        # immediately trains subsequent zero-cost & AI recognition.
+        a1=self.api._store.archive(fixture(color='#445566')[0],'待分配1',
+                                   dict(copy.deepcopy(DEFAULT),positive='twin buns, starlight robe, crescent staff',characters=[]),
+                                   folder='')
+        a2=self.api._store.archive(fixture(color='#445577')[0],'待分配2',
+                                   dict(copy.deepcopy(DEFAULT),positive='festival lantern',characters=[{'name':'角色 1','positive':'twin buns, starlight robe','negative':''}]),
+                                   folder='')
+        assigned=self.api.batch_unify_name_images([a1,a2],base_name='',cleanup_empty=True,role_names='星见',create_folder=True)
+        self.assertEqual(assigned['updated'],2)
+        self.assertEqual(assigned['archived'],2)
+        self.assertEqual(assigned['role_updated'],2)
+        self.assertEqual(self.api.image(a1)['folder'],'星见')
+        self.assertEqual(self.api.image(a1)['snapshot']['characters'][0]['name'],'星见')
+        self.assertTrue(self.api.image(a1)['title'].startswith('星见 · '))
+        self.assertTrue((self.root/'images/星见').exists())
+
+        follow=self.api._store.archive(fixture(color='#445588')[0],'新出类似图',
+                                       dict(copy.deepcopy(DEFAULT),positive='night sky',characters=[{'name':'角色 1','positive':'twin buns, starlight robe, crescent staff','negative':''}]),
+                                       folder='')
+        auto=self.api.auto_name_image_from_prompt(follow,cleanup_empty=True)
+        self.assertEqual(auto['snapshot']['characters'][0]['name'],'星见')
+        self.assertEqual(auto['folder'],'星见')
 
 
 if __name__ == '__main__':

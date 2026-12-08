@@ -155,4 +155,109 @@ class DeleteTests(unittest.TestCase):
         self.assertEqual(self.api.image(active),before)
 
 
+    def test_cleanup_enabled_never_reads_image_bytes_in_fast_or_cleanup_paths(self):
+        import os
+        for folder, sibling in [('', False), ('角色甲', True), ('角色甲', False)]:
+            with self.subTest(folder=folder, sibling=sibling), tempfile.TemporaryDirectory() as root:
+                api = Api(root)
+                if folder:
+                    api.create_folder(folder)
+                iid = api._store.archive(fixture()[0], 'large fixture', self.draft, folder=folder)
+                row = api._store.run('SELECT * FROM images')[0]
+                image = api._store.image_paths(row)['image.png']
+                with image.open('ab') as stream:
+                    stream.write(b'\0' * (4 * 1024 * 1024))
+                if sibling:
+                    api._store.archive(fixture(color='#abcdef')[0], 'keep', self.draft, folder=folder)
+                with patch.object(Path, 'read_bytes', side_effect=AssertionError('no full-file rollback reads')):
+                    self.assertEqual(api.delete_images([iid], True), 1)
+                self.assertFalse(image.exists())
+                self.assertEqual(list(Path(root).glob('.delete-*')), [])
+                self.assertEqual(api.deleted_images(), [])
+                if folder:
+                    self.assertEqual((Path(root) / 'images' / folder).exists(), sibling)
+
+    def test_cleanup_enabled_unlink_failure_restores_root_sibling_and_last_image(self):
+        for folder, sibling in [('', False), ('角色甲', True), ('角色甲', False)]:
+            with self.subTest(folder=folder, sibling=sibling), tempfile.TemporaryDirectory() as root:
+                api = Api(root)
+                if folder:
+                    api.create_folder(folder)
+                iid = api._store.archive(fixture()[0], 'rollback', self.draft, folder=folder)
+                paths = api._store.image_paths(api._store.run('SELECT * FROM images')[0])
+                before = {p: p.read_bytes() for p in paths.values()}
+                if sibling:
+                    api._store.archive(fixture(color='#abcdef')[0], 'keep', self.draft, folder=folder)
+                unlink = Path.unlink
+                def fail(path, *args, **kwargs):
+                    if path == paths['parameters.json']:
+                        raise PermissionError('fixture unlink denied')
+                    return unlink(path, *args, **kwargs)
+                with patch.object(Path, 'unlink', fail), patch.object(Path, 'read_bytes', side_effect=AssertionError('no rollback reads')):
+                    with self.assertRaisesRegex(PermissionError, 'fixture unlink denied'):
+                        api.delete_images([iid], True)
+                for path, data in before.items():
+                    self.assertEqual(path.read_bytes(), data)
+                self.assertEqual(len(api._store.run('SELECT id FROM images WHERE id=?', (iid,))), 1)
+                self.assertEqual(list(Path(root).glob('.delete-*')), [])
+
+    def test_staging_failure_leaves_originals_and_database_intact(self):
+        import os
+        link = os.link
+        calls = []
+        def fail(source, destination):
+            calls.append(source)
+            if len(calls) == 2:
+                raise PermissionError('fixture link denied')
+            return link(source, destination)
+        with patch('app.os.link', side_effect=fail):
+            with self.assertRaisesRegex(PermissionError, 'fixture link denied'):
+                self.api.delete_images([self.iid], True)
+        for name, path in self.paths.items():
+            self.assertEqual(path.read_bytes(), self.bytes[name])
+        self.assertEqual(len(self.api._store.run('SELECT * FROM images')), 1)
+        self.assertEqual(list(self.root.glob('.delete-*')), [])
+
+    def test_large_root_batch_keeps_return_contract_without_reading_any_png(self):
+        store = self.api._store
+        row = store.run('SELECT * FROM images')[0]
+        ids = []
+        for index in range(150):
+            iid = f'large-root-{index}'
+            ids.append(iid)
+            for name, path in store.image_paths(dict(row, id=iid, filename=iid+'.png')).items():
+                path.write_bytes(self.bytes[name])
+            store.run('INSERT INTO images SELECT ?,?,title,snapshot,metadata,favorite,created FROM images WHERE id=?',
+                      (iid, iid+'.png', self.iid))
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('no bulk PNG reads')):
+            self.assertEqual(self.api.delete_images(ids, True), 150)
+        self.assertEqual([r['id'] for r in store.run('SELECT id FROM images')], [self.iid])
+        self.assertEqual(list(self.root.glob('.delete-*')), [])
+
+    def test_gallery_character_names_match_count_query_for_incremental_delete(self):
+        draft = copy.deepcopy(self.draft)
+        draft['characters'] = [{'name':' Alice ', 'positive':'', 'negative':''}, {'name':'Alice', 'positive':'', 'negative':''}, {'name':'Bob', 'positive':'', 'negative':''}]
+        iid = self.api._store.archive(fixture(color='#abcdef')[0], 'named', draft, folder='')
+        image = next(im for im in self.api.images('', False) if im['id'] == iid)
+        self.assertEqual(set(image['character_names']), {'Alice', 'Bob'})
+        self.assertEqual(len(image['character_names']), 2)
+
+    def test_exfat_hardlink_unsupported_falls_back_to_rename_staging_and_rollback(self):
+        import errno
+        self.api.create_folder('exfat-cleanup-dir')
+        iid = self.api._store.archive(fixture()[0], 'exfat', self.draft, folder='exfat-cleanup-dir')
+        paths = self.api._store.image_paths(self.api._store.run('SELECT * FROM images WHERE id=?', (iid,))[0])
+        self.api._store.run("CREATE TRIGGER deny_exfat_state BEFORE INSERT ON state BEGIN SELECT RAISE(ABORT,'fixture rollback'); END")
+        with patch('app.os.link', side_effect=OSError(errno.EINVAL, 'Incorrect function (exFAT)')), patch.object(Path, 'read_bytes', side_effect=AssertionError('no fallback PNG reads')):
+            with self.assertRaisesRegex(Exception, 'fixture rollback'):
+                self.api.delete_images([iid], True)
+            self.assertTrue(all(p.is_file() for p in paths.values()))
+            self.assertEqual(list(self.root.glob('.delete-*')), [])
+        self.api._store.run('DROP TRIGGER deny_exfat_state')
+        with patch('app.os.link', side_effect=OSError(errno.EINVAL, 'Incorrect function (exFAT)')), patch.object(Path, 'read_bytes', side_effect=AssertionError('no fallback PNG reads')):
+            self.assertEqual(self.api.delete_images([iid], True), 1)
+        self.assertFalse((self.root / 'images' / 'exfat-cleanup-dir').exists())
+        self.assertEqual(list(self.root.glob('.delete-*')), [])
+
+
 if __name__=='__main__': unittest.main(verbosity=2)

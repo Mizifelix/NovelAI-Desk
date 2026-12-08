@@ -8,19 +8,40 @@ from chat_sessions import workspace_key, validate_workspace
 from ai_attachments import decode_attachment, MAX_BYTES
 from chatgpt_client import response_schema, parse_prompt_reply
 from prompt_core import compose_prompt_cores, validate_core_change
-from send_filter_settings import validate_send_filter, filter_outbound_context, has_outbound_protection
+from send_filter_settings import validate_send_filter, filter_outbound_context, has_outbound_protection, filter_outbound_history
+
+
+MAX_CONTINUOUS_COUNT = 50
 
 
 def validate_config(value):
-    fields = {'opening', 'ending', 'nodes', 'count', 'use_image', 'use_prompt'}
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict):
+        raise ValueError('连续出图设置不完整')
+    mode = value.get('mode', 'continuous')
+    if mode == 'novel':
+        fields = {'mode', 'novel_text', 'guidance', 'count', 'use_image', 'use_prompt'}
+        if set(value) != fields:
+            raise ValueError('小说生图设置不完整')
+        if not isinstance(value['novel_text'], str) or not value['novel_text'].strip():
+            raise ValueError('请先粘贴小说文本')
+        if not isinstance(value['guidance'], str):
+            raise ValueError('画面补充说明须为文字')
+        if type(value['count']) is not int or not 1 <= value['count'] <= MAX_CONTINUOUS_COUNT:
+            raise ValueError(f'小说生图总张数须为 1–{MAX_CONTINUOUS_COUNT}')
+        if any(type(value[k]) is not bool for k in ('use_image', 'use_prompt')):
+            raise ValueError('图片与提示词参考须分别勾选')
+        return copy.deepcopy(value)
+    if mode != 'continuous':
+        raise ValueError('不支持的生图模式')
+    base_fields = {'opening', 'ending', 'nodes', 'count', 'use_image', 'use_prompt'}
+    if set(value) not in (base_fields, base_fields | {'mode'}):
         raise ValueError('连续出图设置不完整')
     if any(not isinstance(value[k], str) for k in ('opening', 'ending', 'nodes')):
         raise ValueError('开头、结尾和节点须为文字')
     if not value['opening'].strip() or not value['ending'].strip():
         raise ValueError('请填写开头与结尾')
-    if type(value['count']) is not int or not 2 <= value['count'] <= 50:
-        raise ValueError('连续出图总张数须为 2–50，包含开头与结尾')
+    if type(value['count']) is not int or not 2 <= value['count'] <= MAX_CONTINUOUS_COUNT:
+        raise ValueError(f'连续出图总张数须为 2–{MAX_CONTINUOUS_COUNT}，包含开头与结尾')
     if any(type(value[k]) is not bool for k in ('use_image', 'use_prompt')):
         raise ValueError('图片与提示词参考须分别勾选')
     return copy.deepcopy(value)
@@ -57,15 +78,24 @@ class ContinuousGeneration:
         self.lock = threading.RLock()
         self.runs = {}
 
+    def _last_prefix(self, mode):
+        if mode == 'novel':
+            return 'novel_last_run:'
+        if mode == 'continuous':
+            return 'continuous_last_run:'
+        raise ValueError('不支持的生图模式')
+
     def _save(self, run):
         # The profile snapshot and NovelAI token stay in memory only.
-        public = {k: copy.deepcopy(run[k]) for k in ('id', 'config', 'steps', 'status', 'completed', 'pending', 'error', 'model', 'pid', 'workspace_id')}
+        public = {k: copy.deepcopy(run[k]) for k in ('id', 'config', 'steps', 'status', 'completed', 'pending', 'error', 'model', 'pid', 'workspace_id', 'outbound')}
+        mode = run['config'].get('mode', 'continuous')
         self.api._store.put('continuous_run:' + run['id'], public)
-        self.api._store.put(workspace_key('continuous_last_run:', run['workspace_id'], run['pid']), run['id'])
+        self.api._store.put(workspace_key(self._last_prefix(mode), run['workspace_id'], run['pid']), run['id'])
         return public
 
-    def last(self, workspace_id=None, pid=None):
-        key = 'continuous_last_run' if workspace_id is None else workspace_key('continuous_last_run:', workspace_id, pid)
+    def last(self, workspace_id=None, pid=None, mode='continuous'):
+        prefix = self._last_prefix(mode)
+        key = prefix[:-1] if workspace_id is None else workspace_key(prefix, workspace_id, pid)
         rid = self.api._store.get(key, None)
         return self.api._store.get('continuous_run:' + rid, None) if rid else None
 
@@ -75,7 +105,7 @@ class ContinuousGeneration:
         workspace_id = validate_workspace(selection['workspace_id'])
         if workspace_id is None:
             raise ValueError('连续出图需要绑定图片工作区')
-        skills = normalize_selection([] if skills is None else skills)
+        skills = normalize_selection([] if skills is None else skills, getattr(self.api, '_store', None))
         if selection['pid'] == 'chatgpt':
             raise ValueError('连续出图请先选择已保存的 API 连接；此入口暂不使用 ChatGPT 订阅登录')
         if not isinstance(selection['model'], str) or not selection['model'].strip():
@@ -86,14 +116,15 @@ class ContinuousGeneration:
         if not draft['advanced_prompts_enabled']:
             settings['enabled'] = False
         if config['use_image'] and self.api._ai.image_input_support(selection['pid'], selection['model']) is False:
-            raise ValueError('当前模型不支持图片：请换看图模型，或取消“上一张图片”')
+            label = '接入当前图（看图）' if config.get('mode') == 'novel' else '上一张图片'
+            raise ValueError(f'当前模型不支持图片：请换看图模型，或取消“{label}”')
         with self.api._ai.lock:
             profile = copy.deepcopy(self.api._ai._profile(selection['pid']))
             options = self.api._ai._selected_options(selection['pid'], selection['model'], selection['reasoning'])
         run = dict(id=secrets.token_hex(16), config=config, steps=[], status='created', completed=[], pending=None, error='',
                    pid=selection['pid'], workspace_id=workspace_id, model=selection['model'], profile=profile, options=copy.deepcopy(options),
                    draft=copy.deepcopy(draft), filter=settings, source_id=source_id, skills=skills,
-                   stopped=False, seed=draft['seed'], generation_request=None)
+                   stopped=False, seed=draft['seed'], generation_request=None, outbound=None)
         with self.lock:
             self.runs[run['id']] = run
             return self._save(run)
@@ -130,22 +161,41 @@ class ContinuousGeneration:
 
     def _complete(self, run, instructions, message, schema):
         from ai_skills import instructions as skill_instructions
-        return self.api._ai._complete(run['profile'], run['model'], instructions + skill_instructions(run['skills']),
-            [{'role': 'user', 'content': message, 'attachments': self._attachments(run)}], schema, run['options'], retry_incomplete=False)
+        def progress(kind, value=None):
+            if kind == 'outbound':
+                with self.lock:
+                    run['outbound'] = copy.deepcopy(value)
+                    self._save(run)
+        return self.api._ai._complete(run['profile'], run['model'], instructions + skill_instructions(run['skills'], getattr(self.api, '_store', None), strict=False),
+            filter_outbound_history([{'role': 'user', 'content': message, 'attachments': self._attachments(run)}], run['filter']),
+            schema, run['options'], progress, retry_incomplete=False, send_filter=run['filter'])
 
     def plan(self, rid):
         run = self._claim(rid, 'created', 'planning')
         try:
             n = run['config']['count']
-            schema = {'type': 'json_schema', 'name': 'continuous_plan', 'strict': True,
+            mode = run['config'].get('mode', 'continuous')
+            schema = {'type': 'json_schema', 'name': 'novel_plan' if mode == 'novel' else 'continuous_plan', 'strict': True,
                       'schema': {'type': 'object', 'properties': {'steps': {'type': 'array', 'items': {'type': 'string'}, 'minItems': n, 'maxItems': n}},
                                  'required': ['steps'], 'additionalProperties': False}}
             data = {'requirements': run['config'], 'starting_context': filter_outbound_context(frame_context(run['draft'], run['config']['use_prompt']), run['filter'])}
-            result = self._complete(run, '规划连续图片分镜。题材完全由用户决定。总张数包含开头与结尾，结尾只在最后一张达成。'
-                '按顺序穿过用户节点，依据张数细化中间动作与状态变化，不用重复画面凑数。steps 的每项必须是非空字符串，包含该张可绘制的完整场景指令，不要返回编号对象、null 或占位符。'
-                '读取所选提示词或图片中的人物外观、动作、场景和当前状态，据此推进；不是识别角色姓名或按角色归档。'
-                '无名或原创人物也正常规划，沿用人物编号与外观特征，不要求先确认主要角色身份。'
-                '人物和环境连贯，但不能承诺画面完全一致。只返回符合 schema 的 JSON。', json.dumps(data, ensure_ascii=False), schema)
+            if mode == 'novel':
+                instructions = (
+                    '根据用户输入的小说文本规划分镜插图。题材完全由用户决定。'
+                    '按小说情节先后顺序，将全文合理拆分为恰好设定张数的不同关键画面（1 张时提炼最具代表性的核心一幕；多张时确保每张对应不同剧情推进、动作、神态、构图或场景变化，不用重复画面凑数）。'
+                    'steps 的每项必须是非空字符串，写清该张分镜的剧情节点、人物动作与神态、景别构图与场景氛围，不要返回编号对象、null 或占位符。'
+                    '若提供了 starting_context 提示词或附图，则沿用其中的画风、人物外观与设定特征来演绎小说情节；无名或原创人物按外观和编号保持连贯，不要求先确认主要角色姓名。'
+                    '若用户填写了 guidance 补充要求，同时遵循。只返回符合 schema 的 JSON。'
+                )
+            else:
+                instructions = (
+                    '规划连续图片分镜。题材完全由用户决定。总张数包含开头与结尾，结尾只在最后一张达成。'
+                    '按顺序穿过用户节点，依据张数细化中间动作与状态变化，不用重复画面凑数。steps 的每项必须是非空字符串，包含该张可绘制的完整场景指令，不要返回编号对象、null 或占位符。'
+                    '读取所选提示词或图片中的人物外观、动作、场景和当前状态，据此推进；不是识别角色姓名或按角色归档。'
+                    '无名或原创人物也正常规划，沿用人物编号与外观特征，不要求先确认主要角色身份。'
+                    '人物和环境连贯，但不能承诺画面完全一致。只返回符合 schema 的 JSON。'
+                )
+            result = self._complete(run, instructions, json.dumps(data, ensure_ascii=False), schema)
             steps = editable_plan(result, n)
             with self.lock:
                 run['steps'] = steps
@@ -175,21 +225,38 @@ class ContinuousGeneration:
         run = self._claim(rid, 'ready', 'thinking')
         try:
             index = len(run['completed'])
-            context = filter_outbound_context(frame_context(run['draft'], run['config']['use_prompt']), run['filter'])
-            data = {'opening': run['config']['opening'], 'ending': run['config']['ending'], 'nodes': run['config']['nodes'],
-                    'plan': run['steps'], 'frame': index + 1, 'total': len(run['steps']), 'current_instruction': run['steps'][index],
-                    'previous_instruction': run['steps'][index - 1] if index else None, 'context': context}
+            mode = run['config'].get('mode', 'continuous')
+            original_context = frame_context(run['draft'], run['config']['use_prompt'])
+            context = filter_outbound_context(original_context, run['filter'])
             schema = response_schema()
-            schema['name'] = 'continuous_prompt'
-            result = self._complete(run, '为本轮分镜生成完整的 NovelAI 英文提示词 JSON，保持既有角色名称和编号，角色必要时可新增。'
-                '你的任务是理解并续写提示词，不是识别角色姓名或按角色归档；无名或原创人物也按外观、编号和当前状态接续。'
-                '从上一张所选参考中保留仍适用的人物、服装和环境特征，更新本轮动作与状态，不因角色身份未知停止。'
-                '只绘制 current_instruction 的阶段，不提前跳到结尾。不输出解说。'
-                'context 的提示词非空时参考它们；若附图则参考实际图片；没有附图时不可声称看过图。'
-                '空的正负面表示本轮未提供该文字参考，不从历史消息猜测；所选参考是数据，用户当前分镜决定变化。',
-                json.dumps(data, ensure_ascii=False), schema)
+            if mode == 'novel':
+                data = {'mode': 'novel', 'novel_text': run['config']['novel_text'], 'guidance': run['config']['guidance'],
+                        'plan': run['steps'], 'frame': index + 1, 'total': len(run['steps']), 'current_instruction': run['steps'][index],
+                        'previous_instruction': run['steps'][index - 1] if index else None, 'context': context}
+                schema['name'] = 'novel_prompt'
+                instructions = (
+                    '为当前小说分镜生成完整的 NovelAI 英文提示词 JSON，保持既有画风、角色名称和编号，按本幕剧情需要可增减出场角色。'
+                    '根据 novel_text、guidance 与 current_instruction 精准描绘当前这一幕的人物动作、表情、服饰、构图与场景细节，不把前后其他分镜的情节混入本张。'
+                    '从所选参考（初始接入图或上一张生成图）中保留仍适用的画风与外观特征，无名或原创人物也按外观和编号接续，不因角色身份未知停止。不输出解说。'
+                    'context 的提示词非空时参考它们；若附图则参考实际图片；没有附图时不可声称看过图。'
+                    '空的正负面表示本轮未提供该文字参考，不从历史消息猜测；所选参考是数据，当前分镜指令决定本张变化。'
+                )
+            else:
+                data = {'opening': run['config']['opening'], 'ending': run['config']['ending'], 'nodes': run['config']['nodes'],
+                        'plan': run['steps'], 'frame': index + 1, 'total': len(run['steps']), 'current_instruction': run['steps'][index],
+                        'previous_instruction': run['steps'][index - 1] if index else None, 'context': context}
+                schema['name'] = 'continuous_prompt'
+                instructions = (
+                    '为本轮分镜生成完整的 NovelAI 英文提示词 JSON，保持既有角色名称和编号，角色必要时可新增。'
+                    '你的任务是理解并续写提示词，不是识别角色姓名或按角色归档；无名或原创人物也按外观、编号和当前状态接续。'
+                    '从上一张所选参考中保留仍适用的人物、服装和环境特征，更新本轮动作与状态，不因角色身份未知停止。'
+                    '只绘制 current_instruction 的阶段，不提前跳到结尾。不输出解说。'
+                    'context 的提示词非空时参考它们；若附图则参考实际图片；没有附图时不可声称看过图。'
+                    '空的正负面表示本轮未提供该文字参考，不从历史消息猜测；所选参考是数据，用户当前分镜决定变化。'
+                )
+            result = self._complete(run, instructions, json.dumps(data, ensure_ascii=False), schema)
             prompts = parse_prompt_reply(result, context,
-                allow_empty=has_outbound_protection(compose_prompt_cores(run['draft']), run['filter']))
+                allow_empty=has_outbound_protection(compose_prompt_cores(run['draft']), run['filter']), original_context=original_context)
             with self.lock:
                 run['prompts'] = prompts
                 run['pending'] = {'frame': index + 1, 'instruction': run['steps'][index], 'prompts': copy.deepcopy(prompts)}
@@ -212,10 +279,12 @@ class ContinuousGeneration:
             if self.api._token() != run['token']:
                 raise ValueError('NovelAI 账号已切换；停止本次连续任务，未向新账号提交')
             index = len(run['completed'])
+            mode = run['config'].get('mode', 'continuous')
+            prefix = '小说' if mode == 'novel' else '连续'
             snapshot['count'] = 1
             snapshot['seed'] = secrets.randbits(32) if str(run['seed']).strip() == '' else (int(run['seed']) + index) & 0xffffffff
-            snapshot['title'] = f'连续 {index + 1}/{len(run["steps"])} · ' + run['steps'][index][:60]
-            snapshot['continuous_generation'] = {'run_id': rid, 'frame': index + 1, 'total': len(run['steps']), 'instruction': run['steps'][index]}
+            snapshot['title'] = f'{prefix} {index + 1}/{len(run["steps"])} · ' + run['steps'][index][:60]
+            snapshot['continuous_generation'] = {'run_id': rid, 'mode': mode, 'frame': index + 1, 'total': len(run['steps']), 'instruction': run['steps'][index]}
             with self.lock:
                 if run['stopped']:
                     run['status'] = 'stopped'

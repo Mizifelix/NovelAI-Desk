@@ -1,6 +1,6 @@
 """法典图鉴（novelai.quicktagcloud.com）对接：按例图地址查出画师串并下载例图。
 
-只读取站点公开发布的数据与图片；数据按发布版本缓存在 data/quicktag-cache。
+只读取站点公开发布的数据与图片；数据按发布版本缓存在应用数据目录的 quicktag-cache 子目录。
 """
 import json
 import re
@@ -16,8 +16,15 @@ from artist_sections import classify_entry, V5_CODEXES
 
 SITE_URL = 'https://novelai.quicktagcloud.com/?c=artist_nai5_personal'
 ASSET_BASE = 'https://assets.quicktagcloud.com'
-IMAGE_RE = re.compile(r'^https://assets\.quicktagcloud\.com/(?P<kind>images|cards)/(?P<codex>[A-Za-z0-9_-]{1,80})/(?P<filename>[A-Za-z0-9_.-]{1,160}\.(?:jpe?g|png|webp))(?:\?[^#\s]*)?$')
+IMAGE_RE = re.compile(r'^https://assets\.quicktagcloud\.com/(?P<kind>images|cards|originals)/(?P<codex>[A-Za-z0-9_-]{1,80})/(?P<filename>[A-Za-z0-9_.-]{1,160}\.(?:jpe?g|png|webp))(?:\?[^#\s]*)?$')
 COMMUNITY_RE = re.compile(r'^https://(?:(?:novelai-strings\.quicktagcloud\.com/community/(?:img|protected-img)|novelai\.quicktagcloud\.com/r2/community/(?:img|protected-img))/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+\.(?:jpe?g|png|webp)|pub-a66b6b5ffa0d44a89eb7dd6fa1070b58\.r2\.dev/images/strings/[A-Za-z0-9_.-]+\.(?:jpe?g|png|webp))(?:\?[^#\s]*)?$')
+EXTERNAL_BASE = 'https://prompt-vault-gallery.pages.dev'
+EXTERNAL_RE = re.compile(r'^https://prompt-vault-gallery\.pages\.dev/images/[A-Za-z0-9_-]{1,160}\.(?:jpe?g|png|webp)(?:\?[^#\s]*)?$')
+# These image directories now contain entries split across the published catalogs.
+MOVED_ASSET_CATALOGS = {
+    'mengshen_pack': ('artist_nai45_personal',),
+    'nai5_community_pack': ('nai45_community_pack',),
+}
 POINTER_TTL = 1800
 MAX_JSON = 120 * 1024 * 1024
 MAX_IMAGE = 40 * 1024 * 1024
@@ -33,12 +40,14 @@ def _get(url, limit, timeout=60):
 
 
 def parse_image_url(url):
+    if isinstance(url, str) and EXTERNAL_RE.fullmatch(url):
+        return 'external', url.split('?', 1)[0]
     if isinstance(url, str) and COMMUNITY_RE.fullmatch(url):
         return 'community', url.split('?', 1)[0]
     match = IMAGE_RE.match(url if isinstance(url, str) else '')
     if not match:
         raise ValueError('不是法典图鉴的例图地址')
-    key = ('cards/' if match['kind'] == 'cards' else '') + match['filename']
+    key = (match['kind'] + '/' if match['kind'] != 'images' else '') + match['filename']
     return match['codex'], key
 
 
@@ -51,6 +60,8 @@ class QuickTagCatalog:
         self.indexes = {}
         self.community_index = None
         self.community_time = 0
+        self.external_index = None
+        self.external_time = 0
 
     def _community_index(self):
         if self.community_index is not None and time.time() - self.community_time < 30:
@@ -64,7 +75,7 @@ class QuickTagCatalog:
                 continue
             rating = str(source.get('rating') or source.get('level') or '').lower()
             entry = {**source, 'tags': source.get('prompt', ''), 'note': source.get('comment', ''),
-                     'path': [source.get('category', '')],
+                     'path': source['category'] if isinstance(source.get('category'), list) else [source.get('category', '')],
                      'rating': 'r18g' if rating == 'r18g' else 'nsfw' if source.get('nsfw') or rating in ('r18', 'nsfw', 'restricted') else 'safe'}
             for value in source.get('images', []):
                 item = {'file': value} if isinstance(value, str) else value
@@ -81,13 +92,42 @@ class QuickTagCatalog:
         self.community_time = time.time()
         return index
 
+    def _external_index(self):
+        if self.external_index is not None and time.time() - self.external_time < 30:
+            return self.external_index
+        data = json.loads(_get(EXTERNAL_BASE + '/data/prompt-vault.json', MAX_JSON))
+        if not isinstance(data, dict) or not isinstance(data.get('entries'), list):
+            raise ValueError('外部法典词条格式不正确')
+        index = {}
+        for entry in data['entries']:
+            images = entry.get('images') or ([{'path': entry['image']}] if entry.get('image') else [])
+            for image in images:
+                url = urljoin(EXTERNAL_BASE + '/', image['path'])
+                if not EXTERNAL_RE.fullmatch(url):
+                    raise ValueError('外部法典返回了未授权的例图地址')
+                index[url.split('?', 1)[0]] = (entry, image)
+        self.external_index = index
+        self.external_time = time.time()
+        return index
+
     def _release(self):
         if self.pointer is None or time.time() - self.pointer_time > POINTER_TTL:
             pointer = json.loads(_get(ASSET_BASE + '/data/v2/current.json', 1024 * 1024))
             manifest = pointer.get('manifest')
             if not isinstance(manifest, str) or not re.fullmatch(r'data/v2/releases/[A-Za-z0-9_-]+/manifest\.json', manifest):
                 raise ValueError('法典图鉴数据版本格式不正确')
-            self.pointer = {'release': pointer['release'], 'root': ASSET_BASE + '/' + str(PurePosixPath(manifest).parent)}
+            root = ASSET_BASE + '/' + str(PurePosixPath(manifest).parent)
+            codexes = json.loads(_get(root + '/codexes.json', 1024 * 1024))
+            if not isinstance(codexes, list):
+                raise ValueError('法典图鉴目录格式不正确')
+            aliases = {}
+            for codex in codexes:
+                ids = [codex['id'], *codex.get('aliases', [])]
+                if any(not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', value) for value in ids):
+                    raise ValueError('法典图鉴目录编号格式不正确')
+                aliases.update({value: codex['id'] for value in ids})
+            self.indexes.clear()
+            self.pointer = {'release': pointer['release'], 'root': root, 'aliases': aliases}
             self.pointer_time = time.time()
         return self.pointer
 
@@ -95,15 +135,16 @@ class QuickTagCatalog:
         if codex == 'community':
             return self._community_index()
         release = self._release()
+        data_codex = release['aliases'].get(codex, codex)
         key = (release['release'], codex)
         if key in self.indexes:
             return self.indexes[key]
         folder = self.cache / release['release']
-        path = folder / (codex + '.json')
+        path = folder / (data_codex + '.json')
         if path.is_file():
             raw = path.read_bytes()
         else:
-            raw = _get(release['root'] + '/' + codex + '.json', MAX_JSON, timeout=180)
+            raw = _get(release['root'] + '/' + data_codex + '.json', MAX_JSON, timeout=180)
             folder.mkdir(parents=True, exist_ok=True)
             temporary = path.with_name(path.name + '.new')
             temporary.write_bytes(raw)
@@ -118,24 +159,58 @@ class QuickTagCatalog:
         if not isinstance(entries, list):
             raise ValueError('法典图鉴词条格式不正确')
         index = {}
+        catalog_paths, ambiguous = {}, set()
         for entry in entries:
             if not isinstance(entry, dict):
+                continue
+            if codex != data_codex and (entry.get('assetCodexId') or data_codex) != codex:
                 continue
             images = entry.get('images') or ([{'path': entry.get('image'), 'rawTag': entry.get('tags')}] if entry.get('image') else [])
             for image in images:
                 if isinstance(image, dict) and isinstance(image.get('path'), str):
-                    index[image['path']] = (entry, image)
-                    index['cards/' + str(PurePosixPath(image['path']).with_suffix('.webp'))] = (entry, image)
-        self.indexes = {key: index}
+                    asset = entry.get('assetCodexId') or data_codex
+                    index[asset + '/' + image['path']] = (entry, image)
+                    index['cards/' + asset + '/' + str(PurePosixPath(image['path']).with_suffix('.webp'))] = (entry, image)
+                    original = image.get('original') or (entry.get('original') if image['path'] == entry.get('image') else None)
+                    if original:
+                        index['originals/' + asset + '/' + original] = (entry, image)
+                    if codex == data_codex and asset != data_codex:
+                        for prefix, name in (('', image['path']), ('cards/', str(PurePosixPath(image['path']).with_suffix('.webp'))), ('originals/', original)):
+                            if not name:
+                                continue
+                            catalog_path = prefix + data_codex + '/' + name
+                            if catalog_path in catalog_paths:
+                                ambiguous.add(catalog_path)
+                            catalog_paths[catalog_path] = (entry, image)
+        for catalog_path, value in catalog_paths.items():
+            if catalog_path not in ambiguous:
+                index.setdefault(catalog_path, value)
+        self.indexes[key] = index
         return index
 
-    def lookup(self, url):
-        codex, filename = parse_image_url(url)
+    def _find(self, url):
+        asset, filename = parse_image_url(url)
         with self.lock:
-            found = self._index(codex).get(filename)
+            if asset in ('community', 'external'):
+                index = self._community_index() if asset == 'community' else self._external_index()
+                found = index.get(filename)
+                return (*found, 'community' if asset == 'community' else 'mengshen_r18') if found else None
+            if filename.startswith(('cards/', 'originals/')):
+                kind, name = filename.split('/', 1)
+                key = kind + '/' + asset + '/' + name
+            else:
+                key = asset + '/' + filename
+            for catalog in (asset, *MOVED_ASSET_CATALOGS.get(asset, ())):
+                found = self._index(catalog).get(key)
+                if found is not None:
+                    return (*found, self._release()['aliases'].get(catalog, catalog))
+        return None
+
+    def lookup(self, url):
+        found = self._find(url)
         if found is None:
             raise ValueError('在法典图鉴数据里找不到这张例图，可能是网站刚更新，请稍后再试')
-        entry, image = found
+        entry, image, codex = found
         text = str(image.get('rawTag') or entry.get('tags') or '').strip()
         if not text:
             raise ValueError('这张例图没有画师串')
@@ -144,12 +219,10 @@ class QuickTagCatalog:
                 'codex': codex, 'filename': image['path'], 'section': classify_entry(codex, entry)}
 
     def entry(self, url):
-        codex, filename = parse_image_url(url)
-        with self.lock:
-            found = self._index(codex).get(filename)
+        found = self._find(url)
         if found is None:
             raise ValueError('在法典图鉴数据里找不到这张例图，可能已下架或网站刚更新，请刷新后再试')
-        entry, image = found
+        entry, image, codex = found
         text = lambda value: '' if value is None else str(value)
         character_prompts = image['characterPrompts'] if isinstance(image.get('characterPrompts'), list) else entry.get('characterPrompts') or []
         characters = []
@@ -199,19 +272,17 @@ class QuickTagCatalog:
         return result
 
     def fetch_image(self, url):
-        codex, key = parse_image_url(url)
+        found = self._find(url)
+        if found is None:
+            raise ValueError('例图已下架或没有公开来源，请刷新法典后再试')
+        entry, image, codex = found
         if codex == 'community':
-            with self.lock:
-                found = self._index(codex).get(key)
-            if found is None:
-                raise ValueError('社区图片已下架或没有公开来源')
-            url = found[1]['path']
-        elif key.startswith('cards/'):
-            with self.lock:
-                found = self._index(codex).get(key)
-            if found is None:
-                raise ValueError('在法典图鉴数据里找不到这张例图，可能是网站刚更新，请稍后再试')
-            url = ASSET_BASE + '/images/' + codex + '/' + found[1]['path']
+            url = image['path']
+        elif EXTERNAL_RE.fullmatch(url):
+            url = urljoin(EXTERNAL_BASE + '/', image['path'])
+        else:
+            url = ASSET_BASE + '/images/' + (entry.get('assetCodexId') or codex) + '/' + image['path']
+        parse_image_url(url)
         return _get(url, MAX_IMAGE)
 
 
@@ -219,7 +290,7 @@ class QuickTagCatalog:
 INJECT_JS = r"""
 (()=>{
 if(window.__naiDeskArtist)return;window.__naiDeskArtist=true;
-const RE=/^https:\/\/(?:assets\.quicktagcloud\.com\/(?:images|cards)\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+|(?:novelai-strings\.quicktagcloud\.com\/community\/(?:img|protected-img)|novelai\.quicktagcloud\.com\/r2\/community\/(?:img|protected-img))\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+|pub-a66b6b5ffa0d44a89eb7dd6fa1070b58\.r2\.dev\/images\/strings\/[A-Za-z0-9_.-]+)\.(?:jpe?g|png|webp)(?:\?|$)/;
+const RE=/^https:\/\/(?:assets\.quicktagcloud\.com\/(?:images|cards|originals)\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+|(?:novelai-strings\.quicktagcloud\.com\/community\/(?:img|protected-img)|novelai\.quicktagcloud\.com\/r2\/community\/(?:img|protected-img))\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+|prompt-vault-gallery\.pages\.dev\/images\/[A-Za-z0-9_-]+|pub-a66b6b5ffa0d44a89eb7dd6fa1070b58\.r2\.dev\/images\/strings\/[A-Za-z0-9_.-]+)\.(?:jpe?g|png|webp)(?:\?|$)/;
 const css=document.createElement('style');css.textContent=`
 #naiDeskBar{position:fixed;z-index:2147483646;display:none;gap:6px;max-width:calc(100vw - 12px);flex-wrap:wrap}
 #naiDeskBar button{display:inline-flex;align-items:center;gap:4px;padding:7px 11px;border:0;border-radius:999px;background:#2c2822;color:#fbf6ec;font:600 12.5px/1 system-ui,'Microsoft YaHei UI',sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.35);cursor:pointer;transition:background .15s,transform .1s;white-space:nowrap}
@@ -239,7 +310,7 @@ const toast=document.createElement('div');toast.id='naiDeskToast';document.docum
 let current=null,saved=new Set(),timer=0,busy='';
 const file=src=>{
   const clean=src.split('?')[0];
-  if(clean.includes('/community/'))return clean.replace(/\.(?:preview-q80\.webp|orig\.png)$/i,'');
+  if(clean.includes('/community/'))return clean.replace(/\.(?:preview-q80\.webp|orig\.png|webp|png|jpe?g)$/i,'');
   return clean.split('/').pop().replace(/\.(?:jpe?g|png|webp)$/i,'');
 };
 const api=()=>window.pywebview&&window.pywebview.api;

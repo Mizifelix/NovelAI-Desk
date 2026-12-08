@@ -70,7 +70,7 @@ class RequestTrace:
                 state['usage'].update(value)
                 if value.get('speed'):
                     state['speed'] = value['speed']
-            elif kind in ('finish_reason', 'service_tier', 'speed', 'request_options', 'input_text'):
+            elif kind in ('finish_reason', 'service_tier', 'speed', 'request_options', 'input_text', 'outbound'):
                 state[kind] = copy.deepcopy(value)
             else:
                 self._stage(kind)

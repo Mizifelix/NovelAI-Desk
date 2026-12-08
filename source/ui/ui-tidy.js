@@ -3,20 +3,26 @@ let reverseThumbKey='',reverseThumbEpoch=0;
 
 function tidyAIPanel(){
   const panel=$('chatPanel');if(!panel||panel.dataset.tidy)return;
+  const sourceRow=panel.querySelector('.ai-source-row'),composer=panel.querySelector('.v2-ai-composer');
+  if(!sourceRow||!composer)return;
   panel.dataset.tidy='1';
   // 连接卡：平台 / 模型 / 模型选项 / 快捷预设
   const card=document.createElement('section');card.className='ai-connect-card';card.setAttribute('aria-label','AI 连接与模型');
-  const sourceRow=panel.querySelector('.ai-source-row');
   sourceRow.before(card);
   const label=panel.querySelector('.ai-source-label');if(label)card.append(label);
-  card.append(sourceRow,$('apiModelControls'),$('chatModelControls'),$('aiSettingsDetails'));
-  if($('aiQuickPresetBar'))card.append($('aiQuickPresetBar'));
-  const settingsLabel=document.createElement('span');settingsLabel.className='ai-settings-label';settingsLabel.textContent='更多设置';
-  settingsLabel.title='模式、思考、速度、账号、手填模型 ID';
-  $('aiSettingsSummary').before(settingsLabel);
+  for(const node of [sourceRow,$('apiModelControls'),$('chatModelControls'),$('aiSettingsDetails'),$('aiQuickPresetBar')]){
+    if(node)card.append(node);
+  }
+  const settingsSummary=$('aiSettingsSummary');
+  if(settingsSummary&&!panel.querySelector('.ai-settings-label')){
+    const settingsLabel=document.createElement('span');settingsLabel.className='ai-settings-label';settingsLabel.textContent='更多设置';
+    settingsLabel.title='模式、思考、速度、账号、手填模型 ID';
+    settingsSummary.before(settingsLabel);
+  }
   // 手填模型 ID 不常用，收进“更多设置”
-  if($('apiCustomModel')){
-    $('aiSettingsDetails').querySelector('.ai-settings-body').prepend($('apiCustomModel'));
+  const settingsBody=$('aiSettingsDetails')?.querySelector('.ai-settings-body');
+  if($('apiCustomModel')&&settingsBody&&$('apiModelControls')){
+    settingsBody.prepend($('apiCustomModel'));
     // 只对 API 连接显示，跟随原模型区的显示状态
     const sync=()=>{$('apiCustomModel').hidden=$('apiModelControls').hidden;};
     new MutationObserver(sync).observe($('apiModelControls'),{attributes:true,attributeFilter:['hidden']});sync();
@@ -24,18 +30,20 @@ function tidyAIPanel(){
   // 当前对话标题与“对话”列表中高亮的一项相同（列表内也有改名），收起这一行节省高度
   panel.querySelector('.chat-conversation-current')?.classList.add('tidy-collapsed');
   // 输入工具行：附件 / 固定指令 / 参考当前图片 / AI 填入后生图
-  const composer=panel.querySelector('.v2-ai-composer');
-  const tools=document.createElement('div');tools.className='ai-composer-tools';
   const controls=composer.querySelector('.chat-controls'),current=composer.querySelector('.prompt-paste-tool-row');
-  controls.before(tools);
-  tools.append(...controls.children);
-  if(current)tools.append(...current.children);
-  const auto=panel.querySelector('.ai-auto-generation');
-  if(auto){
-    const promptTools=document.createElement('div');promptTools.className='ai-prompt-tools';
-    promptTools.append($('chatFixedPrompt'),auto);tools.append(promptTools);
+  if(controls){
+    const tools=document.createElement('div');tools.className='ai-composer-tools';
+    controls.before(tools);
+    tools.append(...controls.children);
+    if(current)tools.append(...current.children);
+    const auto=panel.querySelector('.ai-auto-generation');
+    if(auto&&$('chatFixedPrompt')){
+      const promptTools=document.createElement('div');promptTools.className='ai-prompt-tools';
+      promptTools.append($('chatFixedPrompt'),auto);tools.append(promptTools);
+    }
+    controls.remove();
   }
-  controls.remove();if(current)current.remove();
+  if(current)current.remove();
   // 反推：缩略图与能力提示
   const drop=$('reversePromptDrop');
   if(drop&&!$('reverseExampleThumb')){
@@ -43,9 +51,9 @@ function tidyAIPanel(){
     thumb.innerHTML='<img id="reverseExampleThumb" alt="示例图" hidden><span id="reverseThumbEmpty">拖入 / 粘贴</span>';
     drop.prepend(thumb);
     const hint=document.createElement('div');hint.id='reverseCapability';hint.className='reverse-capability';
-    const model=$('reversePromptModel');model.replaceWith(hint);hint.append(model);
+    const model=$('reversePromptModel');if(model){model.replaceWith(hint);hint.append(model);}
     const badge=document.createElement('span');badge.id='reverseSummaryBadge';badge.className='reverse-summary-badge';
-    $('reversePromptPanel').querySelector('summary').append(badge);
+    $('reversePromptPanel')?.querySelector('summary')?.append(badge);
   }
 }
 
@@ -80,8 +88,11 @@ function tidyReverseUI(){
   });
 }
 
+let uiTidyBound=false;
 function bindUITidy(){
   tidyAIPanel();
+  if(uiTidyBound)return;
+  uiTidyBound=true;
   if(typeof syncReversePromptUI==='function'){
     const original=syncReversePromptUI;
     syncReversePromptUI=function(...args){const result=original.apply(this,args);tidyReverseUI();return result;};
@@ -103,12 +114,3 @@ function bindUITidy(){
   });
   tidyReverseUI();
 }
-
-window.addEventListener('pywebviewready',()=>{
-  const wait=(tries=0)=>{
-    if(api&&$('reversePromptPanel')&&$('aiQuickPresetBar')&&document.querySelector('.v2-ai-composer')&&$('aiAutoGenerate'))bindUITidy();
-    else if(tries<200)setTimeout(()=>wait(tries+1),30);
-    else bindUITidy();
-  };
-  wait();
-});

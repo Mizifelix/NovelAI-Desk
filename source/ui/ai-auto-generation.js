@@ -3,31 +3,49 @@ let aiAutoGenerateEnabled=false;
 const aiAutoGenerationRequests=new Set();
 async function rememberAIAppliedTarget(target,plan,applied,request=null){
   if(!request)return;
-  const receipt=applied?{enabled:aiAutoGenerateEnabled,snapshot:null,error:null}:null;
+  const sourceWorkspace=target.kind==='image'?'image:'+target.image_id:target.kind==='workflow'?`workflow:${target.project_id}:${target.scene_id}`:'draft';
+  const receipt=applied?{enabled:aiAutoGenerateEnabled,...captureWorkspaceSendFilter(sourceWorkspace),snapshot:null,error:null}:null;
   request.autoGenerationReceipt=receipt;
   if(!receipt?.enabled)return;
   try{receipt.snapshot=await api.ai_auto_generation_snapshot(target,plan);}
   catch(error){receipt.error=error.message||String(error);}
 }
 function syncAIAutoGenerationUI(){
-  const input=$('aiAutoGenerate');if(!input)return;
-  input.checked=aiAutoGenerateEnabled;
-  input.closest('label').classList.toggle('active',aiAutoGenerateEnabled);
+  const input=$('aiAutoGenerate');
+  if(input){
+    input.checked=aiAutoGenerateEnabled;
+    input.closest('label').classList.toggle('active',aiAutoGenerateEnabled);
+  }
+  const btn=$('conciseAutoGenToggle');
+  if(btn){
+    btn.setAttribute('aria-pressed',String(!!aiAutoGenerateEnabled));
+    btn.classList.toggle('is-on',!!aiAutoGenerateEnabled);
+    btn.textContent=aiAutoGenerateEnabled?'填入后生图 · 开':'填入后生图 · 关';
+  }
+  if(typeof syncV2AIComposer==='function')syncV2AIComposer();
+  if(typeof renderConcisePromptFeed==='function')renderConcisePromptFeed();
+}
+async function toggleAIAutoGenerate(next){
+  const before=aiAutoGenerateEnabled,input=$('aiAutoGenerate'),btn=$('conciseAutoGenToggle');
+  aiAutoGenerateEnabled=!!next;
+  if(input)input.disabled=true;if(btn)btn.disabled=true;
+  syncAIAutoGenerationUI();
+  try{await api.save_ai_auto_generate(aiAutoGenerateEnabled);}
+  catch(error){aiAutoGenerateEnabled=before;syncAIAutoGenerationUI();toast('自动生图开关未保存：'+(error.message||String(error)),true);}
+  finally{if(input)input.disabled=false;if(btn)btn.disabled=false;}
 }
 function bindAIAutoGeneration(enabled){
-  aiAutoGenerateEnabled=enabled;
-  const label=document.createElement('label');label.className='ai-auto-generation';
-  label.title='开启后，AI 成功填入提示词时，按对应任务当前参数自动生成；手动输入或切图不会触发。';
-  label.innerHTML='<input id="aiAutoGenerate" type="checkbox"><span>AI 填入后生图</span>';
-  $('imagePromptVersions').after(label);
+  aiAutoGenerateEnabled=!!enabled;
+  if(!$('aiAutoGenerate')){
+    const label=document.createElement('label');label.className='ai-auto-generation';
+    label.title='开启后，AI 成功填入提示词时，按对应任务当前参数自动生成；手动输入或切图不会触发。';
+    label.innerHTML='<input id="aiAutoGenerate" type="checkbox"><span>AI 填入后生图</span>';
+    $('imagePromptVersions').after(label);
+  }
   const input=$('aiAutoGenerate');
-  input.onchange=async()=>{
-    const before=aiAutoGenerateEnabled,next=input.checked;
-    aiAutoGenerateEnabled=next;input.disabled=true;syncAIAutoGenerationUI();
-    try{await api.save_ai_auto_generate(next);}
-    catch(error){aiAutoGenerateEnabled=before;syncAIAutoGenerationUI();toast('自动生图开关未保存：'+(error.message||String(error)),true);}
-    finally{input.disabled=false;}
-  };
+  input.onchange=()=>toggleAIAutoGenerate(input.checked);
+  const btn=$('conciseAutoGenToggle');
+  if(btn)btn.onclick=()=>toggleAIAutoGenerate(!aiAutoGenerateEnabled);
   syncAIAutoGenerationUI();
 }
 function publishAIGenerationStatus(request,status,message,task=null){
@@ -63,7 +81,8 @@ async function maybeAutoGenerateAI(request){
       return frame;
     });
     task={id:++generationJobSerial,imageId:request.target.kind==='image'?request.target.image_id:null,
-      job,filter:clone(snapshot.filter),frames,folder:snapshot.folder,count,started:0,completed:0,cancelled:false,pending:new Set(),states:{},failed:[]};
+      sourceWorkspace:receipt.sourceWorkspace,sourceLocalFilter:clone(receipt.sourceLocalFilter),
+      job,filter:mergeWorkspaceSendFilter(snapshot.filter,receipt.sourceLocalFilter),frames,folder:snapshot.folder,count,started:0,completed:0,cancelled:false,pending:new Set(),states:{},failed:[]};
     request.autoGenerationTaskId=task.id;
     void publishAIGenerationStatus(request,'submitted','已提交自动生图',task);
     const completion=runGenerationTask(task,false);

@@ -1,0 +1,19 @@
+/* Seamless non-modal in-app guide popover */
+.app-guide-btn[aria-expanded="true"]{border-color:var(--accent);color:var(--accent);background:#b4c5ff18}
+.app-guide-popover{position:fixed;z-index:96;width:min(540px,calc(100vw - 24px));max-height:calc(100vh - 84px);display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--panel);color:var(--text);box-shadow:0 14px 40px #0006;box-sizing:border-box}
+.app-guide-head{display:flex;align-items:center;gap:8px}
+.app-guide-head strong{font-size:13px;font-weight:600}
+.app-guide-head small{color:var(--muted);font-size:11px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-guide-head .icon-btn{padding:2px 7px;font-size:16px;line-height:1}
+.app-guide-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.app-guide-search{flex:1;min-width:160px;padding:6px 9px;font-size:12px;border:1px solid var(--line);border-radius:7px;background:var(--field);color:var(--text)}
+.app-guide-tabs{display:flex;gap:4px;flex-wrap:wrap}
+.app-guide-tabs button{padding:4px 9px;font-size:11px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted)}
+.app-guide-tabs button.active{border-color:var(--accent);color:var(--accent);background:#b4c5ff15}
+.app-guide-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:7px;padding-right:2px}
+.app-guide-card{padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--field)}
+.app-guide-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.app-guide-card-head strong{font-size:12px;font-weight:600;color:var(--accent)}
+.app-guide-card-head span{font-size:10px;color:var(--muted);padding:1px 6px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
+.app-guide-card p{margin:0;font-size:12px;line-height:1.55;color:var(--text)}
+.app-guide-empty{padding:24px 10px;text-align:center;color:var(--muted);font-size:12px}

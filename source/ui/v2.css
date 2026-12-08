@@ -1,13 +1,20 @@
 /* Charcoal skin. Preserve existing pane, task and prompt semantics. */
-.workspace26.workspace-v2 .v2-ai-composer{position:sticky;bottom:0;z-index:3;display:flex;flex-direction:column;gap:7px;flex-shrink:0;background:#1d1c1a;padding-top:9px;border-top:1px solid #3b3833}
+.workspace26.workspace-v2 .v2-ai-composer{container-type:inline-size;min-width:0;position:sticky;bottom:0;z-index:3;display:flex;flex-direction:column;gap:7px;flex-shrink:0;background:#1d1c1a;padding-top:9px;border-top:1px solid #3b3833}
 .workspace26.workspace-v2 .v2-ai-target{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c6b999;font-size:11px;font-weight:500}
-.workspace26.workspace-v2 .v2-ai-quick-actions{display:flex;gap:5px;flex-wrap:wrap}
-.workspace26.workspace-v2 .v2-ai-quick-actions button{flex:1;font-size:10px;padding:4px 6px;min-height:28px}
+.workspace26.workspace-v2 .v2-ai-quick-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;min-width:0;flex-shrink:0}
+.workspace26.workspace-v2 .v2-ai-quick-actions button{min-width:0;white-space:nowrap;font-size:10px;padding:4px 6px;min-height:28px}
+.workspace26.workspace-v2 .v2-ai-quick-actions [data-v2-ai-action="viewpoint"]{grid-column:1}
+.workspace26.workspace-v2 #v2ReplaceCleanToggle{grid-column:2}
+@container (min-width:420px){
+  .workspace26.workspace-v2 .v2-ai-quick-actions{grid-template-columns:repeat(5,minmax(0,1fr)) max-content}
+  .workspace26.workspace-v2 .v2-ai-quick-actions [data-v2-ai-action="viewpoint"],.workspace26.workspace-v2 #v2ReplaceCleanToggle{grid-column:auto}
+}
 .workspace26.workspace-v2 .v2-ai-composer .chat-controls{padding:0;justify-content:space-between}
 .workspace26.workspace-v2 .v2-ai-composer #chatStatus:empty{display:none}
 .workspace26.workspace-v2 .v2-ai-composer .prompt-paste-tool-row{padding:0}
 .workspace26.workspace-v2 .v2-ai-composer #chatSend{width:100%;min-height:40px}
 body.workspace26.workspace-v2{--bg:#161514;--panel:#1d1c1a;--field:#181715;--line:#3b3833;--border:#3b3833;--muted:#aaa69e;--text:#e9e6df;--accent:#ded8cb;--green:#80bca5;background:var(--bg);color:var(--text);color-scheme:dark}
+body.workspace26.workspace-v2.concise-mode-on{--concise-surface:#181715}
 .workspace26.workspace-v2::before{display:none}
 .workspace26.workspace-v2 .topbar{height:54px;padding:0 16px;background:var(--bg);border-color:var(--line);box-shadow:none}
 .workspace26.workspace-v2 .topbar-left{gap:18px}
@@ -35,10 +42,6 @@ body.workspace26.workspace-v2{--bg:#161514;--panel:#1d1c1a;--field:#181715;--lin
 .workspace26.workspace-v2 .v2-workspace-context:disabled{color:var(--muted)}
 .workspace26.workspace-v2 .panel,.workspace26.workspace-v2 .left-sidebar,.workspace26.workspace-v2 .viewer{background:var(--panel);border-color:var(--line);border-radius:8px;box-shadow:none}
 .workspace26.workspace-v2 .workspace{padding:8px 10px 10px}
-.workspace26.workspace-v2.ai-hidden .workspace{grid-template-columns:minmax(360px,1fr) 8px var(--preview-pane-width,420px)}
-.workspace26.workspace-v2.focus-editor .workspace{grid-template-columns:minmax(0,1fr)}
-.workspace26.workspace-v2.focus-editor .editor{grid-column:1/-1;min-width:0;width:100%}
-.workspace26.workspace-v2.focus-editor #leftSidebar,.workspace26.workspace-v2.focus-editor .viewer,.workspace26.workspace-v2.focus-editor .workspace-divider{display:none}
 .workspace26.workspace-v2 .workspace-divider::after{background:#514b42}
 .workspace26.workspace-v2 .workspace-divider:hover::after,.workspace26.workspace-v2 .workspace-divider:focus-visible::after{background:#d1b15e}
 .workspace26.workspace-v2 .left-sidebar{padding:10px;gap:10px}
@@ -63,6 +66,7 @@ body.workspace26.workspace-v2{--bg:#161514;--panel:#1d1c1a;--field:#181715;--lin
 .workspace26.workspace-v2 .editor-quickbar{background:#24221e;border-color:var(--line);gap:5px;padding:8px 10px}
 .workspace26.workspace-v2 .editor-quickbar button{flex:1 1 auto;min-height:31px;padding:5px 8px;font-size:11px}
 .workspace26.workspace-v2 .editor-quickbar #promptInspectorBtn{order:4}
+.workspace26.workspace-v2 .editor-quickbar #promptInspectorAIAuditBtn{order:5}
 .workspace26.workspace-v2 .editor-scroll{padding:14px;gap:18px;scrollbar-color:#5d574d transparent}
 .workspace26.workspace-v2 .editor-heading{height:auto;min-height:34px}
 .workspace26.workspace-v2 #draftTitle{background:transparent;border:0;color:#eee9df;font-size:16px;min-width:70px}
@@ -125,7 +129,11 @@ body.workspace26.workspace-v2{--bg:#161514;--panel:#1d1c1a;--field:#181715;--lin
 .workspace26.workspace-v2 .ai-request-panel details{border-color:#4c4336}
 .workspace26.workspace-v2 .image-prompt-versions{margin-bottom:2px}
 .workspace26.workspace-v2 #imagePromptVersions #promptCompareOpen{border-left-color:#514737}
-.workspace26.workspace-v2 .viewer{overflow-y:auto}
+.workspace26.workspace-v2 .viewer{overflow:hidden;min-height:0;display:flex;flex-direction:column}
+.workspace26.workspace-v2 .viewer.gallery-collapsed #gallerySection{display:none!important}
+.workspace26.workspace-v2 .viewer.gallery-collapsed #imageStage{flex:1 1 0;min-height:120px}
+.workspace26.workspace-v2 .viewer.gallery-collapsed #galleryDivider{display:flex;align-items:center;justify-content:center;flex:0 0 22px;height:22px;min-height:22px;margin-top:auto;cursor:pointer;font-size:11px}
+.workspace26.workspace-v2 .viewer.gallery-collapsed #galleryDivider::after{display:none}
 .workspace26.workspace-v2 .viewer-heading{padding:8px 11px;min-height:44px}
 .workspace26.workspace-v2 #imageTitle{background:#171613;color:#ded5c5;border-color:#40392f;max-width:none}
 .workspace26.workspace-v2 .image-stage{background:#131210;background-image:none;border-color:#39342c;border-radius:6px}
@@ -203,3 +211,10 @@ body.workspace26.workspace-v2{--bg:#161514;--panel:#1d1c1a;--field:#181715;--lin
 .lineage-node{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
 #imageLineageDialog{width:min(580px,90vw)}
 #lineageParentSearch{margin-bottom:6px}
+
+.workspace26.workspace-v2 .ai-review-card{max-width:100%;box-sizing:border-box}.workspace26.workspace-v2 .ai-review-card button{padding:4px 7px;font-size:11px}
+
+.workspace26.workspace-v2 .workspace-pane-handle{background:transparent;border-color:transparent;border-radius:4px;color:var(--muted)}
+
+.workspace26.workspace-v2 .v2-ai-quick-actions button{color:var(--text);border:1px solid #7b8493;background:var(--field);opacity:1}
+.workspace26.workspace-v2 .v2-ai-quick-actions button:not(:disabled):hover{border-color:var(--gold);color:var(--gold)}

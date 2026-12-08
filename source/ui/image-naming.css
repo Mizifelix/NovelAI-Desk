@@ -1,6 +1,9 @@
 .workspace26.workspace-v2 .image-ai-name-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 11px 6px;flex-shrink:0;min-width:0}
-.workspace26.workspace-v2 #imageAINameMode{width:114px;min-width:98px;min-height:30px;padding:4px 6px;font-size:11px;background:#191816;border-color:#494032}
-.workspace26.workspace-v2 #imageAINameBtn,.workspace26.workspace-v2 #imageAIOrganizeBtn{min-height:30px;flex:0 0 auto;padding:5px 10px}
+.workspace26.workspace-v2 #imageAINameMode{width:110px;min-width:96px;min-height:30px;padding:4px 6px;font-size:11px;background:#191816;border-color:#494032}
+.workspace26.workspace-v2 #imageAICharacterBtn,.workspace26.workspace-v2 #imageAIOrganizeBtn,.workspace26.workspace-v2 #imageAIOrganizeAll{min-height:30px;flex:0 0 auto;padding:5px 10px}
+.workspace26.workspace-v2 .image-parallel-inline{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
+.workspace26.workspace-v2 .image-parallel-inline input{width:52px;min-height:26px;padding:3px 6px;font-size:11px;text-align:center}
+.workspace26.workspace-v2 #imageAIParallelScope{min-height:26px;padding:3px 6px;font-size:11px}
 .workspace26.workspace-v2 .image-ai-model-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 11px 7px;flex-shrink:0;min-width:0}
 .workspace26.workspace-v2 .image-ai-model-row select,.workspace26.workspace-v2 .image-ai-model-row input{width:0;min-width:115px;flex:1;min-height:30px;padding:4px 6px;font-size:11px;background:#191816;border-color:#494032}
 .workspace26.workspace-v2 #imageAINameModel{flex:1.4;text-overflow:ellipsis}
@@ -15,6 +18,13 @@
 .workspace26.workspace-v2 #imageAIOrganizeBatchStatus{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 
 .workspace26.workspace-v2 .image-ai-all-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 11px 7px;flex-shrink:0}
+.workspace26.workspace-v2 .image-ai-unify-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 11px 7px;flex-shrink:0}
+.workspace26.workspace-v2 #unifySimilarScope{min-height:26px;padding:3px 6px;font-size:11px;flex:1 1 120px;min-width:0}
+.workspace26.workspace-v2 #unifySimilarBtn{min-height:26px;padding:4px 9px;font-size:11px;flex:0 0 auto}
+.workspace26.workspace-v2 #batchUnifiedRoleInput{min-width:155px;max-width:210px;min-height:26px;padding:3px 7px;font-size:11px}
+.workspace26.workspace-v2 #batchUnifiedNameInput{min-width:140px;max-width:210px;min-height:26px;padding:3px 7px;font-size:11px}
+.workspace26.workspace-v2 .batch-unify-folder-toggle{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
+.workspace26.workspace-v2 .batch-unify-folder-toggle input{width:auto}
 .workspace26.workspace-v2 #imageAINameBatchStatus{flex-basis:100%;color:var(--muted);font-size:11px}
 .workspace26.workspace-v2 #imageAINameBatchStatus:empty{display:none}
 .workspace26.workspace-v2 .image-ai-tools{margin:0 11px 7px;border:1px solid var(--line);border-radius:7px;flex-shrink:0;min-width:0}
