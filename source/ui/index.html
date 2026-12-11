@@ -42,7 +42,7 @@
       <label class="ai-source-label" for="aiProvider">平台</label><div class="ai-source-row"><select id="aiProvider" aria-label="选择 AI 连接"><option value="chatgpt">ChatGPT · 订阅</option></select><button id="aiSettings" type="button" class="quiet" title="管理 AI 连接">连接</button></div>
       <section class="chat-conversations" aria-label="独立对话"><div class="chat-conversation-toolbar"><button type="button" id="chatConversationToggle" class="chat-conversation-toggle" aria-expanded="false" aria-controls="chatConversationList"><span id="chatCurrentConversationLabel">新对话</span><span aria-hidden="true">⌄</span></button><button type="button" id="chatNew" class="quiet" title="新建对话" aria-label="新建对话">＋</button><button type="button" id="chatNewReplaceOldToggle" class="quiet chat-new-replace-toggle" role="switch" aria-checked="false" aria-label="开新窗口自动去掉旧窗口" title="开启后，点「＋」新开窗口会自动去掉上一个旧对话窗口（减少旧历史重复耗 Token）">删旧</button></div><nav id="chatConversationList" class="chat-conversation-list" aria-label="选择历史对话" hidden></nav></section>
       <details id="aiSettingsDetails" class="ai-settings-fold"><summary><span id="aiSettingsSummary">模型与账号</span></summary><div class="ai-settings-body">
-      <div id="apiModelControls" class="api-model-controls" hidden><div class="api-model-row"><label>模型<select id="apiModelPicker" aria-label="选择 API 模型"><option value="">选择模型…</option></select></label><button id="apiRefreshModels" type="button" class="quiet" title="刷新模型列表" aria-label="刷新模型列表">刷新</button></div><details id="apiCustomModel"><summary>手填模型 ID</summary><input id="apiModel" list="apiModelList" placeholder="自定义模型 ID" aria-label="自定义 API 模型 ID"><datalist id="apiModelList"></datalist></details></div>
+      <div id="apiModelControls" class="api-model-controls" hidden><div class="api-model-row"><label>模型<select id="apiModelPicker" aria-label="选择 API 模型"><option value="">选择模型…</option></select></label><button id="apiRefreshModels" type="button" class="quiet" title="从当前 API 地址刷新模型列表；中转站可选自动协议或 OpenAI 兼容" aria-label="刷新模型列表">刷新</button></div><details id="apiCustomModel"><summary>手填模型 ID</summary><input id="apiModel" list="apiModelList" placeholder="自定义模型 ID" aria-label="自定义 API 模型 ID"><datalist id="apiModelList"></datalist></details></div>
       <div class="chat-accounts"><select id="chatProfiles" aria-label="ChatGPT 账号" hidden></select><button type="button" id="chatAddAccount" class="text-btn" aria-label="添加 ChatGPT 账号">＋ 账号</button><button type="button" id="chatLogout" class="text-btn" hidden>退出</button></div>
       <button type="button" id="chatSignIn" class="chat-signin">Continue with ChatGPT</button><button type="button" id="chatCancelLogin" hidden>取消登录</button>
       <div id="chatModelControls" class="chat-model-controls" hidden>
@@ -141,7 +141,7 @@
         <div class="prompt-parts"><label class="prompt core-inline positive"><span>画风核心正面<button type="button" class="core-lock" id="lockstyleCorePositive"></button></span><textarea id="styleCorePositive" spellcheck="false"></textarea></label><label class="prompt positive"><span><span class="prompt-help-caption"><span class="prompt-help-text">正面</span><button type="button" class="feature-help-mark" data-help-id="positive" aria-label="查看正面说明"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/></svg></button></span><button type="button" class="copy" data-copy="positive" title="复制正面提示词">复制</button></span><textarea id="positive" placeholder="场景、光线、构图…" spellcheck="false"></textarea></label></div>
         <div class="prompt-parts"><label class="prompt core-inline negative"><span>画风核心负面<button type="button" class="core-lock" id="lockstyleCoreNegative"></button></span><textarea id="styleCoreNegative" spellcheck="false"></textarea></label><label class="prompt negative"><span><span class="prompt-help-caption"><span class="prompt-help-text">负面</span><button type="button" class="feature-help-mark" data-help-id="negative" aria-label="查看负面说明"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/></svg></button></span><button type="button" class="copy" data-copy="negative" title="复制负面提示词">复制</button></span><textarea id="negative" placeholder="不希望出现的内容…" spellcheck="false"></textarea></label></div>
       </div>
-
+      
     </section>
     <section class="character-section">
       <div class="section-heading"><h2><span class="section-number">02</span>角色</h2><div class="inline-actions"><button id="removeCharacter" class="text-btn">移出画面</button><button id="addCharacter" class="text-btn">＋ 添加</button></div></div>
@@ -151,7 +151,7 @@
         <div class="prompt-parts"><label class="prompt core-inline positive"><span>角色核心正面<button type="button" class="core-lock" id="lockcharacterCorePositive"></button></span><textarea id="characterCorePositive" spellcheck="false"></textarea></label><label class="prompt positive"><span><span class="prompt-help-caption"><span class="prompt-help-text">角色正面</span><button type="button" class="feature-help-mark" data-help-id="characterPositive" aria-label="查看角色正面说明"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/></svg></button></span><button type="button" class="copy" data-copy="characterPositive">复制</button></span><textarea id="characterPositive" placeholder="外貌、服装、动作…" spellcheck="false"></textarea></label></div>
         <div class="prompt-parts"><label class="prompt core-inline negative"><span>角色核心负面<button type="button" class="core-lock" id="lockcharacterCoreNegative"></button></span><textarea id="characterCoreNegative" spellcheck="false"></textarea></label><label class="prompt negative"><span><span class="prompt-help-caption"><span class="prompt-help-text">角色负面</span><button type="button" class="feature-help-mark" data-help-id="characterNegative" aria-label="查看角色负面说明"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/></svg></button></span><button type="button" class="copy" data-copy="characterNegative">复制</button></span><textarea id="characterNegative" placeholder="该角色要排除的内容…" spellcheck="false"></textarea></label></div>
       </div>
-
+      
     </section>
     <details id="preciseReferencePanel" class="precise-reference-panel"><summary>精确参考 <span id="preciseReferenceCount" class="counter">0</span></summary>
       <div class="precise-reference-toolbar"><button id="preciseReferenceImport" type="button" class="quiet">＋ 导入参考图</button><button id="preciseReferenceCurrent" type="button" class="quiet" disabled>使用当前图片</button><span id="preciseReferenceCost" class="precise-reference-cost"></span></div>
@@ -220,7 +220,7 @@
     <nav class="segmented" id="presetTabs"><button class="active" data-kind="character">角色</button><button data-kind="base">正负面</button><button data-kind="full">整套</button></nav>
     <label class="search"><span>⌕</span><input id="presetSearch" placeholder="查找预设" aria-label="查找预设"></label>
     <div id="presetList" class="preset-list"></div>
-
+    
   </section>
 
 </div>
@@ -290,9 +290,9 @@
 <dialog id="aiSettingsDialog" class="ai-settings-dialog"><div class="modal-content">
 <div class="modal-heading"><h2>AI 连接</h2><button type="button" class="close" data-close="aiSettingsDialog" aria-label="关闭">×</button></div>
 <div class="ai-settings-grid"><nav id="aiConnectionList" aria-label="已保存连接"></nav><form id="aiConnectionForm">
-<label>平台<select id="aiConfigProvider"><option value="grok">Grok</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option><option value="compatible">OpenAI 兼容 · Chat Completions</option><option value="responses">合聚 API · 自动协议</option></select></label>
+<label>平台<select id="aiConfigProvider"><option value="grok">Grok</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option><option value="compatible">OpenAI 兼容 · Chat Completions</option><option value="responses">自动协议 · 中转站 / 合聚 API</option></select></label>
 <label>连接名称<input id="aiConfigName" maxlength="80" required></label>
-<label>API 地址<input id="aiConfigURL" placeholder="https://www.hejuapi.com/v1（不是控制台网址）" required></label>
+<label>API 地址<input id="aiConfigURL" placeholder="https://你的中转站/v1（或 https://www.hejuapi.com/v1，勿填控制台）" required></label>
 <label>API Key<input id="aiConfigKey" type="password" autocomplete="off" placeholder="在本机加密保存"></label>
 <label>模型 ID<input id="aiConfigModel" placeholder="保存后可获取模型列表"></label>
 <label id="aiWorkspaceLabel" hidden>Workspace ID<input id="aiConfigWorkspace" placeholder="未限定工作区的 Claude Key 需要填写"></label>

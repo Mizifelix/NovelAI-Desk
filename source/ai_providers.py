@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 from ai_attachments import content_blocks, public_history
 import chat_sessions
-from ai_model_options import DEFAULT, external_capabilities, saved_selection, validate_options, apply_external_options, efforts_by_mode, apply_openai_options
+from ai_model_options import DEFAULT, external_capabilities, saved_selection, validate_options, apply_external_options, efforts_by_mode, apply_openai_options, resolve_auto_profile
 from ai_paste import (FILTER_INSTRUCTIONS, PASTE_INSTRUCTIONS, filter_input,
                       filter_schema, paste_input, paste_schema, validate_filter,
                       validate_routes)
@@ -31,26 +31,26 @@ PRESETS = {
     'deepseek': {'label':'DeepSeek','base_url':'https://api.deepseek.com'},
     'claude': {'label':'Claude','base_url':'https://api.anthropic.com/v1'},
     'compatible': {'label':'OpenAI 兼容','base_url':''},
-    'responses': {'label':'合聚 API · 自动协议','base_url':'https://www.hejuapi.com/v1'},
+    'responses': {'label':'自动协议 · 中转站 / 合聚 API','base_url':'https://www.hejuapi.com/v1'},
 }
 
 def is_heju_auto(profile):
     return profile['provider']=='responses' and urllib.parse.urlsplit(profile['base_url']).hostname in (
         'www.hejuapi.com','hejuapi.com','hk.hejuapi.com','origin.hejuapi.com')
 
-def model_request_profile(profile, metadata):
-    if not is_heju_auto(profile):
-        return profile
-    endpoints=metadata.get('supported_endpoint_types')
-    if endpoints is None:
-        return profile
-    if not isinstance(endpoints,list) or any(not isinstance(item,str) for item in endpoints):
-        raise ValueError('模型接口声明的协议列表格式无效')
-    if 'openai-response' in endpoints:
-        return profile
-    if 'openai' in endpoints:
-        return {**profile,'provider':'compatible'}
-    raise ValueError('当前模型未声明支持 Responses 或 Chat Completions；请使用服务商指定的协议连接')
+# Keep the public import used by existing integrations.
+model_request_profile = resolve_auto_profile
+
+
+def _output_limit(metadata, fields=('max_output_tokens', 'max_tokens')):
+    for field in fields:
+        value = metadata.get(field)
+        if isinstance(value, str) and value.isascii() and value.isdecimal():
+            value = int(value)
+        if type(value) is int and value > 0:
+            return value
+    return None
+
 
 def validate_url(value):
     value = value.strip().rstrip('/')
@@ -58,7 +58,7 @@ def validate_url(value):
     if (parts.scheme != 'https' and not (parts.scheme == 'http' and parts.hostname in ('localhost','127.0.0.1','::1'))) or not parts.netloc or parts.username or parts.password or parts.query or parts.fragment:
         raise ValueError('API 地址须为 HTTPS；本机服务可用 HTTP')
     if parts.path.startswith('/console'):
-        raise ValueError('这是控制台页面，不是 API 地址；合聚 API 请填写 https://www.hejuapi.com/v1')
+        raise ValueError('这是控制台页面，不是 API 地址；请填写服务商提供的 /v1 接口基础地址（如 https://www.hejuapi.com/v1）')
     if any(parts.path.endswith('/'+name) for name in ('messages','chat/completions','models','responses')):
         raise ValueError('请填写基础地址，不要带 messages 或 chat/completions')
     return value
@@ -280,6 +280,8 @@ class AIProviders:
                    'Content-Type':'application/json','User-Agent':'NovelAI-Desk/1.0.28'}
         if profile['provider']=='claude':
             headers['anthropic-version']='2026-10-21'
+            if urllib.parse.urlsplit(profile['base_url']).hostname != 'api.anthropic.com':
+                headers['x-api-key']=profile['key']
             if profile['workspace']:
                 headers['anthropic-workspace-id']=profile['workspace']
         audit = None
@@ -319,12 +321,15 @@ class AIProviders:
         with self.lock:
             profile=dict(self._profile(pid))
         result=self._request(profile,'/models')
-        if not isinstance(result,dict):
-            raise ValueError('模型接口未返回 JSON 对象，请检查 API 地址')
-        items=result.get('data')
+        if isinstance(result,list):
+            items=list(result)
+        elif isinstance(result,dict):
+            items=result.get('data',result.get('models'))
+        else:
+            raise ValueError('模型接口未返回 JSON 对象或列表，请检查 API 地址')
         if not isinstance(items,list):
             raise ValueError('模型列表格式不正确')
-        while profile['provider']=='claude' and result.get('has_more'):
+        while profile['provider']=='claude' and isinstance(result,dict) and result.get('has_more'):
             after=result['last_id']
             result=self._request(profile,'/models?after_id='+urllib.parse.quote(after,safe=''))
             page=result.get('data')
@@ -333,17 +338,30 @@ class AIProviders:
             items.extend(page)
         models=[]
         for item in items:
-            if not isinstance(item,dict) or not isinstance(item.get('id'),str):
+            if not isinstance(item,dict):
                 raise ValueError('模型列表缺少 ID')
-            limit=item.get('max_tokens' if profile['provider']=='claude' else 'max_output_tokens')
-            if limit is not None and (type(limit) is not int or limit <= 0):
-                raise ValueError('模型输出上限格式无效')
+            model_id=item['id'] if 'id' in item else item.get('name')
+            if not isinstance(model_id,str) or not model_id.strip():
+                raise ValueError('模型列表缺少 ID')
+            if 'id' not in item:
+                model_id=model_id.removeprefix('models/')
+                if not model_id:
+                    raise ValueError('模型列表缺少 ID')
+            limit=_output_limit(item)
             from image_naming import image_input_capability
             modalities=item.get('input_modalities')
-            models.append({'id':item['id'],'name':item.get('display_name') or item.get('name') or item['id'],
+            image_input=image_input_capability(item)
+            if modalities is None:
+                architecture=item.get('architecture')
+                if isinstance(architecture,dict) and isinstance(architecture.get('input_modalities'),list):
+                    modalities=architecture['input_modalities']
+                elif type(item.get('vision')) is bool:
+                    image_input=item['vision']
+            models.append({'id':model_id,'name':item.get('display_name') or item.get('name') or model_id,
                            'input_modalities':modalities if isinstance(modalities,list) else None,
-                           'image_input':image_input_capability(item),
-                           **{key:item[key] for key in ('effort','capabilities','supported_reasoning_levels','supported_reasoning_modes','service_tiers','supported_endpoint_types') if key in item},
+                           'image_input':image_input,
+                           **{key:item[key] for key in ('effort','capabilities','supported_reasoning_levels','supported_reasoning_modes','service_tiers','supported_endpoint_types','endpoint_types','architecture','supports_image_input') if key in item},
+                           **({'vision':item['vision']} if type(item.get('vision')) is bool else {}),
                            **({'max_output_tokens':limit} if limit is not None else {})})
         self.models[pid]=models
         return models
@@ -363,6 +381,10 @@ class AIProviders:
             profile=dict(self._profile(pid))
             metadata=next((item for item in self.models.get(pid,[]) if item['id']==model),{})
         capabilities=external_capabilities(profile,model,metadata)
+        try:
+            profile=resolve_auto_profile(profile,metadata)
+        except ValueError:
+            pass  # Keep options available until the send-time protocol check.
         saved=self.store.get('ai_model_options:'+pid,{}).get(model,{})
         return {**capabilities,'image_input':metadata.get('image_input'),'selected':saved_selection(capabilities,saved,profile['provider'],model),
                 'efforts_by_mode':efforts_by_mode(capabilities,profile['provider'],model)}
@@ -377,7 +399,9 @@ class AIProviders:
         if value=={}:
             value=dict(DEFAULT)
         with self.lock:
-            provider=self._profile(pid)['provider']
+            profile=self._profile(pid)
+            metadata=next((item for item in self.models.get(pid,[]) if item['id']==model),{})
+            provider=resolve_auto_profile(profile,metadata)['provider']
         return validate_options(self.model_options(pid,model),value,provider,model)
 
     def set_options(self,pid,model,value):
@@ -433,23 +457,48 @@ class AIProviders:
             instructions=instructions_for_model(instructions,model)
         catalog=self.models.get(profile['id'],[])
         info=next((m for m in catalog if m['id']==model),None)
-        if is_heju_auto(profile) and (info is None or 'supported_endpoint_types' not in info):
-            metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
-            if not isinstance(metadata,dict) or metadata.get('id')!=model:
-                raise ValueError('无法确认当前模型的接口协议，请刷新模型列表或核对令牌权限')
-            info={**(info or {}),**metadata}
+        automatic=profile['provider']=='responses'
+        probed=False
+        if automatic and (not info or 'supported_endpoint_types' not in info and 'endpoint_types' not in info):
+            probed=True
+            if is_heju_auto(profile):
+                metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
+                if not isinstance(metadata,dict) or metadata.get('id')!=model:
+                    raise ValueError('无法确认当前模型的接口协议，请刷新模型列表或核对令牌权限')
+                info={**(info or {}),**metadata}
+            else:
+                try:
+                    metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
+                    if isinstance(metadata,dict) and metadata.get('id',model)==model:
+                        info={**(info or {}),**metadata}
+                except (ValueError, AIReplyError, urllib.error.URLError, OSError):
+                    pass  # Optional catalog GET; unsupported relays still send normally.
         profile=model_request_profile(profile,info or {})
         provider=profile['provider']
         protocol='responses' if provider=='responses' else 'claude' if provider=='claude' else 'chat'
         output_limit=info.get('max_output_tokens') if info else None
+        if automatic:
+            output_limit=_output_limit(info or {}, ('max_tokens','max_output_tokens') if provider=='claude' else ('max_output_tokens','max_tokens'))
         if output_limit is None and provider=='deepseek' and urllib.parse.urlsplit(profile['base_url']).hostname=='api.deepseek.com' and model in ('deepseek-flash','deepseek-v4-flash','deepseek-v4-pro'):
             # Documented service maximum; never apply it to unknown compatible models.
             output_limit=393216
         if output_limit is None and provider=='claude':
-            metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
-            output_limit=metadata.get('max_tokens')
-            if type(output_limit) is not int or output_limit <= 0:
-                raise ValueError('接口未提供该模型必需的输出上限，请刷新模型列表或检查服务商模型接口')
+            if automatic:
+                output_limit=_output_limit(info or {}, ('max_tokens','max_output_tokens'))
+                if output_limit is None and not probed:
+                    try:
+                        metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
+                        if isinstance(metadata,dict) and metadata.get('id',model)==model:
+                            output_limit=_output_limit(metadata, ('max_tokens','max_output_tokens'))
+                    except (ValueError, AIReplyError, urllib.error.URLError, OSError):
+                        pass  # Automatic relays may not expose a single-model endpoint.
+                if output_limit is None:
+                    output_limit=16384
+            else:
+                metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
+                output_limit=metadata.get('max_tokens')
+                if type(output_limit) is not int or output_limit <= 0:
+                    raise ValueError('接口未提供该模型必需的输出上限，请刷新模型列表或检查服务商模型接口')
         images=any(a['kind']=='image' for m in messages for a in m.get('attachments',[]))
         if images and info and (info.get('image_input') is False or info.get('input_modalities') is not None and 'image' not in info['input_modalities']):
             raise ValueError('当前模型不支持图片，请换视觉模型或移除图片')

@@ -10,6 +10,35 @@ CLAUDE_ADAPTIVE_ONLY = (*CLAUDE_ALWAYS_THINKS[:-1], 'claude-opus-5', 'claude-opu
                        'claude-opus-4-7', 'claude-sonnet-5', 'claude-sonnet-5-5', 'claude-haiku-5-5')
 
 
+def resolve_auto_profile(profile, metadata):
+    """Resolve only automatic connections, using API declarations rather than names."""
+    if profile['provider'] != 'responses':
+        return profile
+    endpoints = metadata.get('supported_endpoint_types')
+    if endpoints is None:
+        endpoints = metadata.get('endpoint_types')
+    if endpoints is None:
+        capabilities = metadata.get('capabilities')
+        if (isinstance(capabilities, dict)
+                and any(isinstance(capabilities.get(key), dict) for key in ('thinking', 'effort'))
+                and metadata.get('supported_reasoning_levels') is None
+                and metadata.get('supported_reasoning_modes') is None):
+            return {**profile, 'provider': 'claude'}
+        return profile
+    if not isinstance(endpoints, list) or any(not isinstance(item, str) for item in endpoints):
+        raise ValueError('模型接口声明的协议列表格式无效')
+    endpoints = {item.strip().lower() for item in endpoints if item.strip()}
+    for provider, aliases in (
+            ('responses', {'openai-response', 'responses', 'openai_response'}),
+            ('compatible', {'openai', 'chat', 'chat/completions', 'openai-chat'}),
+            ('claude', {'anthropic', 'claude', 'messages', 'claude-messages'})):
+        if endpoints & aliases:
+            return profile if provider == 'responses' else {**profile, 'provider': provider}
+    if endpoints:
+        raise ValueError('当前模型声明的协议不受支持，请改选服务商对应连接协议')
+    return profile
+
+
 def openai_capabilities(model):
     efforts = [item['effort'] for item in model['supported_reasoning_levels']
                if item['effort'] in EFFORTS]
@@ -27,16 +56,22 @@ def _claude_family(model, names):
 
 
 def external_capabilities(profile, model, metadata):
+    metadata = metadata or {}
+    try:
+        profile = resolve_auto_profile(profile, metadata)
+    except ValueError:
+        pass  # UI remains usable; sending validates the protocol declaration.
     provider = profile['provider']
     result = {'modes': ['default'], 'efforts': ['default'], 'speeds': ['default']}
-    if provider == 'responses':
+    if provider in ('responses', 'compatible'):
+        levels = metadata.get('supported_reasoning_levels')
+        if levels is None:
+            levels = [{'effort': level} for level in (metadata.get('effort') or {}).get('supported_levels', [])]
         return openai_capabilities({
-            'supported_reasoning_levels': metadata.get('supported_reasoning_levels', []),
+            'supported_reasoning_levels': levels,
             'supported_reasoning_modes': metadata.get('supported_reasoning_modes', []),
             'service_tiers': metadata.get('service_tiers', []),
         })
-    if provider == 'compatible':
-        return result
     if provider == 'grok':
         known = {'grok-4.7': ['low', 'medium', 'high', 'xhigh'],
                  'grok-4.6': ['low', 'medium', 'high', 'xhigh'],

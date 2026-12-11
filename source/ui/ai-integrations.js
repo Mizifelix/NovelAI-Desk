@@ -174,7 +174,7 @@ async function refreshAPIModels(force=true){
     if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiModelsRequest||currentAI()!==pid)return;
     aiModelCatalog=models;aiModelCatalogs.set(pid,models);
     await loadAIModelOptions();
-    if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid&&(!currentAIModel()||aiOptionsReady()))chatStatus(models.length?'已获取 '+models.length+' 个模型，请选择；是否支持看图以模型声明为准':'接口未返回模型，可手填模型 ID',!models.length);
+    if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid&&(!currentAIModel()||aiOptionsReady()))chatStatus(models.length?'已获取 '+models.length+' 个模型，请选择；自动协议、思考选项与看图能力以接口声明为准':'接口未返回模型，可手填模型 ID',!models.length);
   }catch(error){
     if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiModelsRequest||currentAI()!==pid)return;
     aiModelsError=true;chatStatus('模型列表读取失败：'+(error.message||String(error)),true);
@@ -494,7 +494,7 @@ function renderAIPaste(){
   }
   $('aiPasteApply').hidden=false;
 }
-function planAIPaste(result,current,scene=null,enabled=advancedPromptsActive()){
+function planAIPaste(result,current,scene=null,enabled=advancedPromptsActive()){ 
   const fields=new Map(),limit=current.model.startsWith('nai-diffusion-5-')?22:6;
   for(const group of result.groups){
     if(group.field==='review')throw new Error('还有待选择的片段，请指定填入位置');
