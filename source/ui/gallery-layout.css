@@ -1,21 +1,40 @@
 #viewerContent{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
-#viewerPreview{display:contents}
+#viewerPreview,.viewer-meta{display:contents}
+#galleryDockBtn{display:none}
+/* Share the file row with closed tools; keep the expanded controls full-width. */
+@container viewerpane (400px <= width < 660px){
+  body:not(.concise-mode-on) .viewer-meta:has(#imageAITools:not([open])){
+    display:grid;grid-template-columns:minmax(0,1fr) clamp(185px,40%,240px);align-items:center;flex:none
+  }
+  .viewer-meta .viewer-heading{grid-column:1/-1}
+}
+@container viewerpane (min-width:660px){
+  .viewer-meta{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;flex:none}
+  #viewerPreview .viewer-meta .image-filebar{padding-block:3px}
+  #viewerPreview .viewer-meta #imageAITools{grid-column:1/-1}
+}
+@container viewerpane (min-width:830px){
+  body:not(.concise-mode-on) .viewer-meta:has(#imageAITools:not([open])){grid-template-columns:auto minmax(0,1fr) 220px}
+  #viewerPreview .viewer-meta #imageAITools:not([open]){grid-column:auto;margin-block:0}
+}
+#viewerPreview .viewer-meta :is(.image-filebar,#imageAITools){min-width:0}
 /* The viewer's drag handle spans both columns; only its contents can query its width. */
 @container viewerpane (min-width:680px){
-  body:not(.concise-mode-on) .viewer:not(.gallery-collapsed) #viewerContent{
+  body:not(.concise-mode-on) #galleryDockBtn{display:inline-block}
+  body:not(.concise-mode-on) .viewer.gallery-right:not(.gallery-collapsed) #viewerContent{
     display:grid;grid-template-columns:minmax(0,1fr) 12px clamp(304px,var(--gallery-pane-width,46%),100% - 332px);grid-template-rows:minmax(0,1fr)
   }
-  body:not(.concise-mode-on) .viewer:not(.gallery-collapsed) #viewerPreview{
+  body:not(.concise-mode-on) .viewer.gallery-right:not(.gallery-collapsed) #viewerPreview{
     display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto;
     scrollbar-width:thin;container:viewerpane / inline-size
   }
-  body:not(.concise-mode-on) .viewer:not(.gallery-collapsed) #galleryDivider{
+  body:not(.concise-mode-on) .viewer.gallery-right:not(.gallery-collapsed) #galleryDivider{
     margin:0;cursor:ew-resize;height:100%;width:12px
   }
-  body:not(.concise-mode-on) .viewer:not(.gallery-collapsed) #galleryDivider::after{
+  body:not(.concise-mode-on) .viewer.gallery-right:not(.gallery-collapsed) #galleryDivider::after{
     left:4px;right:auto;top:calc(50% - 38px);width:4px;height:76px
   }
-  body:not(.concise-mode-on) .viewer:not(.gallery-collapsed) #gallerySection{
+  body:not(.concise-mode-on) .viewer.gallery-right:not(.gallery-collapsed) #gallerySection{
     border-top:0;border-left:1px solid var(--line);border-radius:0;min-height:0
   }
 }

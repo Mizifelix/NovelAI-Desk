@@ -172,17 +172,23 @@ async function bindGalleryLayout(){
   const settings=await api.gallery_view(),content=$('viewerContent');
   let saving=Promise.resolve(),drag=null,dragFrame=0,wheelSaveTimer;
   const clampThumb=px=>Math.max(64,Math.min(280,Math.round(px/4)*4));
+  const dock=$('galleryDockBtn');
   settings.collapsed=!!settings.collapsed;
+  // Existing layouts had automatic splitting. Only an explicit choice docks right.
+  if(settings.dock===undefined){
+    settings.dock='bottom';
+    if(settings.height===0.36)settings.height=0.30;
+  }
   // Layouts saved before the side-by-side divider have no width. Once saved,
   // even a deliberately small slider setting must survive a restart.
   if(settings.width===undefined){
     settings.width=0.46;
-    if(settings.height===0.4&&settings.thumb_size===88)settings.height=0.36;
+    if(settings.height===0.4&&settings.thumb_size===88)settings.height=0.30;
     settings.thumb_size=Math.max(144,settings.thumb_size);
   }
   const save=()=>{
     const snapshot={height:+settings.height.toFixed(4),width:+settings.width.toFixed(4),
-      thumb_size:settings.thumb_size,collapsed:settings.collapsed};
+      thumb_size:settings.thumb_size,collapsed:settings.collapsed,dock:settings.dock};
     const write=()=>api.save_gallery_view(snapshot);
     saving=saving.then(write,write);return saving;
   };
@@ -193,15 +199,18 @@ async function bindGalleryLayout(){
       return {total,min:Math.max(304,total*0.2),max:Math.min(total-332,total*0.8)};
     }
     // Reserve one full row plus the filter strip at the smallest desktop size.
-    const h=viewer.clientHeight,total=conciseModeEnabled?h:Math.max(h,750);
+    const h=viewer.clientHeight,total=Math.max(h,conciseModeEnabled?700:900);
     return {total,min:Math.max(130,total*0.16),max:Math.min(h-180,h*0.74)};
   };
   const extent=(pixels,{min,max})=>Math.round(Math.max(min,Math.min(max,pixels)));
   const render=()=>{
+    viewer.classList.toggle('gallery-right',settings.dock==='right');
     viewer.classList.toggle('gallery-collapsed',settings.collapsed);section.hidden=settings.collapsed;
     $('galleryCollapseBtn').textContent=settings.collapsed?'展开图库':'收起图库';
     $('galleryCollapseBtn').setAttribute('aria-pressed',String(settings.collapsed));
     const wide=split(),vertical=limits(false),horizontal=limits(true),bounds=wide?horizontal:vertical;
+    dock.textContent=wide?'放下方':'放右侧';
+    dock.title=wide?'将图库放在主图下方':'将图库放在主图右侧';
     divider.textContent=settings.collapsed?'▴ 点击或双击展开图库':'';
     divider.setAttribute('aria-orientation',wide?'vertical':'horizontal');
     divider.setAttribute('aria-label',settings.collapsed?'展开图库':wide?'调整预览与图库宽度':'调整预览与图库高度');
@@ -214,6 +223,12 @@ async function bindGalleryLayout(){
     size.value=String(thumbPx);size.title='拖动放大或缩小图片（'+thumbPx+' px）';sizeReadout.textContent=thumbPx+'px';
     divider.setAttribute('aria-valuemin',Math.round(bounds.min));divider.setAttribute('aria-valuemax',Math.round(bounds.max));
     divider.setAttribute('aria-valuenow',wide?width:height);
+  };
+  dock.onclick=()=>{
+    settings.dock=split()?'bottom':'right';
+    render();
+    if(activeGalleryButton)activeGalleryButton.scrollIntoView({block:'nearest'});
+    return save();
   };
   const setCollapsed=collapsed=>{settings.collapsed=collapsed;render();return save();};
   $('galleryCollapseBtn').onclick=()=>setCollapsed(!settings.collapsed);
@@ -277,7 +292,7 @@ async function bindGalleryLayout(){
   };
   const reset=()=>{
     if(settings.collapsed)return setCollapsed(false);
-    settings.height=0.36;settings.width=0.46;
+    settings.height=0.30;settings.width=0.46;
     zoom(144,anchorFor(activeGalleryButton));return save();
   };
   divider.onkeydown=event=>{

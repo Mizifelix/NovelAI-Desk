@@ -174,11 +174,13 @@
     <button type="button" class="workspace-pane-handle" draggable="true" data-pane-grip="viewer" title="拖到另一栏交换位置 · 左右方向键调换" aria-label="拖动图片与图库栏换位">⠿ 图片与图库<span>拖动换位</span></button>
     <div id="viewerContent">
     <div id="viewerPreview">
+    <div class="viewer-meta">
     <div class="viewer-heading"><div><h2>图片</h2></div><div class="inline-actions"><button id="favoriteBtn" class="icon-btn" title="收藏" disabled>☆</button><button id="moveImageBtn" class="quiet" disabled>移动</button><button id="exportBtn" class="quiet" disabled>导出</button><label class="seamless-delete-toggle" title="开启后删图不再二次确认，直接删除"><input id="seamlessDirectDelete" type="checkbox">直删</label><button id="deleteImageBtn" class="quiet danger" title="永久删除当前图片 · Delete" disabled>永久删除</button></div></div>
     <div class="image-filebar"><input id="imageTitle" aria-label="图片名称" placeholder="图片名称 · 回车保存" maxlength="124" autocomplete="off" disabled><button id="renameImageBtn" class="quiet" title="保存图片名称 · Enter" disabled>改名</button><button id="locateImageBtn" class="quiet" title="打开所在文件夹并选中图片" disabled>定位</button></div>
+    </div>
     <div id="seamlessDeleteBar" class="seamless-delete-bar" role="region" aria-label="删除确认" hidden><div id="seamlessDeleteSummary" class="seamless-delete-summary"></div><div id="seamlessDeletePreviews" class="seamless-delete-previews"></div><div class="seamless-delete-actions"><button id="seamlessDeleteConfirm" type="button" class="primary danger-solid">确认永久删除</button><button id="seamlessDeleteCancel" type="button" class="quiet">取消</button></div></div>
     <div id="imageStage" class="image-stage"><div id="imageEmpty" class="empty-stage"><div class="empty-frame"><span>＋</span></div><h3>把图片放进来</h3><button id="emptyImport" class="quiet">导入图片</button></div><img id="mainImage" alt="当前图片" hidden></div>
-    <div class="image-toolbar" role="group" aria-label="查看图片、载入与再次生成"><span id="imageSummary">—</span><button id="promptAutoNameBtn" class="quiet" title="免费对照图库已有角色与手动命名提示词，补全全部角色名与图名，命中已有角色夹时按首角色顺手归档（不调用 AI）" aria-label="提示词命名" disabled><span class="viewer-detail">提示词</span>命名</button><button id="zoomImageBtn" class="quiet" aria-label="放大预览" title="放大预览" disabled>放大<span class="viewer-detail">预览</span></button><button id="inspectBtn" class="quiet" aria-label="提示词参数" title="查看提示词参数" disabled><span class="viewer-detail">提示词</span>参数</button><button id="reuseBtn" class="accent-btn" disabled>载入 ↗</button><button type="button" id="quickRegenBtn" class="quiet" title="用当前画稿再生成 1 张；保留原张数与费用确认" aria-label="再来一张">再来<span class="viewer-detail">一张</span></button><button type="button" id="galleryCollapseBtn" class="quiet" aria-pressed="false" title="收起或展开下方图库，专注查看当前大图">收起图库</button></div>
+    <div class="image-toolbar" role="group" aria-label="查看图片、载入与再次生成"><span id="imageSummary">—</span><button id="promptAutoNameBtn" class="quiet" title="免费对照图库已有角色与手动命名提示词，补全全部角色名与图名，命中已有角色夹时按首角色顺手归档（不调用 AI）" aria-label="提示词命名" disabled><span class="viewer-detail">提示词</span>命名</button><button id="zoomImageBtn" class="quiet" aria-label="放大预览" title="放大预览" disabled>放大<span class="viewer-detail">预览</span></button><button id="inspectBtn" class="quiet" aria-label="提示词参数" title="查看提示词参数" disabled><span class="viewer-detail">提示词</span>参数</button><button id="reuseBtn" class="accent-btn" disabled>载入 ↗</button><button type="button" id="quickRegenBtn" class="quiet" title="用当前画稿再生成 1 张；保留原张数与费用确认" aria-label="再来一张">再来<span class="viewer-detail">一张</span></button><button type="button" id="galleryCollapseBtn" class="quiet" aria-pressed="false" title="收起或展开图库，专注查看当前大图">收起图库</button></div>
     <div id="continuousViewerBar" class="continuous-viewer-bar" role="region" aria-label="连续生图系列与首图重跑" hidden></div>
     </div>
     <section id="gallerySection" class="gallery-section" aria-label="图库选择">
@@ -187,6 +189,7 @@
       <div>
         <input id="imageSearch" type="search" placeholder="搜索图片 / 提示词" aria-label="搜索图片">
         <button id="favoriteFilter" class="icon-btn" title="只看收藏">☆</button>
+        <button type="button" id="galleryDockBtn" class="quiet" aria-controls="gallerySection" title="将图库放在主图右侧">放右侧</button>
         <button type="button" id="galleryTheaterBtn" class="quiet" aria-haspopup="dialog" aria-controls="galleryTheaterDialog"><span aria-hidden="true">⛶ </span>大画廊</button>
         <button type="button" id="galleryToolsToggle" class="quiet" aria-controls="galleryToolsDrawer" aria-expanded="false" title="存入、文件夹、谱系与整理维护"><span aria-hidden="true">⚙ </span>整理/存入</button>
       </div>

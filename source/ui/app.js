@@ -2073,7 +2073,7 @@ function bindV2EditorFocus() {
   sync();
 }
 
-let workspaceLayout={left:.24,right:.34,core_open:false,order:['ai','editor','viewer']};
+let workspaceLayout={left:.24,right:.40,core_open:false,order:['ai','editor','viewer']};
 let conciseWorkspaceLayout={left:.19,right:.54};
 const WORKSPACE_PANE_MIN={ai:230,editor:360,viewer:270};
 const CONCISE_WORKSPACE_PANE_MIN={ai:200,editor:265,viewer:300};
@@ -2215,7 +2215,7 @@ async function bindWorkspaceLayout() {
       if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
       event.preventDefault();const metrics=workspacePaneMetrics();adjust((event.key==='ArrowRight'?1:-1)*(event.shiftKey?32:16),metrics);return saveWidths(metrics.layout);
     };
-    bar.ondblclick=()=>{const layout=activeWorkspaceLayout();layout.left=conciseModeEnabled ? .19 : .24;layout.right=conciseModeEnabled ? .54 : .34;renderWorkspaceLayout();return saveWidths(layout);};
+    bar.ondblclick=()=>{const layout=activeWorkspaceLayout();layout.left=conciseModeEnabled ? .19 : .24;layout.right=conciseModeEnabled ? .54 : .40;renderWorkspaceLayout();return saveWidths(layout);};
   }
   let resizeFrame=0,visible=visibleWorkspacePanes().join();
   new ResizeObserver(()=>{if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;renderWorkspaceLayout();});}).observe(workspace);

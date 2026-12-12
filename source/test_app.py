@@ -603,7 +603,7 @@ class AppTests(unittest.TestCase):
                 self.assertIs(Api(self.root).bootstrap()['concise_fail_auto_ai'], True)
 
     def test_workspace_order_defaults_and_legacy_layout(self):
-        default = {'left': 0.24, 'right': 0.34, 'core_open': False, 'order': ['ai', 'editor', 'viewer']}
+        default = {'left': 0.24, 'right': 0.40, 'core_open': False, 'order': ['ai', 'editor', 'viewer']}
         self.assertEqual(self.api.workspace_ui(), default)
         legacy = {'left': 0.22, 'right': 0.38, 'core_open': True}
         self.api._store.put('workspace_ui', legacy)
@@ -640,9 +640,10 @@ class AppTests(unittest.TestCase):
 
     def test_gallery_collapsed_optional_and_persistent(self):
         legacy = {'height': 0.4, 'thumb_size': 88}
-        self.assertEqual(self.api.gallery_view(), {'height': 0.36, 'thumb_size': 144})
+        self.assertEqual(self.api.gallery_view(), {'height': 0.30, 'thumb_size': 144})
         split = {'height': 0.36, 'width': 0.55, 'thumb_size': 280, 'collapsed': False}
-        for value in (legacy, {**legacy, 'collapsed': True}, {**legacy, 'collapsed': False}, split, legacy):
+        for value in (legacy, {**legacy, 'collapsed': True}, {**legacy, 'collapsed': False}, split,
+                      {**split, 'dock': 'right'}, {**split, 'dock': 'bottom'}, legacy):
             with self.subTest(value=value):
                 self.assertEqual(self.api.save_gallery_view(value), value)
                 self.assertEqual(Api(self.root).gallery_view(), value)
@@ -656,7 +657,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(Api(self.root).gallery_view(), original)
         with self.assertRaises(ValueError):
             self.api.save_gallery_view({**original, 'extra': True})
-        for invalid in ({'width': 0.9}, {'width': True}, {'thumb_size': 281}):
+        for invalid in ({'width': 0.9}, {'width': True}, {'thumb_size': 281}, {'dock': 'auto'}, {'dock': False}):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 self.api.save_gallery_view({**original, **invalid})
             self.assertEqual(Api(self.root).gallery_view(), original)

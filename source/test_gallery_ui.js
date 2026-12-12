@@ -1266,7 +1266,7 @@
     flush=beforeDeleteChecksFlush;
 
     await manualSlotChecks();
-    let workspacePrefs={left:.24,right:.34,core_open:false};
+    let workspacePrefs={left:.24,right:.40,core_open:false};
     let conciseWorkspacePrefs={left:.19,right:.54};
     conciseWorkspaceLayout=clone(conciseWorkspacePrefs);
     api.workspace_ui=async()=>clone(workspacePrefs);
@@ -1455,9 +1455,12 @@
         const otherLayout=clone(concise?workspaceLayout:conciseWorkspaceLayout);
         if(concise){
           ok(equal(conciseWorkspaceLayout,{left:.19,right:.54})&&equal(conciseWorkspacePrefs,conciseWorkspaceLayout),'concise divider double click resets and persists its own weights');
-          // Leave drag room on both sides; the default compact editor is near its minimum.
-          conciseWorkspaceLayout={left:.30,right:.30};renderWorkspaceLayout();
+        }else{
+          ok(workspaceLayout.left===.24&&workspaceLayout.right===.40&&equal(workspacePrefs,workspaceLayout),'normal reset gives the image pane 40% and persists');
         }
+        // The editor can be at its minimum at 1080px in either default layout.
+        // Give both divider drags 24px of travel after checking the reset weights.
+        Object.assign(activeWorkspaceLayout(),{left:.30,right:.30});renderWorkspaceLayout();
         const start=panes.map(node=>node.getBoundingClientRect().width);
         await resizePane('leftDivider',24);
         const first=pane(target[0]).getBoundingClientRect().width;
@@ -3352,7 +3355,9 @@
       $('batchRoleToggle').click();cancelGallerySelection();
       const wide=()=>{viewer.style.cssText+=';position:fixed!important;inset:30px auto 10px 5px!important;width:720px!important;max-width:none!important;height:680px!important;';};
       wide();
-      const section=$('gallerySection'),left=$('viewerPreview');
+      const section=$('gallerySection'),left=$('viewerPreview'),dock=$('galleryDockBtn');
+      ok(shown(dock)&&getComputedStyle($('viewerContent')).display!=='grid'&&$('imageStage').clientWidth>680,'widening keeps gallery below a full-width image');
+      dock.click();await settle();
       ok(getComputedStyle($('viewerContent')).display==='grid'&&left.getBoundingClientRect().right<=section.getBoundingClientRect().left+1&&shown(divNode),'wide viewer splits with draggable divider');
       ok(section.offsetHeight>550&&[left,section,$('galleryFastActions'),section.querySelector('.gallery-heading')].every(fits),'both wide viewer columns have usable height and no overflow');
       $('galleryCollapseBtn').click();await settle();
@@ -3360,7 +3365,11 @@
       $('galleryCollapseBtn').click();await settle();
       bindConciseMode(true);wide();
       ok(!shown($('galleryCharacterStrip'))&&getComputedStyle($('viewerContent')).display!=='grid','concise mode never splits the viewer');
-      bindConciseMode(false);viewer.style.cssText=previousStyle;renderWorkspaceLayout();
+      bindConciseMode(false);wide();await settle();
+      ok(getComputedStyle($('viewerContent')).display==='grid'&&dock.textContent==='放下方','manual right dock survives collapse and concise mode');
+      dock.click();await settle();
+      ok(getComputedStyle($('viewerContent')).display!=='grid'&&dock.textContent==='放右侧','manual bottom dock on wide viewer');
+      viewer.style.cssText=previousStyle;renderWorkspaceLayout();
       const strip=$('galleryCharacterStrip');
       galleryCharacters=[];renderGalleryNavigation();ok(!shown(strip),'empty role strip takes no space');
       galleryCharacters=[{name:'乙',count:1},{name:'角色甲',count:5},...Array.from({length:14},(_,i)=>({name:'样本'+i,count:1}))];

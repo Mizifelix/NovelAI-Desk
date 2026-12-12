@@ -36,7 +36,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.71-public.1'
+VERSION = '2.0.72-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -2032,10 +2032,10 @@ class Api:
 
     def workspace_ui(self):
         return {'order': ['ai', 'editor', 'viewer'],
-                **self._store.get('workspace_ui', {'left': 0.24, 'right': 0.34, 'core_open': False})}
+                **self._store.get('workspace_ui', {'left': 0.24, 'right': 0.40, 'core_open': False})}
 
     def gallery_view(self):
-        return self._store.get('gallery_view', {'height': 0.36, 'thumb_size': 144})
+        return self._store.get('gallery_view', {'height': 0.30, 'thumb_size': 144})
 
     def save_concise_workspace_ui(self, value):
         if (not isinstance(value, dict) or set(value) != {'left', 'right'}
@@ -2047,7 +2047,8 @@ class Api:
         return value
 
     def save_gallery_view(self, value):
-        if (not isinstance(value, dict) or not {'height', 'thumb_size'} <= value.keys() <= {'height', 'thumb_size', 'collapsed', 'width'}
+        if (not isinstance(value, dict) or not {'height', 'thumb_size'} <= value.keys() <= {'height', 'thumb_size', 'collapsed', 'width', 'dock'}
+                or ('dock' in value and value['dock'] not in ('bottom', 'right'))
                 or ('width' in value and (type(value['width']) not in (int, float) or not 0.2 <= value['width'] <= 0.8))
                 or ('collapsed' in value and type(value['collapsed']) is not bool)
                 or type(value['height']) not in (int, float) or not 0.15 <= value['height'] <= 0.78

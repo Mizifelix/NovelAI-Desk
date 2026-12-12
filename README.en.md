@@ -1,8 +1,10 @@
 # NovelAI Desk
 
-## Current release: 2.0.71-public.1
+## Current release: 2.0.72-public.1
 
 ### December 12, 2026 · Larger previews and thumbnails
+
+Widening the image pane no longer moves the gallery to the right. In standard mode, once the pane is at least **680px** wide, choose **放右侧** (right) or **放下方** (below). Your choice is saved. The default right pane grows from 34% to 40%, with controls sharing a row where space allows. Saved pane widths are kept; double-click a vertical workspace divider to use the new default.
 
 Click the main image to enlarge it and click again to return. Double-click toggles fit and 100%; drag to pan. Gallery thumbnails start at **144px**. Drag the divider up (left in a wide split) or widen the image pane to enlarge them. Selected cards have a visible outline and check mark. The full gallery starts at **240px**. Click a preview to go back without loading it into the editor.
 
@@ -27,7 +29,7 @@ See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the sep
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.71-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.72-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
