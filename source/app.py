@@ -36,7 +36,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.73-public.1'
+VERSION = '2.0.75-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -1177,6 +1177,7 @@ class Api:
         self._image_actions = set()
         from continuous_generation import ContinuousGeneration
         self._continuous = ContinuousGeneration(self)
+        self._research_jobs = {}
 
     def bootstrap(self):
         with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
@@ -1594,6 +1595,38 @@ class Api:
     def image_reverse_state(self, image_id):
         from image_prompt_reverse import state
         return state(self._store, image_id)
+
+    def reverse_research_state(self, image_id):
+        from image_prompt_reverse import research_state
+        return research_state(self._store, image_id)
+
+    def reverse_research_run(self, image_id, example_id, result_id, version, goal, online, selection, settings):
+        from image_prompt_reverse import run_research
+        return run_research(self, image_id, example_id, result_id, version, goal, online, selection, settings)
+
+    def reverse_auto_prepare(self, spec, draft):
+        from image_prompt_reverse import ResearchJob
+        job = ResearchJob(self, spec, draft)
+        self._research_jobs[job.id] = job
+        return {'id': job.id, 'quote': job.quote, 'ai_calls': job.calls}
+
+    def reverse_auto_step(self, job_id, phase):
+        return self._research_jobs[job_id].step(phase)
+
+    def reverse_auto_generate(self, job_id, frame, request_id):
+        return self._research_jobs[job_id].step('generate', frame, request_id)
+
+    def reverse_auto_stop(self, job_id):
+        job = self._research_jobs.get(job_id)
+        if job:
+            job.stopped = True
+
+    def reverse_auto_close(self, job_id):
+        self._research_jobs.pop(job_id)
+
+    def reverse_research_link(self, image_id, example_id, version, result_id):
+        from image_prompt_reverse import link_trial
+        link_trial(self._store, image_id, example_id, version, result_id)
 
     def image_reverse_use(self, image_id):
         from image_prompt_reverse import set_example
@@ -3396,6 +3429,9 @@ class Api:
             thread.join()
 
     def generate(self, draft, max_cost=0, send_filter=None, destination=None, request_id=None, source_image_id=None, character_sort=None):
+        return self._generate(draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort)
+
+    def _generate(self, draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort, expected_token=None):
         from image_lineage import capture_parent
         parent_id = capture_parent(self._store, source_image_id)
         character_sort = copy.deepcopy(character_sort)
@@ -3419,6 +3455,8 @@ class Api:
             if any(draft[key] != expected[key] for key in ('positive', 'negative', 'characters')):
                 raise ValueError('工作流提交内容已变化，请重新载入当前分镜')
         token = self._token()
+        if expected_token is not None and token != expected_token:
+            raise ValueError('NovelAI 账号已改变，自动研究已停止')
         request_id = request_id or secrets.token_hex(16)
         def execute():
             quote = self.quote_cost(dict(draft, count=1), True, token)

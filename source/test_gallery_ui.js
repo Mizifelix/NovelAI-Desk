@@ -531,20 +531,33 @@
     }
     if(!$('continuousOpen'))await bindContinuousGeneration();
     ok($('continuousOpen')&&$('novelGenOpen')&&$('continuousOpen').nextElementSibling===$('novelGenOpen'),'novel-to-images button sits directly beside continuous generation button');
+    const previousSeqTab=$('leftSidebar').dataset.tab,seqHidden=document.body.classList.contains('ai-hidden');
+    $('leftSidebar').dataset.tab='chat';document.body.classList.remove('ai-hidden');
     $('continuousOpen').click();
+    await sequenceActiveView('continuous').loaded;
     ok(!$('continuousPanel').hidden&&$('novelGenPanel').hidden,'clicking continuous opens continuous panel only');
     $('continuousCountRange').value='37';$('continuousCountRange').dispatchEvent(new Event('input',{bubbles:true}));
     ok($('continuousCount').value==='37'&&continuousConfig().count===37,'continuous custom range updates count up to 50');
     $('continuousCount').value='50';$('continuousCount').dispatchEvent(new Event('input',{bubbles:true}));
     ok($('continuousCountRange').value==='50'&&continuousConfig().count===50,'continuous custom count supports 50 max');
+    ok($('reverseResearchOpen').parentElement===$('continuousOpen').parentElement,'research has its own launcher');
+    $('continuousAutoCount').click();
+    ok(continuousConfig().auto_count&&$('continuousCount').disabled,'continuous AI count is opt-in');
+    $('continuousAutoCount').click();
+    ok(!('auto_count' in continuousConfig())&&continuousConfig().count===50,'switching back keeps manual continuous count');
     $('continuousOpening').value='起点草稿';
     $('novelGenOpen').click();
+    await sequenceActiveView('novel').loaded;
     ok(!$('novelGenPanel').hidden&&$('continuousPanel').hidden,'clicking novel opens novel panel and collapses continuous without losing draft');
     $('novelText').value='夜色降临，主角推开古旧的图书馆大门，发现一盏悬浮的蓝灯。';
     $('novelText').dispatchEvent(new Event('input',{bubbles:true}));
     ok($('novelTextCount').textContent.includes('28'),'novel textarea updates character count live');
     $('novelCount').value='1';$('novelCount').dispatchEvent(new Event('change',{bubbles:true}));
     ok($('novelCountRange').value==='1'&&sequenceReadConfig('novel').count===1,'novel count allows 1 frame');
+    $('novelAutoCount').click();
+    ok(sequenceReadConfig('novel').auto_count&&$('novelCount').disabled,'novel AI count is opt-in');
+    $('novelAutoCount').click();
+    ok(!('auto_count' in sequenceReadConfig('novel'))&&sequenceReadConfig('novel').count===1,'manual novel count restored');
     $('novelCount').value='80';$('novelCount').dispatchEvent(new Event('change',{bubbles:true}));
     ok($('novelCount').value==='50'&&$('novelCountRange').value==='50','novel custom count clamps cleanly to 50 max');
     ok($('novelBaseSource').textContent.length>0,'novel panel clearly indicates current image attachment status');
@@ -552,6 +565,10 @@
     ok($('continuousOpening').value==='起点草稿','switching panels preserves continuous draft text');
     setContinuousPanelVisible(false);
     ok($('continuousPanel').hidden&&$('novelGenPanel').hidden,'closing collapses both sequence panels');
+
+    if(previousSeqTab===undefined)delete $('leftSidebar').dataset.tab;
+    else $('leftSidebar').dataset.tab=previousSeqTab;
+    document.body.classList.toggle('ai-hidden',seqHidden);
 
     // 2.0.63: Drag saved artist style card/preview image directly to right viewer/gallery.
     const artistImports=[],artistThumb=allImages[0].thumb;

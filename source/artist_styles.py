@@ -2,13 +2,14 @@
 import base64
 import io
 import os
+import re
 from pathlib import Path
 import secrets
 import threading
 import time
 
 from PIL import Image, ImageOps
-from artist_sections import CATEGORY_IDS, SECTIONS_KEY
+from artist_sections import CATEGORY_IDS, SECTIONS_KEY, classify_entry
 from prompt_bundle import BUNDLES_KEY, MAX_BUNDLE, prompt_bundle
 
 KEY = 'artist_styles_v1'
@@ -57,6 +58,74 @@ class ArtistStyles:
             sections = self.store.get(SECTIONS_KEY, {})
             bundles = self.store.get(BUNDLES_KEY, {})
             return [self._public(item, sections, bundles) for item in self._items()]
+
+    def research_candidates(self, keywords, catalog=None):
+        """按画风词检索；标题和描述仅参与本地排序，text 只包含带原权重的画师标签。"""
+        from send_filter import _leaves, _render
+
+        def normalize(text):
+            return re.sub(r'[\W_]+', ' ', text.casefold()).strip()
+
+        terms = {normalize(re.sub(r'^artist\s*[:：]', '', word.strip(), flags=re.I)) for word in keywords}
+        terms -= {'', 'artist', 'style', '画师', '画师串', '风格', '画风', 'v5'}
+        if not terms:
+            return []
+        patterns = [re.compile(re.escape(term) if re.search(r'[\u3040-\u9fff]', term)
+                               else r'\b' + re.escape(term) + r'\b') for term in terms]
+        artist = re.compile(r"artist[ \t]*[:：][ \t]*([\w.!~'+-]+(?: [\w.!~'+-]+){0,2}(?: ?\([\w.+-]+\))?)", re.I)
+        ranked = {}
+
+        def consider(title, description, raw, source):
+            if not isinstance(raw, str) or 'artist' not in raw.casefold():
+                return
+            heading, tags = normalize(title + ' ' + description), normalize(raw)
+            hits = sum(2 if p.search(heading) else 1 if p.search(tags) else 0 for p in patterns)
+            if not hits:
+                return
+            # Reuse the prompt parser so mixed groups keep their weights, not their other tags.
+            leaves = [leaf for leaf in _leaves(raw) if artist.fullmatch(leaf['raw'])]
+            if not leaves:
+                return
+            text = ' '.join(_render(leaves).split())
+            if len(text) > MAX_TEXT:
+                return
+            names = tuple(normalize(artist.fullmatch(leaf['raw'])[1]) for leaf in leaves)
+            score = (len(terms.intersection(names)), hits, source == '收藏')
+            if names not in ranked or ranked[names][0] < score:
+                ranked[names] = (score, {'name': (title.strip() or text)[:MAX_NAME], 'text': text, 'source': source})
+
+        with self.lock:
+            items = self._items()
+            sections = self.store.get(SECTIONS_KEY, {})
+            bundles = self.store.get(BUNDLES_KEY, {})
+        for item in items:
+            section = sections.get(item['id'], {})
+            if section.get('category') in ('v5_adult', 'v5_r18g') or section.get('source_codex') == 'suozhang_nai5_r18':
+                continue
+            raw = bundles.get(item['id'], {}).get('positive') or item['text']
+            consider(item.get('name', ''), section.get('source_path', ''), raw, '收藏')
+
+        if catalog is not None:
+            for codex in ('artist_nai5_personal', 'suozhang_nai5'):
+                with catalog.lock:
+                    index = catalog._index(codex)
+                seen = set()
+                for entry, image in index.values():
+                    key = (entry.get('assetCodexId') or codex, image['path'])
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    section = classify_entry(codex, entry)
+                    if section['category'] not in ('v5_artist', 'v5_style'):
+                        continue
+                    if entry.get('nsfw') or str(entry.get('rating')).casefold() in ('r18', 'r18g', 'nsfw', 'restricted'):
+                        continue
+                    raw = image['rawTag'] if isinstance(image.get('rawTag'), str) else entry.get('tags')
+                    title = entry.get('styleArtistTitle') or entry.get('title') or ''
+                    description = ' '.join((section['source_path'], entry.get('styleGroupName') or '', str(entry.get('note') or '')[:4000]))
+                    consider(title, description, raw, '法典 V5')
+
+        return [item for _, item in sorted(ranked.values(), key=lambda pair: pair[0], reverse=True)[:6]]
 
     def example(self, sid):
         example, _ = self._paths(sid)

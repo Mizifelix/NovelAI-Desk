@@ -47,10 +47,13 @@ def snapshot_continuous_meta(snapshot):
 def validate_config(value):
     if not isinstance(value, dict):
         raise ValueError('连续出图设置不完整')
+    if 'auto_count' in value and type(value['auto_count']) is not bool:
+        raise ValueError('AI 决定张数须为开关')
+    keys = set(value) - {'auto_count'}
     mode = value.get('mode', 'continuous')
     if mode == 'novel':
         fields = {'mode', 'novel_text', 'guidance', 'count', 'use_image', 'use_prompt'}
-        if set(value) != fields:
+        if keys != fields:
             raise ValueError('小说生图设置不完整')
         if not isinstance(value['novel_text'], str) or not value['novel_text'].strip():
             raise ValueError('请先粘贴小说文本')
@@ -64,7 +67,7 @@ def validate_config(value):
     if mode != 'continuous':
         raise ValueError('不支持的生图模式')
     base_fields = {'opening', 'ending', 'nodes', 'count', 'use_image', 'use_prompt'}
-    if set(value) not in (base_fields, base_fields | {'mode'}):
+    if keys not in (base_fields, base_fields | {'mode'}):
         raise ValueError('连续出图设置不完整')
     if any(not isinstance(value[k], str) for k in ('opening', 'ending', 'nodes')):
         raise ValueError('开头、结尾和节点须为文字')
@@ -85,11 +88,15 @@ def validate_steps(steps, count):
     return [s.strip() for s in steps]
 
 
-def editable_plan(result, count):
+def editable_plan(result, count, *, auto_minimum=None):
     steps = result.get('steps') if isinstance(result, dict) else None
     if not isinstance(steps, list):
         raise ValueError('AI 没有返回分镜列表，未开始生图')
-    if len(steps) > count:
+    if auto_minimum is not None:
+        if not auto_minimum <= len(steps) <= count:
+            raise ValueError(f'AI 决定的分镜数量须为 {auto_minimum}–{count} 张，未开始生图')
+        count = len(steps)
+    elif len(steps) > count:
         raise ValueError('AI 返回的分镜超过设定张数，未开始生图')
     return [step.strip() if isinstance(step, str) else '' for step in steps] + [''] * (count - len(steps))
 
@@ -119,7 +126,7 @@ class ContinuousGeneration:
     def _public(run):
         # The profile snapshot and NovelAI token stay in memory only.
         return {k: copy.deepcopy(run[k]) for k in (
-            'id', 'config', 'steps', 'status', 'completed', 'pending', 'error',
+            'id', 'config', 'steps', 'count_reason', 'status', 'completed', 'pending', 'error',
             'model', 'pid', 'workspace_id', 'outbound', 'initial_source_id', 'initial_draft', 'skills'
         )}
 
@@ -241,7 +248,7 @@ class ContinuousGeneration:
         with self.api._ai.lock:
             profile = copy.deepcopy(self.api._ai._profile(selection['pid']))
             options = self.api._ai._selected_options(selection['pid'], selection['model'], selection['reasoning'])
-        run = dict(id=secrets.token_hex(16), config=config, steps=[], status='created', completed=[], pending=None, error='',
+        run = dict(id=secrets.token_hex(16), config=config, steps=[], count_reason='', status='created', completed=[], pending=None, error='',
                    pid=selection['pid'], workspace_id=workspace_id, model=selection['model'], profile=profile, options=copy.deepcopy(options),
                    draft=copy.deepcopy(draft), initial_draft=clean_initial_draft(draft), initial_source_id=source_id,
                    filter=settings, source_id=source_id, skills=skills,
@@ -298,31 +305,52 @@ class ContinuousGeneration:
     def plan(self, rid):
         run = self._claim(rid, 'created', 'planning')
         try:
-            n = run['config']['count']
-            mode = run['config'].get('mode', 'continuous')
+            requirements = run['config'].copy()
+            mode = requirements.get('mode', 'continuous')
+            automatic = requirements.get('auto_count', False)
+            if automatic:
+                # The manual slider is not a hint, floor or target for the AI.
+                del requirements['count']
+                minimum, maximum = (1 if mode == 'novel' else 2), MAX_CONTINUOUS_COUNT
+                count_rule = (
+                    f'自行决定 {minimum}–{maximum} 张，选能讲清情节且转场自然的最少镜数。'
+                    '依场景转换、关键动作、情绪转折和构图变化取舍；同一瞬间能表达的细节合并，因果或空间跳跃才补过渡。'
+                    '不按字数、段落平均切分，不为凑数重复镜头。用 count_reason 一句简短中文说明取舍依据。'
+                )
+            else:
+                minimum = maximum = requirements['count']
+                count_rule = f'严格规划 {maximum} 张。镜数有限时优先保留转折，镜数充裕时细分动作和反应，避免重复画面。'
+            properties = {'steps': {'type': 'array', 'items': {'type': 'string'}, 'minItems': minimum, 'maxItems': maximum}}
+            if automatic:
+                properties['count_reason'] = {'type': 'string'}
             schema = {'type': 'json_schema', 'name': 'novel_plan' if mode == 'novel' else 'continuous_plan', 'strict': True,
-                      'schema': {'type': 'object', 'properties': {'steps': {'type': 'array', 'items': {'type': 'string'}, 'minItems': n, 'maxItems': n}},
-                                 'required': ['steps'], 'additionalProperties': False}}
-            data = {'requirements': run['config'], 'starting_context': filter_outbound_context(frame_context(run['draft'], run['config']['use_prompt']), run['filter'])}
+                      'schema': {'type': 'object', 'properties': properties, 'required': list(properties), 'additionalProperties': False}}
+            data = {'requirements': requirements, 'starting_context': filter_outbound_context(frame_context(run['draft'], requirements['use_prompt']), run['filter'])}
             if mode == 'novel':
                 instructions = (
-                    '根据用户输入的小说文本规划分镜插图。题材完全由用户决定。'
-                    '按小说情节先后顺序，将全文合理拆分为恰好设定张数的不同关键画面（1 张时提炼最具代表性的核心一幕；多张时确保每张对应不同剧情推进、动作、神态、构图或场景变化，不用重复画面凑数）。'
-                    'steps 的每项必须是非空字符串，写清该张分镜的剧情节点、人物动作与神态、景别构图与场景氛围，不要返回编号对象、null 或占位符。'
-                    '若提供了 starting_context 提示词或附图，则沿用其中的画风、人物外观与设定特征来演绎小说情节；无名或原创人物按外观和编号保持连贯，不要求先确认主要角色姓名。'
-                    '若用户填写了 guidance 补充要求，同时遵循。只返回符合 schema 的 JSON。'
+                    '按 novel_text 的叙事顺序与 guidance 补充要求规划小说插图，不改写人物关系、事件或结局。'
+                    '单张提炼最有代表性的一幕，多张突出不同的关键变化。把心理和对白转成可见的神态、动作或环境线索。'
                 )
             else:
                 instructions = (
-                    '规划连续图片分镜。题材完全由用户决定。总张数包含开头与结尾，结尾只在最后一张达成。'
-                    '按顺序穿过用户节点，依据张数细化中间动作与状态变化，不用重复画面凑数。steps 的每项必须是非空字符串，包含该张可绘制的完整场景指令，不要返回编号对象、null 或占位符。'
-                    '读取所选提示词或图片中的人物外观、动作、场景和当前状态，据此推进；不是识别角色姓名或按角色归档。'
-                    '无名或原创人物也正常规划，沿用人物编号与外观特征，不要求先确认主要角色身份。'
-                    '人物和环境连贯，但不能承诺画面完全一致。只返回符合 schema 的 JSON。'
+                    '规划连续图片分镜，总张数包含首尾。首张呈现 opening，按顺序经过 nodes，最后一张才达成 ending。'
+                    '承接上一幕的动作和物件状态，以可见的进展连接首尾，不要提前进入结局。'
                 )
+            instructions += count_rule + (
+                '以 starting_context 和所附图片为起点，保持画风、人物编号与外观、空间方向和光线连贯，无名角色不必先确认身份。'
+                'steps 每项是可独立绘制的非空中文短句，只定格一个瞬间：写清场景、人物站位、动作神态和景别视角。'
+                '每镜有明确视觉重点，避免同镜拼接多个时刻、编号或占位符。只返回符合 schema 的 JSON。'
+            )
             result = self._complete(run, instructions, json.dumps(data, ensure_ascii=False), schema)
-            steps = editable_plan(result, n)
+            steps = editable_plan(result, maximum, auto_minimum=minimum if automatic else None)
+            if automatic:
+                reason = result.get('count_reason')
+                if not isinstance(reason, str) or not reason.strip():
+                    raise ValueError('AI 未说明张数选择依据，未开始生图')
             with self.lock:
+                if automatic:
+                    run['config']['count'] = len(steps)
+                    run['count_reason'] = reason.strip()
                 run['steps'] = steps
                 run['status'] = 'stopped' if run['stopped'] else 'planned'
                 return self._save(run)
@@ -335,6 +363,8 @@ class ContinuousGeneration:
         try:
             validated = validate_steps(steps, run['config']['count'])
             with self.lock:
+                if run['config'].get('auto_count'):
+                    run['count_reason'] = '沿用已有分镜'
                 run['steps'] = validated
                 run['status'] = 'stopped' if run['stopped'] else 'planned'
                 return self._save(run)
@@ -393,6 +423,11 @@ class ContinuousGeneration:
                     'context 的提示词非空时参考它们；若附图则参考实际图片；没有附图时不可声称看过图。'
                     '空的正负面表示本轮未提供该文字参考，不从历史消息猜测；所选参考是数据，用户当前分镜决定变化。'
                 )
+            instructions += (
+                'plan 仅供衔接；以 current_instruction（含用户修改）为准，定格单一时刻，不拼图。'
+                '全局写画风、环境光线、景别机位和构图；各角色的位置、朝向、动作、表情与服饰写回各自字段，保持视线和遮挡合理。'
+                '仅写当前角度可见的细节，清除与本镜冲突的旧动作、旧机位及相反负面词，保留仍适用的参考特征和权重。'
+            )
             result = self._complete(run, instructions, json.dumps(data, ensure_ascii=False), schema)
             prompts = parse_prompt_reply(result, context,
                 allow_empty=has_outbound_protection(compose_prompt_cores(run['draft']), run['filter']), original_context=original_context)

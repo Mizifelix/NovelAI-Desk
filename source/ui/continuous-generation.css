@@ -17,6 +17,9 @@
 .continuous-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .continuous-row>span{font-size:11.5px;color:var(--muted);font-weight:550}
 .continuous-row label,.continuous-fields>.continuous-follow{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text);cursor:pointer}
+.continuous-count-row label{white-space:nowrap}
+.continuous-count-row:has(input:checked)>:is(button,.continuous-custom-count){display:none}
+.continuous-count-reason{flex-basis:100%;padding:5px 8px;border-left:2px solid var(--accent);background:var(--field);overflow-wrap:anywhere}
 .continuous-count-row button{padding:4px 9px;border-radius:999px;font-size:11.5px;border:1px solid var(--line);background:var(--field)}
 .continuous-count-row button.active{border-color:var(--accent);background:rgba(218,175,92,.22);color:var(--text);font-weight:600}
 .continuous-custom-count{display:inline-flex;align-items:center;gap:6px;flex:1 1 160px;min-width:0}

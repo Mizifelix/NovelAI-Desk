@@ -72,6 +72,8 @@ class ContinuousAndNovelGenerationTests(unittest.TestCase):
             def _complete(self, profile, model, instructions, history, schema, options, emit, retry_incomplete=False, send_filter=None):
                 calls.append({'instructions': instructions, 'history': copy.deepcopy(history), 'schema': schema, 'send_filter': copy.deepcopy(send_filter)})
                 if schema['name'] in ('novel_plan', 'continuous_plan'):
+                    if 'count_reason' in schema['schema']['properties']:
+                        return {'steps': ['出发', '登顶', '归来'], 'count_reason': '三个关键动作各保留一镜。'}
                     n = schema['schema']['properties']['steps']['minItems']
                     return {'steps': [f'第 {i + 1} 幕：推进画面 {i + 1}' for i in range(n)]}
                 return {'positive': 'masterpiece, dramatic scene', 'negative': 'lowres',
@@ -110,6 +112,69 @@ class ContinuousAndNovelGenerationTests(unittest.TestCase):
         for bad in (0, -1, 51, 100, 3.2, False, '3'):
             with self.assertRaisesRegex(ValueError, '1–50'):
                 validate_config({'mode': 'novel', 'novel_text': '有效剧情', 'guidance': '', 'count': bad, 'use_image': False, 'use_prompt': True})
+
+    def test_automatic_count_uses_one_plan_and_charges_only_for_actual_steps(self):
+        selection = {'workspace_id': 'draft', 'pid': 'api-1', 'model': 'fixture', 'reasoning': ''}
+        for story, minimum in ((dict(opening='出发', nodes='登顶', ending='归来'), 2),
+                               (dict(mode='novel', novel_text='出发，登顶，归来。', guidance='水彩'), 1)):
+            with self.subTest(story=story):
+                runner, calls, generated = self._runner()
+                cfg = dict(story, count=19, auto_count=True, use_prompt=True, use_image=False)
+                rid = runner.create(cfg, selection, base_draft(), DEFAULT_SEND_FILTER, None)['id']
+                with self.assertRaisesRegex(ValueError, '请先生成分镜'):
+                    runner.quote(rid)
+                plan = runner.plan(rid)
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn('count', json.loads(calls[0]['history'][0]['content'])['requirements'])
+                schema = calls[0]['schema']['schema']
+                self.assertIn('count_reason', schema['required'])
+                limits = schema['properties']['steps']
+                self.assertEqual((limits['minItems'], limits['maxItems']), (minimum, 50))
+                self.assertEqual(cfg['count'], 19)
+                self.assertEqual(plan['config'], dict(cfg, count=3))
+                self.assertEqual(runner.last('draft', 'api-1', story.get('mode', 'continuous'))['count_reason'], '三个关键动作各保留一镜。')
+                self.assertEqual(runner.run_details(rid)['series']['count'], 3)
+                quote = runner.quote(rid)
+                self.assertEqual(quote['total'], 15)
+                with self.assertRaisesRegex(ValueError, '分镜数量'):
+                    runner.start(rid, ['出发'] * 19, quote['per_image'])
+                with self.assertRaisesRegex(ValueError, '确认本轮'):
+                    runner.start(rid, plan['steps'], None)
+                self.assertFalse(generated)
+                edited = ['雨中出发', '登顶', '归来']
+                runner.start(rid, edited, quote['per_image'])
+                frame = runner.prompt(rid)
+                message = json.loads(calls[1]['history'][0]['content'])
+                self.assertEqual((message['current_instruction'], message['total']), ('雨中出发', 3))
+                runner.generate(rid, frame['draft'], 'req-1')
+                self.assertEqual(generated[0]['snapshot']['continuous_generation']['total'], 3)
+                self.assertEqual(runner.stop(rid)['status'], 'stopped')
+                rerun = runner.create(plan['config'], selection, base_draft(), DEFAULT_SEND_FILTER, None)['id']
+                replay = runner.apply_steps(rerun, edited)
+                self.assertEqual((replay['count_reason'], runner.quote(rerun)['total']), ('沿用已有分镜', 15))
+                self.assertEqual(len(calls), 2)
+
+    def test_automatic_count_bounds_and_invalid_replies_do_not_start(self):
+        selection = {'workspace_id': 'draft', 'pid': 'api-1', 'model': 'fixture', 'reasoning': ''}
+        cfg = dict(opening='出发', nodes='', ending='归来', count=5, auto_count=True, use_image=False, use_prompt=True)
+        with self.assertRaisesRegex(ValueError, '开关'):
+            validate_config(dict(cfg, auto_count=1))
+        runner, _, generated = self._runner()
+        for reply in ({'steps': ['一镜'], 'count_reason': '不够'}, {'steps': ['一镜'] * 51, 'count_reason': '过多'},
+                      {'steps': ['出发', '归来'], 'count_reason': ' '}, {'steps': None}):
+            rid = runner.create(cfg, selection, base_draft(), DEFAULT_SEND_FILTER, None)['id']
+            with patch.object(runner.api._ai, '_complete', return_value=reply), self.assertRaises(ValueError):
+                runner.plan(rid)
+            self.assertEqual(runner.state(rid)['status'], 'error')
+            with self.assertRaisesRegex(ValueError, '请先生成分镜'):
+                runner.quote(rid)
+        novel = dict(mode='novel', novel_text='雨后初晴。', guidance='', count=9, auto_count=True, use_image=False, use_prompt=False)
+        for config, count in ((novel, 1), (cfg, 50)):
+            rid = runner.create(config, selection, base_draft(), DEFAULT_SEND_FILTER, None)['id']
+            reply = {'steps': [f'场景 {i}' for i in range(count)], 'count_reason': '按场景划分'}
+            with patch.object(runner.api._ai, '_complete', return_value=reply):
+                self.assertEqual(runner.plan(rid)['config']['count'], count)
+        self.assertFalse(generated)
 
     def test_novel_mode_end_to_end_and_isolation_from_continuous(self):
         runner, calls, generated = self._runner()

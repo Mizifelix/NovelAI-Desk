@@ -57,12 +57,13 @@ function sequenceReadConfig(mode='continuous'){
   const meta=sequenceMeta(mode);
   const rawCount=$(meta.countId).value.trim();
   const count=rawCount===''?NaN:Number(rawCount);
+  const counts=$(mode+'AutoCount').checked?{count,auto_count:true}:{count};
   if(mode==='novel'){
     return {mode:'novel',novel_text:$('novelText').value,guidance:$('novelGuidance').value,
-      count,use_image:$(meta.useImageId).checked,use_prompt:$(meta.usePromptId).checked};
+      ...counts,use_image:$(meta.useImageId).checked,use_prompt:$(meta.usePromptId).checked};
   }
   return {opening:$('continuousOpening').value,ending:$('continuousEnding').value,nodes:$('continuousNodes').value,
-    count,use_image:$(meta.useImageId).checked,use_prompt:$(meta.usePromptId).checked};
+    ...counts,use_image:$(meta.useImageId).checked,use_prompt:$(meta.usePromptId).checked};
 }
 function continuousConfig(){return sequenceReadConfig('continuous');}
 
@@ -158,7 +159,9 @@ function loadSequenceView(view){
       if(saved.workspace_id!==view.workspace||saved.pid!==view.pid||(saved.config.mode||'continuous')!==view.mode)
         throw new Error('系列记录不属于当前分区');
       view.config=clone(saved.config);view.steps=saved.steps.slice();view.results=saved;
-      view.message=`上次已保存 ${saved.completed.length}/${saved.config.count} 张${saved.error?' · '+saved.error:''}；重启不会自动继续扣费，请重新规划。`;
+      view.message=saved.config.auto_count&&!saved.steps.length
+        ? '上次未完成自动规划，请重新规划。'
+        : `上次已保存 ${saved.completed.length}/${saved.config.count} 张${saved.error?' · '+saved.error:''}；重启不会自动继续扣费，请重新规划。`;
     }else view.message='';
   }).catch(error=>{view.message=`${sequenceMeta(view.mode).label}记录读取失败：`+error.message;view.error=true;})
     .finally(()=>{view.loading=false;renderSequenceView(view);});
@@ -200,7 +203,8 @@ function continuousStatus(message,error=false,view=continuousView){sequenceStatu
 
 function sequenceActions(view){
   const meta=sequenceMeta(view.mode),ready=view.run?.status==='planned',busy=view.busy||view.loading;
-  const hasSteps=view.steps.length>0&&view.steps.length===view.config.count&&!view.emptySteps;
+  const matchesCountMode=!!view.config.auto_count===!!(view.run||view.results).config?.auto_count;
+  const hasSteps=matchesCountMode&&view.steps.length>0&&view.steps.length===view.config.count&&!view.emptySteps;
   $(meta.startId).disabled=busy||!ready||!hasSteps||view.steps.length!==view.run.config.count;
   $(meta.startId).hidden=!ready&&hasSteps;
   $(meta.rerunId).hidden=ready||!hasSteps;
@@ -221,10 +225,18 @@ function sequenceControls(view=continuousView){
   const run=view.pendingRun||view.run,busy=view.busy||view.loading;
   renderOutboundDetails(meta.outboundDetailsId,meta.outboundTextId,(view.run||view.results).outbound);
   const ids=mode==='novel'
-    ? ['novelText','novelGuidance',meta.countId,meta.rangeId,meta.useImageId,meta.usePromptId,meta.planId]
-    : ['continuousOpening','continuousEnding','continuousNodes',meta.countId,meta.rangeId,meta.useImageId,meta.usePromptId,meta.planId];
-  for(const id of ids)if($(id))$(id).disabled=busy;
-  document.querySelectorAll('['+meta.countAttr+']').forEach(b=>b.disabled=busy);
+    ? ['novelText','novelGuidance',meta.useImageId,meta.usePromptId,meta.planId]
+    : ['continuousOpening','continuousEnding','continuousNodes',meta.useImageId,meta.usePromptId,meta.planId];
+  for(const id of ids)$(id).disabled=busy;
+  const auto=$(mode+'AutoCount'),reason=$(mode+'CountReason');
+  auto.checked=!!view.config.auto_count;auto.disabled=busy;
+  $(meta.countId).disabled=$(meta.rangeId).disabled=busy||auto.checked;
+  document.querySelectorAll('['+meta.countAttr+']').forEach(b=>b.disabled=busy||auto.checked);
+  reason.hidden=!auto.checked;
+  const record=view.run||view.results;
+  reason.textContent=record.config?.auto_count&&record.steps.length
+    ? 'AI 建议 '+record.config.count+' 张 · '+record.count_reason
+    : '规划时由 AI 根据剧情决定（'+meta.minCount+'–'+meta.maxCount+' 张）';
   $(meta.stopId).disabled=!view.busy||view.stopRequested||!!run?.stopping;
   for(const field of $(meta.stepsId).querySelectorAll('textarea'))field.disabled=busy;
   syncSequenceStepCardStates(view);
@@ -385,18 +397,26 @@ async function prepareSequence(view,config,steps=null,source=null){
       await api.continuous_stop(run.id);
       sequenceStatus('操作已取消，未开始规划或生图',false,view);return false;
     }
-    if(!steps)sequenceStatus(`正在用 ${run.model} 规划 ${config.count} 张${mode==='novel'?'小说':''}分镜…`,false,view);
+    if(!steps)sequenceStatus(config.auto_count
+      ? `正在用 ${run.model} 决定张数并规划分镜…`
+      : `正在用 ${run.model} 规划 ${config.count} 张${mode==='novel'?'小说':''}分镜…`,false,view);
     const planned=steps?await api.continuous_apply_steps(run.id,steps):await api.continuous_plan(run.id);
     if(view.stopRequested||planned.status!=='planned'||!stillCurrent()){
       sequenceStatus('已停止，原分镜已保留',false,view);return false;
     }
     if(planned.id!==run.id||planned.initial_source_id!==sourceId||(planned.workspace_id&&planned.workspace_id!==selection.workspace_id)||
       (planned.pid&&planned.pid!==selection.pid))throw new Error('分镜任务与来源不一致，原分镜已保留');
+    if(config.auto_count){
+      if(planned.config.auto_count!==true||!planned.count_reason)throw new Error('未收到 AI 建议张数与理由，原分镜已保留');
+      if(!steps)config={...config,count:planned.config.count};
+      validateSequenceConfig(mode,config);
+    }
     if(planned.steps.length!==config.count||!planned.steps.some(step=>step.trim()))throw new Error('没有可用的新分镜，原分镜已保留');
     // Following keeps the previous source on screen until the replacement succeeds.
     const destination=following?viewerSequenceView(mode):view;
     if(following){
       destination.loaded=Promise.resolve();destination.open=view.open;destination.follow=view.follow;
+      destination.manualCount=view.manualCount;
       view.message=previousMessage;view.error=previousError;
     }
     destination.run={...run,...planned,stopping:false,configStamp:JSON.stringify(config)};
@@ -415,6 +435,7 @@ async function planSequenceGeneration(mode='continuous'){
   if(!view||view.busy||view.loading)return;
   stashSequenceView(mode);
   const config=clone(view.config);
+  if(config.auto_count&&view.manualCount!==undefined)config.count=view.manualCount;
   try{
     validateSequenceConfig(mode,config);
     await prepareSequence(view,config);
@@ -439,11 +460,11 @@ async function syncAfterSequenceRun(run){
   }else renderContinuousViewerBar();
 }
 
-async function confirmSequenceQuote(actionName,count,model,quote){
+async function confirmSequenceQuote(actionName,count,model,quote,studyNote){
   const title=`开始${actionName} ${count} 张？`,total=`NovelAI 预计 ${quote.total} 点`;
   const balance=quote.balance??quote.account.anlas;
   const details=[`每张 ${quote.per_image} 点 × ${count} 张`,`余额 ${balance} 点，预计剩余 ${balance-quote.total} 点`,quote.reason].filter(Boolean).join('\n');
-  const note=`每张另调用 ${model} 编写提示词，AI API 费用另计。\n本任务不调用角色识别或自动角色归档。`;
+  const note=studyNote??(model===null?'按预览填入规则合并研究版和画稿锁定内容，沿用当前参数。不改画稿、不另调用 AI。':`每张另调用 ${model} 编写提示词，AI API 费用另计。\n本任务不调用角色识别或自动角色归档。`);
   // Offline clients can inject a synchronous approval stub; the app uses a native <dialog>.
   if(!Function.prototype.toString.call(window.confirm).includes('[native code]')){
     return window.confirm([title,total,details,note].join('\n'))===true;
@@ -688,6 +709,18 @@ async function stopContinuousGeneration(view=continuousView){
 }
 function bindCountControls(mode){
   const meta=sequenceMeta(mode),input=$(meta.countId),range=$(meta.rangeId);
+  const auto=$(mode+'AutoCount');
+  auto.onchange=()=>{
+    const view=sequenceActiveView(mode),record=view.run||view.results;
+    ++view.editRevision;
+    if(auto.checked){
+      view.manualCount=sequenceClampCount(input.valueAsNumber,meta);
+      input.value=record.config?.auto_count&&record.steps.length?record.config.count:view.manualCount;
+    }else if(view.manualCount!==undefined)input.value=view.manualCount;
+    view.config=sequenceReadConfig(mode);
+    sequenceSyncCountUI(mode,view.config.count);
+    sequenceControls(view);
+  };
   const apply=val=>{
     const view=sequenceActiveView(mode);
     ++view.editRevision;
@@ -705,7 +738,7 @@ function bindCountControls(mode){
   };
   $(meta.panelId).addEventListener('input',event=>{
     const field=event.target,view=sequenceActiveView(mode);
-    if(field===input||field===range)return;
+    if(field===input||field===range||field===auto)return;
     ++view.editRevision;
     if(field.dataset.continuousStep!==undefined){
       const index=Number(field.dataset.continuousStep),empty=!field.value.trim(),previous=!view.steps[index].trim();
@@ -732,13 +765,14 @@ async function bindContinuousGeneration(){
   novelOpen.setAttribute('aria-expanded','false');novelOpen.setAttribute('aria-controls','novelGenPanel');
   novelOpen.title='自由粘贴小说文本，由 AI 自动拆分分镜并逐张生图';
   launchBar.append(open,novelOpen);
+  bindReverseResearch(launchBar);
 
   const panel=document.createElement('section');panel.id='continuousPanel';panel.className='continuous-panel';panel.hidden=true;panel.setAttribute('aria-label','连续出图');
   panel.innerHTML=`<div class="continuous-window-title"><span class="continuous-title-group"><span class="continuous-mode-pill">连续系列</span><strong>连续出图</strong></span><button id="continuousClose" type="button" class="quiet continuous-close-btn" aria-label="收起连续出图面板">收起</button></div><div class="continuous-fields">
     <label>开头<textarea id="continuousOpening" rows="2" placeholder="第一张的场景与状态"></textarea></label>
     <label>结尾<textarea id="continuousEnding" rows="2" placeholder="最后一张希望到达的状态"></textarea></label>
     <label>中间节点（可选）<textarea id="continuousNodes" rows="2" placeholder="按顺序写关键变化；留空由 AI 推演"></textarea></label>
-    <div class="continuous-row continuous-count-row"><span>总张数</span><button type="button" class="quiet" data-continuous-count="5">5 张</button><button type="button" class="quiet" data-continuous-count="10">10 张</button><button type="button" class="quiet" data-continuous-count="20">20 张</button><span class="continuous-custom-count"><input id="continuousCountRange" type="range" min="2" max="50" value="5" aria-label="自定义总张数滑块"><input id="continuousCount" type="number" min="2" max="50" value="5" aria-label="总张数"><small>2–50 张</small></span></div>
+    <div class="continuous-row continuous-count-row"><span>总张数</span><label><input id="continuousAutoCount" type="checkbox" aria-controls="continuousCountReason">AI 决定张数</label><small id="continuousCountReason" class="continuous-count-reason" aria-live="polite" hidden></small><button type="button" class="quiet" data-continuous-count="5">5 张</button><button type="button" class="quiet" data-continuous-count="10">10 张</button><button type="button" class="quiet" data-continuous-count="20">20 张</button><span class="continuous-custom-count"><input id="continuousCountRange" type="range" min="2" max="50" value="5" aria-label="自定义总张数滑块"><input id="continuousCount" type="number" min="2" max="50" value="5" aria-label="总张数"><small>2–50 张</small></span></div>
     <div class="continuous-row"><span>参考上一张</span><label><input id="continuousUseImage" type="checkbox">实际图片</label><label><input id="continuousUsePrompt" type="checkbox" checked>提示词</label></div>
     <label class="continuous-follow"><input id="continuousFollow" type="checkbox" checked>生成后跟随新图（手动切图或编辑时不抢占）</label>
     <div class="continuous-row continuous-actions-row"><button id="continuousPlan" type="button" class="accent-btn" aria-label="规划分镜">规划<span>分镜</span></button><button id="continuousStart" type="button" class="primary" disabled>开始连续出图</button><button id="continuousRerun" type="button" class="primary continuous-rerun-btn" hidden>重新再跑一遍</button><button id="continuousStop" type="button" class="quiet danger" aria-label="停止后续" disabled>停止<span>后续</span></button></div>
@@ -750,7 +784,7 @@ async function bindContinuousGeneration(){
   novelPanel.innerHTML=`<div class="continuous-window-title"><span class="continuous-title-group"><span class="continuous-mode-pill">小说分镜</span><strong>小说生图</strong></span><span id="novelBaseSource" class="novel-base-badge"></span><button id="novelGenClose" type="button" class="quiet continuous-close-btn" aria-label="收起小说生图面板">收起</button></div><div class="continuous-fields">
     <label class="novel-text-field"><span class="novel-label-row"><span>小说文本</span><small id="novelTextCount">0 字</small></span><textarea id="novelText" rows="6" placeholder="自由粘贴小说片段或章节内容，AI 将按设定张数自动拆分不同分镜并逐张生成"></textarea></label>
     <label>画面补充（可选）<textarea id="novelGuidance" rows="2" placeholder="可选：画风偏好、镜头节奏、人物设定补充"></textarea></label>
-    <div class="continuous-row continuous-count-row"><span>分镜张数</span><button type="button" class="quiet" data-novel-count="3">3 张</button><button type="button" class="quiet" data-novel-count="5">5 张</button><button type="button" class="quiet" data-novel-count="10">10 张</button><button type="button" class="quiet" data-novel-count="20">20 张</button><span class="continuous-custom-count"><input id="novelCountRange" type="range" min="1" max="50" value="5" aria-label="自定义小说分镜张数滑块"><input id="novelCount" type="number" min="1" max="50" value="5" aria-label="小说分镜总张数"><small>1–50 张</small></span></div>
+    <div class="continuous-row continuous-count-row"><span>分镜张数</span><label><input id="novelAutoCount" type="checkbox" aria-controls="novelCountReason">AI 决定张数</label><small id="novelCountReason" class="continuous-count-reason" aria-live="polite" hidden></small><button type="button" class="quiet" data-novel-count="3">3 张</button><button type="button" class="quiet" data-novel-count="5">5 张</button><button type="button" class="quiet" data-novel-count="10">10 张</button><button type="button" class="quiet" data-novel-count="20">20 张</button><span class="continuous-custom-count"><input id="novelCountRange" type="range" min="1" max="50" value="5" aria-label="自定义小说分镜张数滑块"><input id="novelCount" type="number" min="1" max="50" value="5" aria-label="小说分镜总张数"><small>1–50 张</small></span></div>
     <div class="continuous-row"><span>接入当前图</span><label><input id="novelUseImage" type="checkbox">实际画面（看图）</label><label><input id="novelUsePrompt" type="checkbox" checked>提示词 / 角色</label></div>
     <label class="continuous-follow"><input id="novelFollow" type="checkbox" checked>生成后跟随新图（手动切图或编辑时不抢占）</label>
     <div class="continuous-row continuous-actions-row"><button id="novelPlan" type="button" class="accent-btn" aria-label="规划分镜">规划<span>分镜</span></button><button id="novelStart" type="button" class="primary" disabled>开始小说生图</button><button id="novelRerun" type="button" class="primary continuous-rerun-btn" hidden>重新再跑一遍</button><button id="novelStop" type="button" class="quiet danger" aria-label="停止后续" disabled>停止<span>后续</span></button></div>

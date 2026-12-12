@@ -43,6 +43,158 @@ class AppTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_reverse_auto_budget_scores_and_best_branch(self):
+        from unittest.mock import Mock
+        api = self.api
+        source = api._store.archive(self.data, '示例')
+        api._artist_styles().save({'name': '水彩', 'text': '1.2::artist:leaf::'})
+        spec = dict(image_id=source, example_id=source, result_id=None, version=None, goal='水彩', online=False,
+                    rounds=4, batch=2, patience=2, budget=0, folder=None, settings=None,
+                    selection={'pid': 'local_codex', 'model': 'Codex CLI', 'workspace_id': 'image:' + source})
+        frame = dict(copy.deepcopy(DEFAULT), seed=42, positive='garden', scale=5.2)
+        scores = iter([20, 23, 22, 20, 18, 17])
+        def ask(rules, data, schema, images):
+            if schema['name'] == 'reverse_observe':
+                return {'analysis': '分层', 'keywords': ['水彩']}
+            if schema['name'] == 'reverse_version':
+                return {'choice': 1, 'rationale': '低饱和', 'next_test': '光线', 'artist_percent': 110,
+                        'guidance_delta': 2, 'prompt': {'positive': 'garden', 'negative': '', 'characters': []}}
+            self.assertEqual(schema['name'], 'reverse_score')
+            self.assertEqual(len(images), 2)
+            value = next(scores)
+            return dict(composition=value, subject=value, style=value, lighting=value, evidence='构图近似', fix='调整光线')
+        packets = []
+        for i in range(6):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as z:
+                z.writestr('image.png', fixture(color=f'#00550{i}')[0])
+            packets.append(buf.getvalue())
+        api._ai.research_session = Mock(return_value=Mock(side_effect=ask))
+        api._token = Mock(return_value='offline')
+        api._request = Mock(side_effect=packets)
+        api.account = Mock(return_value=dict(tier=3, active=True, anlas=100, usage=None))
+        prepared = api.reverse_auto_prepare(spec, DEFAULT)
+        rid = prepared['id']
+        self.assertEqual((prepared['quote']['count'], prepared['ai_calls']), (8, 16))
+        self.assertFalse(api._ai.research_session.return_value.called)
+        ids = []
+        for r in range(3):
+            state = api.reverse_auto_step(rid, 'plan')
+            v = state['version']
+            self.assertEqual(v['parent'], 1 if r else None)
+            self.assertEqual(v['result_id'], ids[1] if r else None)
+            self.assertEqual(v['auto']['scale'], 5.2)
+            self.assertIn('1.32::artist:leaf::', v['prompt']['positive'])
+            for i in range(2):
+                result = api.reverse_auto_generate(rid, dict(frame, seed=42+i), f'image-{r}-{i}')
+                ids.extend(result['ids'])
+                with self.assertRaisesRegex(ValueError, '未重复'):
+                    api.reverse_auto_generate(rid, frame, 'duplicate')
+                state = api.reverse_auto_step(rid, 'score')
+        self.assertEqual((state['generated'], state['phase'], state['best']['score']), (6, 'done', 92))
+        self.assertIn('未提升', state['reason'])
+        self.assertEqual(state['best']['image_id'], ids[1])
+        api.reverse_auto_close(rid)
+        self.assertFalse(api._research_jobs)
+        self.assertEqual(api._request.call_count, 6)
+        self.assertEqual(api._ai.research_session.call_count, 1)
+        saved = Api(self.root).reverse_research_state(source)['versions']
+        self.assertEqual([len(v['auto']['reviews']) for v in saved], [2, 2, 2])
+        self.assertEqual(saved[0]['auto']['reviews'][1]['seed'], 43)
+        self.assertNotIn('offline', json.dumps(saved))
+
+    def test_reverse_auto_limits_stop_and_price_change(self):
+        from unittest.mock import Mock
+        api = self.api
+        source = api._store.archive(self.data, '示例')
+        spec = dict(image_id=source, example_id=source, result_id=None, version=None, goal='', online=False,
+                    rounds=1, batch=1, patience=1, budget=0, folder=None, settings=None,
+                    selection={'pid': 'local_codex', 'model': 'Codex CLI', 'workspace_id': 'image:' + source})
+        api._token = Mock(return_value='offline')
+        api._request = Mock(side_effect=AssertionError('must not generate'))
+        api.account = Mock(return_value=dict(tier=1, active=True, anlas=2000, usage=None))
+        session = Mock(side_effect=[{'analysis': '景深', 'keywords': ['远景']},
+                                    {'choice': 0, 'rationale': '自然', 'next_test': '景深', 'artist_percent': 100,
+                                     'guidance_delta': 0, 'prompt': {'positive': 'garden', 'negative': '', 'characters': []}}])
+        api._ai.research_session = Mock(return_value=session)
+        for bad in [dict(batch=0), dict(rounds=21), dict(rounds=20, batch=4), dict(patience=False), {}]:
+            with self.assertRaises(ValueError):
+                api.reverse_auto_prepare({**spec, **bad}, DEFAULT)
+        api.account.return_value['tier'] = 3
+        job = api.reverse_auto_prepare(spec, DEFAULT)['id']
+        api.reverse_auto_stop(job)
+        with self.assertRaisesRegex(ValueError, '已停止'):
+            api.reverse_auto_step(job, 'plan')
+        api.reverse_auto_close(job)
+        self.assertFalse(session.called)
+        job = api.reverse_auto_prepare(spec, DEFAULT)['id']
+        api.reverse_auto_step(job, 'plan')
+        api.account.return_value['tier'] = 1
+        result = api.reverse_auto_generate(job, dict(DEFAULT, positive='garden'), 'cost-up')
+        self.assertEqual(result['status'], 'approval_required')
+        api.reverse_auto_close(job)
+        self.assertFalse(api._request.called)
+
+    def test_reverse_study_branches_match_real_tags_and_keep_editor(self):
+        api = self.api
+        image = api._store.archive(self.data, '示例')
+        other = api._store.archive(fixture(color='#555566')[0], '其他')
+        trial = api._store.archive(fixture(color='#667788')[0], '试图', parent_id=image)
+        api._artist_styles().save({'name': '水彩', 'text': '1.2::artist:leaf, private words::, sky'})
+        selection = {'workspace_id': 'image:' + image, 'pid': 'test', 'model': 'vision',
+                     'chatgpt_profile_id': None, 'reasoning': {}}
+        before = api._store.get('image_draft:' + image, None)
+        replies = [{'analysis': '斜构图', 'keywords': ['水彩']},
+                   {'choice': 1, 'rationale': '低饱和', 'next_test': '调整光线',
+                    'prompt': {'positive': 'garden', 'negative': 'noise', 'characters': []}}]
+        def study(result=None, base=None):
+            return api.reverse_research_run(image, image, result, base, '加强对比', False, selection, None)
+        with patch.object(api._ai, 'image_input_support', return_value=True), \
+                patch.object(api._ai, '_profile', return_value={'id': 'test'}), \
+                patch.object(api._ai, '_selected_options', return_value={}), \
+                patch.object(api._ai, '_complete', side_effect=replies * 2) as call:
+            first = study()
+            self.assertEqual(first['prompt']['positive'], '1.2::artist:leaf::, garden')
+            self.assertNotIn('private words', call.call_args.args[3][0]['content'])
+            self.assertEqual(len(call.call_args.args[3][0]['attachments']), 1)
+            with self.assertRaises(ValueError):
+                study(other, 1)
+            self.assertEqual(call.call_count, 2)
+            api.reverse_research_link(image, image, 1, trial)
+            second = study(trial, 1)
+            self.assertEqual((second['parent'], second['number']), (1, 2))
+            self.assertEqual(len(call.call_args.args[3][0]['attachments']), 2)
+            request = json.loads(call.call_args.args[3][0]['content'])
+            self.assertTrue(request['base_trial'])
+            self.assertEqual(request['previous_test'], '调整光线')
+        book = Api(self.root).reverse_research_state(image)
+        self.assertEqual(book['versions'][0]['trials'], [trial])
+        self.assertEqual(api.reverse_research_state(other)['versions'], [])
+        self.assertEqual(api._store.get('image_draft:' + image, None), before)
+        self.assertIsNone(api.image_reverse_state(image))
+
+    def test_reverse_study_site_candidates_and_invalid_choice(self):
+        from types import SimpleNamespace
+        import threading
+        site = SimpleNamespace(lock=threading.Lock(), _index=lambda codex: {
+            'a': ({'title': '水彩', 'tags': 'artist:old'}, {'path': 'one', 'rawTag': 'artist:leaf, river'}),
+            'b': ({'title': '水彩', 'tags': 'artist:other'}, {'path': 'two', 'rawTag': ''}),
+        })
+        matches = self.api._artist_styles().research_candidates(['水彩'], site)
+        self.assertEqual([m['text'] for m in matches], ['artist:leaf'])
+        self.assertEqual(self.api._artist_styles().research_candidates(['无此标签'], site), [])
+        iid = self.api._store.archive(self.data, '示例')
+        selection = {'workspace_id': 'image:' + iid, 'pid': 'chatgpt', 'model': 'vision',
+                     'chatgpt_profile_id': 'account', 'reasoning': {}}
+        replies = [{'analysis': '明亮', 'keywords': ['水彩']}, {'choice': 1, 'rationale': '画师'}]
+        with patch.object(self.api._ai, 'image_input_support', return_value=True), \
+                patch.object(self.api._ai.chatgpt, 'review_text', side_effect=replies) as review:
+            with self.assertRaisesRegex(ValueError, '候选'):
+                self.api.reverse_research_run(iid, iid, None, None, '', False, selection, None)
+            self.assertEqual(review.call_args.kwargs['profile_id'], 'account')
+            self.assertIn('input_image', [block['type'] for block in review.call_args.args[0]])
+        self.assertEqual(self.api.reverse_research_state(iid)['versions'], [])
+
     def test_case_change_sidecar_failure_preserves_original_pair_and_spelling(self):
         iid = self.api._store.archive(self.data, 'Sample')
         self.api.rename_image(iid, 'Sample')

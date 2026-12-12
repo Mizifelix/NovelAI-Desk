@@ -1,6 +1,16 @@
 # NovelAI Desk
 
-## Current release: 2.0.73-public.1
+## Current release: 2.0.75-public.1
+
+### December 12, 2026 · Image-to-prompt research and automatic iteration
+
+In standard mode, open **反推研究** (Image-to-prompt research) to study the current image or import an example. Match artist tags from local favorites and, optionally, the public QuickTag V5 index. Compare prompts and trial images across versions.
+
+For **自动迭代** (Automatic iteration), set the number of rounds, images per round, NovelAI point cap and how long to continue without a better score. After confirmation, the app generates one image at a time. The model scores the results against your example, keeps the highest-scoring result and adjusts artist weights, prompts and Guidance for the next round. You can pause, resume or stop.
+
+Use the assistant’s current vision API or a separately installed and signed-in Codex CLI. The CLI does not reuse this chat. Images and related material go to the selected model. AI or Codex usage is separate from the NovelAI point cap.
+
+Continuous generation and novel illustration still default to manual counts. Select **AI 决定张数** to see the proposed count, rationale and editable shots before confirming generation costs.
 
 ### December 12, 2026 · A more compact assistant
 
@@ -33,7 +43,7 @@ See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the sep
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.73-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.75-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
