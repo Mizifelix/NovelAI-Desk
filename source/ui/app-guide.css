@@ -17,3 +17,44 @@
 .app-guide-card-head span{font-size:10px;color:var(--muted);padding:1px 6px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
 .app-guide-card p{margin:0;font-size:12px;line-height:1.55;color:var(--text)}
 .app-guide-empty{padding:24px 10px;text-align:center;color:var(--muted);font-size:12px}
+
+/* Optional starter routes leave the workspace columns and existing reference in place. */
+#appGuideStart,#starterPreview,#starterStepNext{background:var(--accent);color:var(--bg);border:1px solid var(--accent);font-weight:600}
+#appGuideStart{white-space:nowrap;padding:6px 12px;font-size:12px}
+#emptyStart{padding:5px 14px;color:var(--accent);border:1px solid var(--line);border-radius:8px;background:var(--field)}
+#starterPane,#starterHint{color:var(--text);font-size:13px;line-height:1.5}
+#starterPane{min-height:0;overflow:auto;overscroll-behavior:contain;padding:1px 3px 3px 1px}
+#starterPane h3,#starterHint p,#starterPane p{margin:0}
+#starterPane h3{font-size:16px}
+#starterPane p{font-size:12px;margin:4px 0 10px;color:var(--muted)}
+#starterPane button,#starterHint button{font-size:12px;white-space:normal}
+#starterRoutes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#starterSteps{display:grid;gap:6px}
+#starterRoutes button,#starterSteps button{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 10px;align-items:center;text-align:left;padding:10px 12px;background:var(--field);border:1px solid var(--line);border-radius:9px;color:var(--text);min-width:0}
+#starterSteps button{grid-template-columns:auto minmax(0,1fr) auto}
+#starterRoutes button:is(:hover,:focus-visible),#starterSteps button:is(:hover,:focus-visible){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--field))}
+#starterPane button span{grid-row:1/3;align-self:start;font:600 12px/1.8 system-ui;color:var(--accent);font-variant-numeric:tabular-nums}
+#starterPane button :is(b,strong){font-size:13px}
+#starterPane button em{font-style:normal;grid-area:1/3/3/4;color:var(--accent)}
+#starterPane small{font-size:12px;color:var(--muted);line-height:1.5}
+#starterPane button small{grid-column:2}
+#starterPane .starter-terms{margin-top:12px;padding:8px 3px;border-top:1px solid var(--line)}
+#starterPane summary{color:var(--accent);cursor:pointer}
+#starterTask>header,#starterLab>div,#starterHint>div{display:flex;align-items:center;gap:8px}
+#starterTask>header button,#starterLab button,#starterHint button{padding:5px 9px}
+#starterLab{padding:10px;border:1px solid var(--line);border-radius:9px;margin-bottom:8px;background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
+#starterLab label{display:grid;gap:3px;flex:1;min-width:0;font-size:12px;color:var(--muted)}
+#starterLab select{width:100%;min-width:0;padding:5px 6px;font-size:12px;color:var(--text)}
+#starterLab .starter-builder{margin:6px 0}
+#starterOutput{display:block;user-select:text;overflow-wrap:anywhere;background:var(--field);border-radius:5px;padding:7px 10px;margin-bottom:7px}
+#starterLab small{margin-right:auto}
+.starter-highlight{outline:3px solid var(--accent)!important;outline-offset:-2px!important;border-radius:7px}
+#starterHint{position:fixed;z-index:101;box-sizing:border-box;width:min(296px,calc(100vw - 16px));padding:10px 13px;border-radius:11px;border:1px solid var(--accent);background:var(--panel);box-shadow:0 8px 28px #0003}
+#starterHint>div{justify-content:space-between}
+#starterHint p{margin:5px 0 10px;overflow-wrap:anywhere}
+#starterTipTitle{color:var(--accent)}
+#starterHint #starterTipClose{border:none;background:none;font-size:18px;padding:0 5px}
+#accountStartHint,.starter-connect-note{margin:0;color:var(--muted);font-size:12px;line-height:1.55}
+@media (max-width:490px){#starterRoutes{grid-template-columns:1fr}#starterLab .starter-builder{flex-direction:column;align-items:stretch}}
+
+.starter-empty-actions{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}

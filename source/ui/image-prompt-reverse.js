@@ -140,31 +140,38 @@ function bindReverseResearch(bar){
       <section class="study-source">
         <div class="study-pair">
           <figure><figcaption id="studyTitle">目标示例</figcaption><img id="studySample" alt="目标示例" hidden></figure>
-          <figure><select id="studyResult" aria-label="选择实际生成结果"></select><img id="studyGenerated" alt="生成结果" hidden><span id="studyNoResult">试生成后可对照画面</span></figure>
+          <figure><select id="studyResult" aria-label="选择实际生成结果" title="选中的实图会随下一轮分析提交给模型"></select><img id="studyGenerated" alt="生成结果" hidden><span id="studyNoResult">试生成后可对照画面</span></figure>
         </div>
         <textarea id="studyGoal" rows="3" maxlength="2000" placeholder="本轮重点，例如：保留构图，调整光影，找接近的水彩画师串" aria-label="本轮研究目标"></textarea>
         <label class="study-site"><input id="studyOnline" type="checkbox" checked> 收藏 + 法典图鉴 V5 联网检索</label>
         <small>取消勾选只查收藏。图片和相关提示词发给所选模型，不传给法典。单轮反推调用两次 AI，不生图。</small>
-        <small id="studyCodexInfo" hidden>需本机安装并登录 Codex CLI。独立临时会话，联网消耗额度，不读取当前对话。</small>
+        <small id="studyProviderTip"></small><small id="studyCodexInfo" hidden>需本机安装并登录 Codex CLI。独立临时会话，联网消耗额度，不读取当前对话。</small>
         <button id="reverseResearchRun" class="primary" type="button">开始反推</button>
-        <details id="studyAutomation"><summary>自动迭代 · 跑图与评分</summary>
+        <details id="studyAutomation"><summary id="studyAutoSummary">自动迭代 · 跑图与评分</summary>
           <div class="study-limits">
             <label>最多轮数<input id="studyRounds" type="number" min="1" max="20" value="4" required></label>
             <label>每轮张数<input id="studyBatch" type="number" min="1" max="4" value="1" required></label>
             <label>点数上限<input id="studyBudget" type="number" min="0" max="99999" value="100" required></label>
-            <label>无提升停轮<input id="studyPatience" type="number" min="1" max="20" value="2" required></label>
+            <label title="最佳分数连续几轮没有提高就提前结束">无提升停轮<input id="studyPatience" type="number" min="1" max="20" value="2" required></label>
           </div>
-          <small>连续指定轮数未提升即停。最多 50 张，AI 用量另计。</small>
+          <div id="studyPlanSummary" role="status"></div>
+          <small id="studyLimitHelp"></small>
           <div class="study-actions"><button id="studyAutoStart" class="primary" type="button">开始自动迭代</button>
           <button type="button" id="studyPause" hidden>暂停</button><button id="studyStop" type="button" hidden>停止</button></div>
         </details>
       </section>
       <section class="study-report">
-        <div class="study-versions"><label>当前版本<select id="reverseResearchVersions"></select></label><label>对照版本<select id="studyCompare"></select></label></div>
+        <div class="study-versions"><label>当前版本<select id="reverseResearchVersions" title="下一轮从这个版本继续优化"></select></label><label>对照版本<select id="studyCompare" title="只在这里并排查看，不改变下轮的起点"></select></label></div>
         <div id="studyReport"></div>
+        <details id="studyReading"><summary>如何对照和使用结果</summary>
+          <p>「当前版本」决定从哪版继续。「对照版本」只供并排查看；选中的实际生成图才会和目标图一起交给模型对比。</p>
+          <p>「复制提示词」不改画稿。「预览填入」确认后才写入。「试生成 1 张」用当前版本和生图设置出图，需另行确认报价。</p>
+          <p>自动迭代时，每张按构图、主体、画风和光色评分。分数是 AI 的判断，不是相似率。「最佳」指当前示例可用的历史最高分。</p>
+        </details>
         <div class="study-actions"><button type="button" id="studyBest" hidden>最佳</button><button type="button" id="studyCopy" class="quiet">复制提示词</button><button type="button" id="studyApply" class="quiet">预览填入</button><button type="button" id="studyTrial" class="accent-btn">试生成 1 张</button></div>
       </section>
-    </div><div id="studyStatus" role="status"></div>`;
+    </div><div id="studyProgress" hidden><progress aria-label="已评分张数"></progress><span></span></div>
+    <div id="studyStatus" role="status"></div>`;
   document.body.append(dialog);
   const versions=$('reverseResearchVersions'),compare=$('studyCompare'),result=$('studyResult'),run=$('reverseResearchRun');
   let book=null,busy=false,preview=0;
@@ -202,8 +209,19 @@ function bindReverseResearch(bar){
   function report(){
     const v=current(),host=$('studyReport');host.replaceChildren();controls();
     if(!v){
-      entry(host,'strong','从示例图建立第一个版本');
-      entry(host,'p','先分析构图、画风和角色，再匹配画师串并生成分区提示词。后续可选择实际生成图和旧版本继续调整。');
+      entry(host,'strong','第一次用，先试单轮分析');
+      const path=entry(host,'ol','');path.className='study-welcome';
+      const ready=book&&!book.example_missing;
+      for(const [title,hint] of [
+        [ready?'已选目标图':'先导入一张目标图',ready?'看一下左边的示例。想换一张就点「导入示例图」。':'点右上角「导入示例图」，支持 PNG、JPG 和 WebP。'],
+        ['选择看图工具','上方可选当前助手 API 或已登录的本机 Codex。只分析不用连接 NovelAI 生图账号。'],
+        ['点「开始反推」','可以先写本轮重点，也可以留空。AI 分析画面、匹配画师串并给出提示词，不会直接出图。']
+      ]){
+        const step=entry(path,'li','');
+        entry(step,'b',title);entry(step,'p',hint);
+      }
+      entry(host,'strong','想让它自己试图、比较、再改');
+      entry(host,'p','展开「自动迭代」。首次可先试 2 轮、每轮 1 张。确认报价后才开始，点「停止」结束。');
       return;
     }
     entry(host,'small','V'+v.number+(v.parent?' ← V'+v.parent:'')+' · '+v.model+(v.result_id?' · 已对照实图':'')+(v.goal?' · '+v.goal:''));
@@ -320,6 +338,7 @@ function bindReverseResearch(bar){
     const local=$('studyProvider').value==='codex';
     $('studyModel').textContent=local?'Codex CLI · 独立会话':currentAIModel()||'未选择看图模型';
     $('studyCodexInfo').hidden=!local;
+    $('studyProviderTip').textContent=local||currentAIModel()?'':'使用助手时，请先在「连接与模型」选支持看图的模型。';
   }
   $('studyProvider').onchange=providerLabel;
   function topReview(item){
@@ -335,11 +354,38 @@ function bindReverseResearch(bar){
     status('已定位历史最高分版本，未改动画稿。');
   });
 
+  const limits=dialog.querySelector('.study-limits');
+  function explainPlan(){
+    const fields=Array.from(limits.querySelectorAll('input'));
+    const invalid=fields.find(el=>!Number.isInteger(el.valueAsNumber)||el.valueAsNumber<Number(el.min)||el.valueAsNumber>Number(el.max));
+    const [rounds,batch,budget,patience]=fields.map(el=>el.valueAsNumber);
+    const count=rounds*batch,summary=$('studyPlanSummary');
+    const error=invalid?invalid.parentElement.textContent.trim()+'：请填 '+invalid.min+'–'+invalid.max+' 的整数':
+      count>50?'共 '+count+' 张，超过 50 张。每轮 '+batch+' 张时，最多设 '+Math.floor(50/batch)+' 轮。':'';
+    summary.classList.toggle('error',!!error);
+    summary.textContent=error||'最多 '+count+' 张 · AI 最多 '+(2*rounds+count)+' 次 · NovelAI 上限 '+budget+' 点';
+    $('studyLimitHelp').textContent=error?'请调整上面的数字，不会自动修改或提交。':
+      '连续 '+patience+' 轮未提升即停。'+(budget===0?'0 点仅允许当前零点报价。':'')+'每轮分析 2 次，每张评分 1 次，AI 用量另计。';
+    return error;
+  }
+  limits.addEventListener('input',explainPlan);
+  $('studyAutomation').addEventListener('toggle',explainPlan);
+  explainPlan();
+
   let autoJob=null;
   const pause=$('studyPause'),stop=$('studyStop');
   function jobControls(){
     open.classList.toggle('is-running',!!autoJob);
     open.textContent=autoJob?'研究中':'反推研究';
+    const progress=$('studyProgress');
+    progress.hidden=!autoJob;
+    $('studyClose').title=autoJob?'收起窗口，自动迭代继续运行':'关闭反推研究';
+    $('studyAutoSummary').textContent=autoJob?(autoJob.paused?'自动迭代 · 暂停中':'自动迭代 · 运行中，收起仍会继续'):'自动迭代 · 跑图与评分';
+    if(autoJob){
+      const bar=progress.querySelector('progress');
+      bar.max=autoJob.total;bar.value=autoJob.scored;
+      progress.querySelector('span').textContent='已评分 '+autoJob.scored+' / '+autoJob.total+' 张 · 收起窗口不会停止';
+    }
     pause.hidden=stop.hidden=!autoJob;
     pause.disabled=stop.disabled=!!autoJob?.stopped;
     pause.textContent=autoJob?.paused?'继续':'暂停';
@@ -363,15 +409,13 @@ function bindReverseResearch(bar){
   $('studyAutoStart').onclick=perform(async()=>{
     if(!active()||chatActionsBusy())throw new Error('请等待工作区就绪');
     if(!$('accountBtn').classList.contains('connected'))throw new Error('请先连接 NovelAI 账号');
+    const limitError=explainPlan();
+    if(limitError)throw new Error(limitError);
     const stamp=chatEditorStamp(),base=clone(draft),advanced=advancedPromptsActive();
     const spec={image_id:book.image_id,example_id:book.example_id,result_id:result.value||null,
       version:current()?.number??null,selection:studySelection(),settings:clone(effectiveSendFilter()),
       goal:$('studyGoal').value.trim(),online:$('studyOnline').checked,folder:archiveFolder};
-    for(const name of ['Rounds','Batch','Budget','Patience']){
-      const field=$('study'+name);
-      if(!field.checkValidity())throw new Error(field.parentElement.textContent.trim()+'：请填 '+field.min+'–'+field.max+' 的整数');
-      spec[name.toLowerCase()]=field.valueAsNumber;
-    }
+    for(const name of ['Rounds','Batch','Budget','Patience'])spec[name.toLowerCase()]=$('study'+name).valueAsNumber;
     const workspace=captureWorkspaceSendFilter();
     const seed=String(base.seed).trim()===''?crypto.getRandomValues(new Uint32Array(1))[0]:Number(base.seed)>>>0;
     status('正在核对预算…');
@@ -383,7 +427,7 @@ function bindReverseResearch(bar){
         +spec.selection.model+' 分析和评分最多 '+ai_calls+' 次，AI 用量另计。发送目标图、试生成图和相关提示词。关闭窗口仍会继续；请用「停止」结束。';
       if(!await confirmSequenceQuote('自动研究',quote.count,null,quote,note)){status('已取消，未启动研究');return;}
       if(!dialog.open||!active()||stamp!==chatEditorStamp())throw new Error('画稿有变化，请重新确认');
-      job=autoJob={id,paused:false,stopped:false,task:null};
+      job=autoJob={id,paused:false,stopped:false,task:null,total:quote.count,scored:0};
       jobControls();
       while(!job.stopped&&state.phase!=='done'){
         if(job.paused){
@@ -408,7 +452,10 @@ function bindReverseResearch(bar){
           state={...state,phase:'score',generated:state.generated+1};
         }else{
           state=await api.reverse_auto_step(id,action);
-          if(action==='score'&&dialog.open&&active())await load(state.version.number);
+          if(action==='score'){
+            job.scored=state.generated;jobControls();
+            if(dialog.open&&active())await load(state.version.number);
+          }
         }
       }
       finished=(job.stopped?'已停止':state.reason)+' · 已生成 '+state.generated+' 张'+
@@ -443,7 +490,7 @@ function bindReverseResearch(bar){
     const quote=await api.quote_cost(frame,true);
     if(!quote.affordable)throw new Error('点数不足：预计 '+quote.total+' 点');
     if(!dialog.open||!active()||stamp!==chatEditorStamp())return;
-    if(!await confirmSequenceQuote('试生成 V'+v.number,1,null,quote))return;
+    if(!await confirmSequenceQuote('试生成 V'+v.number,1,null,quote)){status('已取消，未提交试生成');return;}
     if(!dialog.open||!active()||stamp!==chatEditorStamp())throw new Error('工作区已改变，未提交试生成');
     task.id=++generationJobSerial;task.maxCost=quote.per_image;status('正在试生成 1 张…');
     await runGenerationTask(task,false);

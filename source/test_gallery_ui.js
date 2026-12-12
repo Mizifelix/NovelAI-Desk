@@ -536,6 +536,7 @@
     $('continuousOpen').click();
     await sequenceActiveView('continuous').loaded;
     ok(!$('continuousPanel').hidden&&$('novelGenPanel').hidden,'clicking continuous opens continuous panel only');
+    ok($('continuousNext').textContent.includes('开头'),'continuous first action is explained');
     $('continuousCountRange').value='37';$('continuousCountRange').dispatchEvent(new Event('input',{bubbles:true}));
     ok($('continuousCount').value==='37'&&continuousConfig().count===37,'continuous custom range updates count up to 50');
     $('continuousCount').value='50';$('continuousCount').dispatchEvent(new Event('input',{bubbles:true}));
@@ -549,6 +550,7 @@
     $('novelGenOpen').click();
     await sequenceActiveView('novel').loaded;
     ok(!$('novelGenPanel').hidden&&$('continuousPanel').hidden,'clicking novel opens novel panel and collapses continuous without losing draft');
+    ok($('novelNext').textContent.includes('粘贴小说'),'novel first action is explained');
     $('novelText').value='夜色降临，主角推开古旧的图书馆大门，发现一盏悬浮的蓝灯。';
     $('novelText').dispatchEvent(new Event('input',{bubbles:true}));
     ok($('novelTextCount').textContent.includes('28'),'novel textarea updates character count live');
@@ -1087,6 +1089,22 @@
     ok(!!$('appGuideBtn')&&topbar.scrollWidth<=topbar.clientWidth+1,'topbar fits app guide button without horizontal overflow at '+innerWidth);
     $('appGuideBtn').click();
     ok(!$('appGuidePopover').hidden&&$('appGuideBtn').getAttribute('aria-expanded')==='true'&&!document.querySelector('dialog[open]'),'app guide opens seamlessly as non-modal popover');
+    const guideDraft76=JSON.stringify(draft),guideLayout76=document.body.className;
+    $('appGuideStart').click();
+    ok(!$('starterPane').hidden&&$('starterRoutes').children.length===8,'optional starter paths');
+    document.querySelector('[data-start-route="first"]').click();
+    const starterSubject=$('starterLab').querySelector('select');
+    starterSubject.selectedIndex=1;starterSubject.dispatchEvent(new Event('change',{bubbles:true}));
+    ok($('starterOutput').textContent.includes('sailboat')&&$('starterPane').scrollWidth<=$('starterPane').clientWidth+1,'offline prompt exercise fits without changing editor');
+    $('starterSteps').children[0].click();
+    ok($('accountBtn').classList.contains('starter-highlight')&&!$('accountDialog').open,'locates the account without clicking it');
+    $('starterStepBack').click();
+    ok(!document.querySelector('.starter-highlight')&&JSON.stringify(draft)===guideDraft76&&document.body.className===guideLayout76,'guide leaves workspace and draft intact');
+    $('appGuideStart').click();
+    $('studyRounds').value='20';$('studyBatch').value='4';$('studyBatch').dispatchEvent(new Event('input',{bubbles:true}));
+    ok($('studyPlanSummary').textContent.includes('80 张')&&$('studyPlanSummary').classList.contains('error')&&$('studyRounds').value==='20','live plan explains limit without clamping');
+    $('studyRounds').value='4';$('studyBatch').value='1';$('studyBatch').dispatchEvent(new Event('input',{bubbles:true}));
+    ok($('studyPlanSummary').textContent.includes('12 次')&&$('studyBudget').value==='100'&&$('studyPatience').value==='2','study estimate matches original defaults');
     $('appGuideSearch').value='并发';$('appGuideSearch').oninput();
     ok($('appGuideList').querySelectorAll('.app-guide-card').length>=1&&$('appGuideList').textContent.includes('并发'),'app guide search filters relevant human-readable cards');
     $('appGuideSearch').value='';$('appGuideSearch').oninput();

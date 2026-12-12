@@ -92,6 +92,16 @@ const APP_GUIDE_ITEMS = [
     where: '顶部「分镜工作流」或左侧「分镜」',
     text: '先锁住角色基础和画风，再一镜一镜写当前镜头去哪、做什么动作，系统会记下上一镜结束时的衣着状态方便往下接下一镜，适合连载组图。',
   },
+  {
+    group: 'mid', groupLabel: '中 · 写词与过滤',
+    title: '第一张图：账号、正负面、参数和点数', where: '速览 · 从零开始',
+    text: '初次使用不必先连 AI 助手。NovelAI 负责生图，连接账号后，正面写想画的内容，负面写要避开的内容。核心词可能一起参与生图。Steps 是计算步数，Guidance 是提示词影响强度，Seed 是随机起点。先试 1 张，确认预计点数和余额后再点生成，可能直接扣点。用「从零开始」可先搭一组示例，不会直接改画稿。'
+  },
+  {
+    group: 'left', groupLabel: '左 · AI 与分镜',
+    title: '连接区别：NovelAI、AI 助手、本机 Codex', where: '速览 · 从零开始',
+    text: '生图使用 NovelAI 账号。助手用来写词和分析画面，可用订阅或服务商的 API。反推研究还可选已登录的本机 Codex CLI，它使用独立联网会话。AI 用量和 NovelAI 点数分开计算。不要把密钥发进聊天框。'
+  },
 ];
 
 let appGuideBound = false;
@@ -166,6 +176,7 @@ function bindAppGuide() {
         '<button type="button" id="appGuideClose" class="icon-btn" aria-label="关闭功能速览">×</button>' +
       '</div>' +
       '<div class="app-guide-controls">' +
+        '<button type="button" id="appGuideStart" aria-controls="starterPane" aria-expanded="false">从零开始</button>' +
         '<input id="appGuideSearch" class="app-guide-search" type="search" placeholder="搜功能关键词，如：提示词 / 归档 / 过滤 / 并发…" aria-label="搜索功能说明">' +
       '</div>' +
       '<div id="appGuideTabs" class="app-guide-tabs" role="group" aria-label="按区域筛选">' +
@@ -176,8 +187,43 @@ function bindAppGuide() {
       '</div>' +
       '<div id="appGuideList" class="app-guide-list"></div>'
     );
+    pop.insertAdjacentHTML('beforeend',`<section id="starterPane" aria-label="从零开始" hidden>
+  <div id="starterHome">
+    <h3>你想先做什么</h3>
+    <p>选一件事，从第一步开始。定位只会标出位置，不会提交任务。</p>
+    <div id="starterRoutes"></div>
+    <details class="starter-terms"><summary>看懂常用词</summary>
+      <p><b>提示词</b> 是给画图模型的描述。正面写想要的，负面写想避免的。</p>
+      <p><b>种子（Seed）</b> 决定随机起点。尽量保持其他参数不变，方便对照一处改动。</p>
+      <p><b>步数（Steps）</b> 是单张图的计算步数，不是张数。<b>Guidance</b> 控制画面对提示词的响应强度，不是越大越好。</p>
+      <p><b>画师串</b> 是一组影响画风的标签。<b>分镜</b> 是按顺序写出的单幅画面。</p>
+      <p><b>NovelAI 点数</b> 用于生图；助手 API 或 Codex 的用量另算。使用外部 AI 时，选中的素材可能发送给该服务。</p>
+    </details>
+  </div>
+  <div id="starterTask" hidden>
+    <header><button type="button" class="quiet" id="starterTaskBack">‹ 全部任务</button><h3 id="starterTaskName"></h3></header>
+    <p id="starterState"></p>
+    <div id="starterLab" hidden>
+      <strong>试着搭一组正面提示词</strong>
+      <div class="starter-builder">
+        <label>主体<select><option value="orange cat">橘猫</option><option value="white sailboat">白帆船</option><option value="small wooden cottage">木屋</option><option value="red bicycle">红色自行车</option></select></label>
+        <label>场景<select><option value="lakeside, soft morning light">清晨湖畔</option><option value="seaside, sunset">日落海边</option><option value="rainy night, warm lights">雨夜暖灯</option></select></label>
+        <label>风格<select><option value="watercolor, soft colors">清新水彩</option><option value="anime style, clean lineart">清爽动漫</option><option value="oil painting, rich colors">浓彩油画</option></select></label>
+      </div>
+      <output id="starterOutput" aria-live="polite"></output>
+      <div><small>本地练习，不调用 AI</small><button type="button" class="quiet" id="starterCopy">复制</button><button type="button" id="starterPreview">预览填入</button></div>
+    </div>
+    <div id="starterSteps"></div>
+  </div>
+</section>`);
     document.body.append(pop);
+    document.body.insertAdjacentHTML('beforeend',`<aside id="starterHint" aria-label="定位提示" hidden>
+  <div><b id="starterTipTitle"></b><button type="button" aria-label="结束定位" id="starterTipClose">×</button></div>
+  <p id="starterTipText" role="status"></p>
+  <div><button type="button" id="starterStepBack">返回步骤</button><button type="button" id="starterStepNext">下一处 ›</button></div>
+</aside>`);
   }
+  bindStarterGuide(pop);
   btn.onclick = () => toggleAppGuide();
   $('appGuideClose').onclick = () => closeAppGuide();
   $('appGuideSearch').oninput = () => renderAppGuideList();
@@ -194,7 +240,7 @@ function bindAppGuide() {
     if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) closeAppGuide();
   }, true);
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !pop.hidden) {
+    if (e.key === 'Escape' && !e.isComposing && !pop.hidden) {
       e.preventDefault();
       e.stopImmediatePropagation();
       closeAppGuide();
@@ -202,4 +248,168 @@ function bindAppGuide() {
     }
   }, true);
   window.addEventListener('resize', () => positionAppGuidePopover());
+}
+
+// A visual pointer, not a macro: no clicks, writes to the editor, or model requests.
+function bindStarterGuide(pop){
+  const account=['accountBtn','连接生图账号','打开账号页，在本机填入 NovelAI 的 Persistent API Token，点「保存并连接」。这里不填 AI 服务的密钥。'];
+  const model=['aiProvider','选择 AI 连接','订阅账号先登录。用自己的 API 时，点「连接」添加平台、接口地址和密钥，保存后再选模型。'];
+  const cost=['costPanel','核对用量','首次建议只试 1 张。先看张数、预计点数和余额。0 点不等于 AI 免费，自动命名也可能调用 AI。'];
+  const pick=['gallerySection','从图库选图','单击缩略图查看大图，选图不等于生成。每张图保留自己的画稿和对话。'];
+  const sequenceModel=['aiProvider','先选已保存的 API','连续出图和小说生图使用外接 API，不使用 ChatGPT 订阅或本机 Codex。尚未添加时，在普通模式下展开「连接与模型」，点「连接」。'];
+  const study=['reverseResearchOpen','打开反推研究','可用当前图或导入示例。选择支持看图的助手模型，或已安装并登录的本机 Codex。两者都需要联网。'];
+  const start=['positive','写想看到的画面','先写主体、背景和光线。负面框写不希望出现的内容，不需要时可留空。正面框按 Ctrl+Enter 会生图。'];
+  const routes={
+    first:['画第一张图','从空白画稿开始',[account,start,
+      ['size','选择画幅','竖图适合人物，横图适合风景。初次可沿用现有尺寸，其余参数先不动。'],cost,
+      ['generateBtn','手动生成','点击「生成图片」可能直接扣点，不一定有第二次确认。完成后到图库看结果。']]],
+    picture:['用自己的图片','导入、查看、再编辑',[
+      ['importBtn','导入图片','选择要加入本地图库的图片，也可以把文件拖进工作台。导入本身不会生图。'],pick,
+      ['reuseBtn','查看原图的提示词','有生成信息的图片可以载入提示词与参数。没有原词时，用「反推研究」从画面推测。'],study]],
+    assistant:['让 AI 帮我写词','用中文描述需求',[model,
+      ['chatInput','描述画面或修改要求','例如：把场景改成雨后的街道，保留原来的构图。发送前先核对是否开启「AI 填入后生图」。'],
+      ['chatSend','发送前检查','发送会调用 AI，成功时可能替换当前提示词。开启「填入后生图」还会自动生成。'],start,cost]],
+    research:['从图找提示词','只分析，不自动生图',[study,
+      ['reverseResearchOpen','选图和本轮重点','例如：保留主体位置，重点看水彩笔触。只查本地收藏时取消法典联网检索。'],
+      ['reverseResearchOpen','分析并看结果','点「开始反推」会调用两次 AI。先看画面分析，再复制或预览填入；试生成要另行确认。']]],
+    iterate:['自动试图选优','让 AI 逐轮调整',[account,study,
+      ['reverseResearchOpen','先算好预算','展开「自动迭代」。第一次可以手动填 2 轮、每轮 1 张，最多出 2 张、调用 AI 6 次。点数上限只管 NovelAI。'],
+      ['reverseResearchOpen','看评分与停止','确认报价才跑图。关窗口不会停，点「研究中」找回任务。点最佳看高分版本，评分只供参考。']]],
+    continuous:['画连续动作','从开头画到结尾',[sequenceModel,
+      ['continuousOpen','展开连续出图','写开头和结尾，例如小船离岸 → 抵达灯塔。中间节点可留空。'],
+      ['continuousPlan','先规划再生图','手选总张数或让 AI 决定。规划会调用 AI，分镜可逐条调整。检查报价后再开始。']]],
+    novel:['给小说配图','把文字拆成分镜',[sequenceModel,
+      ['novelGenOpen','展开小说生图','贴一小段有画面变化的文字。补充想保持的人物特征、风格或镜头节奏。'],
+      ['novelPlan','逐镜检查','点规划会把原文发给 AI。先看分镜、改掉不合适的镜头，再确认生图费用。']]],
+    gallery:['看大图和找图','切换图库、放大预览',[pick,
+      ['zoomImageBtn','放大当前图片','选图后点放大。预览中单击图片可回到主界面。'],
+      ['galleryDockBtn','调整图库','拖动主图与图库之间的分隔线调整大小。点「放右侧」或「放下方」才切换方向。'],
+      ['galleryTheaterBtn','打开大画廊','想同时挑选多张图时，在大画廊里浏览；不需要重新生成。']]]
+  };
+  const launcher=$('appGuideStart'),pane=$('starterPane'),hint=$('starterHint');
+  let route=null,index=0,marked=null;
+  const visible=node=>node&&node.getClientRects().length&&!node.closest('[inert]')&&getComputedStyle(node).visibility==='visible';
+  function dismiss(){
+    marked?.classList.remove('starter-highlight');
+    marked=null;hint.hidden=true;
+  }
+  function resolve(id){
+    const el=$(id);
+    if(lineageBrowserOpen)return [$('lineageEditorTab'),'请先点「编辑工作台」返回，当前在图谱系。'];
+    if(workflowActive&&['positive','reverseResearchOpen','continuousOpen','novelGenOpen'].includes(id))
+      return [$('workflowToggle'),'此步骤适用于普通画稿。需要时先退出分镜工作流。'];
+    if(id==='positive'&&visible(el.closest('label.prompt')))return [el.closest('label.prompt')];
+    if(id==='galleryDockBtn'&&!visible(el)&&!$('gallerySection').hidden){
+      const bar=$('galleryDivider');
+      return [visible(bar)?bar:$('gallerySection'),conciseModeEnabled?'可拖分隔线调整大小。要更改方向，请切回普通模式并拉宽图片区。':'拖动分隔线调整大小。把图片区拉宽到 680 像素以上，就能手动切换方向。'];
+    }
+    if(id==='aiProvider'&&!$('aiSettingsDetails').open&&!conciseModeEnabled&&visible($('aiSettingsDetails').querySelector('summary')))
+      return [$('aiSettingsDetails').querySelector('summary'),'先展开「连接与模型」，再选择平台或管理连接。'];
+    if(visible(el))return [el];
+    if(id==='continuousPlan'&&visible($('continuousOpen')))return [$('continuousOpen'),'先展开连续出图，再填写开头、结尾并规划分镜。'];
+    if(id==='novelPlan'&&visible($('novelGenOpen')))return [$('novelGenOpen'),'先展开小说生图，再粘贴原文并规划分镜。'];
+    if(['aiProvider','chatInput','chatSend','continuousOpen','continuousPlan','novelGenOpen','novelPlan','reverseResearchOpen'].includes(id)){
+      if(!visible($('leftSidebar')))return [$('toggleAI'),'先展开 AI 助手，再从「速览」回到这个步骤。'];
+      if($('leftSidebar').dataset.tab!=='chat')return [document.querySelector('[data-left-tab=chat]'),'先切换到「AI 助手」。'];
+    }
+    if(['gallerySection','galleryDockBtn','galleryTheaterBtn'].includes(id)&&visible($('galleryCollapseBtn')))
+      return [$('galleryCollapseBtn'),'先展开图库，再找这个按钮。'];
+    if(visible($('artistBack')))return [$('artistBack'),'需要时先从画师库返回工作台。'];
+    if(conciseModeEnabled)return [$('conciseModeToggle').closest('label'),'此功能在普通模式中。需要时手动关闭「简洁模式」。'];
+    return [null,'当前布局下没有显示这个控件，请回到普通工作台再找。'];
+  }
+  function point(i){
+    const steps=routes[route][2], [id,title,body]=steps[i];
+    dismiss();
+    const [target,why]=resolve(id);
+    if(!visible(target)){toast(why||'请先回到编辑工作台。');return;}
+    index=i;
+    closeAppGuide();
+    marked=target;
+    target.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+    target.classList.add('starter-highlight');
+    $('starterTipTitle').textContent=(i+1)+' / '+steps.length+'  ·  '+title;
+    $('starterTipText').textContent=why||body;
+    $('starterStepNext').hidden=!!why||i===steps.length-1;
+    hint.hidden=false;
+    const r=target.getBoundingClientRect(),w=hint.offsetWidth,h=hint.offsetHeight;
+    const x=r.right+w+12<=innerWidth?r.right+9:r.left>=w+12?r.left-w-9:r.left;
+    const y=x>=r.right||x+w<=r.left?r.top:r.bottom+h+10<=innerHeight?r.bottom+8:r.top-h-8;
+    hint.style.left=Math.max(8,Math.min(x,innerWidth-w-8))+'px';
+    hint.style.top=Math.max(8,Math.min(y,innerHeight-h-8))+'px';
+    $('starterStepBack').focus({preventScroll:true});
+  }
+  $('starterRoutes').innerHTML=Object.entries(routes).map(([key,[title,subtitle]],i)=>
+    '<button type="button" data-start-route="'+key+'"><span>0'+(i+1)+'</span><strong>'+title+'</strong><small>'+subtitle+'</small></button>'
+  ).join('');
+  function showRoute(key){
+    route=key;index=0;
+    $('starterHome').hidden=!!route;$('starterTask').hidden=!route;
+    pane.scrollTop=0;
+    if(!route)return;
+    const [title,,steps]=routes[route];
+    $('starterTaskName').textContent=title;
+    $('starterLab').hidden=route!=='first';
+    $('starterSteps').innerHTML=steps.map(([id,name,body],i)=>
+      '<button type="button" data-start-step="'+i+'"><span>'+(i+1)+'</span><b>'+name+'</b><small>'+body+'</small><em>定位</em></button>'
+    ).join('');
+    $('starterState').textContent=route==='assistant'?
+      (aiAutoGenerateEnabled?'当前已开启 AI 填入后生图，发送前请留意费用。':'当前未开启 AI 填入后生图。'):
+      route==='gallery'||route==='picture'?'定位只高亮，不会切图或导入。':
+      route==='research'?'只做分析不需要连接 NovelAI 生图账号。':
+      ($('accountBtn').classList.contains('connected')?'NovelAI 已连接 · 生图前再核对点数。':'NovelAI 未连接 · 可以先了解步骤，生图前再连接。');
+    $('starterTaskBack').focus({preventScroll:true});
+  }
+  function switchPane(show){
+    pane.hidden=!show;
+    $('appGuideTabs').hidden=$('appGuideList').hidden=show;
+    launcher.textContent=show?'功能列表':'从零开始';
+    launcher.setAttribute('aria-expanded',String(show));
+    if(show&&route)showRoute(route);
+    positionAppGuidePopover();
+  }
+  launcher.onclick=()=>switchPane(pane.hidden);
+  $('emptyStart').onclick=()=>{
+    showRoute(null);toggleAppGuide(true);switchPane(true);
+    $('starterRoutes').querySelector('button').focus({preventScroll:true});
+  };
+  $('starterRoutes').onclick=e=>{
+    const row=e.target.closest('[data-start-route]');
+    if(row)showRoute(row.dataset.startRoute);
+  };
+  $('starterTaskBack').onclick=()=>{showRoute(null);$('starterRoutes').querySelector('button').focus();};
+  $('starterSteps').onclick=e=>{
+    const row=e.target.closest('[data-start-step]');
+    if(row)point(Number(row.dataset.startStep));
+  };
+  $('starterStepNext').onclick=()=>point(index+1);
+  $('starterStepBack').onclick=()=>{
+    dismiss();toggleAppGuide(true);
+    $('starterSteps').children[index].focus();
+  };
+  $('starterTipClose').onclick=dismiss;
+  function compose(){
+    $('starterOutput').textContent=Array.from($('starterLab').querySelectorAll('select'),s=>s.value).join(', ');
+  }
+  $('starterLab').onchange=compose;
+  compose();
+  $('starterCopy').onclick=()=>copyText($('starterOutput').textContent);
+  $('starterPreview').onclick=()=>{
+    if(workflowActive||lineageBrowserOpen||switchingImage||$('promptPasteBtn').disabled){
+      toast('请先回到普通画稿并等待载入，或复制示例。');return;
+    }
+    closeAppGuide();
+    openPromptPaste(JSON.stringify({positive:$('starterOutput').textContent},null,2));
+  };
+  $('appGuideSearch').addEventListener('input',()=>{if(!pane.hidden)switchPane(false);});
+  document.addEventListener('pointerdown',e=>{if(marked&&!hint.contains(e.target))dismiss();},true);
+  const handleKey=e=>{
+    if(e.isComposing)return;
+    if(e.key==='Escape'&&marked){e.preventDefault();e.stopPropagation();dismiss();$('appGuideBtn').focus();}
+    if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();e.stopPropagation();}
+    if(e.key==='Delete'||e.key==='F2')e.stopPropagation();
+  };
+  pop.addEventListener('keydown',handleKey);
+  hint.addEventListener('keydown',handleKey);
+  window.addEventListener('resize',dismiss);
 }

@@ -1,6 +1,12 @@
 # NovelAI Desk
 
-## Current release: 2.0.75-public.1
+## Current release: 2.0.76-public.1
+
+### December 12, 2026 · A guided first session
+
+Open **从零开始** (Start from scratch) from **速览** in the top bar or from the empty preview area. Choose a goal and follow the steps to highlight the existing controls. The guide never clicks them, edits prompts, switches modes or sends requests for you. Preview a sample prompt if you want an example.
+
+Separate tips explain your NovelAI generation account and the assistant API. Image-to-prompt research now includes guidance and shows live totals for planned images and the maximum number of AI calls before you start automatic iteration. Continuous generation and novel illustration show what to do next.
 
 ### December 12, 2026 · Image-to-prompt research and automatic iteration
 
@@ -43,7 +49,7 @@ See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the sep
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.75-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.76-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 

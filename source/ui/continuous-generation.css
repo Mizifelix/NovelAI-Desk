@@ -10,6 +10,8 @@
 .continuous-close-btn{padding:3px 9px;font-size:11.5px;border-radius:6px}
 .novel-base-badge{font-size:11px;color:var(--muted);max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
 .continuous-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding-top:9px;min-width:0}
+.continuous-next{min-width:0;padding-inline-start:8px;border-inline-start:2px solid var(--accent);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.continuous-next:empty{display:none}
 .continuous-fields>label{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-width:0;font-size:11.5px;color:var(--muted)}
 .novel-label-row{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .continuous-fields textarea{width:100%;min-height:54px;resize:vertical;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--field);color:var(--text);font-size:12px;line-height:1.5}
