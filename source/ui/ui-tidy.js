@@ -15,11 +15,11 @@ function tidyAIPanel(){
   }
   const settingsSummary=$('aiSettingsSummary');
   if(settingsSummary&&!panel.querySelector('.ai-settings-label')){
-    const settingsLabel=document.createElement('span');settingsLabel.className='ai-settings-label';settingsLabel.textContent='更多设置';
-    settingsLabel.title='模式、思考、速度、账号、手填模型 ID、管理预设与指令';
+    const settingsLabel=document.createElement('span');settingsLabel.className='ai-settings-label';settingsLabel.textContent='连接与模型';
+    settingsLabel.title='切换连接、模型、预设与技能，管理账号和指令';
     settingsSummary.before(settingsLabel);
   }
-  // 手填模型 ID 不常用，收进“更多设置”
+  // 手填模型 ID 仅对 API 连接显示
   const settingsBody=$('aiSettingsDetails')?.querySelector('.ai-settings-body');
   const groupPresets=()=>{
     $('aiSettingsDetails').before($('aiQuickPresetBar'));

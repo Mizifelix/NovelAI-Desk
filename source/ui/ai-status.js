@@ -64,12 +64,22 @@ function renderOutboundDetails(detailsId,textId,audit){
   const filter=audit.enabled?'发送过滤开启 · 按本次规则复检通过':'发送过滤关闭 · 未干预';
   $(textId).textContent=filter+'\n'+phase+'\n图片 '+audit.image_count+' 张（未做文字过滤）\n以下为用户/助手正文，不含系统协议、图片数据或连接凭证。\n请求 SHA-256：'+audit.payload_sha256+'\n\n'+audit.messages.map((m,i)=>(i+1)+'. '+m.role+'\n'+m.texts.join('\n\n')).join('\n\n');
 }
+function setAIRequestOpen(open){
+  $('aiRequestBody').hidden=!open;
+  $('aiRequestToggle').setAttribute('aria-expanded',String(open));
+}
 function renderAIActivity(state){
   aiActivity=state;
   const panel=$('aiRequestPanel');panel.hidden=!state;
   renderOutboundDetails('aiOutboundDetails','aiOutboundText',state?.outbound);
   renderFailureAnalysis(state);
   if(!state)return;
+  // Only collapse completed work, not a pending action, live generation or failure.
+  const complete=state.status==='applied'&&(!state.auto_generation||state.auto_generation.status==='completed');
+  if(panel.dataset.request!==aiSelectedRequestId||panel.dataset.complete!==String(complete)){
+    panel.dataset.request=aiSelectedRequestId;panel.dataset.complete=String(complete);
+    setAIRequestOpen(!complete);
+  }
   panel.dataset.status=state.status;
   $('aiRequestState').textContent=aiActivityStatusText(state);
   $('aiRequestTime').textContent=Number(state.elapsed).toFixed(1)+' s';
@@ -77,6 +87,7 @@ function renderAIActivity(state){
   const served=[state.service_tier?'档位 '+state.service_tier:'',state.speed?'速度 '+state.speed:''].filter(Boolean);
   if(served.length)$('aiRequestMeta').textContent+=' · 服务端返回：'+served.join(' / ');
   $('aiRequestMessage').textContent=[state.message,state.auto_generation?.message].filter(Boolean).join('\n');
+  $('aiRequestBrief').textContent=$('aiRequestMessage').textContent;
   $('aiResponseText').textContent=state.raw_text||state.preview||(AI_LIVE_STATES.has(state.status)?'尚未收到正文':'未收到正文');
   $('aiRequestTimeline').textContent=state.timeline.map(e=>AI_STATUS_LABELS[e.status]||e.status).join(' → ');
   const u=state.usage,parts=[];
@@ -231,6 +242,7 @@ async function recordAIApply(request,applied,message){
   }catch(error){toast('AI 填入状态更新失败：'+(error.message||String(error)),true);}
 }
 function bindAIStatus(){
+  $('aiRequestToggle').onclick=()=>setAIRequestOpen($('aiRequestBody').hidden);
   $('aiRequestSelect').onchange=()=>selectAIRequest($('aiRequestSelect').value);
   $('aiRequestPaste').onclick=()=>openAIPasteRequest(selectedAIRequest());
   $('aiRequestCopy').onclick=()=>{const task=selectedAIRequest();copyText(task.result?chatOutputText(task.result):task.paste?.result?task.paste.result.groups.map(group=>outputAIPasteGroupText(group,task.paste.result)).join('\n\n'):task.activity.raw_text||task.activity.preview);};

@@ -40,7 +40,12 @@
     <section id="chatPanel" class="chat-panel">
       <div id="imagePromptVersions" class="segmented image-prompt-versions" aria-label="图片提示词版本" hidden><button id="imagePromptOriginal" type="button" aria-pressed="false">原图提示词</button><button id="imagePromptAI" type="button" class="active" aria-pressed="true">AI 编辑版</button></div>
       <label class="ai-source-label" for="aiProvider">平台</label><div class="ai-source-row"><select id="aiProvider" aria-label="选择 AI 连接"><option value="chatgpt">ChatGPT · 订阅</option></select><button id="aiSettings" type="button" class="quiet" title="管理 AI 连接">连接</button></div>
-      <section class="chat-conversations" aria-label="独立对话"><div class="chat-conversation-toolbar"><button type="button" id="chatConversationToggle" class="chat-conversation-toggle" aria-expanded="false" aria-controls="chatConversationList"><span id="chatCurrentConversationLabel">新对话</span><span aria-hidden="true">⌄</span></button><button type="button" id="chatNew" class="quiet" title="新建对话" aria-label="新建对话">＋</button><button type="button" id="chatNewReplaceOldToggle" class="quiet chat-new-replace-toggle" role="switch" aria-checked="false" aria-label="开新窗口自动去掉旧窗口" title="开启后，点「＋」新开窗口会自动去掉上一个旧对话窗口（减少旧历史重复耗 Token）">删旧</button></div><nav id="chatConversationList" class="chat-conversation-list" aria-label="选择历史对话" hidden></nav></section>
+      <section class="chat-conversations" aria-label="独立对话"><div class="chat-conversation-toolbar"><button type="button" id="chatConversationToggle" class="chat-conversation-toggle" aria-expanded="false" aria-controls="chatConversationActions chatConversationList"><span id="chatCurrentConversationLabel">新对话</span><span aria-hidden="true">⌄</span></button></div>
+        <div id="chatConversationActions" class="chat-conversation-toolbar" hidden>
+          <button type="button" id="chatNew" class="quiet" title="新建对话" aria-label="新建对话">＋ 新建对话</button>
+          <button type="button" id="chatNewReplaceOldToggle" class="quiet chat-new-replace-toggle" role="switch" aria-checked="false" aria-label="开新窗口自动去掉旧窗口" title="开启后，点「＋」新开窗口会自动去掉上一个旧对话窗口（减少旧历史重复耗 Token）">开新删旧</button>
+        </div>
+        <nav id="chatConversationList" class="chat-conversation-list" aria-label="选择历史对话" hidden></nav></section>
       <details id="aiSettingsDetails" class="ai-settings-fold"><summary><span id="aiSettingsSummary">模型与账号</span></summary><div class="ai-settings-body">
       <div id="apiModelControls" class="api-model-controls" hidden><div class="api-model-row"><label>模型<select id="apiModelPicker" aria-label="选择 API 模型"><option value="">选择模型…</option></select></label><button id="apiRefreshModels" type="button" class="quiet" title="从当前 API 地址刷新模型列表；中转站可选自动协议或 OpenAI 兼容" aria-label="刷新模型列表">刷新</button></div><details id="apiCustomModel"><summary>手填模型 ID</summary><input id="apiModel" list="apiModelList" placeholder="自定义模型 ID" aria-label="自定义 API 模型 ID"><datalist id="apiModelList"></datalist></details></div>
       <div class="chat-accounts"><select id="chatProfiles" aria-label="ChatGPT 账号" hidden></select><button type="button" id="chatAddAccount" class="text-btn" aria-label="添加 ChatGPT 账号">＋ 账号</button><button type="button" id="chatLogout" class="text-btn" hidden>退出</button></div>
@@ -62,12 +67,17 @@
         <div id="concisePromptList" aria-label="已发送的指令"></div>
       </section>
       <section id="aiRequestPanel" class="ai-request-panel" hidden aria-live="polite">
-<div id="aiFailureAnalysis" class="ai-review-card" hidden></div>
+        <div class="ai-request-heading">
+          <button id="aiRequestToggle" type="button" aria-expanded="true" aria-controls="aiRequestBody" title="展开或收起任务详情"><strong id="aiRequestState"></strong><span id="aiRequestBrief"></span></button>
+          <span id="aiRequestTime"></span><button id="aiStatusClear" type="button" title="清除这次状态" aria-label="清除这次状态">×</button>
+        </div>
+        <div id="aiFailureAnalysis" class="ai-review-card" hidden></div>
+        <div id="aiRequestBody">
         <select id="aiRequestSelect" aria-label="查看 AI 任务"></select>
-        <div class="ai-request-heading"><strong id="aiRequestState"></strong><span id="aiRequestTime"></span><button id="aiStatusClear" type="button" title="清除这次状态" aria-label="清除这次状态">×</button></div>
         <div id="aiRequestMeta"></div><div id="aiRequestMessage"></div><button id="aiRequestPaste" type="button" class="quiet" hidden>查看分框结果</button><button id="aiRequestInputCopy" type="button" class="quiet" hidden>复制我的指令</button><button id="aiRequestCopy" type="button" class="quiet" hidden>复制结果</button>
         <details id="aiOutboundDetails" hidden><summary>实际发送正文</summary><pre id="aiOutboundText"></pre></details>
         <details><summary>返回详情</summary><div id="aiRequestTimeline"></div><div id="aiRequestUsage"></div><pre id="aiResponseText"></pre></details>
+        </div>
       </section>
       <div class="chat-conversation-current"><strong id="chatConversationTitle">新对话</strong><button type="button" id="chatRename" class="text-btn">改名</button></div>
       <div id="chatEmptyState" class="chat-empty-state" hidden>开始这段对话</div>

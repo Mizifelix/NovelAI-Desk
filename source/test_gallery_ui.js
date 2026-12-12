@@ -1786,6 +1786,7 @@
       bindChatNewReplaceOld();ok(!aiNewChatReplaceOldEnabled,'new replace defaults false');
       for(const concise of [false,true]){
         bindConciseMode(concise);renderWorkspaceLayout();
+        if(!concise)setChatConversationListOpen(true);
         const toggle=$(concise?'conciseChatNewReplaceOldToggle':'chatNewReplaceOldToggle');
         toggle.click();await settle();
         ok(aiNewChatReplaceOldEnabled&&['chatNewReplaceOldToggle','conciseChatNewReplaceOldToggle'].every(id=>$(id).getAttribute('aria-checked')==='true'),'both new-replace switches sync and persist '+concise);
@@ -1796,6 +1797,7 @@
         ok(countCalls('window-delete')===before,'old window never deleted before new succeeds');
         ok(!released.includes(attachment),'pending new window retains attachments '+concise);
         finishNewWindow();await settle();
+        if(!concise)ok($('chatConversationActions').hidden&&$('chatConversationList').hidden,'successful new chat folds the menu');
         ok(chatConversations.active!==previous&&!chatConversations.items.some(item=>item.id===previous)&&countCalls('window-delete')===before+1,'new then delete exactly previous window '+concise);
         ok(released.filter(id=>id===attachment).length===1,'confirmed automatic deletion releases exactly the old attachment '+concise);
         ok(!chatInputDrafts.has(key)&&!chatAttachmentDrafts.has(key)&&!$('concisePromptList').querySelector('.concise-prompt-card')&&!$('chatDeleteDialog').open&&$('chatStatus').textContent==='已新开窗口并移除旧窗口','replace cleans local drafts and feed without modal '+concise);
@@ -2084,6 +2086,12 @@
       conciseWorkspaceLayout=mode==='minimum'?{left:.10,right:.80}:{left:.19,right:.54};
       bindConciseMode(mode!=='normal');renderWorkspaceLayout();$('chatPanel').scrollTop=0;
       within($('chatPanel'),'chat panel '+mode);within(quickBar,'quick bar '+mode);
+      if(mode==='normal'){
+        setChatConversationListOpen(false);
+        ok(!shown($('chatNew'))&&!shown($('chatNewReplaceOldToggle')),'new chat actions start folded with the list');
+        $('chatConversationToggle').click();
+        ok(shown($('chatConversationList'))&&$('chatConversationToggle').getAttribute('aria-expanded')==='true','conversation menu opens actions and history');
+      }
       const newControls=mode==='normal'?['chatNew','chatNewReplaceOldToggle']:['conciseChatPicker','conciseChatNew','conciseChatNewReplaceOldToggle','conciseChatDelete'];
       const controls=newControls.map($),boxes=controls.map(node=>node.getBoundingClientRect());
       for(const [i,node] of controls.entries()){
@@ -2097,6 +2105,7 @@
         const colors=getComputedStyle(newToggle),fg=luminance(colors.color),bg=luminance(colors.backgroundColor);
         ok((Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5,'new replace contrast '+mode+' '+state);
       }
+      if(mode==='normal')$('chatConversationToggle').click();
       ok(shown(quickBar)&&quickBar.closest('.v2-ai-composer'),'quick bar visible inside composer '+mode);
       if(mode!=='normal'){
         ok(!shown($('v2AITarget'))&&shown($('concisePromptContext')),'concise avoids duplicate target '+mode);
@@ -3260,7 +3269,10 @@
         else{
           row('paste and copy',['copyAll','coreExportBtn','aiPasteBtn','promptPasteBtn'].map($));
           const wasOpen=$('aiSettingsDetails').open;
+          $('aiSettingsDetails').open=false;
+          ok(shown($('aiSettingsSummary'))&&!shown($('aiProvider'))&&!shown($('aiQuickPresetBar')),'collapsed model summary replaces configuration rows');
           $('aiSettingsDetails').open=true;
+          ok(shown($('aiProvider'))&&shown($('aiQuickPresetBar')),'connection and quick controls expand together');
           row('preset management',['aiQuickSaveNew','aiQuickLibraryToggle'].map($));
           $('aiSettingsDetails').open=wasOpen;
         }

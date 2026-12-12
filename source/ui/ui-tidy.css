@@ -65,7 +65,9 @@
 .chat-conversation-toolbar{display:flex;align-items:center;gap:6px}
 .chat-conversation-toolbar .chat-conversation-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1;min-width:0;height:32px;text-align:left;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 10px;font-size:12px}
 #chatCurrentConversationLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chat-conversation-toolbar #chatNew{height:32px;width:32px;min-width:32px;padding:0;font-size:18px}
+#chatConversationActions[hidden]{display:none}
+#chatConversationActions{margin-top:4px}
+#chatConversationActions #chatNew{flex:1;min-width:0;justify-content:center;font-size:12px;padding:0 4px}
 .chat-conversation-list[hidden]{display:none!important}
 .chat-panel .chat-conversation-list{max-height:160px;margin-top:6px;overflow:auto}
 .chat-conversation-row .chat-conversation-rename,.chat-conversation-row .chat-conversation-delete{opacity:0}
@@ -194,7 +196,21 @@ body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar #aiSkillToggle{display
   height:29px;min-height:29px;display:flex;align-items:center
 }
 #chatPanel .chat-conversation-toolbar #chatConversationToggle{background:var(--field);color:var(--text);padding-inline:7px}
-#chatPanel .chat-conversation-toolbar #chatNew{min-width:29px;width:29px;justify-content:center}
+#chatPanel>.chat-conversations{padding:0;border:0;background:transparent}
+#chatPanel #chatConversationToggle[aria-expanded=true]>span:last-child{transform:rotate(180deg)}
+/* The concise layout keeps its own provider and model pickers. */
+body:not(.concise-mode-on) #chatPanel .ai-connect-card:has(>#aiSettingsDetails:not([open]))>:is(.ai-source-row,#apiModelControls,#chatModelControls,#aiQuickPresetBar){display:none}
+body:not(.concise-mode-on) #chatPanel #aiSettingsDetails[open]{display:contents}
+#chatPanel #aiSettingsDetails>summary{order:-1;margin:0;min-height:26px}
+#chatPanel #aiRequestPanel{padding:4px 8px}
+#chatPanel #aiRequestToggle{display:flex;align-items:center;flex:1;min-width:0;width:auto;height:26px;gap:7px;text-align:left;font-size:12px}
+#aiRequestToggle::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);flex:none}
+#aiRequestToggle[aria-expanded=true]::before{transform:rotate(45deg)}
+#aiRequestToggle #aiRequestState{flex:0 0 auto;max-width:90%;overflow:hidden;text-overflow:ellipsis}
+#aiRequestBrief{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+#aiRequestToggle[aria-expanded=true] #aiRequestBrief{display:none}
+#aiRequestBody{min-width:0;padding:4px 0}
+#aiRequestBody #aiRequestSelect{width:100%;max-width:100%;text-overflow:ellipsis}
 body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{border-radius:7px;font-size:11.5px;padding:3px;min-height:28px}
 body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions #v2ReplaceCleanToggle{font-size:11px;padding:3px}
 body.workspace26.workspace-v2.ui-polish .v2-ai-composer .ai-composer-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px}

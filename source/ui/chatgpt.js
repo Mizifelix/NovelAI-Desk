@@ -268,6 +268,7 @@ async function releaseDeletedChat(target){
   await Promise.all(attachments.filter(item=>!inUse.has(item.id)).map(item=>api.ai_remove_attachment(item.id)));
 }
 function setChatConversationListOpen(open) {
+  $('chatConversationActions').hidden=!open;
   $('chatConversationList').hidden=!open;
   $('chatConversationToggle').setAttribute('aria-expanded',String(open));
 }
@@ -325,7 +326,7 @@ function renderChatConversations(state,replaceHistory=true,preserveScroll=false)
   const currentTitle=state.items.find(item=>item.id===state.active).title;
   $('chatConversationTitle').textContent=currentTitle;
   $('chatCurrentConversationLabel').textContent=currentTitle;
-  $('chatConversationToggle').title='切换对话 · '+state.items.length+' 段';
+  $('chatConversationToggle').title='新建或切换对话 · '+state.items.length+' 段';
   list.scrollTop=editing||preserveScroll||!changed?scrollTop:list.querySelector('[aria-current="true"]').offsetTop;
   if(replaceHistory){chatHistory=state.history;renderChatHistory();}
   renderChatSessionControls();renderChatTaskCounts();
@@ -359,7 +360,9 @@ async function changeChatConversation(id=null) {
     const state=id===null?await api.ai_new_chat(pid,workspaceId):await api.ai_select_chat(pid,id,workspaceId);
     if(currentAIWorkspace()!==workspaceId||aiWorkspaceRevision!==workspaceRevision||currentAI()!==pid)return;
     if(id!==null&&state.active!==id)throw new Error('对话选择未生效');
-    renderChatConversations(state);await clearChatTransient();
+    renderChatConversations(state);
+    if(id===null)setChatConversationListOpen(false);
+    await clearChatTransient();
     if(currentAIWorkspace()!==workspaceId||aiWorkspaceRevision!==workspaceRevision||currentAI()!==pid)return;
     if(replaceOld&&previous.id&&state.active!==previous.id&&chatConversations.active===state.active){
       if(wasRunning||hasRunning()){

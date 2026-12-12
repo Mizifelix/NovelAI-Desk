@@ -1,6 +1,10 @@
 # NovelAI Desk
 
-## Current release: 2.0.72-public.1
+## Current release: 2.0.73-public.1
+
+### December 12, 2026 · A more compact assistant
+
+In standard mode, click the conversation name to start a new chat or change the option to remove the previous one. Expand the model summary for connection, preset and skill controls. Completed tasks take one line; expand the status to inspect or copy the result. Compact mode keeps its separate chat controls.
 
 ### December 12, 2026 · Larger previews and thumbnails
 
@@ -29,7 +33,7 @@ See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the sep
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.72-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.73-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
