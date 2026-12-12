@@ -120,7 +120,9 @@ async function openPromptComparison(){
   $('promptCompareStatus').textContent='读取对照…';
   $('promptCompareDialog').showModal();
   try{
-    await flush();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    if(!promptCompareRequestCurrent(serial,imageId))return;
+    await flushPendingImageDraft();
     if(!promptCompareRequestCurrent(serial,imageId))return;
     const result=await api.image_prompt_comparison(imageId);
     if(!promptCompareRequestCurrent(serial,imageId))return;
@@ -150,6 +152,10 @@ function bindPromptCompare(){
   const status=promptCompareElement('p','prompt-compare-status');status.id='promptCompareStatus';status.setAttribute('role','status');
   const body=promptCompareElement('div','prompt-compare-body');body.id='promptCompareBody';
   content.append(heading,toolbar,status,body);dialog.append(content);document.body.append(dialog);
-  dialog.addEventListener('close',()=>{promptCompareSerial++;promptCompareSnapshot=null;promptCompareImageId=null;button.focus();});
+  dialog.addEventListener('close',()=>{
+    if(dialog.open)return;
+    promptCompareSerial++;promptCompareSnapshot=null;promptCompareImageId=null;
+    if(document.activeElement===document.body)button.focus({preventScroll:true});
+  });
   syncPromptCompareUI();
 }

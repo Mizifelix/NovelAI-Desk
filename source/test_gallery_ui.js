@@ -2,6 +2,7 @@
 (async()=>{
   const checks=[],calls=[],errors=window.__galleryErrors;
   const originalFlush=flush,originalActivateGalleryImage=activateGalleryImage,originalClearImage=clearImage;
+  const realGalleryOrder=galleryDisplayImages,realLineageBadge=imageLineageBadge,realLineageControls=renderImageLineageControls;
   let manualSlotChecks,replaceCleanSaved=true;
   const localFilterSaves=[],localFilterDB=new Map();
   const saveLocalFixture=async(workspace,value)=>{
@@ -31,6 +32,11 @@
   const folderRows=()=>folderNames.map(name=>({name,count:allImages.filter(im=>im.folder===name).length,empty:!!name&&!allImages.some(im=>im.folder===name)}));
   const visible=folder=>allImages.filter(im=>folder===null||im.folder===folder).map(im=>({...im,character_names:im.character_names||[]}));
   const countCalls=kind=>calls.filter(c=>c[0]===kind).length;
+  let catalogVersion=0;
+  function fixtureLineages(){
+    const rows=allImages.map(({id,title})=>({id,title,display_name:title,root_id:id,parent_id:null,present:true,generation:0}));
+    return {version:++catalogVersion,images:rows,nodes:rows,families:rows.map(row=>({...row,count:1}))};
+  }
   const seed=async()=>{
     for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();await settle();
     folderNames=['','甲','乙','空',...Array.from({length:12},(_,i)=>'目录'+(i+1))];
@@ -83,10 +89,19 @@
       batch_rename_folder_character:async(folder,role)=>{calls.push(['batch-rename-role',folder,role]);return {folder,role,updated:2,ids:['a','b']};},
       preview_reclassify_by_first_character:async()=>({total:2,move_count:1,unchanged:1,skipped:0,targets:[{folder:'殇',count:1}],sample:[]}),
       reclassify_by_first_character:async cleanup=>{calls.push(['reclassify',cleanup]);folderNames=['殇','乙'];allImages.forEach(im=>{if(im.folder==='甲')im.folder='殇';});return {total:2,moved:1,unchanged:1,skipped:0,cleaned_folders:cleanup?['甲']:[]};},
-      images:async(query,favorite,folder)=>visible(folder),
+      gallery_snapshot:async(query,favorite,folder,lineage,character,version,force,full=false)=>{
+        calls.push(['snapshot',folder,version,force]);
+        const rows=visible(folder).filter(im=>!favorite||im.favorite);
+        return {images:(full?rows:rows.slice(0,150)).map(({thumb,image,snapshot,...row})=>full?{lineage:{generation:0},...row}:row),hasMore:!full&&rows.length>150,
+          folders:folderRows(),lineages:fixtureLineages(),characters:[{name:'角色甲',count:2}]};
+      },
+      image_lineage_thumbnails:async ids=>{
+        calls.push(['thumbs',ids]);
+        return Object.fromEntries(ids.map(id=>[id,thumb]));
+      },
+      image_titles:async ids=>Object.fromEntries(allImages.filter(im=>ids.includes(im.id)).map(im=>[im.id,im.title])),
       folders:async()=>folderRows(),
-      image_lineages:async()=>({images:allImages.map(im=>({id:im.id,root_id:im.id,parent_id:null})),families:[],nodes:[]}),
-      gallery_characters:async()=>[{name:'角色甲',count:2}],
+      image_lineages:async()=>fixtureLineages(),
       gallery_view:async()=>({height:0.4,thumb_size:88}),
       save_gallery_view:async value=>value,
       set_gallery_folder:async name=>calls.push(['browse',name]),
@@ -179,9 +194,14 @@
     ok(!!$('moveImageBtn')&&typeof $('moveImageBtn').onclick==='function','title-bar move retained and bound');
     ok(equal([...$('galleryQuickFilters').children].map(n=>n.id),['galleryFolderBrowse','galleryCharacterBrowse','galleryFilterReset']),'one filter row only');
     ok(document.querySelector('.folder-controls').querySelectorAll('select').length===1&&$('newFolderBtn').textContent==='＋新建','compact archive row without duplicate browse');
+    ok($('galleryToolsDrawer').hidden&&!$('archiveFolder').checkVisibility(),'secondary settings start collapsed');
+    $('galleryToolsToggle').click();
+    const drawerIds=['archiveFolder','archiveSubfolderMode','autoCleanupEmptyFolders','newFolderBtn','openGalleryFolder','galleryLineage','showImageLineage','manageImageLineage','trashBtn','galleryReclassifyBtn','folderBtn'];
+    ok(drawerIds.every(id=>$(id).checkVisibility()&&$(id).offsetWidth>0),'all original settings visible after one click: '+drawerIds.filter(id=>!$(id).checkVisibility()||!$(id).offsetWidth));
     const row=document.querySelector('.folder-controls'),rects=[...row.children].map(n=>n.getBoundingClientRect());
     ok(rects.every(r=>Math.abs((r.top+r.bottom)/2-(rects[0].top+rects[0].bottom)/2)<2)&&row.scrollWidth<=row.clientWidth+1,'archive controls stay on one line at '+innerWidth+' '+JSON.stringify({width:[row.scrollWidth,row.clientWidth],columns:getComputedStyle(row).gridTemplateColumns,rects:rects.map(r=>[r.x,r.y,r.width,r.height])}));
     ok($('galleryRecentFilters').previousElementSibling.id==='galleryDropHint'&&$('galleryDropHint').previousElementSibling===row,'capsule strip below archive row');
+    $('galleryToolsToggle').click();
     ok($('galleryFilterReset').disabled,'clear disabled without filters');
     ok(capsule('甲').textContent.includes('★')&&!capsule(''),'pinned capsule visible without uncategorized shortcut');
     galleryFolderPreferences={pinned:[],sort:'count',stay:true};galleryRecentFilters=[];recentMoveTargets=[];renderFolderCapsules();
@@ -307,6 +327,9 @@
     ok(target.closest('.thumb-item').classList.contains('drop-after'),'single-thumbnail ordering feedback retained');
     target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:rect.right-1}));await settle();
     ok(countCalls('reorder')===orderBefore+1&&equal(images.map(im=>im.id),['b','c','a']),'single-thumbnail drag persists original reorder semantics');
+    ok(target===imageButton('c')&&images.every(im=>imageButton(im.id).draggable),'reorder retains nodes and releases native drag handles');
+    transfer=dragStart('a');await drop(imageButton('b'),transfer);
+    ok(countCalls('reorder')===orderBefore+2&&equal(images.map(im=>im.id),['a','b','c'])&&imageButton('a').draggable,'next drag works immediately after saving order');
 
     await seed();batchSelecting=true;batchSelection=new Set(['a','b']);renderGallery();const noReorder=countCalls('reorder');transfer=dragStart('a');await drop(imageButton('c'),transfer);
     ok(countCalls('reorder')===noReorder&&equal(images.map(im=>im.id),['a','b','c']),'multi drag onto thumbnail does not reorder or move');
@@ -433,11 +456,28 @@
     ok(sendFilter.scene_positive===full,'select all repeated does not duplicate');
     $('sendFilterPresetNone').click();await saveChain;
     ok(!preset('child').checked&&sendFilter.scene_positive==='custom scene, 2::red hair ribbon::'&&sendFilter.character_positive==='custom character','clear all retains custom text and weights');
-    $('sendFilterScenePositive').value='custom scene, 2::CHILD::';$('sendFilterScenePositive').dispatchEvent(new Event('input',{bubbles:true}));await saveChain;
+    {
+      const initial=saved.length,field=$('sendFilterScenePositive');
+      for(const value of ['co','cool','cool color']){
+        field.value=value;field.dispatchEvent(new Event('input'));
+        ok(effectiveSendFilter().scene_positive===value,'pending rule immediately active in outbound settings: '+value);
+      }
+      await settle();ok(saved.length===initial,'typing does not write intermediate filter settings');
+      const sequence=galleryCacheAPI({continuous_create:async()=>saved.at(-1).scene_positive});
+      ok(await sequence.continuous_create()==='cool color'&&saved.length===initial+1,'sequence planning flushes the final rule once');
+      field.value='switch';field.dispatchEvent(new Event('input'));
+      await flushPendingImageDraft();
+      ok(saved.length===initial+2&&saved.at(-1).scene_positive==='switch','workspace switch drains pending filter without dirty draft');
+      field.value='close';field.dispatchEvent(new Event('input'));$('sendFilterDialogClose').click();
+      await settle();
+      ok(saved.length===initial+3&&saved.at(-1).scene_positive==='close','closing dialog flushes rule before debounce');
+      $('topSendFilterSettingsBtn').click();
+    }
+    $('sendFilterScenePositive').value='custom scene, 2::CHILD::';$('sendFilterScenePositive').dispatchEvent(new Event('input',{bubbles:true}));
     ok(preset('child').indeterminate&&!preset('child').checked,'partial regional selection is visibly mixed');
-    $('sendFilterCharacterPositive').value='custom character, child';$('sendFilterCharacterPositive').dispatchEvent(new Event('input',{bubbles:true}));await saveChain;
+    $('sendFilterCharacterPositive').value='custom character, child';$('sendFilterCharacterPositive').dispatchEvent(new Event('input',{bubbles:true}));
     ok(preset('child').checked&&!preset('child').indeterminate,'manual input reflects normalized weighted preset in both regions');
-    $('sendFilterCharacterPositive').value='custom character';$('sendFilterCharacterPositive').dispatchEvent(new Event('input',{bubbles:true}));await saveChain;
+    $('sendFilterCharacterPositive').value='custom character';$('sendFilterCharacterPositive').dispatchEvent(new Event('input',{bubbles:true}));
     ok(preset('child').indeterminate,'manual deletion updates checkbox immediately');
     $('sendFilterPresetTarget').value='scene_negative';$('sendFilterPresetTarget').dispatchEvent(new Event('change'));preset('schoolgirl').click();await saveChain;
     ok(sendFilter.scene_negative.includes('schoolgirl')&&!sendFilter.character_negative.includes('schoolgirl'),'single-region target is explicit');
@@ -647,11 +687,37 @@
     draft.characters[0].prompt_chunks.positive=[{id:'block1',name:'fixture',text:'3::private block::',enabled:true,locked:true}];
     activeCharacter=0;renderCharacters();renderSendFilter();bindCharacterSendFilter();
     ok(!$('characterSendFilterBox').open,'created-role filter starts collapsed');
-    $('topSendFilterSettingsBtn').click();$('characterSendFilterBox').open=true;await settle();assertFilterFits();
+    {
+      const originalFilter=filterOutboundCharacter,previews=countCalls('filter-preview'),previewText=$('characterSendFilterPreview').textContent;
+      const timeout=window.setTimeout;
+      let filterCalls=0,previewTimers=0,characterClones=0;
+      draft.characters.toJSON=function(){characterClones++;return this.slice();};
+      window.setTimeout=(fn,...args)=>{
+        if(fn===showSendFilterPreview||fn===renderCharacterSendFilterPreview)previewTimers++;
+        return timeout(fn,...args);
+      };
+      filterOutboundCharacter=(...args)=>{filterCalls++;return originalFilter(...args);};
+      $('characterSendFilterBox').open=true;$('sendFilterPreview').open=true;
+      renderCharacterSendFilter();renderHooks.at(-1)();await showSendFilterPreview();
+      await settle();
+      ok(!previewTimers&&!characterClones&&!filterCalls&&countCalls('filter-preview')===previews&&$('characterSendFilterPreview').textContent===previewText,'closed dialog never clones or filters characters or builds an RPC preview despite expanded details');
+      $('characterSendFilterBox').open=false;$('sendFilterPreview').open=false;$('topSendFilterSettingsBtn').click();
+      renderHooks.at(-1)();renderCharacterSendFilter();
+      await settle();window.setTimeout=timeout;
+      ok(!previewTimers&&!characterClones&&!filterCalls&&countCalls('filter-preview')===previews,'collapsed sections do not rebuild full previews');
+      delete draft.characters.toJSON;
+      $('characterSendFilterBox').open=true;renderCharacterSendFilter();renderCharacterSendFilter();
+      await new Promise(resolve=>setTimeout(resolve,120));
+      ok(filterCalls===draft.characters.length,'expanded character preview coalesces to one pass');
+      filterOutboundCharacter=originalFilter;
+    }
+    assertFilterFits();
     ok($('characterSendFilterSummary').textContent.includes('2 位')&&$('characterSendFilterSummary').textContent.includes('private alias'),'summary names current role and all created roles');
     ok($('characterSendFilterList').children.length===2,'all created roles listed in local filter panel');
-    $('characterRulePositive').value='private tag, private core, private block';$('characterRulePositive').dispatchEvent(new Event('input'));await saveChain;
+    const beforeSlotEdits=saved.length;
+    $('characterRulePositive').value='private tag, private core, private block';$('characterRulePositive').dispatchEvent(new Event('input'));
     $('characterRuleNegative').value='private neg';$('characterRuleNegative').dispatchEvent(new Event('input'));await saveChain;
+    ok(saved.length===beforeSlotEdits+1&&saved.at(-1).character_rules['1'].negative==='private neg','both slot sides share a single debounced settings write');
     ok(saved.at(-1).character_rules['1'].positive.includes('private core'),'per-slot positive and negative rules persist without changing global rules');
     const localFilterSnapshot=clone(saved.at(-1)),unfiltered=clone(draft),outbound=filterOutboundDraft(draft,effectiveSendFilter());
     ok(outbound.characters[0].name==='角色 1'&&draft.characters[0].name==='private alias','role name filtered only on copy with stable placeholder');
@@ -745,14 +811,15 @@
     }
     $('characterSendFilterList').querySelector('[data-filter-character="1"]').click();
     ok(activeCharacter===1&&$('characterName').value==='殇'&&$('characterRulePositive').value==='','clicking role in filter list switches editor and rules');
-    $('characterFilterPositive').value='private alias, global term';$('characterFilterPositive').dispatchEvent(new Event('input'));await saveChain;
+    $('characterFilterPositive').value='private alias, global term';$('characterFilterPositive').dispatchEvent(new Event('input'));
     ok($('sendFilterCharacterPositive').value===sendFilter.character_positive,'role global rule editor synchronizes scene editor');
-    $('sendFilterCharacterNegative').value='global negative';$('sendFilterCharacterNegative').dispatchEvent(new Event('input'));await saveChain;
+    $('sendFilterCharacterNegative').value='global negative';$('sendFilterCharacterNegative').dispatchEvent(new Event('input'));
     ok($('characterFilterNegative').value==='global negative','scene global rule editor synchronizes role editor');
     $('characterSendFilterEnabled').click();await saveChain;
     ok(!sendFilter.enabled&&!$('sendFilterEnabled').checked&&equal(filterOutboundDraft(draft,effectiveSendFilter()),draft),'role switch disables filtering everywhere without mutating draft');
     $('sendFilterEnabled').click();await saveChain;
     ok($('characterSendFilterEnabled').checked,'scene enabled switch updates role switch');
+    $('topSendFilterSettingsBtn').click();
     $('characterSendFilterMinorProtection').click();await saveChain;
     ok($('sendFilterMinorProtection').checked&&saved.at(-1).minor_protection,'role protection switch persists and syncs scene');
     $('sendFilterMinorProtection').click();await saveChain;ok(!$('characterSendFilterMinorProtection').checked,'scene protection switch syncs back');
@@ -976,18 +1043,20 @@
 
     ok(!!$('galleryDivider')&&$('galleryDivider').getBoundingClientRect().height>=10,'gallery resize divider mounted and visible');
     ok(!!$('galleryThumbSize')&&$('galleryThumbSize').getBoundingClientRect().width>20,'gallery thumbnail size slider mounted and visible');
+    ok($('galleryThumbSize').value==='144','legacy small thumbnails start larger');
     $('galleryThumbSize').value='120';$('galleryThumbSize').oninput();
     ok($('galleryThumbSize').closest('.viewer').style.getPropertyValue('--gallery-thumb-size')==='120px'&&$('galleryThumbSizeLabel').textContent==='120px','thumbnail zoom slider resizes thumbnails and readout live');
     const divNode=$('galleryDivider'),viewerNode=divNode.closest('.viewer'),startThumb=parseInt($('galleryThumbSize').value,10);
     const startH=parseInt(viewerNode.style.getPropertyValue('--gallery-pane-height'),10),divRect=divNode.getBoundingClientRect();
     divNode.dispatchEvent(new PointerEvent('pointerdown',{button:0,clientY:divRect.top,pointerId:1,bubbles:true}));
     divNode.dispatchEvent(new PointerEvent('pointermove',{button:0,clientY:divRect.top-80,pointerId:1,bubbles:true}));
+    ok(parseInt(viewerNode.style.getPropertyValue('--gallery-pane-height'),10)===startH,'gallery divider coalesces pointer moves until paint or release');
     divNode.dispatchEvent(new PointerEvent('pointerup',{button:0,clientY:divRect.top-80,pointerId:1,bubbles:true}));
     await settle();
     const grownH=parseInt(viewerNode.style.getPropertyValue('--gallery-pane-height'),10),grownThumb=parseInt($('galleryThumbSize').value,10);
     ok(grownH>startH&&grownThumb>startThumb&&viewerNode.scrollHeight<=viewerNode.clientHeight+2,'dragging gallery divider up grows both gallery pane height and gallery thumbnails without viewer overflow');
     divNode.ondblclick();await settle();
-    ok(parseInt($('galleryThumbSize').value,10)===88,'double click divider resets height and thumbnail zoom');
+    ok(parseInt($('galleryThumbSize').value,10)===144,'double click divider resets height and thumbnail zoom');
     ok($('galleryQuickFilters').getBoundingClientRect().height>20&&$('galleryCharacterBrowse').getBoundingClientRect().width>40,'gallery category filter row visible with positive geometry');
 
     bindReversePrompt();await bindContinuousGeneration();
@@ -1116,7 +1185,7 @@
       redrawButton.click();const redrawBefore=galleryDeleteCalls,redrawRect=redrawButton.getBoundingClientRect();
       renderGallery();
       const replacement=$('gallery').querySelector('[data-delete-image="a"]');
-      ok(replacement!==redrawButton&&armedDelete.button===replacement,'redraw migrates physical thumbnail delete owner '+compact);
+      ok(replacement===redrawButton&&armedDelete.button===replacement,'incremental redraw preserves physical thumbnail delete owner '+compact);
       armedGeometry(replacement,redrawRect,'redrawn thumbnail '+compact);
       replacement.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));replacement.click();await settle();
       ok(galleryDeleteCalls===redrawBefore+1&&!allImages.some(im=>im.id==='a'),'second click after redraw permanently deletes '+compact);noDeletePrompt('redraw');
@@ -1332,6 +1401,14 @@
     ok(applied&&$('positive').value==='AI updated scene'&&$('negative').value==='AI updated negative'&&$('characterPositive').value==='wave','concise real AI apply renders scene and character prompts automatically');
     ok(draftWrites.at(-1).positive==='AI updated scene'&&JSON.stringify(draft.core)===coreDataBefore&&JSON.stringify(sendFilter)===filterBefore,'concise AI apply persists while retaining locked core and filters');
     bindConciseMode(false);
+    {
+      let commit;
+      api.save_concise_mode=()=>new Promise(resolve=>{commit=resolve;});
+      const pending=setConciseMode(true);
+      ok(conciseModeEnabled&&$('conciseModeToggle').disabled&&$('conciseModeToggle').checked&&document.body.classList.contains('concise-mode-on')&&shown($('concisePromptFeed')),'concise visuals switch before database acknowledgement');
+      commit(true);await pending;
+      bindConciseMode(false);
+    }
     delete api.save_concise_mode;await setConciseMode(true);await setConciseMode(false);
     ok(!conciseModeEnabled&&!$('conciseModeToggle').disabled,'concise supports legacy mocks without persistence method');
     api.save_concise_mode=async()=>{throw new Error('fixture concise save failed');};
@@ -1360,7 +1437,7 @@
       bar.dispatchEvent(new PointerEvent('pointerdown',{button:0,clientX:rect.x,pointerId:77,bubbles:true,cancelable:true}));
       bar.dispatchEvent(new PointerEvent('pointermove',{button:0,clientX:rect.x+delta,pointerId:77,bubbles:true}));
       if(cancel)bar.dispatchEvent(new PointerEvent('pointercancel',{pointerId:77,bubbles:true}));
-      else await bar.onpointerup(new PointerEvent('pointerup',{pointerId:77}));
+      else bar.dispatchEvent(new PointerEvent('pointerup',{pointerId:77,bubbles:true}));
       bar.setPointerCapture=capture;bar.releasePointerCapture=release;await settle();
     };
     const visualOrder=()=>[...panes].filter(shown).sort((a,b)=>a.getBoundingClientRect().x-b.getBoundingClientRect().x).map(node=>node.dataset.workspacePane);
@@ -1448,6 +1525,24 @@
     await initializeAIWorkspace('draft');await bindAIIntegrations();bindConciseMode(true);
     $('aiProvider').value='fixture-api';$('aiProvider').dispatchEvent(new Event('change',{bubbles:true}));await settle();
     ok(currentAI()==='fixture-api'&&shown($('aiProvider'))&&shown($('apiModelPicker'))&&!shown($('chatModel'))&&$('apiModelPicker').value==='fixture-model','concise platform dropdown switches to API and restores its selected model through production handler');
+    {
+      const optionsAPI=api.ai_model_options,saveSelection=api.save_ai_workspace;
+      const confirmed=clone(aiWorkspaceProfile(currentAI())),confirmedOptions=clone(aiOptions);
+      let optionReads=0;
+      api.ai_model_options=async(...args)=>{optionReads++;return optionsAPI(...args);};
+      invalidateModelOptions(currentAI());await loadAIModelOptions();await loadAIModelOptions();
+      ok(optionReads===1,'same provider and model reuse reasoning capabilities');
+      await modelOptionsFor('chatgpt','first','shared');await modelOptionsFor('chatgpt','second','shared');
+      await modelOptionsFor('chatgpt','first','shared');
+      ok(optionReads===3,'model capability cache isolates accounts');
+      api.save_ai_workspace=async()=>{throw new Error('model selection rejected');};
+      await chooseAPIModel('not-committed');
+      ok(currentAIModel()===confirmed.model&&currentAIProfile().model===confirmed.model&&$('apiModelPicker').value===confirmed.model&&equal(aiOptions,confirmedOptions)&&equal(aiWorkspaceProfile(currentAI()),confirmed),'failed model save restores confirmed selection and options');
+      api.save_ai_workspace=saveSelection;api.ai_model_options=async()=>{throw new Error('options unavailable');};
+      await chooseAPIModel('no-options');
+      ok(currentAIModel()===confirmed.model&&aiOptionsReady()&&equal(aiWorkspaceProfile(currentAI()),confirmed),'failed option read never commits speculative model');
+      api.ai_model_options=optionsAPI;
+    }
     $('aiProvider').value='chatgpt';$('aiProvider').dispatchEvent(new Event('change',{bubbles:true}));await settle();
     ok(currentAI()==='chatgpt'&&shown($('aiProvider'))&&shown($('chatModel'))&&!shown($('apiModelPicker'))&&$('chatModel').value==='fixture-subscription','concise platform dropdown switches back to subscription model through production handler');
     ok(calls.some(call=>call[0]==='ai-workspace-selection'&&call[2].active==='fixture-api')&&calls.some(call=>call[0]==='ai-workspace-selection'&&call[2].active==='chatgpt'),'platform selections persist through original AI workspace API');
@@ -1474,7 +1569,7 @@
     $('topSendFilterSettingsBtn').click();await settle();assertFilterFits();
     ok(getComputedStyle($('sendFilterBox')).display!=='none'&&getComputedStyle($('characterSendFilterBox')).display!=='none','full filter panels stay accessible in concise mode');
     const conciseCountBefore=countSendFilterTerms(sendFilter);
-    $('sendFilterSceneNegative').value='concise edited rule';$('sendFilterSceneNegative').dispatchEvent(new Event('input'));await saveChain;
+    $('sendFilterSceneNegative').value='concise edited rule';$('sendFilterSceneNegative').dispatchEvent(new Event('input'));await flushSendFilterWrites();
     ok(sendFilter.scene_negative==='concise edited rule'&&saved.at(-1).enabled===normalFilterBefore.enabled&&effectiveSendFilter().scene_negative==='concise edited rule','concise modal edits rules and persists without enabling normal master');
     ok($('conciseAuditToggle').textContent.includes('总规则 '+(conciseCountBefore+1)),'concise toggle refreshes global rule count after modal edits');
     $('sendFilterPreview').open=true;await showSendFilterPreview();
@@ -1523,6 +1618,11 @@
     ok($('chatStatus').textContent.includes('生图')||$('chatStatus').textContent.includes('已保存'),'concise chatStatus surfaces auto-generation progress cleanly');
     const feedTask=selectedAIRequest(),sentPrompt='draw sky without calling review AI upfront';
     const feedCard=$('concisePromptList').querySelector('.concise-prompt-card');
+    {
+      const selectedOption=$('aiRequestSelect').selectedOptions[0],meta=$('aiRequestMeta').firstChild;
+      updateAIRequest(feedTask,{...clone(feedTask.activity),elapsed:92.5});
+      ok($('aiRequestTime').textContent==='92.5 s'&&meta===$('aiRequestMeta').firstChild&&selectedOption===$('aiRequestSelect').selectedOptions[0]&&feedCard===$('concisePromptList').querySelector('.concise-prompt-card'),'elapsed-only poll changes time without replacing status, picker or concise card');
+    }
     ok(feedCard.querySelector('.concise-prompt-snippet').textContent===sentPrompt&&feedCard.querySelector('.concise-prompt-snippet').title===sentPrompt&&feedCard.querySelector('.concise-prompt-status').textContent.includes('生图'),'sent prompt survives cleared input as a concise progress card');
     ok(getComputedStyle(feedCard.querySelector('.concise-prompt-snippet')).webkitLineClamp==='2','sent prompt snippet is clamped to two lines');
     ok(!$('chatInput').value&&feedCard.querySelector('button').type==='button','sent prompt is cleared only from composer, with a non-submit refill button');
@@ -1570,6 +1670,31 @@
     ok(!shown($('conciseAuditToggle'))&&!shown($('conciseFailAutoAIToggle'))&&!shown($('conciseAutoGenToggle'))&&!conciseSilentAuditActive(),'concise toggles hide cleanly outside concise mode');
     aiRequests.clear();failureAutoSeen.clear();workspaceSendFilters.delete(editorAIWorkspace());
 
+    {
+      const before={...chatConversations,history:chatHistory};
+      bindConciseMode(false);showLeftPanel('chat');document.body.classList.remove('ai-hidden','focus-editor');
+      const history=n=>Array.from({length:n},(_,i)=>[
+        {role:'user',request_id:'prompt-'+i,content:'prompt '+i},
+        {role:'assistant',request_id:'prompt-'+i,content:JSON.stringify({positive:'sky '+i,negative:'sea',characters:[]})}
+      ]).flat();
+      const state={active:'A',items:[{id:'A',title:'A',turns:30},{id:'B',title:'B',turns:0}],history:history(30)};
+      renderChatConversations(state);
+      const list=$('chatMessages'),first=list.firstElementChild,details=list.querySelector('details'),row=$('chatConversationList').firstElementChild;
+      ok(list.clientHeight>0&&list.scrollHeight>list.clientHeight&&list.scrollHeight-list.clientHeight-list.scrollTop<3,'first visit starts at newest chat message');
+      details.open=true;list.scrollTop=37;
+      state.history=history(31);renderChatConversations(state);
+      ok(list.firstElementChild===first&&list.querySelector('details')===details&&details.open&&row===$('chatConversationList').firstElementChild,'append preserves cid, message nodes and disclosure');
+      ok(Math.abs(list.scrollTop-37)<2,'appending does not scroll a reader down');
+      renderChatConversations({...state,active:'B',history:[]});renderChatConversations(state);
+      ok(list.querySelector('details').open&&Math.abs(list.scrollTop-37)<2,'A to B to A restores expanded response and scroll');
+      list.scrollTop=list.scrollHeight;state.history=history(32);renderChatConversations(state);
+      ok(list.scrollHeight-list.clientHeight-list.scrollTop<3,'already pinned reader follows bottom');
+      const anchor=list.children[31];list.scrollTop+=anchor.getBoundingClientRect().top-list.getBoundingClientRect().top;
+      const y=anchor.getBoundingClientRect().top;
+      state.history.splice(0,2);renderChatConversations(state);
+      ok(anchor===list.children[29]&&Math.abs(y-anchor.getBoundingClientRect().top)<2&&anchor.querySelector('[data-chat-delete]').dataset.chatDelete==='28','deleting an earlier turn keeps the anchor but rebinds its delete operation');
+      renderChatConversations(before);
+    }
     // Production conversation bindings; only external API calls are stubbed.
     const windowAPI=Object.fromEntries(['chatgpt_state','ai_conversations','ai_new_chat','ai_select_chat','ai_delete_chat'].map(key=>[key,api[key]]));
     const windowBefore={...chatConversations,history:clone(chatHistory)},windowInput=$('chatInput').value,windowMode=conciseModeEnabled;
@@ -1652,6 +1777,8 @@
       ok(!$('chatDeleteDialog').open&&countCalls('window-delete')===normalDeletes+1&&$('chatStatus').textContent==='已删除对话','normal second X uses shared deletion helper without modal');
       openChatDelete(chatConversations.active);$('chatDeleteCancel').click();await settle();ok(!$('chatDeleteDialog').open,'legacy openChatDelete helper stays callable');
       const toggleAPI=api.save_ai_new_chat_replace_old;
+      const removeAttachment=api.ai_remove_attachment,released=[];
+      api.ai_remove_attachment=async id=>{released.push(id);};
       api.save_ai_new_chat_replace_old=async value=>{calls.push(['new-replace',value]);return value;};
       bindChatNewReplaceOld();ok(!aiNewChatReplaceOldEnabled,'new replace defaults false');
       for(const concise of [false,true]){
@@ -1660,28 +1787,36 @@
         toggle.click();await settle();
         ok(aiNewChatReplaceOldEnabled&&['chatNewReplaceOldToggle','conciseChatNewReplaceOldToggle'].every(id=>$(id).getAttribute('aria-checked')==='true'),'both new-replace switches sync and persist '+concise);
         const previous=chatConversations.active,key=chatDraftKey(windowWorkspace,windowProvider,previous);
-        $('chatInput').value='remove only old draft';chatAttachmentDrafts.set(key,[]);stashChatConversationDraft();
+        const attachment='old-window-'+previous;
+        $('chatInput').value='remove only old draft';aiAttachments=[{id:attachment,kind:'text',name:'旧附件'}];stashChatConversationDraft();
         const before=countCalls('window-delete');$(concise?'conciseChatNew':'chatNew').click();await tick();
         ok(countCalls('window-delete')===before,'old window never deleted before new succeeds');
+        ok(!released.includes(attachment),'pending new window retains attachments '+concise);
         finishNewWindow();await settle();
         ok(chatConversations.active!==previous&&!chatConversations.items.some(item=>item.id===previous)&&countCalls('window-delete')===before+1,'new then delete exactly previous window '+concise);
+        ok(released.filter(id=>id===attachment).length===1,'confirmed automatic deletion releases exactly the old attachment '+concise);
         ok(!chatInputDrafts.has(key)&&!chatAttachmentDrafts.has(key)&&!$('concisePromptList').querySelector('.concise-prompt-card')&&!$('chatDeleteDialog').open&&$('chatStatus').textContent==='已新开窗口并移除旧窗口','replace cleans local drafts and feed without modal '+concise);
         toggle.click();await settle();ok(!aiNewChatReplaceOldEnabled&&$('chatNewReplaceOldToggle').getAttribute('aria-checked')==='false','reverse toggle synchronizes '+concise);
       }
       bindChatNewReplaceOld(true);
       const protectedWindow=chatConversations.active;
+      aiAttachments=[{id:'active-attachment',kind:'text',name:'运行中'}];
       const protectedTask={...runningWindowTask,id:'protect-new',cid:protectedWindow,running:true};aiRequests.set(protectedTask.id,protectedTask);
       const protectedDeletes=countCalls('window-delete'),protectedNew=changeChatConversation();await tick();finishNewWindow();await protectedNew;
       ok(chatConversations.active!==protectedWindow&&chatConversations.items.some(item=>item.id===protectedWindow)&&countCalls('window-delete')===protectedDeletes&&$('chatStatus').textContent==='已新开窗口，旧窗口仍有任务进行中暂未删除','running old task retained without hard deletion');
+      ok(!released.includes('active-attachment'),'running window retains staged attachment');
       aiRequests.delete(protectedTask.id);
       const lateOld=chatConversations.active,lateDeletes=countCalls('window-delete'),lateNew=changeChatConversation();await tick();
       protectedTask.cid=lateOld;aiRequests.set(protectedTask.id,protectedTask);finishNewWindow();await lateNew;
       ok(countCalls('window-delete')===lateDeletes&&chatConversations.items.some(item=>item.id===lateOld),'task starting while new window RPC waits also prevents deletion');
       aiRequests.delete(protectedTask.id);
       const failedOld=chatConversations.active;
+      aiAttachments=[{id:'failed-delete-file',kind:'text',name:'待保留'}];
       api.ai_delete_chat=async()=>{throw new Error('fixture auto delete failed');};
       const failedNew=changeChatConversation();await tick();finishNewWindow();await failedNew;
       ok(chatConversations.active!==failedOld&&chatConversations.items.some(item=>item.id===failedOld)&&$('chatStatus').classList.contains('error')&&$('chatStatus').textContent==='fixture auto delete failed','failed automatic deletion retains both windows and reports inline');
+      ok(!released.includes('failed-delete-file'),'rejected automatic deletion retains attachments');
+      api.ai_remove_attachment=removeAttachment;
       api.ai_delete_chat=deleteAPI;
       const newAPI=api.ai_new_chat,notCreated=chatConversations.active,failedCount=countCalls('window-delete');
       api.ai_new_chat=async()=>{throw new Error('fixture new failed');};await changeChatConversation();
@@ -1802,11 +1937,11 @@
 
     const uxAccount={tier:3,anlas:1000,active:true,usage:null};
     api.account=async()=>clone(uxAccount);
-    api.quote_cost=async(job,refresh)=>{calls.push(['ux-quote',clone(job),refresh]);return {known:false,affordable:true,per_image:2,total:2*job.count,balance:1000,account:clone(uxAccount)};};
+    api.quote_cost=async(job,refresh)=>{calls.push(['ux-quote',clone(job),refresh]);return {known:true,affordable:true,per_image:2,total:2*job.count,balance:1000,after:1000-2*job.count,model:job.model,count:job.count,reason:'fixture',account:clone(uxAccount)};};
     api.generate=async(...args)=>{calls.push(['ux-generate',...args.map(value=>clone(value))]);return {status:'generated',ids:[],character_sorts:[]};};
     $('accountBtn').classList.remove('connected');$('quickRegenBtn').click();await settle();
     ok($('accountDialog').open&&countCalls('ux-generate')===0,'quick regeneration uses original account guard');$('accountDialog').close();
-    setAccount(uxAccount);bindConciseMode(true);
+    setAccount(uxAccount);bindConciseMode(true);renderCost(await api.quote_cost(draft,false));
     const uxDraftBefore=JSON.stringify(draft),uxWritesBefore=draftWrites.length;
     $('quickRegenBtn').click();await settle();
     ok(countCalls('ux-generate')===1&&calls.find(c=>c[0]==='ux-generate')[1].count===1&&generationJobs.size===0,'quick regeneration runs exactly one production generation frame');
@@ -1820,19 +1955,62 @@
     api.quote_cost=async(job,refresh)=>({...await uxQuote(job,refresh),affordable:false});
     let uxRejection='';try{await $('quickRegenBtn').onclick();}catch(error){uxRejection=error.message;}
     ok(uxRejection.includes('点数不足')&&countCalls('ux-generate')===4&&draft.count===3,'quick regeneration cannot bypass insufficient-cost guard');api.quote_cost=uxQuote;
+    {
+      const savedGenerate=api.generate,savedCancel=api.cancel_generation;
+      renderCost({known:true,per_image:0,total:0,count:1,account:uxAccount,model:draft.model,balance:1000,after:1000,affordable:true,reason:'fixture'});
+      let reason='';
+      try{await generate(1);}catch(error){reason=error.message;}
+      ok(reason.includes('重新确认')&&countCalls('ux-generate')===4,'fresh quote cannot silently raise a displayed zero cap');
+      renderCost({known:false});reason='';
+      try{await generate(1);}catch(error){reason=error.message;}
+      ok(reason.includes('重新确认')&&countCalls('ux-generate')===4,'unknown displayed price cannot authorize an initial paid request');
+      renderCost(await uxQuote({...draft,count:1},false));reason='';
+      try{await generate(2);}catch(error){reason=error.message;}
+      ok(reason.includes('重新确认')&&countCalls('ux-generate')===4,'unchanged per-frame pricing cannot authorize an increase beyond the displayed total');
+      renderCost(await uxQuote(draft,false));
+      const originalSteps=draft.steps;draft.steps++;reason='';
+      try{await generate(1);}catch(error){reason=error.message;}
+      draft.steps=originalSteps;
+      ok(reason.includes('重新确认')&&countCalls('ux-generate')===4,'unquoted Steps cannot borrow a stale paid ceiling');
+      const backgroundTask={id:++generationJobSerial,sourceWorkspace:'image:unrelated',sourceLocalFilter:null,
+        job:clone(draft),frames:[{...clone(draft),count:1}],filter:effectiveSendFilter(),folder:null,
+        count:1,started:0,completed:0,cancelled:false,pending:new Set(),states:{},failed:[],characterSortOptions:null};
+      reason='';
+      try{await runGenerationTask(backgroundTask,false);}catch(error){reason=error.message;}
+      ok(reason.includes('重新确认')&&failedGenerationJobs.get(backgroundTask.id).frames.length===1&&countCalls('ux-generate')===4,'background paid generation from another image requires manual approval and preserves retry material');
+      failedGenerationJobs.delete(backgroundTask.id);renderFailedGenerationJobs();
+      renderCost(await uxQuote(draft,false));
+      const caps=[];let releaseQueued,queuedId;
+      api.generate=async(frame,cap,filter,destination,id)=>{
+        caps.push(cap);
+        if(caps.length===1)return {status:'approval_required',quote:{per_image:3}};
+        if(caps.length===2){queuedId=id;return new Promise(resolve=>releaseQueued=resolve);}
+        throw new Error('unexpected retry');
+      };
+      api.cancel_generation=async ids=>{
+        ok(equal(ids,[queuedId]),'price change only cancels the remaining frames of its own task');
+        releaseQueued({status:'cancelled'});
+      };
+      reason='';
+      try{await generate(2);}catch(error){reason=error.message;}
+      const failed=failedGenerationJobs.get(generationJobSerial);
+      ok(reason.includes('重新确认')&&equal(caps,[2,2])&&failed.frames.length===2,'approval_required never raises the limit or resubmits; unsaved frames await explicit retry');
+      failedGenerationJobs.delete(failed.id);renderFailedGenerationJobs();api.generate=savedGenerate;api.cancel_generation=savedCancel;
+    }
 
     api.save_gallery_view=async value=>{calls.push(['ux-gallery-view',clone(value)]);return value;};
     $('galleryThumbSize').value='88';$('galleryThumbSize').dispatchEvent(new Event('input',{bubbles:true}));
     const uxWheel=new WheelEvent('wheel',{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true});$('gallery').dispatchEvent(uxWheel);
     ok(uxWheel.defaultPrevented&&$('galleryThumbSize').value==='96'&&$('galleryThumbSizeLabel').textContent==='96px'&&getComputedStyle($('gallery')).getPropertyValue('--gallery-thumb-size').trim()==='96px','Ctrl wheel grows thumbnails by eight and updates hidden slider/readout/CSS');
     $('gallery').dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true}));
+    ok(!countCalls('ux-gallery-view'),'Ctrl wheel does not save synchronously');
     await new Promise(resolve=>setTimeout(resolve,250));
-    ok(countCalls('ux-gallery-view')===1&&calls.find(c=>c[0]==='ux-gallery-view')[1].thumb_size===104,'Ctrl wheel burst uses one debounced persistent save');
+    ok(countCalls('ux-gallery-view')===1&&calls.find(c=>c[0]==='ux-gallery-view')[1].thumb_size===104,'Ctrl wheel burst uses one debounced persistent save: '+JSON.stringify(calls.filter(c=>c[0]==='ux-gallery-view')));
     const uxNormalWheel=new WheelEvent('wheel',{ctrlKey:false,deltaY:100,bubbles:true,cancelable:true});$('gallery').dispatchEvent(uxNormalWheel);
     ok(!uxNormalWheel.defaultPrevented&&$('galleryThumbSize').value==='104','ordinary gallery wheel retains native scrolling and thumbnail size');
     $('gallery').dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:100,bubbles:true,cancelable:true}));
     ok($('galleryThumbSize').value==='96','Ctrl downward wheel shrinks thumbnails by eight');
-    for(const [limit,delta] of [[64,100],[220,-100]]){
+    for(const [limit,delta] of [[64,100],[280,-100]]){
       $('galleryThumbSize').value=String(limit);$('galleryThumbSize').dispatchEvent(new Event('input',{bubbles:true}));
       $('gallery').dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:delta,bubbles:true,cancelable:true}));
       ok(Number($('galleryThumbSize').value)===limit,'Ctrl wheel respects thumbnail bound '+limit);
@@ -1974,7 +2152,10 @@
       if(concise)ok(['copyAll','coreExportBtn','aiPasteBtn','promptPasteBtn'].every(id=>!shown($(id))),'concise quickbar exposes artist button only');
       $('artistQuickBtn').click();ok(shown($('artistPanel'))&&!shown(document.querySelector('.editor-scroll')),'artist click opens usable panel mode '+concise);
       for(const id of ['artistPanel','artistSearch','artistSections','artistList'])within($(id),id+' mode '+concise);
+      const artistNav=$('artistSections').firstElementChild;
       $('artistSearch').value='无例图';$('artistSearch').dispatchEvent(new Event('input',{bubbles:true}));
+      await new Promise(resolve=>setTimeout(resolve,120));
+      ok(artistNav===$('artistSections').firstElementChild,'artist search retains category controls');
       ok($('artistList').querySelectorAll('.artist-card').length===1,'artist search works mode '+concise);
       $('artistSearch').value='';$('artistSearch').dispatchEvent(new Event('input',{bubbles:true}));
       $('artistSections').querySelector('[data-section="v5_artist"]').click();
@@ -2005,10 +2186,10 @@
       ok(document.documentElement.scrollWidth<=innerWidth,'page has zero horizontal overflow mode '+concise);
     }
     bindConciseMode(true);
-    const savedImagesAPI=api.images,savedFoldersAPI=api.folders,savedDeleteAPI=api.delete_images,savedDeleteOneAPI=api.delete_image;
+    const savedImagesAPI=api.gallery_snapshot,savedFoldersAPI=api.folders,savedDeleteAPI=api.delete_images,savedDeleteOneAPI=api.delete_image;
     const savedRenderGallery=renderGallery,savedActivate=activateGalleryImage,savedClearImage=clearImage;
     let imagesReads=0,foldersReads=0,galleryRenders=0;
-    api.images=async(...args)=>{imagesReads++;return savedImagesAPI(...args);};
+    api.gallery_snapshot=async(...args)=>{imagesReads++;return savedImagesAPI(...args);};
     api.folders=async()=>{foldersReads++;return savedFoldersAPI();};
     renderGallery=(...args)=>{galleryRenders++;return savedRenderGallery(...args);};
     activateGalleryImage=async id=>{await selectImage(id);};
@@ -2050,7 +2231,7 @@
     api.delete_image=async()=>{throw new Error('fixture delete denied');};pendingDelete={kind:'image',id:'a'};
     let deleteFailure='';try{await confirmPermanentDelete();}catch(error){deleteFailure=error.message;}
     ok(imagesReads===1&&deleteFailure==='fixture delete denied'&&images.length===3&&!deletingImage,'delete failure refreshes disk view once and releases busy state');cancelSeamlessDelete();
-    api.images=savedImagesAPI;api.folders=savedFoldersAPI;api.delete_images=savedDeleteAPI;api.delete_image=savedDeleteOneAPI;
+    api.gallery_snapshot=savedImagesAPI;api.folders=savedFoldersAPI;api.delete_images=savedDeleteAPI;api.delete_image=savedDeleteOneAPI;
     renderGallery=savedRenderGallery;activateGalleryImage=savedActivate;clearImage=savedClearImage;
     bindConciseMode(false);
 
@@ -2085,6 +2266,15 @@
     await refreshImages();
     const originalThumbs=new Map([...$('gallery').querySelectorAll('.thumbnail')].map(node=>[node.dataset.image,node]));
     const originalThumbImages=new Map([...originalThumbs].map(([id,node])=>[id,node.querySelector('img')]));
+    {
+      const before=countCalls('thumbs');
+      ok(originalThumbs.size===150&&![...originalThumbImages.values()].some(node=>node.hasAttribute('src')),'150 metadata cards mount before any thumbnail bytes');
+      onGalleryVisibility([...originalThumbs.values()].slice(0,50).map(target=>({target,isIntersecting:true})));
+      await settle();
+      const reads=calls.filter(row=>row[0]==='thumbs').slice(before).map(row=>row[1]);
+      ok(equal(reads.slice(0,3).map(ids=>ids.length),[24,24,2])&&reads.every(ids=>ids.length<=24),'one viewport queue splits thumbnail reads into batches of 24');
+      ok(originalThumbImages.get('nav-40').src===thumb&&!originalThumbImages.get('nav-149').hasAttribute('src'),'offscreen thumbnails stay unloaded');
+    }
     for(const id of ['nav-0','nav-1','nav-0'])await activateGalleryImage(id);
     ok(equal(imageRPCs,['nav-0','nav-1','nav-2']),'adjacent image preheat shares LRU RPCs without duplicate reads');
     ok(galleryImageCache.has('nav-2')&&selected.id==='nav-0','prefetch warms adjacent only without changing active image');
@@ -2188,6 +2378,225 @@
     ok(draftImageId==='nav-40'&&!switchingImage&&!galleryImageCache.has('nav-41'),'prefetch failure evicts failed entry and never blocks active image');
     api.image=prefetchImage;
 
+    // Batch 2: exercise real input handlers and delayed RPCs against a full window.
+    {
+      const other=imageButton('nav-39'),otherImg=other.querySelector('img'),entry=galleryImageCache.get('nav-39');
+      const observer=new MutationObserver(()=>{throw new Error('unrelated thumbnail reloaded');});
+      observer.observe(otherImg,{attributes:true,attributeFilter:['src']});
+      const start=countCalls('snapshot');
+      await $('favoriteBtn').onclick();
+      ok(selected.favorite&&imageButton('nav-40').querySelector('span').textContent==='★'&&start===countCalls('snapshot'),'favorite patches one star without a gallery query');
+      $('imageTitle').value='增量改名';await renameImage();
+      ok(imageButton('nav-40').querySelector('.thumb-caption').textContent==='增量改名'&&galleryImageCache.get('nav-39')===entry,'rename changes the caption and preserves unrelated LRU entries');
+      const pressed=id=>imageButton(id).getAttribute('aria-pressed')==='true';
+      toggleBatchImage('nav-40');toggleBatchImage('nav-44',true);toggleBatchImage('nav-42');
+      ok(batchSelection.size===4&&pressed('nav-41')&&!pressed('nav-42')&&pressed('nav-44'),'shift-range followed by independent toggle updates only intended checks');
+      $('selectAllImages').click();ok(batchSelection.size===150&&pressed('nav-149'),'select all 150 mounted checkboxes');
+      $('clearImageSelection').click();ok(!batchSelection.size&&!pressed('nav-149'),'clear all keeps batch navigation');
+      $('cancelImageSelection').click();
+      ok([...originalThumbs].every(([id,node])=>imageButton(id)===node&&node.querySelector('img')===originalThumbImages.get(id)),'favorite, rename and all selection paths retain 150 physical buttons and images');
+
+      const writeFavorite=api.favorite;let rejectFavorite;
+      api.favorite=()=>new Promise((resolve,reject)=>{rejectFavorite=reject;});
+      const pending=$('favoriteBtn').onclick();await selectImage('nav-41');
+      rejectFavorite(new Error('denied'));await pending;
+      ok(selected.id==='nav-41'&&!selected.favorite&&$('favoriteBtn').textContent==='☆'&&imageButton('nav-40').querySelector('span'),'failed favorite rolls back the target, not the newly selected image');
+      const old=$('favoriteBtn').onclick();await tick();
+      const latest=$('favoriteBtn').onclick();api.favorite=writeFavorite;
+      rejectFavorite(new Error('older write'));await Promise.all([old,latest]);
+      ok(!selected.favorite&&!imageButton('nav-41').querySelector('span')&&!favoriteWrites.size,'late favorite failure cannot overwrite newer intent');
+
+      const gallery=$('gallery'),mockOrder=galleryDisplayImages;
+      galleryDisplayImages=realGalleryOrder;
+      gallery.scrollTop=480;
+      const top=gallery.scrollTop,focus=document.activeElement;
+      taskIds.add('nav-88');renderGallery();
+      ok(top>0&&gallery.scrollTop===top&&gallery.firstElementChild.contains(imageButton('nav-88'))&&!$('galleryPromotion').hidden&&document.activeElement===focus,'task promoted with no focus or scroll jump');
+      await Promise.all([queueGalleryRefresh(),queueGalleryRefresh(),queueGalleryRefresh()]);
+      ok(countCalls('snapshot')===start+2&&gallery.scrollTop===top&&imageButton('nav-39')===other&&other.querySelector('img')===otherImg,'parallel completions merge into one metadata query without remounting');
+      $('galleryPromotion').click();ok(gallery.scrollTop===0&&$('galleryPromotion').hidden,'only explicit promotion link jumps to top');
+      taskIds.clear();galleryDisplayImages=mockOrder;renderGallery();
+      observer.disconnect();
+
+      await browseFolder('甲');await activateGalleryImage('nav-36');
+      await browseFolder('乙');ok(selected.id==='nav-10','first visit uses first image');
+      await browseFolder('甲');
+      ok(selected.id==='nav-36'&&draftImageId==='nav-36'&&versionSwitches.at(-1)==='nav-36','returning to a folder restores last explicit image with original prompts');
+      galleryFolderSelections.set('甲','removed');await browseFolder('甲');
+      ok(selected.id==='nav-0','missing remembered image falls back to first visible image');
+      await browseFolder(null);
+
+      const previewFixtures=allImages.slice(50,53);
+      for(const [i,im] of previewFixtures.entries())im.image='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+(1600+200*i)+'" height="'+(1200+120*i)+'"/>');
+      invalidateGalleryImages(previewFixtures.map(im=>im.id));
+      await activateGalleryImage('nav-50');openImagePreview();await $('previewImage').decode();
+      zoomImagePreview(1.4);
+      const viewport=$('previewViewport');viewport.scrollLeft=510;viewport.scrollTop=320;
+      const position=previewPosition(),firstFrame=$('previewImage'),decode=HTMLImageElement.prototype.decode;
+      let unlockDecode;
+      HTMLImageElement.prototype.decode=function(){
+        return new Promise(resolve=>{unlockDecode=resolve;}).then(()=>decode.call(this));
+      };
+      const stepping=stepImagePreview(1);await settle();
+      $('imagePreviewDialog').dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true,cancelable:true}));
+      ok($('previewImage')===firstFrame&&$('previewDelete').disabled&&!armedDelete&&!pendingDelete&&switchingImage,'old frame remains visible and Delete is blocked during decode');
+      HTMLImageElement.prototype.decode=decode;unlockDecode();await stepping;
+      await stepImagePreview(1);
+      const after=previewPosition();
+      ok(selected.id==='nav-52'&&$('previewImage').dataset.galleryId==='nav-52'&&!$('previewDelete').disabled&&previewScale===1.4&&Math.abs(position.px-after.px)<.003&&Math.abs(position.py-after.py)<.003,'consecutive decoded swaps keep zoom and normalized viewport center');
+      $('previewFit').click();ok(previewFit&&previewScale<1,'explicit fit restores full image');
+      await closeDeleteDialog($('imagePreviewDialog'));
+      for(const im of previewFixtures)im.image=thumb;
+      invalidateGalleryImages(previewFixtures.map(im=>im.id));
+      await activateGalleryImage('nav-40');
+    }
+
+    {
+      const id=selected.id,oldDraft=draft,oldImage=selected.image,other=imageButton('nav-37');
+      const change={index:0,core_id:'slot-A',before:'旧',after:'新',prompt_revision:1,prompt_version:'original'};
+      for(const [core_id,name,prompt_revision,prompt_version] of [
+        ['slot-A','用户改名',1,'original'],['slot-B','旧',1,'original'],
+        ['slot-A','旧',2,'original'],['slot-A','旧',1,'ai']
+      ]){
+        draft={...oldDraft,characters:[{core_id,name}],prompt_revision,prompt_version};
+        applyNamingItem({id,title:'整理结果',folder:'甲',path:'a.png'},[change]);
+        ok(draft.characters[0].name===name,'stale role patch rejected '+[core_id,name,prompt_revision,prompt_version].join('/'));
+      }
+      ok(selected.image===oldImage&&imageButton('nav-37')===other&&imageButton(id).querySelector('.thumb-caption').textContent==='整理结果','lightweight AI receipt patches one title without discarding pixels');
+      draft=oldDraft;
+      const reads=imageRPCs.length;
+      reverseCompareOpen.add(id);
+      reversePromptState={image_id:id,example_id:'nav-38',results:[{id:'nav-39',title:'生成结果'}]};
+      await renderReverseComparison();
+      ok(imageRPCs.length===reads&&$('reverseCompareExample').src===thumb&&$('reverseCompareGenerated').src===thumb,'reverse comparison uses thumbnail batch, no raw image RPC');
+      reverseCompareOpen.delete(id);reversePromptState=null;
+    }
+
+    // Batch 1: exercise real bound inputs and image activation, not just helper return values.
+    {
+      const generateNow=generate,addSkill=$('aiNewSkillAdd').onclick;
+      let generations=0,skills=0;
+      generate=()=>generations++;$('aiNewSkillAdd').onclick=()=>skills++;
+      const ctrlEnter=(target,prevent=false)=>{
+        const event=new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,cancelable:true,bubbles:true});
+        if(prevent)event.preventDefault();
+        target.dispatchEvent(event);
+      };
+      $('aiSkillDialog').showModal();
+      ctrlEnter($('aiNewSkillInstruction'));ctrlEnter(document.body);
+      $('aiSkillDialog').close();ctrlEnter($('positive'),true);ctrlEnter($('presetSearch'));
+      ok(skills===1&&generations===0,'Ctrl+Enter stays local to skill, modal, cancelled event and independent text controls');
+      ctrlEnter($('positive'));
+      ok(generations===1,'ordinary prompt Ctrl+Enter still generates exactly once');
+      generate=generateNow;$('aiNewSkillAdd').onclick=addSkill;
+
+      const type=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new Event('input',{bubbles:true}));};
+      const longRole='first line\n'+'role details\n'.repeat(80);
+      for(const n of [50,51])allImages[n].snapshot.characters=[newPromptCharacter('First'),{...newPromptCharacter('Second'),positive:longRole}];
+      await activateGalleryImage('nav-50');
+      const tabs=[...$('characterTabs').children],area=$('characterPositive');
+      tabs[1].click();area.focus();area.setSelectionRange(3,8,'backward');area.scrollTop=100;
+      const top=area.scrollTop;
+      tabs[0].click();tabs[1].click();
+      ok(top>0&&area.scrollTop===top&&area.selectionStart===3&&area.selectionEnd===8&&area.selectionDirection==='backward'&&document.activeElement===area,'return to slot restores selection, scroll and focus');
+      const renderRoles=renderCharacters;
+      let renders=0;
+      renderCharacters=()=>{renders++;renderRoles();};
+      type('characterName','Renamed');
+      ok(!renders&&tabs[1].textContent==='Renamed'&&tabs[0]===$('characterTabs').children[0]&&tabs[1]===$('characterTabs').children[1]&&$('characterSendFilterSummary').textContent.includes('Renamed'),'name input updates one reused tab and summary without rerendering roles');
+      renderCharacters=renderRoles;
+      await activateGalleryImage('nav-51');
+      ok(activeCharacter===0,'unvisited image starts in its own first slot');
+      await activateGalleryImage('nav-50');
+      ok(activeCharacter===1&&area.selectionStart===3&&area.selectionEnd===8&&area.scrollTop===top&&document.activeElement===area,'independent slot and editor position survive a round trip between images');
+      ok(versionSwitches.at(-1)==='nav-50'&&$('characterName').value==='Second','returning to an edited image still selects original prompts');
+
+      const writes=saveRPCs.length;
+      window.dispatchEvent(new Event('blur'));await saveChain;
+      ok(saveRPCs.length===writes,'clean window blur does not write');
+      let release;
+      holdSave=()=>new Promise(resolve=>{release=resolve;});
+      type('draftTitle','rev 1');const first=flush();await settle();
+      type('draftTitle','rev 2');release();holdSave=null;await first;
+      ok(draftDirty&&$('saveStatus').textContent==='保存中…','earlier completion cannot label a pending revision saved');
+      window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('blur'));await saveChain;
+      ok(saveRPCs.length===writes+2&&!draftDirty&&saveRPCs.at(-1).value.title==='rev 2'&&$('saveStatus').textContent.includes('已保存'),'repeated blur coalesces pending write and only latest revision reports success');
+
+      const counter=api.prompt_tokens,requests=[];
+      api.prompt_tokens=async(model,texts)=>{
+        requests.push({model,texts});
+        return {counts:Object.fromEntries(Object.entries(texts).map(([id,text])=>[id,text.length])),limit:512};
+      };
+      clearTimeout(promptTokenTimer);promptTokenCache.clear();
+      await updatePromptTokens(++promptTokenSerial);
+      const tokenRevision=promptTokenSerial;
+      type('seed','42');type('draftTitle','not prompt content');
+      ok(promptTokenSerial===tokenRevision,'seed and title do not schedule token work');
+      await updatePromptTokens(++promptTokenSerial);
+      ok(requests.length===1,'identical composed texts hit token cache');
+      draft.characters[1].prompt_chunks.positive=[{id:'test',name:'added',text:'new composition',enabled:true,locked:true}];
+      await updatePromptTokens(++promptTokenSerial);
+      const composed=composePromptCores(draft).characters[1].positive;
+      ok(requests.length===2&&Object.values(requests[1].texts).includes(composed)&&promptTokenData.counts['totalChar1:positive']===composed.length,'tokens use complete composed text including locked chunk');
+      await cachedPromptCounts('another-model',{a:composed,b:composed});
+      ok(requests.length===3&&Object.keys(requests[2].texts).length===1,'token cache separates models and deduplicates a batch by full text');
+      await cachedPromptCounts(draft.model,Object.fromEntries(Array.from({length:280},(_,i)=>[i,'unique'+i])));
+      ok(promptTokenCache.size===256,'token LRU has a fixed bound');
+      api.prompt_tokens=counter;promptTokenCache.clear();
+
+      openPromptEditor('positive');
+      renders=0;renderCharacters=()=>{renders++;renderRoles();};
+      const mirror=$('promptEditorHighlights'),observer=new MutationObserver(()=>{});
+      observer.observe(mirror,{childList:true});
+      type('promptEditorText','expanded meadow');
+      ok(!renders&&$('positive').value==='expanded meadow'&&draft.positive==='expanded meadow'&&!observer.takeRecords().length,'expanded input writes only its own field without hidden mirror churn');
+      observer.disconnect();renderCharacters=renderRoles;
+      type('promptFind','meadow');type('promptEditorText','meadow, meadow');
+      ok(mirror.querySelectorAll('mark').length===2,'expanded live highlighting remains active with a query');
+      type('promptFind','');ok(!mirror.hasChildNodes(),'clearing search drops stale marks');
+      $('promptEditorDialog').close();await settle();await flushPendingImageDraft();
+
+      const project={id:'story',name:'Story',active:'scene',folder:'甲',scenes:[{
+        id:'scene',title:'Scene',status:'draft',state:'',locked:true,parameters:clone(draft),
+        basis:{positive:'style',negative:'',characters:[newPromptCharacter('Actor A'),newPromptCharacter('Actor B')]},
+        actions:[{positive:'jump',negative:''},{positive:'run',negative:''}],positive:'scene-only',negative:'',image_id:null,images:[]
+      }]};
+      api.workflow_index=async()=>[project];api.workflow=async()=>clone(project);
+      api.workflow_previews=async()=>({scene:{id:null,present:false}});
+      api.set_workflow_mode=async()=>true;api.save_workflow=async value=>clone(value);
+      bindConciseMode(true);await bindWorkflow({workflow_mode:true,workflow_id:'story'});
+      const ordinaryHidden=()=>['.base-section','.character-section'].every(selector=>!shown(document.querySelector(selector)));
+      ok(workflowActive&&ordinaryHidden()&&shown($('workflowEditor'))&&shown($('scenePositive')),'concise startup with workflow exposes only storyboard inputs');
+      type('positive','hidden stale text');type('characterName','hidden stale role');
+      type('scenePositive','actual scene edit');
+      ok(workflowScene().positive==='actual scene edit'&&normalDraft.positive==='meadow, meadow','visible workflow field edits the scene, never the ordinary draft');
+      const ordinarySlot=activeCharacter;
+      openSendFilterDialog();$('characterSendFilterBox').open=true;renderCharacterSendFilter();
+      $('characterSendFilterList').querySelector('[data-filter-character="1"]').click();
+      ok(workflowCharacter===1&&$('actionPositive').value==='run'&&$('characterSendFilterSummary').textContent.includes('Actor B'),'workflow filter slot edits and displays the same actor');
+      $('characterSendFilterList').querySelector('[data-filter-character="0"]').click();
+      ok(activeCharacter===ordinarySlot&&$('actionPositive').value==='jump','storyboard slot changes never overwrite ordinary image slot');
+      $('characterSendFilterBox').open=false;$('sendFilterDialogClose').click();
+      {
+        const next=clone(workflowScene());next.id='second-scene';next.positive='next-local-prompt';workflow.scenes.push(next);
+        const save=api.save_workflow,switchAI=switchAIWorkspace;
+        let finishWrite,finishAI;
+        api.save_workflow=async value=>{await new Promise(resolve=>finishWrite=resolve);return clone(value);};
+        switchAIWorkspace=()=>new Promise(resolve=>finishAI=resolve);
+        const change=switchWorkflowScene('second-scene');
+        ok(workflow.active==='second-scene'&&$('scenePositive').value==='next-local-prompt','local scene switches synchronously before save and AI');
+        await settle();finishWrite();await change;finishAI();await settle();
+        ok(workflow.scenes[0].positive==='actual scene edit','switch preserves previous scene edits without waiting for AI');
+        api.save_workflow=save;switchAIWorkspace=switchAI;
+        await switchWorkflowScene('scene');
+      }
+      bindConciseMode(false);bindConciseMode(true);
+      ok(ordinaryHidden()&&shown($('workflowEditor')),'toggling concise inside workflow cannot resurrect ordinary prompts');
+      await leaveWorkflow();
+      ok(conciseModeEnabled&&$('conciseModeToggle').checked&&shown($('positive'))&&!shown($('workflowEditor'))&&$('positive').value==='meadow, meadow','leaving workflow restores concise preference and previous ordinary draft');
+      bindConciseMode(false);workflow=null;await activateGalleryImage('nav-40');
+    }
+
     // Real AI restore: slow status, conversation and selection persistence are background-only.
     const realStatus=api.chatgpt_status,realConversations=api.ai_conversations,realSaveWorkspace=api.save_ai_workspace;
     const realWorkspaceState=api.ai_workspace_state,realModels=api.ai_models;
@@ -2202,20 +2611,30 @@
     aiWorkspaceReady=true;
     setChatConversationListOpen(true);const beforeWorkspaceDelete=$('chatConversationList').querySelector('.chat-conversation-remove');
     beforeWorkspaceDelete.click();ok(armedDelete?.scope==='chat','real workspace transition starts with armed chat X');
-    await activateGalleryImage('nav-13');await settle();
+    let releaseLocalNav;
+    holdLoad=id=>id==='nav-13'?new Promise(resolve=>{releaseLocalNav=resolve;}):Promise.resolve();
+    const localNav=activateGalleryImage('nav-13');await settle();
+    $('chatInput').focus();$('chatInput').value='间隙';$('chatInput').dispatchEvent(new Event('input',{bubbles:true}));
+    releaseLocalNav();await localNav;holdLoad=null;await settle();
+    ok($('chatInput').value==='间隙'&&document.activeElement===$('chatInput'),'input made while the local image draft loads stays with the clicked image');
     ok(!armedDelete&&!beforeWorkspaceDelete.classList.contains('is-armed'),'real workspace switch cancels chat delete before status RPC completes');
     ok(selected.id==='nav-13'&&draftImageId==='nav-13'&&!switchingImage&&typeof releaseStatus==='function','real slow chatgpt_status does not block local navigation');
+    const navDraftKey=chatDraftKey('image:nav-13','fixture-api','nav-chat');
+    chatInputDrafts.set(navDraftKey,'迟到的已存草稿');
+    $('chatInput').value+='新稿';$('chatInput').dispatchEvent(new Event('input',{bubbles:true}));
     releaseStatus();await settle();
     ok(!switchingImage&&typeof releaseConversations==='function','slow conversation restoration does not keep image controls locked');
+    $('chatInput').value+='，继续编辑';$('chatInput').dispatchEvent(new Event('input',{bubbles:true}));
     releaseConversations();await settle();
     ok(!switchingImage&&modelFetches===0&&typeof releaseSelection==='function','cached API model catalog skips model fetch and selection persistence stays background');
     releaseSelection();await settle();
+    ok($('chatInput').value==='间隙新稿，继续编辑'&&chatInputDrafts.get(navDraftKey)===$('chatInput').value,'slow chat restoration preserves input typed during status and conversation reads on the destination cid');
     api.chatgpt_status=realStatus;api.ai_conversations=realConversations;api.save_ai_workspace=realSaveWorkspace;api.ai_workspace_state=realWorkspaceState;api.ai_models=realModels;
     aiWorkspaceReady=false;await saveChain;clearTimeout(saveTimer);draftDirty=false;
 
-    // Repeated delete + select keeps surviving nodes and never calls api.images.
-    const lastImagesAPI=api.images;let deletionImageLists=0;
-    api.images=async(...args)=>{deletionImageLists++;return lastImagesAPI(...args);};
+    // Repeated delete + select keeps surviving nodes and never calls api.gallery_snapshot.
+    const lastImagesAPI=api.gallery_snapshot;let deletionImageLists=0;
+    api.gallery_snapshot=async(...args)=>{deletionImageLists++;return lastImagesAPI(...args);};
     api.delete_images=async ids=>{
       for(const id of ids){ok(localFilterDB.has('image:'+id),'delete waits for pending local-filter save');localFilterDB.delete('image:'+id);}
       allImages=allImages.filter(im=>!ids.includes(im.id));return ids.length;
@@ -2256,6 +2675,49 @@
     ok(saveRPCs.length===batchWrites&&!batchRemoved.includes(draftImageId)&&batchRemoved.every(id=>!imageButton(id)),'batch deleting active skips disk write and activates surviving neighbor');
     bindConciseMode(false);
 
+    {
+      const source=allImages.slice(),oldBadge=imageLineageBadge,oldControls=renderImageLineageControls;
+      const root='tail-parent',child=source[5].id,sibling=source[6].id;
+      const fake=id=>({...source[0],id,title:id});
+      allImages=[fake(root),...source,...Array.from({length:24},(_,i)=>fake('tail-'+i))];
+      await refreshImages();await settle();
+      const family=present=>{
+        const state=fixtureLineages();
+        for(const member of state.images)if([child,sibling].includes(member.id))
+          Object.assign(member,{parent_id:root,parent_present:present,root_present:present,generation:1,root_id:root});
+        state.families=[{id:root,title:'删除测试',present,count:present?3:2}];
+        return state;
+      };
+      imageLineages=family(true);
+      const index=lineageCatalogIndex();
+      imageLineageBadge=realLineageBadge;renderImageLineageControls=realLineageControls;
+      for(const im of images)im.lineage=index.images.get(im.id);
+      renderGallery();
+      ok(lineageCatalogIndex()===index&&$('galleryLineage').textContent.includes('删除测试 · 3 张'),'same version shares lineage index and filter count');
+      const node=imageButton(child),remove=imageButton(sibling).parentElement.querySelector('.thumb-delete');
+      let sendCatalog,tailCalls=0;
+      api.image_lineages=()=>new Promise(resolve=>{sendCatalog=resolve;});
+      api.gallery_tail=async(q,f,folder,lineage,char,ids)=>{
+        tailCalls++;
+        ok(equal(ids,allImages.slice(0,149).map(im=>im.id)),'tail RPC receives only surviving IDs in current order');
+        return {images:[{...allImages[149],lineage:lineageCatalogIndex().images.get(allImages[149].id)}],hasMore:true};
+      };
+      localFilterDB.set('image:'+root,{});
+      pendingDelete={kind:'image',id:root};await confirmPermanentDelete();await settle();
+      $('seamlessDirectDelete').checked=false;
+      remove.click();sendCatalog(family(false));await settle();
+      ok(armedDelete?.button===remove&&node.querySelector('.thumb-lineage').title.includes('上级已删除')&&$('galleryLineage').textContent.includes('删除测试 · 2 张'),'async family result patches badge and count without losing delete owner');
+      await refillGalleryTail(galleryRefreshSerial);
+      ok(tailCalls===0&&images.length===149&&armedDelete?.button===remove,'armed delete postpones tail read');
+      clearArmedDelete();$('gallery').scrollTop=410;
+      const scroll=$('gallery').scrollTop;
+      await new Promise(resolve=>setTimeout(resolve,230));
+      ok(tailCalls===1&&images.length===150&&imageButton(child)===node&&$('gallery').scrollTop===scroll,'idle tail fills window without moving scroll or replacing survivors');
+      allImages=source;api.image_lineages=deletionLineages;
+      imageLineageBadge=oldBadge;renderImageLineageControls=oldControls;
+      await refreshImages();
+    }
+
     // Generation lineage: real DOM handlers/navigation, only backend I/O is a fixture.
     const lineageSource='nav-100',lineageOther='nav-101';
     const sourceRules={enabled:true,scene_positive:'termA',scene_negative:'sceneNegA',character_positive:'charA',character_negative:'negA'};
@@ -2291,8 +2753,9 @@
       draft.positive='termA, keep';draft.characters=[{...newPromptCharacter('角色'),negative:'negA, keepNeg'}];
       const outgoing=filterOutboundContext(chatContext(false),effectiveSendFilter());
       ok(!JSON.stringify(outgoing).includes('termA')&&!JSON.stringify(outgoing).includes('negA'),'inherited rules actually filter outgoing context');
-      $('sendFilterPreview').open=true;$('sendFilterPreviewTarget').value='context';await showSendFilterPreview();
+      $('topSendFilterSettingsBtn').click();$('sendFilterPreview').open=true;$('sendFilterPreviewTarget').value='context';await showSendFilterPreview();
       ok(!$('sendFilterPreviewContent').textContent.includes('termA')&&calls.filter(c=>c[0]==='filter-preview').at(-1)[1].character_negative==='negA','send preview uses inherited image rules');$('sendFilterPreview').open=false;
+      $('sendFilterDialogClose').click();
       const aUnchanged=clone(workspaceSendFilter('image:'+lineageSource));
       bRules.scene_positive+='\nonlyB';refreshConciseAuditTerms();
       $('conciseAuditPeekBtn').click();$('conciseAuditTerms').querySelector('[data-audit-field="character_negative"]').click();
@@ -2344,6 +2807,20 @@
     await $('quickRegenBtn').onclick();ok(equal(workspaceSendFilter('image:draft-child'),sourceRules),'temporary draft filter independently inherited by generated image');
 
     // Exercise the actual continuous/novel start loop, including A -> B -> next.
+    for(const action of ['连续生成','小说生图']){
+      const quote={per_image:7,total:14,balance:51,affordable:true};
+      const decision=confirmSequenceQuote(action,2,'fixture-model',quote);
+      const dialog=$('sequenceQuoteDialog');
+      ok(dialog.open&&document.activeElement===$('sequenceQuoteCancel')&&dialog.textContent.includes(action)&&['14','7','51','37','fixture-model','费用另计'].every(value=>dialog.textContent.includes(value)),'in-app quote shows all costs and defaults to cancel '+action);
+      ok(dialog.scrollWidth<=dialog.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth,'quote fits viewport '+action);
+      $('sequenceQuoteCancel').click();
+      ok(await decision===false,'quote cancellation refuses generation '+action);
+      const escape=confirmSequenceQuote(action,2,'fixture-model',quote);
+      $('sequenceQuoteDialog').dispatchEvent(new Event('cancel',{cancelable:true}));
+      ok(await escape===false&&!$('sequenceQuoteDialog'),'Escape rejects the quote '+action);
+      const accept=confirmSequenceQuote(action,2,'fixture-model',quote);
+      $('sequenceQuoteApprove').click();ok(await accept===true,'only explicit quote approval proceeds '+action);
+    }
     const savedSequenceConfirm=window.confirm;window.confirm=()=>true;
     for(const mode of ['continuous','novel']){
       await activateGalleryImage(lineageSource);workspaceSendFilters.set('image:'+lineageSource,clone(sourceRules));
@@ -2351,6 +2828,11 @@
       const run={id:'lineage-'+mode,config,configStamp:JSON.stringify(config),status:'planned',completed:[],model:'fixture'};
       const view={mode,workspace:'image:'+lineageSource,pid:'fixture-api',run,config,steps:['first','second'],results:{completed:[]},follow:false,open:true,loading:false,busy:false,message:'',error:false};
       setSequenceActiveView(mode,view);renderSequenceView(view);
+      let starts=0;
+      api.continuous_start=async()=>{starts++;};
+      api.continuous_quote=async()=>({affordable:false,balance:1,per_image:7,total:14,account:clone(lineageAccount)});
+      await startSequenceGeneration(mode);
+      ok(starts===0&&view.message.includes('点数不足')&&view.run===run&&run.status==='planned'&&!view.busy,'insufficient balance keeps plan without submitting '+mode);
       api.continuous_quote=async()=>({affordable:true,per_image:0,total:0,account:clone(lineageAccount)});
       api.continuous_start=async()=>({status:'ready'});api.continuous_state=async()=>({status:run.completed.length===2?'completed':'ready',completed:clone(run.completed)});
       let releasePrompt;
@@ -2362,7 +2844,112 @@
       ok(run.completed.length===2&&equal(first,sourceRules)&&equal(second,sourceRules)&&first!==second,'real '+mode+' loop inherits independently across two generations despite switching to C');
       first.character_negative='first only';ok(second.character_negative==='negA'&&workspaceSendFilter('image:'+lineageOther).scene_positive==='onlyC','sequence siblings and unrelated C stay isolated '+mode);
     }
-    window.confirm=savedSequenceConfirm;sendFilter=lineageGlobal;
+
+    // Continuous sequence badges, viewer strip, and root/first-image rerun flow.
+    const seqRootId='seq-root-0',seqFrame1='seq-frame-1',seqFrame2='seq-frame-2';
+    const seqCfg={opening:'晨光微露',ending:'星空海边',nodes:'',count:2,use_image:false,use_prompt:true};
+    const seqSeries={run_id:'seq-run-1',mode:'continuous',status:'completed',count:2,completed_count:2,initial_source_id:seqRootId,initial_source_present:true,initial_source_title:'首图母本',has_steps:true,error:'',
+      frames:[{frame:1,id:seqFrame1,present:true,title:'连续 1/2 · 晨光',instruction:'晨光'},{frame:2,id:seqFrame2,present:true,title:'连续 2/2 · 海边',instruction:'海边'}]};
+    const seqRunSaved={id:'seq-run-1',config:clone(seqCfg),steps:['晨光微露·调整','星空海边·调整'],status:'completed',
+      completed:[{frame:1,instruction:'晨光',ids:[seqFrame1]},{frame:2,instruction:'海边',ids:[seqFrame2]}],
+      pending:null,error:'',model:'fixture',pid:'fixture-api',workspace_id:'image:'+seqRootId,outbound:null,initial_source_id:seqRootId,initial_draft:clone(autoDraft),skills:[],series:clone(seqSeries)};
+    for(const [id,title,cg,croot] of [
+      [seqRootId,'首图母本',null,{run_id:'seq-run-1',mode:'continuous',count:2,completed_count:2,status:'completed'}],
+      [seqFrame1,'连续 1/2 · 晨光',{run_id:'seq-run-1',mode:'continuous',frame:1,total:2,instruction:'晨光',initial_source_id:seqRootId,is_first:true},null],
+      [seqFrame2,'连续 2/2 · 海边',{run_id:'seq-run-1',mode:'continuous',frame:2,total:2,instruction:'海边',initial_source_id:seqRootId,is_first:false},null],
+    ]){
+      const rec={id,title,folder:'',favorite:0,created:Date.now(),thumb:allImages[0].thumb,missing:false,image:allImages[0].image,
+        path:'fixture/'+id+'.png',metadata:{},character_names:[],lineage:{id,parent_id:cg?seqRootId:null,root_id:seqRootId,generation:cg?cg.frame:0,label:'',display_name:title,parent_present:true,root_present:true},
+        character_sort:null,continuous:cg,continuous_root:croot,continuous_series:clone(seqSeries),snapshot:clone(autoDraft)};
+      allImages.unshift(rec);
+    }
+    const prevContinuousPlan=api.continuous_plan,prevContinuousApply=api.continuous_apply_steps,prevContinuousRun=api.continuous_run,prevContinuousLast=api.continuous_last;
+    let planCallsInRerun=0,applyStepsCalls=[];
+    api.continuous_plan=async()=>{planCallsInRerun++;return {status:'planned',steps:['unexpected'],config:clone(seqCfg)};};
+    api.continuous_apply_steps=async(id,steps)=>{applyStepsCalls.push(steps.slice());return {id,config:clone(seqCfg),steps:steps.slice(),status:'planned',completed:[],model:'fixture',initial_source_id:seqRootId};};
+    api.continuous_run=async id=>id==='seq-run-1'?clone(seqRunSaved):null;
+    api.continuous_last=async(ws,pid,mode)=>ws==='image:'+seqRootId&&mode==='continuous'?clone(seqRunSaved):null;
+    await refreshImages();
+    const seqRootThumb=imageButton(seqRootId)?.querySelector('.thumb-seq');
+    const seqF1Thumb=imageButton(seqFrame1)?.querySelector('.thumb-seq');
+    const seqF2Thumb=imageButton(seqFrame2)?.querySelector('.thumb-seq');
+    ok(seqRootThumb?.textContent.includes('首图')&&seqF1Thumb?.textContent.includes('1/2')&&seqF2Thumb?.textContent.includes('2/2'),'gallery cards display explicit continuous sequence badges on root and ordered frames');
+
+    await activateGalleryImage(seqFrame1);
+    ok(!$('continuousViewerBar').hidden&&$('continuousViewerBar').querySelectorAll('.continuous-seq-chip').length===3&&!!$('continuousViewerRerunBtn'),'first generated frame displays sequence jump strip and rerun button');
+    await activateGalleryImage(seqFrame2);
+    ok(!$('continuousViewerBar').hidden&&!$('continuousViewerRerunBtn'),'frame 2 keeps sequence jump strip without showing root-only rerun CTA');
+
+    await activateGalleryImage(seqRootId);
+    ok(!$('continuousViewerBar').hidden&&!!$('continuousViewerRerunBtn'),'starting root image displays sequence bar and rerun button');
+    {
+      const read=api.continuous_run,create=api.continuous_create;
+      let release,creates=0;
+      api.continuous_create=async()=>{creates++;throw new Error('stale series');};
+      api.continuous_run=async()=>new Promise(resolve=>{release=resolve;});
+      const stale=rerunFromViewerSeries(seqSeries);await tick();
+      ++draftDirtyRevision;release(clone(seqRunSaved));await stale;
+      ok(creates===0&&!applyStepsCalls.length,'intervening draft edit invalidates a delayed series rerun');
+      for(const mismatch of [{id:'other-run'},{initial_source_id:'other-image'},{workspace_id:'image:wrong'},{pid:'other-provider'}]){
+        api.continuous_run=async()=>({...clone(seqRunSaved),...mismatch});
+        let refused=false;
+        try{await rerunFromViewerSeries(seqSeries);}catch(error){refused=/系列记录|连接/.test(error.message);}
+        ok(refused&&creates===0&&!applyStepsCalls.length,'mismatched series identity blocks rerun: '+Object.keys(mismatch)[0]);
+      }
+      api.continuous_run=read;api.continuous_create=create;
+    }
+    let rerunIdx=0;
+    api.continuous_create=async(cfg,sel,base,flt,src)=>({id:'seq-run-2',config:clone(cfg),steps:[],status:'created',completed:[],model:'fixture',initial_source_id:src,workspace_id:'image:'+(src||'draft')});
+    api.continuous_quote=async()=>({affordable:true,per_image:0,total:0,account:clone(lineageAccount)});
+    api.continuous_start=async()=>({status:'ready'});
+    api.continuous_prompt=async()=>{const index=rerunIdx++;return {status:'ready',index,source_id:seqRootId,draft:clone(autoDraft),prompts:{positive:'rerun scene',negative:'',characters:[]},filter:clone(sendFilter),max_cost:0};};
+    api.continuous_generate=async(id,frame)=>addGenerated('seq-rerun-'+rerunIdx,frame);
+    api.continuous_state=async()=>({status:rerunIdx>=2?'completed':'ready',completed:Array.from({length:rerunIdx},(_,k)=>({frame:k+1,instruction:'step',ids:['seq-rerun-'+(k+1)]})),initial_source_id:seqRootId});
+    {
+      bindConciseMode(false);showLeftPanel('chat');
+      await openSeriesRunInPanel(seqSeries);
+      const active=sequenceActiveView('continuous'),host=$('continuousSteps'),[one,two]=host.querySelectorAll('textarea');
+      ok(active.open&&active.results.id===seqSeries.run_id&&one.value===seqRunSaved.steps[0],'series details load the bound record');
+      const panel=$('continuousPanel'),actions=[$('continuousPlan'),$('continuousRerun'),$('continuousStop')];
+      ok(panel.scrollWidth<=panel.clientWidth+1&&actions.every(el=>el.clientWidth>0&&el.offsetTop===actions[0].offsetTop&&el.scrollWidth<=el.clientWidth+1),'series panel and visible action row fit without wrapping');
+      const observer=new MutationObserver(()=>{});
+      observer.observe(two.parentElement,{attributes:true,childList:true,subtree:true});
+      const enter=(node,text)=>{node.value=text;node.dispatchEvent(new Event('input',{bubbles:true}));};
+      enter(one,'');
+      ok(one.getAttribute('aria-invalid')==='true'&&$('continuousRerun').disabled&&!observer.takeRecords().length,'single invalid step updates no sibling nodes');
+      enter(one,'edited step');
+      ok(one.getAttribute('aria-invalid')==='false'&&!$('continuousRerun').disabled&&!observer.takeRecords().length,'single valid step reenables rerun locally');
+      const read=api.continuous_run,create=api.continuous_create,plan=api.continuous_plan;
+      let release,creates=0;
+      api.continuous_run=async id=>{await new Promise(resolve=>release=resolve);return read(id);};
+      const stale=rerunFromViewerSeries(seqSeries);
+      enter(one,'edited while waiting');release();await stale;
+      ok(!applyStepsCalls.length&&one.value==='edited while waiting','editing a step cancels pending source rerun');
+      const staleDetails=openSeriesRunInPanel(seqSeries);
+      enter(one,'new detail edit');release();await staleDetails;
+      ok(one.isConnected&&one.value==='new detail edit','editing a step invalidates late series details');
+      api.continuous_run=read;
+      api.continuous_create=async(...args)=>{creates++;return create(...args);};
+      enter($('continuousEnding'),'');await planSequenceGeneration();
+      ok(!creates&&one.isConnected&&one.value==='new detail edit','invalid configuration keeps original steps before RPC');
+      enter($('continuousEnding'),'end');api.continuous_plan=async()=>{throw new Error('fixture plan failed');};
+      await planSequenceGeneration();
+      ok(creates===1&&one.isConnected&&one.value==='new detail edit'&&active.error,'failed planning preserves the editable prior plan');
+      observer.disconnect();setContinuousPanelVisible(false);observer.observe(host,{attributes:true,childList:true,subtree:true});
+      sequenceRenderSteps(seqRunSaved.steps,active);sequenceResults(seqRunSaved,active);sequenceStatus('hidden',false,active);sequenceControls(active);
+      ok(active.dirty&&!observer.takeRecords().length,'collapsed sequence defers step rendering');observer.disconnect();
+      setContinuousPanelVisible(true,'continuous');
+      ok(!active.dirty&&host.querySelector('textarea').value===seqRunSaved.steps[0],'reopening a dirty sequence renders the latest values');
+      api.continuous_create=create;api.continuous_plan=plan;
+      $('continuousFollow').click();setContinuousPanelVisible(false);
+    }
+    $('continuousViewerRerunBtn').click();await settle();await settle();
+    ok(planCallsInRerun===0&&applyStepsCalls.length===1&&applyStepsCalls[0][0]==='晨光微露·调整'&&rerunIdx===2,'clicking rerun on root image reuses saved steps without extra AI plan call and completes new round');
+    ok(!$('continuousRerun').hidden&&!$('continuousRerun').disabled,'panel rerun button remains ready after completion');
+    api.continuous_plan=prevContinuousPlan;api.continuous_apply_steps=prevContinuousApply;api.continuous_run=prevContinuousRun;api.continuous_last=prevContinuousLast;
+    setContinuousPanelVisible(false);
+
+    window.confirm=savedSequenceConfirm;sendFilter=lineageGlobal;bindConciseMode(true);
 
     // Restore persisted local rules and exercise all inspector mutation controls.
     await workspaceSendFilterSave;
@@ -2403,6 +2990,35 @@
     ok(document.documentElement.scrollWidth<=innerWidth&&$('promptInspectorDialog').scrollWidth<=$('promptInspectorDialog').clientWidth+1,'persistent-rule inspector has no horizontal overflow');
     $('promptInspectorDialog').close();draft=ageBefore;promptInspectorMode=beforeInspectorMode;
 
+    // Fill-time viewpoint conflict auto-reconciliation & one-click inspector cleanup.
+    const beforeViewTest=clone(draft);
+    draft=ensurePromptCores({
+      ...clone(draft),
+      positive:'over-the-shoulder, over-the-shoulder framing, outdoor street',
+      negative:'back of head only',
+      characters:[{...newPromptCharacter('角色 1'),positive:'standing',negative:'back of head only, back to viewer',core:{positive:'silver hair, cheeks, nose, lips, irises, eyelashes, eyebrows',negative:'',positive_locked:false,negative_locked:false}}],
+    });
+    const aiViewReply={
+      positive:'full body, over-the-shoulder, over-the-shoulder framing, outdoor street',
+      negative:'back of head only',
+      characters:[{id:1,name:'角色 1',source_index:0,positive:'silver hair, cheeks, nose, lips, irises, eyelashes, eyebrows, from behind, full body',negative:'back of head only, back to viewer'}],
+    };
+    const reconciledFill=planChatReplacement(aiViewReply,draft,null,{...sendFilter,enabled:false},draft,false,'换成全身背后视角');
+    ok(reconciledFill.viewCleanup.cleaned.length===11&&detectPromptViewConflicts(reconciledFill.draft).length===0,'planChatReplacement cleans all stale framing/negative/face conflicts when instruction targets behind + full body');
+    ok(reconciledFill.draft.characters[0].core.positive.includes('silver hair')&&reconciledFill.draft.positive.includes('outdoor street'),'reconciliation keeps hair, identity and unrelated scene tags');
+    chatStatus('正在发送…');appendChatViewWarning(reconciledFill.draft);
+    ok($('chatStatus').textContent==='正在发送…','sending status never appends stale view conflict noise');
+    draft=ensurePromptCores({
+      ...clone(draft),
+      positive:'full body, over-the-shoulder framing',negative:'back of head only',
+      characters:[{...newPromptCharacter('角色 1'),positive:'from behind, ruby-red irises',negative:'back to viewer',core:{positive:'',negative:'',positive_locked:false,negative_locked:false}}],
+    });
+    promptInspectorMode='duplicates';renderPromptInspector();$('promptInspectorDialog').showModal();
+    ok(!!$('promptInspectorCleanConflictsBtn'),'prompt inspector exposes one-click conflict cleanup button');
+    $('promptInspectorCleanConflictsBtn').click();await settle();
+    ok(detectPromptViewConflicts(currentCoreReviewDraft()).length===0&&$('promptInspectorViewConflicts').hidden,'one-click conflict cleanup resolves conflicts and hides warning block');
+    $('promptInspectorDialog').close();draft=beforeViewTest;promptInspectorMode=beforeInspectorMode;renderDraft();
+
     // Save snapshots are serialized; rejection is visible and does not poison later saves.
     let releaseLocalSave,localInFlight=0,localPeak=0;const serialPayloads=[];
     api.save_workspace_send_filter=async(workspace,value)=>{
@@ -2435,6 +3051,15 @@
       const id=artistStyles[0].id,secondID=artistStyles[1].id;
       const deleteX=target=>$('artistList').querySelector('[data-id="'+target+'"] [data-artist-delete]');
       let button=deleteX(id),before=deleteCalls.length;const beforeBox=button.getBoundingClientRect();
+      {
+        const query=document.querySelectorAll,other=deleteX(secondID),observer=new MutationObserver(()=>{});
+        observer.observe(other,{attributes:true});let scans=0;
+        document.querySelectorAll=function(selector){if(selector.includes('artist-delete'))scans++;return query.call(this,selector);};
+        physicalClick(button);physicalClick(document.body);closeArtistPanel();physicalClick(document.body);showArtistPanel(false);
+        document.querySelectorAll=query;
+        ok(!scans&&!observer.takeRecords().length&&!button.classList.contains('is-armed'),'cancel and unrelated clicks never scan the artist list or reset other cards');
+        observer.disconnect();
+      }
       physicalClick(button);
       ok(deleteCalls.length===before&&button.classList.contains('is-armed')&&button.getAttribute('aria-label').includes('再点一次 ×'),'first X arms accessibly without deleting '+mode);
       const armedBox=button.getBoundingClientRect();ok(beforeBox.width===armedBox.width&&beforeBox.height===armedBox.height,'arming does not resize delete button');
@@ -2573,8 +3198,322 @@
       closeArtistPreview();closeArtistPanel();ok(document.documentElement.scrollWidth<=innerWidth,'artist zoom zero page overflow '+compact);
     }
     api.delete_image=savedZoomDelete;bindConciseMode(false);
+    {
+      const scan=scanPromptTags,build=renderPromptTagChips;
+      let scans=0,rebuilds=0;
+      scanPromptTags=source=>{scans++;return scan(source);};
+      renderPromptTagChips=view=>{rebuilds++;build(view);};
+      if(!promptTagsReady)bindPromptTags();else setPromptTagMode('text');
+      const area=$('positive'),view=promptTagViews.get('positive');
+      const type=text=>{area.value=text;area.dispatchEvent(new Event('input',{bubbles:true}));};
+      type('alpha');type('alpha, beta');refreshPromptTags();refreshPromptTags();
+      ok(!scans&&!rebuilds&&!promptTagFrame&&dirtyPromptTagFields.has('positive'),'text mode only invalidates tags; no hidden parser or chip rebuild');
+      // Drain one scheduled frame synchronously under headless Chrome virtual time.
+      const paint=()=>{cancelAnimationFrame(promptTagFrame);renderDirtyPromptTags();};
+      setPromptTagMode('tags');const frame=promptTagFrame;refreshPromptTags();refreshPromptTags();
+      ok(frame&&frame===promptTagFrame,'redundant refreshes share a single frame');
+      paint();
+      ok(view.chips.size===2&&view.chips.get(1).tag.text==='beta'&&!view.wrapper.hidden,'first tag paint sees the latest text and indexed labels');
+      scans=rebuilds=0;type('alpha, gamma');type('alpha, delta');paint();
+      ok(scans===1&&rebuilds===1&&view.chips.get(1).button.textContent==='delta','only the changed tag field is parsed once per frame');
+      type('new source, pending frame');promptTagOperation(view,{type:'remove',indices:[1]});
+      ok(area.value==='new source, pending frame','old chips cannot delete from a new binding while the frame is pending');
+      scans=0;setPromptTagMode('text');type('alpha, final');
+      ok(!scans&&rebuilds===1&&!promptTagFrame&&view.wrapper.hidden&&!area.classList.contains('prompt-tags-source-hidden'),'returning to text leaves old chips hidden and inactive');
+      scanPromptTags=scan;renderPromptTagChips=build;clearTimeout(saveTimer);
+    }
+    // Geometry and contrast on the real controls, including dynamically inserted toolbars.
+    {
+      bindWorkbench();bindV2EditorFocus();
+      const contrast=(a,b)=>{
+        const luminance=value=>{
+          const rgb=value.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});
+          return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
+        };
+        const x=luminance(a),y=luminance(b);
+        return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
+      };
+      const readable=node=>{
+        const style=getComputedStyle(node),bg=style.backgroundColor;
+        ok(bg!=='rgb(255, 255, 255)'&&bg!=='rgba(0, 0, 0, 0)'&&contrast(style.color,bg)>=4.5,'non-white surface and readable text '+node.id+' '+style.color+' / '+bg);
+      };
+      const row=(label,buttons)=>{
+        const nodes=Array.from(buttons),top=nodes[0].getBoundingClientRect().top;
+        ok(nodes.length>1&&nodes.every(node=>{
+          const rect=node.getBoundingClientRect();
+          return shown(node)&&Math.abs(rect.top-top)<2&&rect.left>=0&&rect.right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1&&node.scrollHeight<=node.clientHeight+1;
+        }),label+' buttons fully visible on a single line '+innerWidth+' '+JSON.stringify(nodes.map(b=>[b.id,b.clientWidth,b.scrollWidth,b.clientHeight,b.scrollHeight,b.getBoundingClientRect().top])));
+      };
+      for(const compact of [false,true]){
+        bindConciseMode(compact);batchSelecting=true;batchSelection=new Set(images.slice(0,2).map(im=>im.id));
+        renderGallery();renderWorkspaceLayout();
+        row('topbar',document.querySelectorAll('.top-actions > button'));
+        row('inspection',['artistQuickBtn','promptInspectorBtn','promptInspectorAIAuditBtn'].map($));
+        row('viewer',[...document.querySelectorAll('.viewer-heading .inline-actions > button')].filter(shown));
+        row('image toolbar',[...document.querySelectorAll('.image-toolbar > button')].filter(shown));
+        row('multi select',['selectAllImages','clearImageSelection','moveBatchBtn','deleteBatchBtn','cancelImageSelection'].map($));
+        row('batch organize',['imageAIOrganizeBatch','imageAICharacterBatch','promptAutoNameBatch'].map($));
+        if(compact)row('concise chats',['conciseChatNew','conciseChatNewReplaceOldToggle','conciseChatDelete'].map($));
+        else{
+          row('paste and copy',['copyAll','coreExportBtn','aiPasteBtn','promptPasteBtn'].map($));
+          const wasOpen=$('aiSettingsDetails').open;
+          $('aiSettingsDetails').open=true;
+          row('preset management',['aiQuickSaveNew','aiQuickLibraryToggle'].map($));
+          $('aiSettingsDetails').open=wasOpen;
+        }
+        for(const tools of document.querySelectorAll('.base-section .prompt-tools,.character-section .prompt-tools')){
+          if(shown(tools))row('prompt tools',[...tools.querySelectorAll(':scope > button')].filter(shown));
+        }
+        const clipped=[...document.querySelectorAll('button')].filter(node=>shown(node)&&node.scrollWidth>node.clientWidth+1);
+        ok(!clipped.length&&document.documentElement.scrollWidth<=innerWidth,'no clipped buttons or horizontal overflow '+compact+' '+clipped.map(n=>n.id||n.title));
+        for(const id of ['positive','chatInput','generateBtn'])readable($(id));
+      }
+      batchSelecting=false;batchSelection.clear();bindConciseMode(false);renderGallery();renderWorkspaceLayout();
+      $('promptInspectorBtn').click();
+      const inspector=$('promptInspectorDialog');
+      ok(inspector.open&&!$('promptInspectorList').children.length,'inspector opens shell before scanning');
+      readable(inspector);
+      const sample=document.createElement('span');inspector.append(sample);
+      for(const token of ['--focus','--danger','--green','--muted']){
+        sample.style.color='var('+token+')';
+        ok(contrast(getComputedStyle(sample).color,getComputedStyle(inspector).backgroundColor)>=(token==='--focus'?3:4.5),'dialog state contrast '+token);
+      }
+      sample.remove();inspector.close();await settle();
+      ok(!$('promptInspectorList').children.length,'closed inspector skips deferred scan');
+      bindPromptCompare();
+      const prior=draftImageId;draftImageId='compare-delay';
+      let release;
+      api.image_prompt_comparison=()=>new Promise(resolve=>{release=resolve;});
+      const compare=openPromptComparison();
+      ok($('promptCompareDialog').open&&!$('promptCompareBody').children.length,'comparison opens shell immediately');
+      await settle();$('promptCompareDialog').close();release({title:'stale'});await compare;
+      ok(!promptCompareSnapshot&&!$('promptCompareImage').textContent,'closed comparison ignores late data');
+      draftImageId=prior;
+    }
+    {
+      const type=(id,text)=>{$(id).value=text;$(id).dispatchEvent(new Event('input',{bubbles:true}));};
+      const library=promptChunkLibrary,quick=aiQuickTools;
+      promptChunkLibrary={categories:['天空'],chunks:[{id:'sky',category:'天空',name:'云',content:'light blue'},{id:'sea',category:'',name:'海',content:'deep blue'}]};
+      aiQuickTools={...quick,instructions:[{id:'sky',title:'天空',text:'light blue'},{id:'sea',title:'海',text:'deep blue'}]};
+      renderChunkLibrary();renderAIQuickTools();
+      const first=$('chunkCategoryFilter').firstChild,preset=$('aiQuickPreset').firstChild;
+      for(const id of ['chunkSearch','aiInstructionSearch']){type(id,'light');type(id,'DEEP');}
+      ok($('chunkLibraryList').children.length===2&&$('aiSavedInstruction').options.length===2,'rapid searches defer filtering');
+      bindPromptImport();
+      openPromptPaste('{"positive":"first"}');
+      type('promptPasteInput','{"positive":"second"}');
+      ok(!promptImportParsed&&$('applyPromptPaste').disabled,'paste input immediately invalidates the old plan');
+      await new Promise(resolve=>setTimeout(resolve,120));
+      ok($('chunkLibraryList').children.length===1&&$('chunkLibraryList').firstChild.dataset.libraryChunk==='sea'&&$('aiSavedInstruction').value==='sea','only the final search applies to both libraries');
+      ok(first===$('chunkCategoryFilter').firstChild&&preset===$('aiQuickPreset').firstChild,'filtering leaves category and preset controls untouched');
+      ok(promptImportParsed?.positive==='second'&&!$('applyPromptPaste').disabled,'only latest paste preview becomes applicable');
+      type('promptPasteInput','{"positive":"obsolete"}');
+      ok(!promptImportParsed&&!$('promptPastePreview').children.length&&$('applyPromptPaste').disabled,'stale paste preview and apply action cleared synchronously');
+      $('promptPasteDialog').close();await new Promise(resolve=>setTimeout(resolve,120));
+      ok(!promptImportParsed,'closed paste dialog drops its parser');
+      promptChunkLibrary=library;aiQuickTools=quick;$('chunkSearch').value='';$('aiInstructionSearch').value='';renderChunkLibrary();renderAIQuickTools();
+      let serializations=0;
+      const data={name:'example',payload:{toJSON(){serializations++;return {positive:'azure'};}}};
+      ok(presetMatches(data,'')&&!serializations&&presetMatches(data,'azure')&&presetMatches(data,'example')&&serializations===1,'empty preset search skips serialization and repeated search shares one index');
+    }
+    {
+      chatConversationWorkspace='';chatConversationProvider='';chatConversations={active:'',items:[]};aiWorkspaceReady=false;aiWorkspaceDefaults=null;
+      api.ai_workspace_state=async()=>({active:'fixture-api',profiles:{'fixture-api':{model:'fixture-model',options:{},profile_id:null},chatgpt:{model:chatState.model,options:{},profile_id:chatState.active}}});
+      api.ai_default_instruction=async()=>'默认指令';api.chatgpt_status=async()=>clone(chatState);api.ai_request_status=async()=>null;
+      api.ai_conversations=async(pid,w)=>({active:w,items:[{id:w,title:w,turns:0}],history:[]});api.save_ai_workspace=async(id,s)=>s;
+      aiModelCatalogs.set('fixture-api',[{id:'fixture-model',name:'Fixture'}]);
+      const input=$('chatInput'),write=t=>{input.value=t;input.dispatchEvent(new Event('input',{bubbles:true}));};
+      input.value='';await initializeAIWorkspace('image:startup-A');write('A');
+      await switchAIWorkspace('image:startup-B');write('B');input.focus();await restoreAIWorkspace();
+      ok(input.value==='B'&&document.activeElement===input&&currentAIWorkspace()==='image:startup-B'&&chatConversations.active==='image:startup-B','startup catches up to latest workspace with typing and focus intact');
+      await switchAIWorkspace('image:startup-A');ok(input.value==='A','startup initial draft retained on revisit');
+      let finish;api.chatgpt_status=async()=>{await new Promise(resolve=>finish=resolve);return clone(chatState);};
+      const waiting=switchAIWorkspace('image:deferred-C');await settle();write('C');
+      api.chatgpt_status=async()=>clone(chatState);await switchAIWorkspace('image:startup-B');write('B2');finish();await waiting;
+      ok(input.value==='B2'&&chatConversations.active==='image:startup-B','late status cannot replace the newer destination');
+      await switchAIWorkspace('image:deferred-C');ok(input.value==='C','draft typed in interim retained when revisiting its destination');
+      await switchAIWorkspace('image:startup-B');ok(input.value==='B2','unrelated draft intact');
+      write('');await switchAIWorkspace('image:deferred-C');await switchAIWorkspace('image:startup-B');
+      ok(input.value==='','manually cleared text not restored by default');
+      $('positive').focus();await switchAIWorkspace('image:untouched');
+      ok(input.value==='默认指令'&&document.activeElement===$('positive'),'untouched input accepts default instruction without stealing editor focus');
+    }
+    // Full-size dock and gallery workbench: exercise real DOM handlers over an offline library.
+    {
+      await seed();bindConciseMode(false);renderWorkspaceLayout();
+      const fits=node=>node.scrollWidth<=node.clientWidth+1;
+      const input=(id,text)=>{const field=$(id);field.value=text;field.dispatchEvent(new Event('input',{bubbles:true}));};
+      const find=(root,selector)=>$(root).querySelector(selector);
+      const viewer=document.querySelector('.viewer'),previousStyle=viewer.style.cssText;
+      batchSelecting=true;batchSelection=new Set(['a','b']);syncGalleryChecks();
+      ok(shown($('batchRoleToggle'))&&!shown($('batchUnifiedRoleInput'))&&$('batchBar').clientHeight<120,'compact two-row batch commands');
+      $('batchRoleToggle').click();
+      ok(shown($('batchUnifiedRoleInput'))&&shown($('batchUnifiedNameBtn'))&&fits($('batchBar')),'expand role tools without horizontal overflow');
+      $('batchRoleToggle').click();cancelGallerySelection();
+      const wide=()=>{viewer.style.cssText+=';position:fixed!important;inset:30px auto 10px 5px!important;width:720px!important;max-width:none!important;height:680px!important;';};
+      wide();
+      const section=$('gallerySection'),left=$('viewerPreview');
+      ok(getComputedStyle($('viewerContent')).display==='grid'&&left.getBoundingClientRect().right<=section.getBoundingClientRect().left+1&&shown(divNode),'wide viewer splits with draggable divider');
+      ok(section.offsetHeight>550&&[left,section,$('galleryFastActions'),section.querySelector('.gallery-heading')].every(fits),'both wide viewer columns have usable height and no overflow');
+      $('galleryCollapseBtn').click();await settle();
+      ok(!shown(section)&&shown($('galleryDivider')),'collapse bypasses split');
+      $('galleryCollapseBtn').click();await settle();
+      bindConciseMode(true);wide();
+      ok(!shown($('galleryCharacterStrip'))&&getComputedStyle($('viewerContent')).display!=='grid','concise mode never splits the viewer');
+      bindConciseMode(false);viewer.style.cssText=previousStyle;renderWorkspaceLayout();
+      const strip=$('galleryCharacterStrip');
+      galleryCharacters=[];renderGalleryNavigation();ok(!shown(strip),'empty role strip takes no space');
+      galleryCharacters=[{name:'乙',count:1},{name:'角色甲',count:5},...Array.from({length:14},(_,i)=>({name:'样本'+i,count:1}))];
+      renderGalleryNavigation();
+      ok(shown(strip)&&strip.offsetHeight<=32&&strip.children[2].textContent==='角色甲 · 5'&&strip.children[1].textContent.includes('(0)'),'chips sorted by global count, one compact row');
+      strip.dispatchEvent(new WheelEvent('wheel',{deltaY:88,cancelable:true}));
+      ok(strip.scrollLeft>0,'chip wheel scrolls horizontally');
+      $('imageSearch').value='图片';favoriteOnly=true;galleryFolder='甲';galleryLineage='@roots';
+      strip.children[2].click();await settle();
+      ok(galleryCharacter==='角色甲'&&galleryFolder==='甲'&&favoriteOnly&&galleryLineage==='@roots'&&$('imageSearch').value==='图片'&&strip.children[2].getAttribute('aria-pressed')==='true','chips preserve intersection with folder, favorites, lineage and search');
+      strip.children[2].click();await settle();ok(galleryCharacter===null,'second chip click clears role');
+      strip.children[1].click();await settle();ok(galleryFolder===''&&archiveFolder==='甲','uncategorized chip never changes archive destination');
+      strip.children[0].click();await settle();ok(galleryFolder===null,'all returns from uncategorized');
+      await seed();draftDirty=false;draftImageId=null;
+      const previewCalls=[],applyCalls=[];
+      const group=(role,id,folder)=>({role_name:role,group_key:role,count:1,folder_exists:true,target_folder:folder,image_ids:[id],sample_ids:[id],source_summary:'提示词已含角色',preview_token:'token-'+id});
+      const sample={groups:[group('甲','a','甲'),group('乙','b','乙')],unrecognized:{count:1,image_ids:['c'],sample_ids:['c'],preview_token:'token-c'}};
+      api.preview_character_sort_groups=async(scope,ids)=>{previewCalls.push([scope,ids]);return clone(sample);};
+      api.apply_character_sort_groups=async(groups,cleanup)=>{
+        applyCalls.push([clone(groups),cleanup]);
+        return {updated:groups.length,archived:groups.length,role_updated:groups.length,cleaned_folders:[],items:[]};
+      };
+      const organizer=$('characterSortOrganizerDialog'),grid=$('sortGroups');
+      $('characterSortOrganizerBtn').click();await settle();
+      ok(organizer.open&&fits(organizer)&&fits(grid)&&equal(previewCalls[0],['unclassified',null]),'grouping opens on free unclassified preview');
+      ok(grid.childElementCount===3&&grid.querySelectorAll('img[data-thumb]').length===3&&$('sortApply').textContent.includes('2 组')&&!applyCalls.length,'two matching groups and manual unknown card with lazy samples');
+      $('sortScope').value='selected';await $('sortScope').onchange();
+      ok(equal(previewCalls.at(-1),['selected',['a','b','c']]),'organizer snapshots exact current list');
+      $('sortScope').value='all';await $('sortScope').onchange();
+      ok(equal(previewCalls.at(-1),['all',null]),'all images scope');
+      $('sortAll').click();ok($('sortApply').disabled,'clearing all recognized excludes unknown');$('sortAll').click();
+      const target=find('sortGroups','.sort-target');target.value='甲/新装';target.dispatchEvent(new Event('input'));
+      ok(grid.firstChild.dataset.create==='true'&&target.list.querySelector('option[value="甲"]'),'new nested path badge and existing folder suggestions');
+      find('sortGroups','.sort-rename').click();$('sortApply').click();await settle();
+      const [payload,cleanup]=applyCalls[0];
+      ok(payload.length===2&&payload[0].create_folder&&!payload[0].rename_titles&&payload[0].target_folder==='甲/新装'&&payload[0].preview_token==='token-a'&&!payload[1].create_folder&&cleanup===$('autoCleanupEmptyFolders').checked,'one atomic apply with individual flags and preview identities');
+      $('sortManual').click();const role=find('sortGroups','.sort-role');role.value='清姬';role.dispatchEvent(new Event('input'));
+      find('sortGroups','.sort-one').click();await settle();
+      ok(applyCalls[1][0][0].role_name==='清姬'&&equal(applyCalls[1][0][0].image_ids,['c']),'manual role assigns only the unknown group');
+      await $('sortRefresh').onclick();
+      const ready=imageNamingReady,oldState=imageNamingState,oldOptions=imageNamingOptions;
+      imageNamingReady=()=>true;imageNamingState={active:'naming',profiles:{naming:{model:'independent',options:{}}}};
+      imageNamingOptions={pid:'naming',model:'independent',image_input:true};
+      let transferred;
+      api.ai_image_processing_targets=async(action,ids)=>{transferred=[action,ids];return ids.map(id=>({id,title:id}));};
+      batchSelection=new Set(['a']);
+      await $('sortAI').onclick();await settle();
+      ok(!organizer.open&&equal(transferred,['organize',['c']])&&calls.some(c=>c[0]==='ai-organize'&&c[1]==='naming'&&c[2]==='c'&&c[3]==='independent'),'unknown IDs only through independent parallel naming');
+      imageNamingReady=ready;imageNamingState=oldState;imageNamingOptions=oldOptions;batchSelection.clear();
+      $('imageAITools').open=false;
+      const beforeDraft=JSON.stringify(draft),beforeGallery=galleryView(),beforeSelected=selected.id;
+      folderNames.push('甲/新装');allImages[0].character_names=['角色甲'];allImages[1].favorite=true;taskIds.add('c');
+      allImages[2].continuous={frame:1,total:2};allImages.forEach((im,i)=>{im.created=i;im.image=thumb;});
+      api.favorite=async(id,value)=>{allImages.find(im=>im.id===id).favorite=value;};
+      api.image=async id=>({...allImages.find(im=>im.id===id)});
+      invalidateGalleryImages();
+      const theaterDialog=$('galleryTheaterDialog'),tiles=$('theaterGrid'),tile=id=>find('theaterGrid','[data-view-image="'+id+'"]');
+      $('galleryTheaterBtn').click();await settle();
+      ok(theaterDialog.open&&fits(theaterDialog)&&fits(tiles)&&tiles.childElementCount===3&&theaterDialog.clientWidth>innerWidth*.93,'full gallery fills viewport without overflow');
+      ok(find('theaterFolders','[data-drop-folder="甲"]').textContent.includes('★')&&find('theaterFolders','[data-drop-folder="甲/新装"]').textContent.includes('└'),'nested folders and pins');
+      find('theaterQuick','[data-name=tasks]').click();ok(tiles.childElementCount===1&&tile('c'),'continuous and active task view');
+      find('theaterRoles','button').click();ok(tiles.childElementCount===1&&tile('a'),'live character filter');
+      find('theaterQuick','[data-name=favorite]').click();ok(tiles.childElementCount===1&&tile('b'),'favorite-only view');
+      find('theaterQuick','[data-name=all]').click();input('theaterSearch','图片c');
+      ok(tiles.childElementCount===1&&tile('c'),'theater search');
+      $('theaterOrganizer').click();await settle();$('sortScope').value='selected';await $('sortScope').onchange();
+      ok(equal(previewCalls.at(-1),['selected',['c']]),'theater list binds its own IDs rather than the dock');
+      $('sortClose').click();input('theaterSearch','');$('theaterSort').value='recent';$('theaterSort').onchange();
+      ok(tiles.firstChild.contains(tile('c')),'newest first');
+      input('theaterSize','232');ok(getComputedStyle(tiles).getPropertyValue('--theater-size')==='232px','large gallery size independent of dock');
+      tile('b').click();await settle();
+      ok($('theaterPreview').open&&!$('theaterLoad').disabled&&selected.id===beforeSelected&&JSON.stringify(draft)===beforeDraft,'zoom only, no draft activation');
+      $('theaterPicture').click();await settle();
+      ok(!$('theaterPreview').open&&theaterDialog.open&&selected.id===beforeSelected,'clicking preview returns to the same gallery');
+      tile('b').click();await settle();$('theaterClosePreview').click();await settle();
+      find('theaterGrid','[data-star=a]').click();await settle();
+      ok(allImages[0].favorite&&find('theaterGrid','[data-star=a]').getAttribute('aria-pressed')==='true','full gallery favorite persists');
+      $('theaterSelect').click();tile('a').click();tile('b').click();
+      $('theaterMove').click();ok($('moveDialog').open&&equal(moveTargetIds,['a','b']),'theater reuses multi-image move picker');
+      $('moveDialog').close();await settle();
+      const transfer=new DataTransfer();
+      tile('a').dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+      await drop(find('theaterFolders','[data-drop-folder="甲/新装"]'),transfer);
+      ok(allImages.slice(0,2).every(r=>r.folder==='甲/新装')&&$('theaterMove').disabled,'drop moves selected group to nested folder and clears moved selection');
+      $('theaterNewFolder').click();$('folderName').value='新分类';$('confirmFolder').click();await settle();
+      ok(!!find('theaterFolders','[data-drop-folder="新分类"]')&&archiveFolder==='甲','creating from theater leaves editor archive selection unchanged');
+      find('theaterFolders','[data-drop-folder="新分类"]').nextElementSibling.click();
+      ok($('folderManageDialog').open&&$('folderRenameInput').value==='新分类','rename uses existing manager');
+      $('folderManageDialog').close();
+      $('theaterBack').click();await settle();
+      ok(equal(beforeGallery,galleryView())&&JSON.stringify(draft)===beforeDraft&&taskIds.has('c')&&!theaterDialog.open,'back preserves draft, tasks and dock view');
+      await openTheater();let loaded;activateGalleryImage=async id=>{loaded=id;};
+      tile('c').click();await settle();$('theaterLoad').click();await settle();
+      ok(loaded==='c'&&!theaterDialog.open,'explicit load returns to editor with exact zoomed ID');
+      await openTheater();$('seamlessDirectDelete').checked=false;
+      let deleted=[];api.delete_images=async ids=>{deleted=ids;allImages=allImages.filter(im=>!ids.includes(im.id));};
+      $('theaterSelect').click();tile('b').click();$('theaterDelete').click();
+      ok(!deleted.length&&$('theaterDelete').classList.contains('is-armed'),'non-direct deletion requires second click');
+      $('theaterDelete').click();await settle();
+      ok(equal(deleted,['b'])&&!tile('b')&&tile('a'),'only confirmed image is deleted');
+      $('theaterAll').click();ok(theater.chosen.size===2,'select all uses visible theater list');
+      $('theaterClear').click();tile('c').click();$('seamlessDirectDelete').checked=true;
+      $('theaterDelete').click();await settle();ok(equal(deleted,['c'])&&!tile('c'),'direct delete uses previous setting without new dialog');
+      $('theaterBack').click();await settle();
+      ok(document.documentElement.scrollWidth<=innerWidth,'workbench no page overflow');
+    }
+    // Modal form is exercised directly against a fake GET catalogue, never a chat endpoint.
+    {
+      const modal=$('aiSettingsDialog'),key=$('aiConfigKey'),url=$('aiConfigURL'),model=$('aiConfigModel');
+      let saved=[],tests=[];
+      const fixture={...connection,workspace:'',base_url:'https://fixture.invalid/v1'};
+      aiState={...await api.ai_state(),profiles:[fixture]};
+      api.ai_save_profile=async value=>{
+        saved.push({id:value.id,model:value.model,base_url:value.base_url});
+        const {key,...publicFields}=value;
+        return {...aiState,active:fixture.id,profiles:[{...publicFields,id:fixture.id}]};
+      };
+      const report={ok:true,latency_ms:46,model_count:2,protocol_hint:'OpenAI 兼容',sample_models:['fixture-model','vision-2'],message:'HTTP 200 · 有图片输入声明'};
+      api.ai_test_profile=async value=>{tests.push(value.base_url);return report;};
+      $('aiSettings').click();editAIConnection();
+      const templates=[...$('aiConnectionTemplates').querySelectorAll('[data-ai-template]')];
+      key.value='form-only';
+      ok(modal.open&&templates.length===6,'six API quick templates');
+      for(const b of templates){
+        b.click();
+        const p=b.dataset.aiTemplate;
+        ok($('aiConfigProvider').value===(p==='local'?'compatible':p)&&!!$('aiConfigName').value&&key.value==='form-only','template changes provider and preserves key '+p);
+      }
+      ok(url.value==='http://localhost:11434/v1','local template base URL');
+      $('aiConfigKeyToggle').click();ok(key.type==='text','key visible by explicit toggle');
+      $('aiConfigKeyToggle').click();ok(key.type==='password','key masked again');
+      url.value=' https://fixture.invalid/v1/chat/completions/ ';
+      await $('aiTestConnection').onclick();
+      ok(equal(tests,['https://fixture.invalid/v1'])&&saved.length===0&&$('aiConnectionTestStatus').textContent.includes('46 ms')&&$('aiConnectionTestStatus').textContent.includes('2 个模型'),'normalized unsaved test result, no profile writes');
+      ok(!modal.textContent.includes('form-only')&&modal.scrollWidth<=modal.clientWidth+1,'no key reflected in status, no overflow');
+      $('aiConfigModelSearch').value='Vis';$('aiConfigModelSearch').oninput();
+      ok($('aiConfigModels').childElementCount===1,'case-insensitive API model filter');
+      $('aiConfigModels').firstChild.click();ok(model.value==='vision-2'&&modal.open,'pick model without prematurely closing');
+      let finishTest;api.ai_test_profile=()=>new Promise(resolve=>finishTest=resolve);
+      const late=$('aiTestConnection').onclick();url.value='https://fixture.invalid/v1/models';url.oninput();finishTest(report);await late;
+      ok($('aiConfigModelPicker').hidden,'late probe cannot overwrite a different endpoint');
+      api.ai_models=async()=>[{id:'fixture-model',name:'Fixture model'}];
+      $('aiSaveFetchModels').click();await settle();
+      ok(saved.length===1&&saved[0].base_url==='https://fixture.invalid/v1'&&modal.open&&key.value===''&&$('aiConfigModels').childElementCount===1,'save and fetch retains picker, clears secret: '+$('aiSettingsStatus').textContent+' '+$('aiConnectionTestStatus').textContent);
+      $('aiConfigModels').firstChild.click();$('aiSaveConnection').click();await settle();
+      ok(!modal.open&&saved.length===2&&saved.at(-1).model==='fixture-model'&&saved.at(-1).id===fixture.id,'save-and-finish updates same profile');
+      $('aiSettings').click();key.value='temporary';$('aiConfigKeyToggle').click();
+      modal.close();
+      ok(!key.value&&key.type==='password','close forgets revealed key');
+    }
     ok(!errors.length,'filter panel interactions have no uncaught errors');
-    const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},checks,errors});document.body.append(output);
+    const overflow=Math.max(0,document.documentElement.scrollWidth-innerWidth);
+    const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},overflow,checks,errors});document.body.append(output);
   }catch(error){
     const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},checks,error:String(error.stack),errors});document.body.append(output);
   }

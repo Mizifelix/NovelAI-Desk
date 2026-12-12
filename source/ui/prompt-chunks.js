@@ -204,15 +204,27 @@ async function deleteChunkEditor(){
   }else{const next=clone(promptChunkLibrary);next.chunks=next.chunks.filter(c=>c.id!==chunkEdit.id);await commitChunkLibrary(next);}
   $('chunkEditDialog').close();
 }
+const chunkSearchIndex=new WeakMap();
+let chunkSearchTimer;
+function chunkMatches(chunk,query){
+  if(!query)return true;
+  if(!chunkSearchIndex.has(chunk))chunkSearchIndex.set(chunk,(chunk.name+' '+chunk.category+' '+chunk.content).toLowerCase());
+  return chunkSearchIndex.get(chunk).includes(query);
+}
 function renderChunkLibrary(){
   if(!chunksReady)return;
-  const filter=$('chunkCategoryFilter').value,query=$('chunkSearch').value.trim().toLowerCase();
+  const filter=$('chunkCategoryFilter').value;
   $('chunkCategoryFilter').innerHTML='<option value="*">全部分类</option><option value="">未分类</option>'+promptChunkLibrary.categories.map(c=>'<option value="'+escapeHTML(c)+'">'+escapeHTML(c)+'</option>').join('');
   $('chunkCategoryFilter').value=filter==='*'||filter===''||promptChunkLibrary.categories.includes(filter)?filter:'*';
-  const category=$('chunkCategoryFilter').value;
-  const list=promptChunkLibrary.chunks.filter(c=>(category==='*'||c.category===category)&&(!query||(c.name+' '+c.category+' '+c.content).toLowerCase().includes(query)));
-  $('chunkLibraryList').innerHTML=list.map(c=>'<div class="chunk-library-card" draggable="true" data-library-chunk="'+c.id+'"><button type="button" class="chunk-library-name" data-chunk-library-edit="'+c.id+'"><strong>'+escapeHTML(c.name)+'</strong><span>'+escapeHTML(c.content)+'</span></button><button type="button" class="chunk-insert" data-chunk-insert="'+c.id+'" aria-label="插入'+escapeHTML(c.name)+'">＋</button></div>').join('')||'<div class="empty-small">没有提示词块</div>';
   $('chunkCount').textContent=String(promptChunkLibrary.chunks.length);
+  renderChunkResults();
+}
+function renderChunkResults(){
+  clearTimeout(chunkSearchTimer);
+  const category=$('chunkCategoryFilter').value,query=$('chunkSearch').value.trim().toLowerCase();
+  const list=promptChunkLibrary.chunks.filter(c=>(category==='*'||c.category===category)&&chunkMatches(c,query));
+  $('chunkLibraryList').innerHTML=list.map(c=>'<div class="chunk-library-card" draggable="true" data-library-chunk="'+c.id+'"><button type="button" class="chunk-library-name" data-chunk-library-edit="'+c.id+'"><strong>'+escapeHTML(c.name)+'</strong><span>'+escapeHTML(c.content)+'</span></button><button type="button" class="chunk-insert" data-chunk-insert="'+c.id+'" aria-label="插入'+escapeHTML(c.name)+'">＋</button></div>').join('')||'<div class="empty-small">没有提示词块</div>';
+
   $('chunkCategoryDelete').disabled=!category||category==='*';
 }
 function hideChunkSuggestions(){const p=$('chunkSuggest');if(p.matches(':popover-open'))p.hidePopover();chunkSuggestion=null;}
@@ -254,7 +266,8 @@ function bindPromptChunks(){
   },true);
   $('chunkSuggest').onpointerdown=e=>e.preventDefault();
   $('chunkSuggest').onclick=e=>{const b=e.target.closest('[data-suggest-chunk]');if(b)insertPromptChunk(b.dataset.suggestChunk,chunkSuggestion.target);};
-  $('chunkSearch').oninput=renderChunkLibrary;$('chunkCategoryFilter').onchange=renderChunkLibrary;
+  $('chunkSearch').oninput=()=>{clearTimeout(chunkSearchTimer);chunkSearchTimer=setTimeout(renderChunkResults,100);};
+  $('chunkCategoryFilter').onchange=renderChunkResults;
   $('chunkTarget').onchange=()=>{const entry=chunkEntry($('chunkTarget').value),value=promptEntryText(entry);chunkTarget={id:entry.id,identity:chunkTargetIdentity(entry),field:entry.field,start:value.length,end:value.length,value};};
   $('chunkNew').onclick=()=>openChunkLibraryEditor();$('chunkSaveSelection').onclick=()=>{if(!chunkTarget)$('chunkTarget').onchange();openChunkLibraryEditor(null,true);};
   $('chunkLibraryList').onclick=e=>{

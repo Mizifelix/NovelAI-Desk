@@ -26,8 +26,7 @@ function flushWorkflow() {
   syncWorkflowDraft();
   const project = workflow;
   const write=()=>api.save_workflow(clone(project));
-  saveChain=saveChain.then(write,write).then(result=>{$('saveStatus').textContent='● 分镜已保存';return result;});
-  return saveChain;
+  return queueDraftSave(write,'● 分镜已保存');
 }
 function workflowEdited() { syncWorkflowDraft(); persist(); }
 
@@ -61,25 +60,43 @@ function renderWorkflowCharacters() {
   $('actionNegative').disabled = !action;
   renderCoreFields();
   schedulePromptTokens();
-  refreshPromptTags();
   renderPresetUndo();
+  renderCharacterSendFilter();
 }
 function renderWorkflowPromptFields() {
   const s=workflowScene();
   for(const side of ['positive','negative'])$('scene'+(side==='positive'?'Positive':'Negative')).value=ordinaryPromptText(s,s.basis,side);
   renderWorkflowCharacters();
-  refreshPromptTags();
 }
 function renderWorkflowTimeline() {
   $('sceneList').innerHTML = workflow.scenes.map((s,i)=>`<button data-scene="${s.id}" class="scene-card ${s.id===workflow.active?'active':''}"><span>${String(i+1).padStart(2,'0')}</span><strong>${escapeHTML(s.title)}</strong><small>${sceneStatusLabel(s)}</small></button>`).join('');
 }
-async function refreshWorkflowPreviews() {
+async function refreshWorkflowPreviews(local=false) {
   const projectId=workflow.id,sceneId=workflow.active,serial=++workflowPreviewsSerial;
-  const previews=await api.workflow_previews(projectId);
+  const index=workflow.scenes.findIndex(s=>s.id===sceneId),current=workflow.scenes[index],previous=workflow.scenes[index-1];
+  $('previousLabel').textContent = previous ? `上一镜 · ${index} ${previous.title}` : '上一镜';
+  $('previousState').textContent = previous ? previous.state || '上一镜未填写结束状态' : '—';
+  $('previousPrompts').textContent = previous ? [composeCoreOwner({...previous.basis,positive:joinPrompts(previous.basis.positive,previous.positive)}).positive,...previous.basis.characters.map((c,i)=>`${c.name}：${composeCoreOwner({...c,positive:joinPrompts(c.positive,previous.actions[i].positive)}).positive}`)].join('\n\n') : '—';
+  let previews;
+  if(local){
+    // A scene switch needs only the current image and the preceding thumbnail.
+    $('previousImage').hidden=true;$('previousImageBtn').disabled=true;$('finishScene').disabled=true;
+    $('previousEmpty').hidden=false;$('previousEmpty').textContent=previous?.image_id?'正在读取上一镜…':previous?'上一镜尚未选图':'这是第一镜';
+    const id=current.image_id,prev=previous?.image_id;
+    const thumb=galleryCards.get(prev)?.image.thumb||lineageThumbCache.get(prev);
+    const [titles,thumbs]=await Promise.all([
+      id?api.image_titles([id]):{},
+      prev&&!thumb?api.image_lineage_thumbnails([prev]):{}
+    ]);
+    const present=!!id&&Object.hasOwn(titles,id);
+    previews={[sceneId]:{id,present,missing:!present}};
+    if(previous){
+      const src=thumb||thumbs[prev];
+      previews[previous.id]={id:prev,thumb:src,missing:!src};
+    }
+  }else previews=await api.workflow_previews(projectId);
   if(serial!==workflowPreviewsSerial||!workflowActive||workflow.id!==projectId||workflow.active!==sceneId)return false;
   workflowPreviews=previews;
-  const index = workflow.scenes.findIndex(s=>s.id===workflow.active), previous = workflow.scenes[index-1];
-  $('previousLabel').textContent = previous ? `上一镜 · ${index} ${previous.title}` : '上一镜';
   const preview = previous && workflowPreviews[previous.id];
   const visible = preview && preview.thumb && !preview.missing;
   $('previousImage').hidden = !visible;
@@ -88,55 +105,72 @@ async function refreshWorkflowPreviews() {
   $('previousEmpty').hidden = !!visible;
   $('previousEmpty').textContent = !previous ? '这是第一镜' : (preview.id ? '图片已删除或原图缺失' : '上一镜尚未选图');
   $('previousImageBtn').disabled = !visible;
-  $('previousState').textContent = previous ? previous.state || '上一镜未填写结束状态' : '—';
-  $('previousPrompts').textContent = previous ? [composeCoreOwner({...previous.basis,positive:joinPrompts(previous.basis.positive,previous.positive)}).positive,...previous.basis.characters.map((c,i)=>`${c.name}：${composeCoreOwner({...c,positive:joinPrompts(c.positive,previous.actions[i].positive)}).positive}`)].join('\n\n') : '—';
   $('finishScene').disabled = !workflowPreviews[workflow.active].id || workflowPreviews[workflow.active].missing;
   return true;
 }
-async function renderWorkflow(selectCurrent = true) {
-  const s = workflowScene(),projectId=workflow.id,sceneId=s.id;
+function renderWorkflowEditor(){
+  const s=workflowScene();
   draft = composeWorkflowDraft();
-  renderDraft(); renderWorkflowTimeline(); renderWorkflowBasisSummary(); renderWorkflowPromptFields(); renderWorkflowFolder();
+  renderDraft(); renderWorkflowTimeline(); renderWorkflowBasisSummary(); renderWorkflowFolder();
   $('sceneNumber').textContent = `第 ${workflow.scenes.indexOf(s)+1} 镜`;
   $('sceneTitle').value = s.title;
   $('sceneStatus').textContent = sceneStatusLabel(s);
   $('sceneState').value = s.state;
-  if(!await refreshWorkflowPreviews())return;
-  if(!workflowActive||workflow.id!==projectId||workflow.active!==sceneId)return;
+}
+async function renderWorkflow(selectCurrent = true) {
+  renderWorkflowEditor();
+  await renderWorkflowOutputs(selectCurrent);
+}
+async function renderWorkflowOutputs(selectCurrent,local=false) {
+  const s=workflowScene(),project=workflow,selection=gallerySelectionRevision;
+  if(!await refreshWorkflowPreviews(local))return;
+  if(!workflowActive||workflow!==project||workflow.active!==s.id)return;
   if (selectCurrent) {
+    if(selection!==gallerySelectionRevision)return;
     const preview = workflowPreviews[s.id];
-    if (preview.present) await selectImage(preview.id); else clearImage();
+    if(preview.present){
+      if(!await selectImage(preview.id)||!workflowActive||workflow!==project||workflow.active!==s.id)return;
+      preview.missing=selected.missing;
+    }else if(selected)clearImage();
   }
   lockWorkflowControls();syncWorkflowCoreUI();renderPresetUndo();
+}
+function restoreWorkflowAI(recognize=false){
+  const id=editorAIWorkspace();
+  void switchAIWorkspace(id).then(()=>{
+    if(recognize&&editorAIWorkspace()===id&&currentAIWorkspace()===id)return requestWorkflowCore();
+  }).catch(error=>{if(editorAIWorkspace()===id)toast('AI 工作区恢复失败：'+error.message,true);});
 }
 async function enterWorkflow(project,recognize=true) {
   await flush();
   const load=async()=>{
     project=await api.workflow(project.id);
-    if(!workflowActive)normalDraft=clone(draft);
+    if(!workflowActive){
+      rememberCharacterFields();displayedSlot=null;
+      normalDraft=clone(draft);
+    }
     workflow=project;workflowActive=true;workflowCharacter=0;
-    draft=composeWorkflowDraft();
-    if(aiWorkspaceReady)await switchAIWorkspace(editorAIWorkspace());
+    document.body.classList.add('workflow-on');
+    renderWorkflowEditor();
+    restoreWorkflowAI(recognize);
   };
   saveChain=saveChain.then(load,load);await saveChain;
-  document.body.classList.add('workflow-on');
   $('workflowToggle').textContent = '返回普通画稿';
   $('reuseBtn').textContent = '设为本镜'; $('inspectReuse').textContent = '设为本镜图片';
   await api.set_workflow_mode(true,workflow.id);
-  await renderWorkflowIndex(); await renderWorkflow();
-  if(recognize)requestWorkflowCore();
+  await renderWorkflowIndex(); await renderWorkflowOutputs(true,true);
 }
 async function leaveWorkflow() {
   await flush();
   await api.set_workflow_mode(false,workflow.id);
   workflowActive = false; draft = normalDraft;
-  if(aiWorkspaceReady)await switchAIWorkspace(editorAIWorkspace());
   document.body.classList.remove('workflow-on');
   $('workflowToggle').textContent = '分镜工作流';
   $('reuseBtn').textContent = '载入 ↗'; $('inspectReuse').textContent = '载入这张图';
   $('archiveFolder').disabled = false; $('newFolderBtn').disabled = false;
   renderDraft(); renderFolders();
   $('saveStatus').textContent = '● 已返回普通画稿';syncWorkflowCoreUI();
+  restoreWorkflowAI();
 }
 function openNewWorkflow() {
   $('workflowName').value = '';
@@ -159,19 +193,22 @@ async function createWorkflow() {
   } finally { $('createWorkflow').disabled = false; }
 }
 async function switchWorkflowScene(id) {
-  await flush(); workflow.active = id; workflowCharacter = 0;
-  draft = composeWorkflowDraft();
-  if(aiWorkspaceReady)await switchAIWorkspace(editorAIWorkspace());
-  await flush(); await renderWorkflow();requestWorkflowCore();
+  if(workflow.active===id)return;
+  // Preserve the previous scene's live parameters; one queued project write saves both scenes.
+  syncWorkflowDraft();workflow.active=id;workflowCharacter=0;
+  renderWorkflowEditor();clearImage();syncWorkflowCoreUI();
+  const saved=flush();
+  restoreWorkflowAI(true);
+  await Promise.all([saved,renderWorkflowOutputs(true,true)]);
 }
 async function nextWorkflowScene() {
   $('nextScene').disabled = true;
   try {
     await flush();
     workflow = await api.next_workflow_scene(workflow.id,workflow.active);
-    workflowCharacter = 0; draft=composeWorkflowDraft();
-    if(aiWorkspaceReady)await switchAIWorkspace(editorAIWorkspace());
-    await renderWorkflow();
+    workflowCharacter = 0;renderWorkflowEditor();
+    restoreWorkflowAI();
+    await renderWorkflowOutputs(true,true);
     $('scenePositive').focus(); toast('已继承角色、画风和参数 · 填写本镜内容');
   } finally { $('nextScene').disabled = false; }
 }
@@ -195,7 +232,6 @@ async function refreshWorkflowOutputs(projectId) {
 }
 function lockWorkflowControls() {
   $('archiveFolder').disabled=true; $('newFolderBtn').disabled=true;
-  renderWorkflowCharacters();
   const p = workflowPreviews[workflow.active];
   $('finishScene').disabled = !p || !p.id || p.missing;
   const i = workflow.scenes.findIndex(s=>s.id===workflow.active);
@@ -227,6 +263,7 @@ function openBasisDialog() {
 }
 async function applyWorkflowPreset(preset) { return togglePreset(preset); }
 async function bindWorkflow(initial) {
+  const openingSelection=gallerySelectionRevision;
   await renderWorkflowIndex();
   $('workflowToggle').onclick=async()=>{
     if (workflowActive) await leaveWorkflow();
@@ -236,7 +273,7 @@ async function bindWorkflow(initial) {
   $('newWorkflow').onclick=openNewWorkflow;
   $('newWorkflowDialog').querySelector('form').onsubmit=e=>{e.preventDefault();createWorkflow();};
   $('workflowSelect').onchange=async()=>{const id=$('workflowSelect').value;await flush();await enterWorkflow(await api.workflow(id));};
-  $('sceneList').onclick=e=>{const b=e.target.closest('[data-scene]');if(b)switchWorkflowScene(b.dataset.scene);};
+  $('sceneList').onclick=e=>{const b=e.target.closest('[data-scene]');if(b)void switchWorkflowScene(b.dataset.scene).catch(error=>toast('切镜失败：'+error.message,true));};
   $('nextScene').onclick=nextWorkflowScene;
   $('finishScene').onclick=async()=>{await flush();workflow=await api.finish_workflow_scene(workflow.id,workflow.active);renderWorkflowTimeline();$('sceneStatus').textContent=sceneStatusLabel(workflowScene());toast('本镜已定稿');};
   $('workflowFolder').onclick=()=>api.open_folder(workflow.folder);
@@ -245,7 +282,10 @@ async function bindWorkflow(initial) {
     $(id).oninput=()=>{
       if(key==='positive'||key==='negative'){if(!acceptPromptInput(promptEntries().find(e=>e.field===id),$(id)))return;}
       else workflowScene()[key]=$(id).value;
-      workflowEdited();if(key==='title')renderWorkflowTimeline();
+      if(key==='title'||key==='state'){
+        syncWorkflowDraft();persist(false);
+        if(key==='title')renderWorkflowTimeline();
+      }else workflowEdited();
     };
   }
   $('workflowCharacterTabs').onclick=e=>{const b=e.target.closest('[data-workflow-char]');if(b){workflowCharacter=Number(b.dataset.workflowChar);renderWorkflowCharacters();}};
@@ -254,10 +294,21 @@ async function bindWorkflow(initial) {
   $('toggleBasisLock').onclick=async()=>{await flush();workflowScene().locked=!workflowScene().locked;await flush();renderBasisDialog();renderWorkflowBasisSummary();};
   for (const [id,key] of [['basisPositive','positive'],['basisNegative','negative']]) $(id).oninput=()=>{workflowScene().basis[key]=$(id).value;workflowEdited();renderWorkflowBasisSummary();};
   $('basisCharacterSelect').onchange=()=>{workflowCharacter=Number($('basisCharacterSelect').value);renderBasisDialog();renderWorkflowCharacters();};
-  for (const [id,key] of [['basisCharacterName','name'],['basisCharacterPositive','positive'],['basisCharacterNegative','negative']]) $(id).oninput=()=>{const s=workflowScene();s.basis.characters[workflowCharacter][key]=$(id).value;workflowEdited();renderWorkflowBasisSummary();renderWorkflowCharacters();if(key==='name')$('basisCharacterSelect').selectedOptions[0].textContent=$(id).value;};
+  for (const [id,key] of [['basisCharacterName','name'],['basisCharacterPositive','positive'],['basisCharacterNegative','negative']]) $(id).oninput=()=>{
+    const s=workflowScene();s.basis.characters[workflowCharacter][key]=$(id).value;
+    syncWorkflowDraft();persist(key!=='name');renderWorkflowBasisSummary();
+    if(key==='name'){
+      $('basisCharacterSelect').selectedOptions[0].textContent=$(id).value;
+      $('workflowCharacterTabs').children[workflowCharacter].textContent=$(id).value||'角色 '+(workflowCharacter+1);
+      renderCharacterSendFilterSummary();
+    }
+  };
   $('addBasisCharacter').onclick=()=>{const s=workflowScene();s.basis.characters.push(newPromptCharacter(`角色 ${s.basis.characters.length+1}`));s.actions.push({positive:'',negative:''});workflowCharacter=s.actions.length-1;workflowEdited();renderBasisDialog();renderWorkflowCharacters();renderWorkflowBasisSummary();};
   $('removeBasisCharacter').onclick=()=>{const s=workflowScene();if(hasLockedCore(s.basis.characters[workflowCharacter])){toast(hasLockedChunks(s.basis.characters[workflowCharacter])?'先解锁该角色提示词块':'先解锁该角色核心');return;}s.basis.characters.splice(workflowCharacter,1);s.actions.splice(workflowCharacter,1);workflowCharacter=Math.max(0,workflowCharacter-1);workflowEdited();renderBasisDialog();renderWorkflowCharacters();renderWorkflowBasisSummary();};
   $('applyStylePreset').onclick=()=>{const p=presets.find(p=>p.id===$('stylePreset').value);if(p)applyWorkflowPreset(p);};
   $('applyCharacterPreset').onclick=()=>{const p=presets.find(p=>p.id===$('characterPreset').value);if(p)applyWorkflowPreset(p);};
-  if (initial.workflow_mode && initial.workflow_id) await enterWorkflow(await api.workflow(initial.workflow_id),false);
+  if(initial.workflow_mode&&initial.workflow_id&&openingSelection===gallerySelectionRevision&&!switchingImage){
+    const project=await api.workflow(initial.workflow_id);
+    if(!workflowActive&&!switchingImage&&openingSelection===gallerySelectionRevision)await enterWorkflow(project,false);
+  }
 }

@@ -11,7 +11,7 @@ import re
 from ai_attachments import content_blocks, public_history
 from chat_sessions import read_history, write_history, new_chat
 from ai_model_options import openai_capabilities, saved_selection, validate_options, apply_openai_options, efforts_by_mode
-from ai_runtime import AIReplyError, ignore_progress
+from ai_runtime import AIReplyError, ignore_progress, OUTPUT_LIMIT_REASONS, normalize_finish_reason
 from assistant_settings import DEFAULT_INSTRUCTIONS, assistant_instructions, instruction_state, reference_free_history
 from send_filter_settings import (filter_outbound_history, prepare_outbound_payload, filter_outbound_context,
                                   reply_character_name, renumber_character_names)
@@ -86,32 +86,43 @@ def decode_reply_json(text):
         if plain_reply_refusal(text):
             raise AIReplyError('refused', text) from original_error
         decoder = json.JSONDecoder()
-        fence = chr(96) * 3
-        blocks = list(re.finditer(r'^[ \t]*' + fence + r'(?:json)?[ \t]*\r?\n(.*?)^[ \t]*' + fence + r'[ \t]*$',
-                                  text, re.MULTILINE | re.DOTALL | re.IGNORECASE))
-        if len(blocks) > 1:
-            raise json.JSONDecodeError('回复中有多个代码块，不能确定填入哪一份', text, blocks[1].start())
-        if blocks:
-            block = blocks[0]
-            value = json.loads(block.group(1))
-            extra = text[:block.start()] + text[block.end():]
-            offset = 0
-        else:
-            starts = [index for index, char in enumerate(text) if char in '{[']
-            if not starts:
-                raise AIReplyError('error', 'AI 返回的是普通文字，不是可填入的提示词 JSON；未填入，原文可在返回详情中查看') from original_error
-            value, end = decoder.raw_decode(text, starts[0])
-            extra = text[end:]
-            offset = end
-        for index, char in enumerate(extra):
-            if char not in '{[':
+        tokens = re.compile(r'</?think\s*>|```(?:json)?[ \t]*(?:\r?\n|$)|[\[{]',
+                            re.MULTILINE | re.IGNORECASE)
+        think_tags = re.compile(r'</?think\s*>', re.IGNORECASE)
+        fence_end = re.compile(r'^[ \t]*```[ \t]*\r?$', re.MULTILINE)
+        values, cursor = [], 0
+        while (token := tokens.search(text, cursor)) is not None:
+            marker = token.group().strip().lower()
+            if marker.startswith('<think'):
+                # Skip wrappers only OUTSIDE decoded JSON. Never remove text from
+                # a JSON fragment or join its two sides into a repaired result.
+                depth = 1
+                for tag in think_tags.finditer(text, token.end()):
+                    depth += -1 if tag.group().startswith('</') else 1
+                    if depth == 0:
+                        cursor = tag.end()
+                        break
+                else:
+                    raise json.JSONDecodeError('思考标签未闭合，不能确定完整结果', text, token.start())
+                if not values and plain_reply_refusal(text[cursor:].lstrip()):
+                    raise AIReplyError('refused', text[cursor:].strip()) from original_error
                 continue
-            try:
-                decoder.raw_decode(extra, index)
-            except json.JSONDecodeError:
-                continue
-            raise json.JSONDecodeError('回复中有多个 JSON 结果，不能确定填入哪一份', text, offset + index)
-        return value
+            if marker.startswith('</think'):
+                raise json.JSONDecodeError('思考标签不匹配，不能确定完整结果', text, token.start())
+            if values:
+                raise json.JSONDecodeError('回复中有多个 JSON 结果或代码块，不能确定填入哪一份', text, token.start())
+            if marker.startswith('```'):
+                closing = fence_end.search(text, token.end())
+                # An absent closing fence is harmless only when the entire body
+                # is already valid JSON; json.loads must consume it unchanged.
+                value = json.loads(text[token.end():closing.start() if closing else len(text)])
+                cursor = closing.end() if closing else len(text)
+            else:
+                value, cursor = decoder.raw_decode(text, token.start())
+            values.append(value)
+        if not values:
+            raise AIReplyError('error', 'AI 返回的是普通文字，不是可填入的提示词 JSON；未填入，原文可在返回详情中查看') from original_error
+        return values[0]
 
 
 def _reply_text(owner, aliases, default):
@@ -326,7 +337,8 @@ def read_completed_response(stream, emit=ignore_progress):
                 emit('text_done', text)
                 if refused:
                     raise AIReplyError('refused', ''.join(refusal_parts) or 'ChatGPT 标记为拒绝；原回复已保留')
-                if kind == 'response.completed' and response.get('status') == 'completed':
+                status = normalize_finish_reason(response.get('status'))
+                if kind == 'response.completed' and status == 'completed':
                     emit('finish_reason', response['status'])
                     if not text.strip():
                         raise AIReplyError('empty', 'ChatGPT 已返回，但正文为空；原内容保持不变')
@@ -335,18 +347,20 @@ def read_completed_response(stream, emit=ignore_progress):
                 if details is not None and not isinstance(details, dict):
                     raise AIReplyError('error', 'ChatGPT 返回的 incomplete_details 不是对象；原回复已保留')
                 reason = None if details is None else details.get('reason')
-                if kind in ('response.incomplete', 'response.completed') and (kind == 'response.incomplete' or response.get('status') == 'incomplete') and reason in ('max_output_tokens', 'length'):
+                if kind in ('response.incomplete', 'response.completed') and (kind == 'response.incomplete' or status == 'incomplete') and normalize_finish_reason(reason) in OUTPUT_LIMIT_REASONS:
                     emit('finish_reason', reason)
                     try:
                         decode_reply_json(text)
-                    except json.JSONDecodeError as error:
+                    except (json.JSONDecodeError, AIReplyError) as error:
+                        if isinstance(error, AIReplyError) and error.status != 'error':
+                            raise
                         raise AIReplyError('incomplete', 'ChatGPT 达到输出上限，回复仍不完整；原回复已保留') from error
                     return text
                 error = response.get('error') or event.get('error') or event
                 code = error.get('code') or kind
                 if str(code).startswith('subscription_sharing_'):
                     raise ValueError('ChatGPT 订阅额度不可用，请点「管理用量」：' + str(code))
-                raise AIReplyError('incomplete' if kind == 'response.incomplete' or response.get('status') == 'incomplete' else 'error',
+                raise AIReplyError('incomplete' if kind == 'response.incomplete' or status == 'incomplete' else 'error',
                                    'ChatGPT 未完成回复：' + str(code) + '；原回复已保留')
     raise AIReplyError('incomplete','ChatGPT 连接中断，当前提示词未替换')
 
@@ -383,14 +397,16 @@ class ChatGPTClient:
                 raise ValueError('账号不存在')
             active = next((p for p in self.state['profiles'] if p['client_id'] == profile_id), None)
             connected = bool(active and active.get('access_token'))
-            return {'active': profile_id, 'connected': connected,
-                    'sharing': connected and 'chatgpt.tokens.use.direct' in active['scopes'],
-                    'profiles': [{'id': p['client_id'], 'label': str(i + 1) + ' · ' + p.get('email', '待完成登录')}
-                                 for i, p in enumerate(self.state['profiles'])],
-                    'welcome': bool(active and active.get('access_token') and not active.get('welcomed', False)),
-                    'prompt': instruction_state(self.store)['prompt'], 'history': public_history(read_history(self.store, 'chatgpt')) if include_history else [],
-                    'model': self.store.get('chatgpt_models_selected', {}).get(profile_id, ''),
-                    'reasoning': self.store.get('chatgpt_reasoning_selected', {}).get(profile_id, {})}
+            account = {'active': profile_id, 'connected': connected,
+                       'sharing': connected and 'chatgpt.tokens.use.direct' in active['scopes'],
+                       'profiles': [{'id': p['client_id'], 'label': str(i + 1) + ' · ' + p.get('email', '待完成登录')}
+                                    for i, p in enumerate(self.state['profiles'])],
+                       'welcome': bool(connected and not active.get('welcomed', False))}
+        # The profile identity is fixed above; history and preferences only need Store.
+        return {**account, 'prompt': instruction_state(self.store)['prompt'],
+                'history': public_history(read_history(self.store, 'chatgpt')) if include_history else [],
+                'model': self.store.get('chatgpt_models_selected', {}).get(profile_id, ''),
+                'reasoning': self.store.get('chatgpt_reasoning_selected', {}).get(profile_id, {})}
 
     @contextmanager
     def _open(self, url, payload=None, token=None, form=False, *, send_filter=None, emit=ignore_progress):

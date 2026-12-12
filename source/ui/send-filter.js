@@ -278,13 +278,13 @@ async function setTopSendFilter(enabled){
   sendFilter.enabled=enabled;renderSendFilter();persistSendFilter();
 }
 function openSendFilterDialog(){
-  renderSendFilter();
   $('topSendFilterSettingsBtn').focus();
   $('sendFilterDialog').showModal();
+  renderSendFilter();
   $('topSendFilterSettingsBtn').setAttribute('aria-expanded','true');
   scheduleSendFilterPreview();
 }
-function renderSendFilterBadges(){
+function renderSendFilterBadges(includeAI=true){
   renderTopSendFilter();
   const badges=$('sendFilterBadges'),hub=$('sendFilterAIHub');
   if(!badges&&!hub)return;
@@ -309,6 +309,7 @@ function renderSendFilterBadges(){
     }
     badges.innerHTML=parts.join('');
   }
+  if(!includeAI)return;
   if(hub&&reviewCfg&&diagCfg){
     const fillLabel=c=>(c.auto_fill!==false?(c.auto_fill_target==='global'?'自动填全局':'自动填当前图'):'手动勾选');
     hub.innerHTML=`<div class="send-filter-ai-card${reviewOn?' on':''}"><div class="send-filter-ai-top"><strong>额外 AI 审查（发前自查）</strong>${pill(reviewOn?'已开启':'未开启',reviewOn?'on':'')}</div><div class="send-filter-ai-meta">接口：${escapeHTML(aiReviewConnectionLabel(reviewCfg))} · ${escapeHTML(fillLabel(reviewCfg))} · 平时关，开启才在发前用 AI</div><div class="send-filter-ai-actions"><button type="button" id="openAIReviewConfigBtn" class="quiet">选择AI / 立即查词</button><button type="button" id="quickToggleAIReview" class="quiet">${reviewOn?'关闭':'开启'}</button></div></div>`
@@ -331,19 +332,23 @@ function bindSendFilterControls(){
   $('topSendFilterToggle').onchange=()=>setTopSendFilter($('topSendFilterToggle').checked);
   $('sendFilterEnabled').onchange=()=>setTopSendFilter($('sendFilterEnabled').checked);
   $('topSendFilterSettingsBtn').onclick=openSendFilterDialog;
-  $('sendFilterDialogClose').onclick=()=>$('sendFilterDialog').close();
+  $('sendFilterDialogClose').onclick=()=>{flushSendFilterWrites();$('sendFilterDialog').close();};
+  $('sendFilterDialog').oncancel=flushSendFilterWrites;
   $('sendFilterDialog').onclose=()=>{
+    if($('sendFilterDialog').open)return;
+    flushSendFilterWrites();scheduleSendFilterPreview();
     $('topSendFilterSettingsBtn').setAttribute('aria-expanded','false');
     (topSendFilterEnabled()?$('topSendFilterSettingsBtn'):$('topSendFilterToggle')).focus();
   };
-  $('sendFilterMinorProtection').onchange=()=>{sendFilter.minor_protection=$('sendFilterMinorProtection').checked;renderCharacterSendFilter();renderSendFilterBadges();persistSendFilter();};
+  $('sendFilterMinorProtection').onchange=()=>{sendFilter.minor_protection=$('sendFilterMinorProtection').checked;renderCharacterSendFilter();renderSendFilterBadges(false);persistSendFilter();};
   for(const [id,key] of Object.entries(SEND_FILTER_FIELDS))$(id).oninput=()=>{
-    sendFilter[key]=$(id).value;renderSendFilterPresets();renderCharacterSendFilter();renderSendFilterBadges();persistSendFilter();
+    sendFilter[key]=$(id).value;renderSendFilterPresets();
+    if(key.startsWith('character_'))renderCharacterSendFilter();
+    renderSendFilterBadges(false);persistSendFilter(true);
   };
   $('sendFilterPresetTarget').onchange=renderSendFilterPresets;
   $('sendFilterPresetAll').onclick=()=>applySendFilterPresets(SEND_FILTER_PRESETS.flatMap(group=>group[1]),true);
   $('sendFilterPresetNone').onclick=()=>applySendFilterPresets(SEND_FILTER_PRESETS.flatMap(group=>group[1]),false);
-  renderSendFilterPresets();
   renderSendFilterBadges();
 }
 
@@ -373,23 +378,49 @@ function filterSendTextTags(text,keywords,minorProtection=false){
 
 // Role rules are explicit one-based editor slots; names may change freely.
 function setCharacterFilterRule(side,text){
-  const key=String(activeCharacter+1),rules=clone(sendFilter.character_rules||{});
+  const key=String(coreCharacterIndex()+1),rules=sendFilter.character_rules||{};
   rules[key]={positive:'',negative:'',...rules[key],[side]:text};
   if(!rules[key].positive&&!rules[key].negative)delete rules[key];
   if(Object.keys(rules).length)sendFilter.character_rules=rules;else delete sendFilter.character_rules;
 }
-function renderCharacterSendFilter(){
+function renderCharacterSendFilterSummary(){
   if(!draft)return;
-  const current=draft.characters[activeCharacter],local=sendFilter.character_rules?.[String(activeCharacter+1)]||{};
+  const current=draft.characters[coreCharacterIndex()];
   const localCount=Object.values(sendFilter.character_rules||{}).reduce((sum,r)=>sum+splitSendFilterKeywords(r.positive||'').length+splitSendFilterKeywords(r.negative||'').length,0);
-  $('characterSendFilterSummary').textContent='角色过滤（全局按当前槽位 · '+draft.characters.length+' 位'+(current?' · 当前「'+current.name+'」':'')+(localCount?' · 专属'+localCount+'条':'')+' · '+(sendFilter.enabled?'已开启':'未启用')+'）';
+  $('characterSendFilterSummary').textContent='角色过滤（全局按当前槽位 · '+draft.characters.length+' 位'+(current?' · 当前「'+current.name+'」':'')+(localCount?' · 专属'+localCount+'条':'')+' · '+(topSendFilterEnabled()?'已开启':'未启用')+'）';
+}
+function characterSendFilterVisible(){
+  return $('sendFilterDialog').open&&$('characterSendFilterBox').open;
+}
+function renderCharacterSendFilter(){
+  if(!$('sendFilterDialog').open)return;
+  renderCharacterSendFilterSummary();
+  if(!characterSendFilterVisible())return;
+  const index=coreCharacterIndex(),current=draft.characters[index],local=sendFilter.character_rules?.[String(index+1)]||{};
   $('characterSendFilterEnabled').checked=topSendFilterEnabled();
   $('characterSendFilterMinorProtection').checked=sendFilter.minor_protection!==false;
   for(const [id,value] of [['characterFilterPositive',sendFilter.character_positive],['characterFilterNegative',sendFilter.character_negative],['characterRulePositive',local.positive||''],['characterRuleNegative',local.negative||'']]){
-    if(document.activeElement!==$(id))$(id).value=value;
+    if($(id).value!==value)$(id).value=value;
     if(id.startsWith('characterRule')){$(id).disabled=!current;$(id).title='全局槽位规则：删除重排后仍按当前序号生效，不随角色迁移；请核对当前槽位规则。';}
   }
-  $('characterSendFilterList').innerHTML=draft.characters.map((c,i)=>'<button type="button" data-filter-character="'+i+'" class="quiet'+(i===activeCharacter?' active':'')+'">'+escapeHTML(c.name||'角色 '+(i+1))+'</button>').join('');
+  const roles=$('characterSendFilterList'),labels=draft.characters.map((c,i)=>c.name||'角色 '+(i+1));
+  const signature=JSON.stringify([index,labels]);
+  if(roles.dataset.signature!==signature){
+    roles.innerHTML=labels.map((name,i)=>'<button type="button" data-filter-character="'+i+'" class="quiet'+(i===index?' active':'')+'">'+escapeHTML(name)+'</button>').join('');
+    roles.dataset.signature=signature;
+  }
+  renderCharacterFilterPresets(current,local);
+  scheduleCharacterSendFilterPreview();
+}
+let characterFilterPreviewTimer;
+function scheduleCharacterSendFilterPreview(){
+  clearTimeout(characterFilterPreviewTimer);
+  if(!characterSendFilterVisible())return;
+  $('characterSendFilterPreview').textContent='更新中…';
+  characterFilterPreviewTimer=setTimeout(renderCharacterSendFilterPreview,90);
+}
+function renderCharacterSendFilterPreview(){
+  if(!characterSendFilterVisible())return;
   const settings=effectiveSendFilter(),filtered={characters:clone(draft.characters)};
   filtered.characters.forEach((owner,index)=>filterOutboundCharacter(owner,index,settings));
   $('characterSendFilterPreview').textContent=draft.characters.map((c,i)=>{
@@ -399,6 +430,8 @@ function renderCharacterSendFilter(){
       return ['核心'+label+'：'+(after.core?.[side]||'（空）'),label+'：'+(after[side]||'（空）'),'词块'+label+'：'+(after.prompt_chunks?.[side]||[]).map(chunk=>chunk.text).join(' / ')];
     })].join('\n');
   }).join('\n\n');
+}
+function renderCharacterFilterPresets(current,local){
   const list=$('characterFilterPresets');
   if(!list.childElementCount){
     for(const term of SEND_FILTER_PRESETS.flatMap(group=>group[1])){
@@ -407,7 +440,7 @@ function renderCharacterSendFilter(){
       input.onchange=()=>{
         const field=$('characterFilterPresetTarget').value;
         if(field.startsWith('character_'))sendFilter[field]=updateSendPresetRules(sendFilter[field],[term],input.checked);
-        else setCharacterFilterRule(field,updateSendPresetRules(sendFilter.character_rules?.[String(activeCharacter+1)]?.[field]||'',[term],input.checked));
+        else setCharacterFilterRule(field,updateSendPresetRules(sendFilter.character_rules?.[String(coreCharacterIndex()+1)]?.[field]||'',[term],input.checked));
         renderSendFilter();persistSendFilter();
       };
       label.append(input,span);list.append(label);
@@ -432,11 +465,13 @@ function bindCharacterSendFilter(){
   }
   $('characterSendFilterEnabled').onchange=()=>setTopSendFilter($('characterSendFilterEnabled').checked);
   $('characterSendFilterMinorProtection').onchange=()=>{sendFilter.minor_protection=$('characterSendFilterMinorProtection').checked;renderSendFilter();persistSendFilter();};
-  for(const [id,field] of [['characterFilterPositive','character_positive'],['characterFilterNegative','character_negative']])$(id).oninput=()=>{sendFilter[field]=$(id).value;renderSendFilter();persistSendFilter();};
-  for(const [id,side] of [['characterRulePositive','positive'],['characterRuleNegative','negative']])$(id).oninput=()=>{setCharacterFilterRule(side,$(id).value);renderCharacterSendFilter();renderSendFilterBadges();persistSendFilter();};
+  for(const [id,field] of [['characterFilterPositive','character_positive'],['characterFilterNegative','character_negative']])$(id).oninput=()=>{sendFilter[field]=$(id).value;renderSendFilter(false);persistSendFilter(true);};
+  for(const [id,side] of [['characterRulePositive','positive'],['characterRuleNegative','negative']])$(id).oninput=()=>{setCharacterFilterRule(side,$(id).value);renderCharacterSendFilter();renderSendFilterBadges(false);persistSendFilter(true);};
   $('characterSendFilterList').onclick=event=>{
     const button=event.target.closest('[data-filter-character]');if(!button)return;
-    activeCharacter=Number(button.dataset.filterCharacter);renderCharacters();
+    const index=Number(button.dataset.filterCharacter);
+    if(workflowActive){workflowCharacter=index;renderWorkflowCharacters();}
+    else{activeCharacter=index;renderCharacters();}
   };
   $('characterFilterPresetTarget').onchange=renderCharacterSendFilter;
   $('characterSendFilterBox').ontoggle=renderCharacterSendFilter;

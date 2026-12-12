@@ -9,7 +9,15 @@ LABEL_KEY = 'image_lineage_labels_v1'
 
 
 def catalog(store):
+    return index(store)['catalog']
+
+
+def index(store, version=None):
     with store.lock:
+        if version is None:
+            version = store.gallery_versions()['lineage']
+        if store._lineage_index is not None and store._lineage_index['version'] == version:
+            return store._lineage_index
         rows = store.run('SELECT id, title, created FROM images ORDER BY created DESC, id')
         titles = {row['id']: row['title'] for row in rows}
         parents = store.get(KEY, {})
@@ -28,11 +36,13 @@ def catalog(store):
             for child in reversed(path):
                 depth += 1
                 resolved[child] = (root, depth)
-        images, families = [], {}
+        images, families, children, members = [], {}, {}, {}
         for row in rows:
             iid = row['id']
             root, depth = resolved[iid]
             parent = parents.get(iid)
+            children.setdefault(parent, []).append(iid)
+            members.setdefault(root, []).append(iid)
             images.append(dict(row, label=labels.get(iid, ''), display_name=labels.get(iid, row['title']),
                                parent_id=parent, root_id=root, generation=depth,
                                parent_present=parent in titles, root_present=root in titles))
@@ -48,7 +58,10 @@ def catalog(store):
                               'display_name': labels.get(iid, '母图已删除' if depth == 0 else '上级图片已删除'),
                               'created': 0, 'parent_id': parent, 'root_id': root, 'generation': depth,
                               'present': False, 'parent_present': parent in titles, 'root_present': root in titles})
-        return {'images': images, 'families': list(families.values()), 'nodes': nodes}
+        catalog = {'version': version, 'images': images, 'families': list(families.values()), 'nodes': nodes}
+        store._lineage_index = {'version': version, 'catalog': catalog, 'parents': parents, 'children': children,
+                                'by_id': {item['id']: item for item in images}, 'families': members}
+        return store._lineage_index
 
 
 def capture_parent(store, image_id):
@@ -78,7 +91,8 @@ def changed_parents(store, ids, parent_id):
     if (not isinstance(ids, list) or not ids or any(not isinstance(iid, str) or not iid for iid in ids)
             or len(ids) != len(set(ids)) or parent_id is not None and (not isinstance(parent_id, str) or not parent_id)):
         raise ValueError('请选择图片及上级图片')
-    existing = {row['id'] for row in store.run('SELECT id FROM images')}
+    existing = {row['id'] for row in store.run('SELECT id FROM images WHERE id IN (SELECT value FROM json_each(?))',
+                                                (json.dumps(ids + [parent_id]),))}
     parents = store.get(KEY, {})
     if not set(ids) <= existing or (parent_id is not None and parent_id not in existing
                                   and any(parents.get(iid) != parent_id for iid in ids)):
@@ -117,4 +131,5 @@ def save_settings(store, ids, parent_id, name):
             conn.executemany('INSERT OR REPLACE INTO state VALUES (?,?)',
                              [(KEY, json.dumps(parents, ensure_ascii=False)),
                               (LABEL_KEY, json.dumps(labels, ensure_ascii=False))])
+            conn.execute('UPDATE gallery_versions SET gallery=gallery+1, lineage=lineage+1')
         return catalog(store)

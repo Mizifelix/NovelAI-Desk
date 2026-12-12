@@ -122,7 +122,28 @@ function renderPromptInspector(message='') {
   const summary=$('promptInspectorViewConflicts'),conflicts=detectPromptViewConflicts(currentCoreReviewDraft());
   summary.replaceChildren();summary.hidden=!conflicts.length;
   if(conflicts.length){
-    summary.append(promptInspectorElement('strong','','正负 / 机位冲突（仅提示，不阻断）'));
+    const viewHead=promptInspectorElement('div','prompt-inspector-heading');
+    viewHead.append(promptInspectorElement('strong','','正负 / 机位冲突（仅提示，不阻断）'));
+    if(!workflowActive&&typeof reconcileViewConflictsForInstruction==='function'){
+      const cleanBtn=promptInspectorButton('一键清理冲突词',async()=>{
+        cleanBtn.disabled=true;
+        try{
+          const enabled=advancedPromptsActive();
+          const res=reconcileViewConflictsForInstruction(draft,null,'',{enabled,autoResolve:true});
+          if(!res.cleaned.length){
+            const note=res.skippedLocked?'冲突项位于已锁定核心中，请先解锁再清理':'没有可安全自动移除的冲突词，请手动微调';
+            renderPromptInspector(note);return;
+          }
+          await checkpoint('清理机位冲突前');
+          draft=res.draft;renderDraft();persist();await flush();
+          renderPromptInspector('已清理 '+res.cleaned.length+' 处冲突旧词'+(res.skippedLocked?'（已锁定核心未改动）':''));
+        }catch(err){$('promptInspectorStatus').textContent=err.message||String(err);}
+        finally{cleanBtn.disabled=false;}
+      },'accent-btn');
+      cleanBtn.id='promptInspectorCleanConflictsBtn';
+      viewHead.append(cleanBtn);
+    }
+    summary.append(viewHead);
     for(const item of conflicts)summary.append(promptInspectorElement('p','prompt-inspector-note',
       formatPromptViewConflict(item)));
   }
@@ -164,8 +185,21 @@ function renderPromptInspector(message='') {
   $('promptInspectorStatus').textContent=message||(duplicates?'发现 '+duplicates+' 处同名或重复内容':'检查完成');
   $('promptInspectorUndo').disabled=!promptInspectorUndo;
 }
+let promptInspectorSerial=0;
+function openPromptInspector(mode=promptInspectorMode,message=''){
+  const dialog=$('promptInspectorDialog'),serial=++promptInspectorSerial;
+  promptInspectorMode=mode;
+  $('promptInspectorViewConflicts').hidden=true;
+  $('promptInspectorUndo').hidden=true;
+  $('promptInspectorList').replaceChildren();
+  $('promptInspectorStatus').textContent='正在检查…';
+  dialog.showModal();
+  setTimeout(()=>{
+    if(dialog.open&&serial===promptInspectorSerial&&mode===promptInspectorMode)renderPromptInspector(message);
+  },0);
+}
 function bindPromptInspector() {
-  const button=promptInspectorButton('提示词检查',()=>{renderPromptInspector();$('promptInspectorDialog').showModal();});
+  const button=promptInspectorButton('提示词检查',()=>openPromptInspector());
   button.id='promptInspectorBtn';document.querySelector('.editor-quickbar').append(button);
   const dialog=promptInspectorElement('dialog','prompt-inspector-dialog');dialog.id='promptInspectorDialog';
   dialog.setAttribute('aria-labelledby','promptInspectorTitle');
@@ -187,13 +221,15 @@ function bindPromptInspector() {
   actions.append(promptInspectorButton('重新检查',()=>renderPromptInspector()),undo);footer.append(status,actions);
   const summary=promptInspectorElement('section','prompt-inspector-card');summary.id='promptInspectorViewConflicts';summary.hidden=true;
   dialog.append(header,modes,rule,summary,list,footer);document.body.append(dialog);
-  const filters=promptInspectorButton('当前图快捷过滤',()=>{promptInspectorMode='age';renderPromptInspector();dialog.showModal();});
+  const filters=promptInspectorButton('当前图快捷过滤',()=>openPromptInspector('age'));
   filters.id='promptInspectorFilterBtn';document.querySelector('.send-filter-controls').append(filters);
   const aiBtn=promptInspectorButton('AI 过滤接口',()=>openAIAuditSettingsModal('ai'));
   aiBtn.id='promptInspectorAIAuditBtn';document.querySelector('.editor-quickbar').append(aiBtn);
   dialog.addEventListener('close',()=>{
-    if($('sendFilterDialog').open){renderSendFilter();scheduleSendFilterPreview();$('sendFilterDialogClose').focus();}
-    else button.focus();
+    if(dialog.open)return;
+    ++promptInspectorSerial;
+    if($('sendFilterDialog').open){renderSendFilter();scheduleSendFilterPreview();}
+    if(document.activeElement===document.body)button.focus({preventScroll:true});
   });
 }
 
@@ -437,14 +473,13 @@ function saveAIReviewSetting(key){
   const pending=(reviewSaves.get(key)||Promise.resolve()).then(write,write).then(()=>{if(typeof renderSendFilterBadges==='function')renderSendFilterBadges();});reviewSaves.set(key,pending);return pending;
 }
 function openAIAuditSettingsModal(mode='ai'){
-  promptInspectorMode=mode;renderPromptInspector();$('promptInspectorDialog').showModal();
+  openPromptInspector(mode);
 }
 async function quickToggleAIAudit(key){
   if(!aiReviewLoaded)await loadAIReviewSettings();
   const cfg=aiReviewSettings[key],field=key==='ai_failure_diagnosis'?'automatic':'enabled';
   if(!cfg[field]&&(!cfg.pid||!cfg.model)){
-    openAIAuditSettingsModal('ai');
-    $('promptInspectorStatus').textContent='请先为该功能选择连接和模型再开启';
+    openPromptInspector('ai','请先为该功能选择连接和模型再开启');
     return;
   }
   cfg[field]=!cfg[field];
@@ -458,6 +493,10 @@ function reviewButton(text,action){const node=reviewNode('button',text);node.typ
 function reviewCheck(text,checked,action){
   const label=reviewNode('label'),input=document.createElement('input');input.type='checkbox';input.checked=checked;
   input.onchange=()=>Promise.resolve().then(()=>action(input.checked)).catch(error=>toast(error.message,true));label.append(input,document.createTextNode(text));return label;
+}
+function currentReviewView(host){
+  const dialog=host.closest('dialog');
+  return host.isConnected&&(!dialog||dialog.open);
 }
 function reviewSettingsControls(host,key,customPrefix=null){
   const config=aiReviewSettings[key],diagnosis=key==='ai_failure_diagnosis';
@@ -479,12 +518,12 @@ function reviewSettingsControls(host,key,customPrefix=null){
   connection.add(new Option('选择连接',''));model.id=prefix+'Model';model.setAttribute('aria-label','审查模型');model.placeholder='选择或填写模型';model.value=config.model;
   catalog.id=prefix+'Models';model.setAttribute('list',catalog.id);let epoch=0;
   const optionsBox=reviewNode('div','','ai-review-controls'),notice=reviewNode('div','','ai-review-message');
-  function report(error){notice.textContent=error.message||String(error);}
+  function report(error){if(currentReviewView(host))notice.textContent=error.message||String(error);}
   async function options(){
     const serial=++epoch,selection=clone(config);optionsBox.replaceChildren();
     if(!selection.pid||!selection.model)return;
-    const choices=await api.ai_model_options(selection.pid,selection.model,selection.chatgpt_profile_id);
-    if(serial!==epoch)return;
+    const choices=await modelOptionsFor(selection.pid,selection.chatgpt_profile_id,selection.model);
+    if(serial!==epoch||!currentReviewView(host)||config.model!==selection.model)return;
     const selected={...choices.selected,...config.reasoning};
     const selectors={};
     for(const [field,plural] of [['mode','modes'],['effort','efforts'],['speed','speeds']]){
@@ -507,9 +546,10 @@ function reviewSettingsControls(host,key,customPrefix=null){
   const load=reviewButton('读取模型',async()=>{
     if(!config.pid)throw new Error('先选择连接');const serial=++epoch;
     const models=config.pid==='chatgpt'?await api.chatgpt_models(config.chatgpt_profile_id):await api.ai_models(config.pid);
-    if(serial!==epoch)return;
+    if(serial!==epoch||!currentReviewView(host))return;
     catalog.replaceChildren(...models.map(item=>new Option(item.name||item.id||item.slug,item.id||item.slug)));
-    await options();notice.textContent='';
+    if(config.model)await options();
+    if(currentReviewView(host))notice.textContent='';
   });
   connection.onchange=async()=>{
     ++epoch;catalog.replaceChildren();optionsBox.replaceChildren();
@@ -517,10 +557,14 @@ function reviewSettingsControls(host,key,customPrefix=null){
     config.model='';config.reasoning={};model.value='';
     try{await saveAIReviewSetting(key);}catch(error){report(error);}
   };
-  model.onchange=async()=>{config.model=model.value.trim();config.reasoning={};try{await saveAIReviewSetting(key);await options();}catch(error){report(error);}};
+  model.onchange=async()=>{
+    ++epoch;config.model=model.value.trim();config.reasoning={};
+    try{await saveAIReviewSetting(key);if(currentReviewView(host))await options();}catch(error){report(error);}
+  };
   controls.append(connection,model,catalog,load);host.append(controls,optionsBox,notice);
   // Listing saved connections is local; model/network refresh requires a user action.
   Promise.all([api.ai_state(),api.chatgpt_status()]).then(([state,chat])=>{
+    if(!currentReviewView(host))return;
     for(const profile of chat.profiles)connection.add(new Option('ChatGPT · '+profile.label,JSON.stringify({pid:'chatgpt',chatgpt_profile_id:profile.id})));
     for(const profile of state.profiles)connection.add(new Option(profile.name,JSON.stringify({pid:profile.id,chatgpt_profile_id:null})));
     connection.value=config.pid?JSON.stringify({pid:config.pid,chatgpt_profile_id:config.chatgpt_profile_id}):'';
@@ -603,7 +647,8 @@ function renderAIAuditPanelView(message=''){
   const diagCard=reviewNode('section','','ai-review-card');diagCard.id='promptFailureDefaultConfig';
   diagCard.append(reviewNode('strong','拒图 / 失败自动 AI 分析接口（随时预设，不必等报错才看）'));
   if(!aiReviewLoaded){
-    loadAIReviewSettings().then(()=>{if(diagCard.isConnected&&promptInspectorMode==='ai')renderAIAuditPanelView(message);}).catch(error=>diagCard.append(reviewNode('p',error.message)));
+    loadAIReviewSettings().then(()=>{if(currentReviewView(diagCard)&&promptInspectorMode==='ai')renderAIAuditPanelView(message);})
+      .catch(error=>{if(currentReviewView(diagCard))diagCard.append(reviewNode('p',error.message));});
   }else{
     reviewSettingsControls(diagCard,'ai_failure_diagnosis','failureDefault');
   }
@@ -614,14 +659,25 @@ function renderAIAuditPanelView(message=''){
 }
 function renderAIReviewPanel(list){
   const card=reviewNode('section','','ai-review-card');card.id='promptAIReview';card.append(reviewNode('strong','额外 AI 审查'));list.append(card);
-  if(!aiReviewLoaded){loadAIReviewSettings().then(()=>{if(card.isConnected){card.remove();renderAIReviewPanel(list);}}).catch(error=>card.append(reviewNode('p',error.message)));return;}
+  if(!aiReviewLoaded){
+    loadAIReviewSettings().then(()=>{if(currentReviewView(card)){card.remove();renderAIReviewPanel(list);}})
+      .catch(error=>{if(currentReviewView(card))card.append(reviewNode('p',error.message));});
+    return;
+  }
   reviewSettingsControls(card,'prompt_inspector_ai_review');
   const result=reviewNode('div'),run=reviewButton('审查草稿快照',async()=>{
     if(!aiReviewSettings.prompt_inspector_ai_review.enabled)throw new Error('请先开启额外 AI 审查');
     const workspace=editorAIWorkspace(),snapshot=captureAIReviewSnapshot();run.disabled=true;result.textContent='正在审查只读快照…';
-    try{await reviewSaves.get('prompt_inspector_ai_review');const value=await api.ai_review_prompt(snapshot,workspace);const autoFillInfo=await maybeAutoFillAIReview('prompt_inspector_ai_review',value,workspace,false);renderAIReviewResult(result,value,workspace,false,autoFillInfo);}
-    catch(error){result.textContent=error.message;}
-    finally{run.disabled=false;}
+    const current=()=>currentReviewView(card)&&workspace===editorAIWorkspace();
+    try{
+      await reviewSaves.get('prompt_inspector_ai_review');
+      if(!current())return;
+      const value=await api.ai_review_prompt(snapshot,workspace);
+      if(!current())return;
+      const autoFillInfo=await maybeAutoFillAIReview('prompt_inspector_ai_review',value,workspace,false);
+      if(current())renderAIReviewResult(result,value,workspace,false,autoFillInfo);
+    }catch(error){if(current())result.textContent=error.message;}
+    finally{if(current())run.disabled=false;}
   });run.id='promptReviewRun';card.append(reviewNode('p','仅发送草稿快照文本，不修改原稿。','ai-review-message'),run,result);
 }
 function failureAnalysisKey(state){return JSON.stringify([state.pid,state.request_id]);}

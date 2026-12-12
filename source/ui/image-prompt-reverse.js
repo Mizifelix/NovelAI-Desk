@@ -44,13 +44,13 @@ async function renderReverseComparison(){
   $('reverseCompareContinue').disabled=!resultId;
   $('reverseCompareExample').removeAttribute('src');$('reverseCompareGenerated').removeAttribute('src');
   $('reverseCompareEmpty').hidden=false;$('reverseCompareEmpty').textContent=resultId?'正在载入…':'生成后在这里对比';
-  const [example,result]=await Promise.all([api.image(state.example_id),resultId?api.image(resultId):Promise.resolve(null)]);
+  const thumbs=await api.image_lineage_thumbnails(resultId?[state.example_id,resultId]:[state.example_id]);
   if(epoch!==reversePreviewEpoch||reversePromptContext()!==state||!reverseCompareOpen.has(state.image_id))return;
-  if(example.missing)throw new Error('示例图文件缺失');
-  $('reverseCompareExample').src=example.image;
-  if(result){
-    if(result.missing)throw new Error('对比图片文件缺失');
-    $('reverseCompareGenerated').src=result.image;$('reverseCompareEmpty').hidden=true;
+  if(!thumbs[state.example_id])throw new Error('示例图缩略图缺失');
+  $('reverseCompareExample').src=thumbs[state.example_id];
+  if(resultId){
+    if(!thumbs[resultId]){$('reverseCompareEmpty').textContent='对比图缩略图缺失';return;}
+    $('reverseCompareGenerated').src=thumbs[resultId];$('reverseCompareEmpty').hidden=true;
   }
 }
 async function refreshReversePromptResults(imageId,ids){

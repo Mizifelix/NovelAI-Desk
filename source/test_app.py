@@ -43,6 +43,65 @@ class AppTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_case_change_sidecar_failure_preserves_original_pair_and_spelling(self):
+        iid = self.api._store.archive(self.data, 'Sample')
+        self.api.rename_image(iid, 'Sample')
+        before = self.api.image(iid)
+        folder = Path(before['path']).parent
+        original = {path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()}
+        real_open = Path.open
+
+        def deny_new_json(path, mode='r', *args, **kwargs):
+            if path.name == 'SAMPLE.json' and mode == 'xb':
+                raise PermissionError('case change denied')
+            return real_open(path, mode, *args, **kwargs)
+
+        with patch.object(Path, 'open', deny_new_json), self.assertRaisesRegex(PermissionError, 'case change denied'):
+            self.api.rename_image(iid, 'SAMPLE')
+        self.assertEqual(self.api.image(iid), before)
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}, original)
+
+    def test_chat_legacy_turn_ids_survive_delete_and_workspace_restore(self):
+        import chat_sessions
+
+        pid, workspace = 'chatgpt', 'image:chat-a'
+        legacy = [{'role': 'user', 'content': '重复指令'},
+                  {'role': 'assistant', 'content': '{}'}] * 3
+        legacy[1] = {**legacy[1], 'activity': {'request_id': 'known-turn'}}
+        self.api._store.put('chatgpt_history', legacy)
+        chat_sessions.migrate_workspace(self.api._store, workspace, [pid])
+        state = self.api.ai_conversations(pid, workspace)
+        cid = state['active']
+        ids = [message['request_id'] for message in state['history']]
+        self.assertEqual(ids[::2], ids[1::2])
+        self.assertEqual(ids[0], 'known-turn')
+        self.assertEqual(len(set(ids)), 3)
+        other = self.api.ai_new_chat(pid, workspace)['active']
+        self.assertEqual(self.api.ai_conversations(pid, 'image:chat-b')['history'], [])
+        remaining = self.api.ai_delete_turn(pid, 0, cid, workspace)
+        self.assertEqual([message['request_id'] for message in remaining], ids[2:])
+        restarted = Api(self.root)
+        self.assertEqual(restarted.ai_conversations(pid, workspace)['active'], other)
+        self.assertEqual(restarted.ai_select_chat(pid, cid, workspace)['history'], remaining)
+
+    def test_chat_late_reply_never_recreates_deleted_conversation(self):
+        import chat_sessions
+
+        pid, workspace = 'chatgpt', 'image:chat-c'
+        old = self.api.ai_conversations(pid, workspace)['active']
+        fresh = self.api.ai_new_chat(pid, workspace)['active']
+        user = {'role': 'user', 'content': '对话 A'}
+        reply = {'role': 'assistant', 'content': '{}'}
+        for _ in range(2):
+            saved = chat_sessions.append_turn(self.api._store, pid, old, 'one', user, reply, workspace)
+            self.assertEqual(len(saved['history']), 2)
+        self.assertEqual(self.api.ai_conversations(pid, workspace)['history'], [])
+        deleted = self.api.ai_delete_chat(pid, old, workspace)
+        self.assertEqual(deleted['active'], fresh)
+        late = chat_sessions.append_turn(self.api._store, pid, old, 'late', user, reply, workspace)
+        self.assertTrue(late['conversation_deleted'])
+        self.assertEqual(self.api.ai_conversations(pid, workspace), deleted)
+
     def test_new_chat_replace_old_bool_restart(self):
         self.assertIs(self.api.bootstrap()['ai_new_chat_replace_old'], False)
         for enabled in (True, False):
@@ -58,10 +117,14 @@ class AppTests(unittest.TestCase):
             _LEGACY_VIEWPOINT_INSTRUCTIONS, DEFAULT_INSTRUCTIONS,
             PROTOCOL_INSTRUCTIONS, CORE_DISABLED_PROTOCOL, INSTRUCTIONS_KEY, instruction_state, assistant_instructions)
         markers = ['五要素拆分约束', '摄影机位置 / 角色身体朝向 / 头部朝向 / 视线目标 / 镜头可见部位',
-                   'as the opponent sees her', 'looking back over shoulder', 'profile partly visible',
-                   'eye looking at...', '虹膜渐变', '多角色朝向负面严格按角色隔离', '四区负面反向自检',
-                   'full back view', 'back of head only', "girl's face hidden", 'head completely turned away',
-                   'facing away', 'distant tiny character', '禁止只做加法不删旧负面']
+                   '背后、过肩、跟随不等于回头', '未明示不反转、不补侧脸或眼神', '看镜头≠回头',
+                   '虹膜渐变', '多角色朝向负面严格按角色隔离', '四区负面反向自检',
+                   '对调观察者与目标', '新观察者退隐', '被看者面向镜头', '非分镜、未锁核心',
+                   '第二人称清同角背向', '明确背向/回头/过肩除外', '第三人称旁观',
+                   '正背侧斜互斥、俯仰互清', '平视清高低及倾斜', '远全/中近/特写互清',
+                   '纯背、遮挡或远景删不可见五官', '清阻断目标人称、方位、景别、距离及动作',
+                   '正负面禁槽位编号', '匿名槽原位返回', '不绕过核心锁定、发送过滤或readonly',
+                   '禁止只做加法不删旧负面']
         for marker in markers:
             self.assertIn(marker, VIEWPOINT_PROTOCOL_INSTRUCTIONS)
             self.assertNotIn(marker, REPLACE_CLEAN_INSTRUCTIONS)
@@ -89,6 +152,89 @@ class AppTests(unittest.TestCase):
         custom='自定义：'+REPLACE_CLEAN_INSTRUCTIONS
         self.api._store.put(INSTRUCTIONS_KEY, custom)
         self.assertEqual(instruction_state(self.api._store)['prompt'], custom)
+
+    def test_compact_instructions_lengths_and_precompact_defaults(self):
+        from assistant_settings import (DEFAULT_INSTRUCTIONS, PROTOCOL_INSTRUCTIONS, CORE_DISABLED_PROTOCOL,
+            VIEWPOINT_PROTOCOL_INSTRUCTIONS, REPLACE_CLEAN_INSTRUCTIONS, instruction_state, INSTRUCTIONS_KEY)
+        old_default = '你是 NovelAI 提示词编辑助手，根据用户本次需求和当前编辑内容，返回完整、可直接填入的提示词。\n输出画面正面、画面负面和每个角色各自的人物正面、人物负面。使用清晰准确的英文标签或简洁自然语言，保留用户原有措辞、NovelAI 权重语法和画师标签。\n画风核心与人物核心可按用户本次明确需求修改；未要求修改时保持不变，已锁定核心不改。核心内容写入对应 core 字段，不重复加入普通提示词；背景、环境、镜头、构图、服装、动作和表情按本次需求处理，不把旧背景当作固定设定。不同角色的身份与外貌限制相互独立。\n质量要求：主体和场景描述明确，动作与构图一致，必要细节完整，避免自相矛盾、冗余堆词和无关质量标签。质量标签也占 Token，不要为了堆质量词挤掉主体内容。\n适配当前选中的 NovelAI 模型；NovelAI 5 使用该模型的实际 Token 预算。画面与各角色的完整正面、完整负面都要考虑核心、启用的提示词块及普通提示词。依据上下文提供的实际计数和剩余额度控制长度，优先精简重复修饰，不截断或破坏权重组，不把字符数当作 Token 数。当前核心或只读内容已经超预算时说明需要调整；只有本次需求允许时才精简未锁定核心，不擅自压缩其他核心。\n用户只要求修改某一部分时，完整保留其他普通提示词字段，不写“同上”或省略号；未修改的核心字段返回 null。不要修改生成模型、尺寸、步数、采样器、种子等参数。\n启用“参考当前图片”时，以本次请求标记的当前参考图及当前编辑条件为准，分析实际画面与本次要求的差异后优化提示词；不要拿旧对话中的图片或旧图片参数覆盖当前画稿。'
+        old_clean = '默认自动清理，无需启用技能或点击快捷按钮：用户要求更换或参考画风、画师串、肤质、光影、构图、姿势或动作（包括“参考『…』完整提示词”“替换成…”）时，替换即彻底清冲突，必须跨四区联动检查画面 positive / negative 与受影响角色 characters[*].positive / characters[*].negative，同步移除被替代的旧画风残留、旧姿势、旧手脚摆放描写及与新目标直接抵触的旧负面限制；不只在一个字段追加新词。角色正面改为侧坐扶座时，画面正面不得仍留双手握车把、双脚踩踏板；hands not holding handlebars、unnatural riding posture、plastic skin 等旧负面仅在直接抵触本轮目标时移除，不机械删除其他有效负面。保留未要求替换的角色身份、服装、背景主体和无关角色；跨区清冲突不受“只修改一个字段”的旧限制束缚，仍遵守本次协议的核心与只读规则，不绕过锁定。\n参考未写动作/姿势且本轮未附新参考图时，只替换明确要求的画风或具体提及部分，保持当前统一姿势不变；禁止根据旧对话或历史参考图编造新姿势并与原姿势叠加。本轮给出明确替换目标或新的完整参考文本时，以本轮输入及本轮新附图片为唯一改写依据，不混入历史旧参考图的画风、动作或旧限制；当前画稿仅用于保留未要求替换的内容，历史附件保留不等于本轮改写依据。\n当 token_budget 接近或超过当前模型有效上限（例如 NovelAI 5 的 1471，以实际 limit 为准），必须主动去重、合并同义修饰、移除冗余质量词与过多碎片化整句加权，避免数十组重权对抗；优先保留本轮目标、主体和必要关系，在允许修改的范围内精简，不破坏权重组、不硬截断。精简后仍超预算也允许完整返回、不拒回、不要求补充信息，本地计数只提示、不阻断提交与生成；不声称已完成本机 Token 检查。\n画风层整块覆写：用户要求“换成这个画风”“只换画风”、替换画风或按参考画师串调整画风时，必须彻底移除当前草稿 positive 及受影响 characters[*].positive 中的旧 artist:... 标签、旧渲染媒介、线条、上色、光影、色调、质感、年份及旧画质模板词（如 cel shading / painterly / muted colors / film grain），完整采用新画风。严禁降权或顺带保留哪怕一个旧画师标签，不得以 0.2::artist:cierra_(ra-bit):: 等低权重混搭旧画师；不是只替换顶部几词。\n仅抽取参考的“画风壳”：参考文本为完整提示词、参考 JSON 或画师串示例时，仅提取画师串、媒介（2D / 3D / 厚涂 / 清线）、线条笔触、光影质感、色彩对比度、画面画风修饰词及配套画风正负面规则。除非用户本次明确要求同时更改人物、外貌、服装、动作或背景，否则禁止照抄参考中原有的人物身份、发色瞳色、体态服饰、姿势或具体景物道具；完整保留当前图主体与角色设定，不把参考的人物与背景当作画风。\n权重结构与尺度按新画风统一调整：以新画风权重配方为基准，采用参考中的新画师比例权重、画风关键权重与画风配套负权重分布，按新画风自身的权重配比和表达节奏设定，不擅自用旧图权重去覆盖或拼凑。同时将旧草稿权重尺度适配/降噪到新画风：同步审视主体、环境、氛围句中残留的高权重长句包装（如多组 1.3~1.6::...:: 氛围渲染或修饰长句），在保留主体内容与必要关系的前提下拆平、降权或合并精简，使全稿权重密度与写法习惯契合新画风；新画风偏轻权/稀疏权重时尤其须压平旧稿渲染长句。不只调整新画师权重，也不照搬旧权重结构；无论是否接近 Token 上限都要协调，避免“旧重权长句 × 新多画师加权”双重叠压冲突，降低 NovelAI 5 数值共振、崩图或乱码图风险，不保证模型生成结果。\n正负面画风互斥清洗：换画风时同步检查画面 negative 与受影响 characters[*].negative，删除与新画风直接矛盾的旧媒介、线条或肤质抑制词：切至 3d / realistic 时删除负面 3d / realistic / photo；切至 clear lines / black outlines 时删除负面 thick outlines / heavy black outlines；切至 oiled / shiny skin 时删除负面 glossy skin / oily skin。仅清理直接冲突项，保留其他有效负面；上述覆写、提取与权重调整均遵守本次协议的核心与只读规则，不绕过锁定。'
+        old_view = "通用换视角与防空间冲突：无论是否开启过滤模式，适用于全图、全对话的背面、过肩、俯视、仰视、侧视、大远景、特写、POV、RPG 第三人称等全部机位变化。\n五要素拆分约束：严格区分摄影机位置 / 角色身体朝向 / 头部朝向 / 视线目标 / 镜头可见部位，严禁混写。用户只要求背后 / 过肩 / 第三人称跟随时，禁止脑补反转或擅自回头；严禁追加 as the opponent sees her、looking back over shoulder、profile partly visible、eye looking at...，只有用户明确要求回头/回眸时才写相应可见五官。\n按新机位清理不可见五官：切换到背对镜头、俯仰遮挡或大远景等看不清五官的机位时，在允许修改的有效字段中清理与新机位打架的虹膜渐变、瞳光、睫毛、脸颊、嘴唇、正面刘海细描及“必须露脸”旧限制；保留发色、整体发型轮廓与服饰身份，遵守核心锁定与只读规则。\n多角色朝向负面严格按角色隔离：同一画面一人背对、一人正面时，facing the camera、back view、seen from behind、side view 等角色专属朝向抑制词严禁放进画面全局 negative，必须分写到各自 characters[*].negative，不误伤另一角色。\n输出前四区负面反向自检与做减法：必查画面及各角色 negative，删光允许修改字段中直接抵触本轮目标机位、景别、距离或姿势的旧/新负面。要求背后/后脑视角时清掉 full back view、back of head only、girl's face hidden、head completely turned away、facing away、back turned；要求远景/中远景对手时清掉 distant tiny character。禁止只做加法不删旧负面。"
+        for stored in (old_default, old_default+'\n'+old_clean.split('\n画风层整块覆写：',1)[0],
+                       old_default+'\n'+old_clean, old_default+'\n'+old_clean+'\n'+old_view):
+            self.api._store.put(INSTRUCTIONS_KEY,stored)
+            self.assertEqual(instruction_state(self.api._store)['prompt'],DEFAULT_INSTRUCTIONS)
+            self.assertEqual(self.api._store.get(INSTRUCTIONS_KEY,''),stored)
+        custom=old_default+'\n自定义：保持服装'
+        self.api._store.put(INSTRUCTIONS_KEY,custom)
+        self.assertEqual(instruction_state(self.api._store)['prompt'],custom)
+        for value,before in ((DEFAULT_INSTRUCTIONS,683),(PROTOCOL_INSTRUCTIONS,2131),
+                             (CORE_DISABLED_PROTOCOL,1084),(VIEWPOINT_PROTOCOL_INSTRUCTIONS,2559),
+                             (REPLACE_CLEAN_INSTRUCTIONS,1931)):
+            self.assertLess(len(value),before)
+        compact=len(DEFAULT_INSTRUCTIONS+PROTOCOL_INSTRUCTIONS+VIEWPOINT_PROTOCOL_INSTRUCTIONS+REPLACE_CLEAN_INSTRUCTIONS)
+        self.assertLessEqual(compact,(683+2131+2559+1931)*0.7)
+        self.assertTrue(REPLACE_CLEAN_INSTRUCTIONS.splitlines()[3].startswith('画风层整块覆写：'))
+
+    def test_save_draft_one_transaction_per_document_and_no_duplicate_keys(self):
+        import sqlite3
+        connect = sqlite3.connect
+        statements = []
+
+        def traced(path):
+            connection = connect(path)
+            connection.set_trace_callback(statements.append)
+            return connection
+
+        iid = self.api._store.archive(self.data, 'A')
+        for image_id in (None, iid):
+            draft = self.api.activate_image_draft(iid) if image_id else copy.deepcopy(DEFAULT)
+            draft['positive'] = 'edited'
+            statements.clear()
+            with patch('app.sqlite3.connect', side_effect=traced) as connections:
+                result = self.api.save_draft(draft, image_id)
+            self.assertEqual(connections.call_count, 1)
+            self.assertEqual(statements.count('BEGIN'), 1)
+            self.assertEqual(statements.count('COMMIT'), 1)
+            writes = [sql.split("'")[1] for sql in statements if sql.startswith('INSERT INTO state')]
+            expected = ['draft', 'draft_image_id', 'detached_draft_image_id']
+            expected += ['image_draft:' + iid, 'image_prompt_versions:' + iid] if image_id else ['ordinary_draft']
+            self.assertCountEqual(writes, expected)
+            self.assertTrue(result['saved'])
+            self.assertEqual(self.api._store.get('draft', None)['positive'], 'edited')
+            if image_id:
+                self.assertEqual(result['prompt_revision'], 1)
+                self.assertEqual(self.api._store.get('image_draft:' + iid, None), self.api._store.get('draft', None))
+
+    def test_save_draft_storage_failure_rolls_back_image_branch(self):
+        import sqlite3
+        store = self.api._store
+        iid = store.archive(self.data, 'A')
+        draft = self.api.activate_image_draft(iid)
+        before = store.run('SELECT * FROM state ORDER BY key')
+        store.run("""CREATE TRIGGER fail_save BEFORE UPDATE ON state WHEN NEW.key='draft'
+                     BEGIN SELECT RAISE(ABORT, 'test write failure'); END""")
+        draft['positive'] = 'not committed'
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'test write failure'):
+            self.api.save_draft(draft, iid)
+        self.assertEqual(store.run('SELECT * FROM state ORDER BY key'), before)
+
+    def test_batch1_input_cost_and_required_semantics(self):
+        from assistant_settings import (assistant_instructions, VIEWPOINT_PROTOCOL_INSTRUCTIONS,
+                                        CORE_DISABLED_PROTOCOL, PROTOCOL_INSTRUCTIONS)
+        import re
+        quick = (Path(__file__).parent/'ui/v2-ai-composer.js').read_text(encoding='utf-8')
+        shortcut = re.search(r"viewpoint:'([^']+)'", quick)[1]
+        self.assertLess(len(shortcut), 174 * .5)
+        self.assertLess(len(VIEWPOINT_PROTOCOL_INSTRUCTIONS), 1303 * .5)
+        for marker in ('观察者退隐', '目标对调', '五要素', '按角色隔离', '不写编号', '四区'):
+            self.assertIn(marker, shortcut)
+        for core, protocol, before in ((False, CORE_DISABLED_PROTOCOL, 3894), (True, PROTOCOL_INSTRUCTIONS, 4252)):
+            text = assistant_instructions(self.api._store, core, skills=[])
+            self.assertLess(len(text), before * .75)
+            for marker in ('优先于历史', '分镜不增删', 'token_budget', '本地只提示不阻断', '禁因超限拒回'):
+                self.assertIn(marker, protocol)
+        self.assertIn('positive_locked/negative_locked=true给null', PROTOCOL_INSTRUCTIONS)
+        self.assertIn('core.positive / core.negative全为null', CORE_DISABLED_PROTOCOL)
 
     def test_activate_image_atomic_without_revision_growth(self):
         import sqlite3
@@ -265,7 +411,7 @@ class AppTests(unittest.TestCase):
         markers = ['无需启用技能或点击快捷按钮', '跨四区', 'positive / negative',
                    'characters[*].positive / characters[*].negative', '旧姿势', '旧手脚摆放',
                    '旧负面限制', '侧坐扶座', '双手握车把', '双脚踩踏板',
-                   'hands not holding handlebars', 'unnatural riding posture', 'plastic skin',
+                   '负面按与目标的实际冲突取舍',
                    '保持当前统一姿势不变', '禁止根据旧对话或历史参考图编造新姿势',
                    '本轮输入及本轮新附图片为唯一改写依据', '不混入历史旧参考图',
                    '角色身份、服装、背景主体', '核心与只读规则', 'token_budget', '1471',
@@ -298,14 +444,14 @@ class AppTests(unittest.TestCase):
             'positive 及受影响 characters[*].positive',
             '旧 artist:... 标签',
             '旧渲染媒介、线条、上色、光影、色调、质感、年份及旧画质模板词',
-            'cel shading / painterly / muted colors / film grain',
+            '含着色、笔触、配色及颗粒效果',
             '完整采用新画风',
             '严禁降权或顺带保留哪怕一个旧画师标签',
-            '0.2::artist:cierra_(ra-bit)::',
+            '低权重也不混搭',
             '不是只替换顶部几词',
             '仅抽取参考的“画风壳”',
             '完整提示词、参考 JSON 或画师串示例',
-            '2D / 3D / 厚涂 / 清线',
+            '仅取画师、媒介',
             '线条笔触、光影质感、色彩对比度',
             '配套画风正负面规则',
             '除非用户本次明确要求同时更改人物、外貌、服装、动作或背景',
@@ -318,7 +464,7 @@ class AppTests(unittest.TestCase):
             '不擅自用旧图权重去覆盖或拼凑',
             '旧草稿权重尺度适配/降噪',
             '主体、环境、氛围句',
-            '1.3~1.6::...::',
+            '高权重长句',
             '保留主体内容与必要关系',
             '拆平、降权或合并精简',
             '全稿权重密度与写法习惯',
@@ -329,9 +475,8 @@ class AppTests(unittest.TestCase):
             'NovelAI 5 数值共振、崩图或乱码图风险',
             '正负面画风互斥清洗',
             '画面 negative 与受影响 characters[*].negative',
-            '3d / realistic 时删除负面 3d / realistic / photo',
-            'clear lines / black outlines 时删除负面 thick outlines / heavy black outlines',
-            'oiled / shiny skin 时删除负面 glossy skin / oily skin',
+            '同步移除抑制目标媒介、线条或肤质的同义及关联词',
+            '写实含摄影', '黑描线含粗线', '油亮含光泽',
             '仅清理直接冲突项，保留其他有效负面',
             '上述覆写、提取与权重调整均遵守本次协议的核心与只读规则，不绕过锁定',
         ]
@@ -495,8 +640,9 @@ class AppTests(unittest.TestCase):
 
     def test_gallery_collapsed_optional_and_persistent(self):
         legacy = {'height': 0.4, 'thumb_size': 88}
-        self.assertEqual(self.api.gallery_view(), legacy)
-        for value in (legacy, {**legacy, 'collapsed': True}, {**legacy, 'collapsed': False}, legacy):
+        self.assertEqual(self.api.gallery_view(), {'height': 0.36, 'thumb_size': 144})
+        split = {'height': 0.36, 'width': 0.55, 'thumb_size': 280, 'collapsed': False}
+        for value in (legacy, {**legacy, 'collapsed': True}, {**legacy, 'collapsed': False}, split, legacy):
             with self.subTest(value=value):
                 self.assertEqual(self.api.save_gallery_view(value), value)
                 self.assertEqual(Api(self.root).gallery_view(), value)
@@ -510,6 +656,10 @@ class AppTests(unittest.TestCase):
             self.assertEqual(Api(self.root).gallery_view(), original)
         with self.assertRaises(ValueError):
             self.api.save_gallery_view({**original, 'extra': True})
+        for invalid in ({'width': 0.9}, {'width': True}, {'thumb_size': 281}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.api.save_gallery_view({**original, **invalid})
+            self.assertEqual(Api(self.root).gallery_view(), original)
 
     def test_workspace_order_all_permutations_survive_restart(self):
         from itertools import permutations
@@ -597,6 +747,116 @@ class AppTests(unittest.TestCase):
         self.assertFalse(self.api.images('',True))
         self.api.favorite(iid,True)
         self.assertEqual(self.api.images('测试',True)[0]['id'],iid)
+
+    def test_gallery_snapshot_reuses_independent_indexes_and_scans_folders_once(self):
+        from os import scandir
+        store = self.api._store
+        self.api.create_folder('分类/空')
+        draft = dict(DEFAULT, characters=[{'name': ' Alice '}, {'name': 'Alice'}])
+        iid = store.archive(self.data, '测试', draft, '分类')
+        visits = []
+        def visit(path):
+            visits.append(path.relative_to(self.root / 'images').as_posix())
+            return scandir(path)
+        with patch('gallery_folders.scandir', visit), patch.object(Path, 'read_bytes', side_effect=AssertionError('metadata only')), \
+                patch.object(store, 'run', wraps=store.run) as sql:
+            first = self.api.gallery_snapshot('', False)
+            version = first['lineages']['version']
+            self.assertCountEqual(visits, ['.', '分类', '分类/空'])
+            self.assertEqual(first['emptyFolders'], ['分类/空'])
+            self.assertEqual(first['characters'], [{'name': 'Alice', 'count': 1}])
+            self.assertFalse({'thumb', 'snapshot', 'metadata', 'image'} & first['images'][0].keys())
+            self.assertEqual(first['images'][0]['character_names'], ['Alice'])
+            self.assertFalse(any('SELECT *' in call.args[0] or 'snapshot LIKE' in call.args[0] for call in sql.call_args_list))
+            visits.clear()
+            sql.reset_mock()
+            store.put('ordinary_draft', DEFAULT)
+            second = self.api.gallery_snapshot('', False, lineage_version=version)
+            self.assertEqual(second['version'], first['version'])
+            self.assertIsNone(second['lineages'])
+            self.assertIsNone(self.api.image_lineages(version))
+            self.api.favorite(iid, True)
+            saved = self.api.gallery_snapshot('', True, '分类', '@roots', 'Alice', version)
+            self.assertGreater(saved['version'], first['version'])
+            self.assertEqual(saved['images'][0]['favorite'], 1)
+            self.assertIsNone(saved['lineages'])
+            self.assertEqual(visits, [])
+            visited = '\n'.join(call.args[0] for call in sql.call_args_list)
+            for marker in ('json_each(images.snapshot', 'GROUP BY folder', 'SELECT id, title, created', 'ai_request_status:'):
+                self.assertNotIn(marker, visited)
+        store.put('image_character_sort:' + iid, {'status': 'classified', 'character': 'Bob'})
+        changed = self.api.gallery_snapshot('', False, character='Bob', lineage_version=version)
+        self.assertEqual(set(changed['images'][0]['character_names']), {'Alice', 'Bob'})
+        self.assertIsNone(changed['lineages'])
+        (self.root / 'images/外部').mkdir()
+        self.assertIn('外部', self.api.gallery_snapshot('', False, force=True)['emptyFolders'])
+
+    def test_gallery_order_and_tail_window_are_independent_of_payload_size(self):
+        import sqlite3
+        from contextlib import closing
+        store = self.api._store
+        series = {'run_id': 'n', 'frame': 1, 'total': 3}
+        draft = json.dumps(dict(DEFAULT, continuous_generation=series, positive='searchable'))
+        with closing(sqlite3.connect(store.db)) as conn, conn:
+            conn.executemany('INSERT INTO images VALUES (?,?,?,?,?,0,?)',
+                             [(str(i), str(i)+'.png', 'row', draft, '{}', i) for i in range(152)])
+        first = self.api.gallery_snapshot('', False)
+        ids = [row['id'] for row in first['images']]
+        self.assertEqual(ids, list(map(str, range(151, 1, -1))))
+        self.assertTrue(first['hasMore'])
+        self.assertEqual(first['images'][0]['continuous']['run_id'], 'n')
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('theater must lazy-load pixels')):
+            theater = self.api.gallery_snapshot('searchable', False, lineage_version=first['lineages']['version'], full=True)
+        self.assertFalse(theater['hasMore'])
+        self.assertIsNone(theater['lineages'])
+        self.assertEqual([row['id'] for row in theater['images']], ids + ['1', '0'])
+        self.assertEqual([r['id'] for r in self.api.reorder_images(ids[::-1], '', False)], ids[::-1])
+        self.assertEqual([r['id'] for r in self.api.images('searchable', False)], ids[::-1])
+        self.assertEqual(self.api.promote_images(['0', '1']), ['0', '1'])
+        store.run("INSERT INTO images VALUES ('new','new.png','new',?,'{}',0,0)", (draft,))
+        new = [r['id'] for r in self.api.images('', False)]
+        self.assertEqual(new, ['new'] + list(map(str, range(149))))
+        self.assertIsNone(self.api.gallery_tail('', False, None, None, None, ids))
+        self.api.delete_images(['new', '0', '1'])
+        with patch.object(store, 'run', wraps=store.run) as sql:
+            tail = self.api.gallery_tail('', False, None, None, None, new[3:])
+        self.assertEqual([row['id'] for row in tail['images']], ['149', '150', '151'])
+        self.assertFalse(tail['hasMore'])
+        requested = [json.loads(call.args[1][0]) for call in sql.call_args_list if ' AS series' in call.args[0]]
+        self.assertEqual(requested, [['149', '150', '151']])
+
+    def test_gallery_titles_and_thumbnails_are_id_limited_and_never_read_png(self):
+        store = self.api._store
+        iid = store.archive(self.data, 'requested')
+        store.archive(fixture(color='#ab3421')[0], 'unrelated')
+        reads, read = [], Path.read_bytes
+        def record(path):
+            reads.append(path)
+            return read(path)
+        with patch.object(Path, 'read_bytes', record), patch.object(store, 'run', wraps=store.run) as sql:
+            self.assertEqual(self.api.image_titles([iid, 'absent']), {iid: 'requested'})
+            self.assertFalse(reads)
+            values = self.api.image_lineage_thumbnails([iid, iid, 'absent'])
+            self.assertEqual(reads, [self.root / 'thumbs' / (iid + '.jpg')])
+            self.assertTrue(values[iid].startswith('data:image/jpeg;base64,'))
+            self.assertIsNone(values['absent'])
+            self.assertEqual(sql.call_count, 2)
+            self.assertTrue(all('WHERE id IN' in call.args[0] for call in sql.call_args_list))
+
+    def test_workspace_tabs_read_only_requested_titles_and_track_external_active(self):
+        store = self.api._store
+        first = store.archive(self.data, '标签一')
+        other = store.archive(fixture(color='#001631')[0], '单独激活')
+        store.archive(fixture(color='#aabbee')[0], '不属于工作区')
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('tabs never need pixels')), \
+                patch.object(store, 'run', wraps=store.run) as sql:
+            saved = self.api.save_workspace_tabs({'ids': [first, 'gone'], 'active': other})
+            self.assertEqual(saved, {'ids': [first], 'active': other})
+            self.assertEqual(self.api.workspace_tabs(), {'images': [{'id': first, 'title': '标签一'}], 'active': other})
+            queries = [call.args for call in sql.call_args_list if 'FROM images' in call.args[0]]
+            self.assertEqual(len(queries), 2)
+            self.assertTrue(all('WHERE id IN' in stmt and 'snapshot' not in stmt for stmt, _ in queries))
+            self.assertEqual(json.loads(queries[1][1][0]), [first, other])
 
     def test_invalid_image_fails(self):
         with self.assertRaises(Exception):self.api._store.archive(b'not an image','x')

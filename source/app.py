@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import base64
 import copy
-from contextlib import closing
+from contextlib import closing, ExitStack
 import ctypes
 from ctypes import wintypes
 import gzip
@@ -28,6 +28,7 @@ import zipfile
 from PIL import Image, ExifTags, PngImagePlugin
 from send_filter import filter_prompt_tags
 from network_transport import open_response
+from gallery_folders import FOLDER_SQL
 from prompt_tokens import MODEL_ALIASES, normalize_model_id
 from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, load_send_filter,
                                   filter_outbound_draft, filter_outbound_context,
@@ -35,7 +36,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.70-public.2'
+VERSION = '2.0.71-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -49,10 +50,6 @@ DEFAULT = {
     'steps': 28, 'scale': 5, 'seed': '', 'sampler': 'k_euler_ancestral',
     'noise_schedule': 'karras', 'cfg_rescale': 0, 'count': 1, 'precise_references': [],
 }
-FOLDER_SQL = """CASE WHEN instr(filename,'/')=0 THEN ''
-    WHEN instr(substr(filename,instr(filename,'/')+1),'/')=0
-    THEN substr(filename,1,instr(filename,'/')-1)
-    ELSE substr(filename,1,instr(filename,'/')+instr(substr(filename,instr(filename,'/')+1),'/')-1) END"""
 GALLERY_CHARACTERS_SQL = """
 SELECT images.id AS image_id, trim(json_extract(person.value,'$.name')) AS name
 FROM images, json_each(images.snapshot,'$.characters') AS person
@@ -330,6 +327,35 @@ def estimate_cost(draft, account):
             'account': account}
 
 
+class _DraftTransaction:
+    """Share the branch store interface, coalescing state keys until validation succeeds."""
+    def __init__(self, conn):
+        self.conn = conn
+        conn.row_factory = sqlite3.Row
+        conn.execute('BEGIN')
+        self.pending = {}
+
+    def run(self, sql, args=()):
+        return self.conn.execute(sql, args).fetchall()
+
+    def get(self, key, default):
+        if key in self.pending:
+            return self.pending[key]
+        row = self.conn.execute('SELECT value FROM state WHERE key=?', (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def put(self, key, value):
+        self.pending[key] = value
+
+    def flush(self):
+        for key, value in self.pending.items():
+            changed = self.conn.execute(
+                'INSERT INTO state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value '
+                'WHERE state.value<>excluded.value', (key, dumps(value))).rowcount
+            if changed and key.startswith('image_draft:'):
+                self.conn.execute('UPDATE gallery_versions SET naming=naming+1')
+
+
 class Store:
     def __init__(self, root):
         self.root = Path(root)
@@ -339,11 +365,55 @@ class Store:
         (self.root / 'trash').mkdir(exist_ok=True)
         self.db = self.root / 'library.sqlite3'
         self.lock = threading.RLock()
+        self._naming_lock = threading.Lock()
+        self._naming_index = None
+        self._lineage_index = None
         self.run('CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
         self.run('CREATE TABLE IF NOT EXISTS presets (id TEXT PRIMARY KEY, kind TEXT, name TEXT, payload TEXT, updated REAL)')
         self.run('CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, filename TEXT, title TEXT, snapshot TEXT, metadata TEXT, favorite INTEGER DEFAULT 0, created REAL)')
         self.run('CREATE TABLE IF NOT EXISTS revisions (id INTEGER PRIMARY KEY, label TEXT, payload TEXT, created REAL)')
         self.run('CREATE TABLE IF NOT EXISTS deleted_images (id TEXT PRIMARY KEY, record TEXT NOT NULL, deleted REAL NOT NULL)')
+        # Image writes also happen on dedicated transaction connections. Keep cache
+        # versions in those same transactions so a rollback never publishes a change.
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.executescript("""
+                CREATE INDEX IF NOT EXISTS gallery_recent ON images(created DESC,id);
+                CREATE INDEX IF NOT EXISTS gallery_filename ON images(filename COLLATE NOCASE);
+                CREATE TABLE IF NOT EXISTS gallery_versions (
+                    id INTEGER PRIMARY KEY, gallery INTEGER, folders INTEGER,
+                    characters INTEGER, lineage INTEGER, naming INTEGER, sorts INTEGER);
+                INSERT OR IGNORE INTO gallery_versions VALUES (1,0,0,0,0,0,0);
+                CREATE TRIGGER IF NOT EXISTS gallery_insert AFTER INSERT ON images BEGIN
+                    UPDATE gallery_versions SET gallery=gallery+1, folders=folders+1,
+                        characters=characters+1, lineage=lineage+1, naming=naming+1;
+                END;
+                CREATE TRIGGER IF NOT EXISTS gallery_delete AFTER DELETE ON images BEGIN
+                    UPDATE gallery_versions SET gallery=gallery+1, folders=folders+1,
+                        characters=characters+1, lineage=lineage+1, naming=naming+1;
+                END;
+                CREATE TRIGGER IF NOT EXISTS gallery_favorite AFTER UPDATE OF favorite ON images BEGIN
+                    UPDATE gallery_versions SET gallery=gallery+1;
+                END;
+                CREATE TRIGGER IF NOT EXISTS gallery_update AFTER UPDATE OF id,title,filename,snapshot,created ON images BEGIN
+                    UPDATE gallery_versions SET gallery=gallery+1,
+                        folders=folders+(NEW.filename IS NOT OLD.filename),
+                        characters=characters+(NEW.snapshot IS NOT OLD.snapshot OR NEW.id IS NOT OLD.id),
+                        lineage=lineage+(NEW.title IS NOT OLD.title OR NEW.created IS NOT OLD.created OR NEW.id IS NOT OLD.id),
+                        naming=naming+(NEW.filename IS NOT OLD.filename OR NEW.snapshot IS NOT OLD.snapshot
+                                       OR NEW.title IS NOT OLD.title OR NEW.id IS NOT OLD.id);
+                END;
+            """)
+
+    def gallery_versions(self):
+        return self.run("""SELECT gallery,folders,characters,lineage,naming,sorts,
+                           EXISTS(SELECT 1 FROM state WHERE key='gallery_order_v1') AS custom_order
+                           FROM gallery_versions""")[0]
+
+    def gallery_version(self):
+        return self.gallery_versions()['gallery']
+
+    def naming_version(self):
+        return self.gallery_versions()['naming']
 
     def run(self, sql, args=()):
         with self.lock:
@@ -359,7 +429,18 @@ class Store:
         return json.loads(rows[0]['value']) if rows else copy.deepcopy(default)
 
     def put(self, key, value):
-        self.run('INSERT OR REPLACE INTO state VALUES (?,?)', (key, dumps(value)))
+        with self.lock, closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute('INSERT OR REPLACE INTO state VALUES (?,?)', (key, dumps(value)))
+            if key.startswith('image_draft:'):
+                conn.execute('UPDATE gallery_versions SET naming=naming+1')
+            elif key in ('image_lineage_v1', 'image_lineage_labels_v1'):
+                conn.execute('UPDATE gallery_versions SET gallery=gallery+1, lineage=lineage+1')
+            elif key.startswith('image_character_sort:'):
+                conn.execute('UPDATE gallery_versions SET gallery=gallery+1, characters=characters+1, sorts=sorts+1')
+            elif key.startswith('ai_request_status:') and (value is None or value.get('operation') == 'character_sort'):
+                conn.execute('UPDATE gallery_versions SET gallery=gallery+1, sorts=sorts+1')
+            elif key in ('gallery_order_v1', 'continuous_source_runs_v1'):
+                conn.execute('UPDATE gallery_versions SET gallery=gallery+1')
 
     def folder_path(self, name):
         from image_naming import validate_folder_name
@@ -404,6 +485,7 @@ class Store:
         self.move_images([iid], folder, number_conflicts=number_conflicts)
 
     def move_images(self, ids, folder, number_conflicts=False, cleanup_empty=None):
+        from gallery_folders import reserved_filenames, reserve_pair
         if type(number_conflicts) is not bool:
             raise ValueError('同名自动编号选项须为布尔值')
         if not isinstance(ids, list) or not ids or any(not isinstance(iid, str) or not iid for iid in ids):
@@ -417,37 +499,24 @@ class Store:
             if not destination_dir.is_dir():
                 raise FileNotFoundError('文件夹不存在')
             image_root = (self.root / 'images').resolve()
-            plans, destinations, result = [], set(), []
+            rows = {row['id']: row for row in self.run(
+                'SELECT id,filename FROM images WHERE id IN (SELECT value FROM json_each(?))', (dumps(ids),))}
+            if len(rows) != len(ids):
+                raise ValueError('部分图片记录不存在，请刷新图库')
+            reserved = reserved_filenames(self, {folder: destination_dir})[folder.casefold()]
+            plans, result = [], []
             for iid in ids:
-                rows = self.run('SELECT * FROM images WHERE id=?', (iid,))
-                if not rows:
-                    raise ValueError('部分图片记录不存在，请刷新图库')
-                paths = self.image_paths(rows[0])
+                paths = self.image_paths(rows[iid])
                 source, sidecar = paths['image.png'], paths['parameters.json']
                 if not source.is_file() or not sidecar.is_file():
                     raise FileNotFoundError('图片或参数文件缺失，未移动任何图片')
-                destination = destination_dir / source.name
-                suffix = 1
-                while True:
-                    companion = destination.with_suffix('.json')
-                    filename = destination.relative_to(image_root).as_posix()
-                    conflict = filename.casefold() in destinations or (source != destination and (
-                        destination.exists() or companion.exists() or self.run(
-                            'SELECT id FROM images WHERE filename=? COLLATE NOCASE AND id<>?', (filename, iid))))
-                    if not number_conflicts or not conflict:
-                        break
-                    suffix += 1
-                    tail = '（' + str(suffix) + '）'
-                    destination = destination_dir / (source.stem[:120-len(tail)].rstrip(' .') + tail + source.suffix)
-                if filename.casefold() in destinations:
-                    raise FileExistsError('所选图片存在同名文件，请先重命名')
-                destinations.add(filename.casefold())
-                result.append({'id': iid, 'folder': folder, 'path': str(destination)})
-                if source == destination:
+                if source.parent == destination_dir:
+                    result.append({'id': iid, 'folder': folder, 'path': str(source)})
                     continue
-                if destination.exists() or companion.exists() or self.run(
-                        'SELECT id FROM images WHERE filename=? COLLATE NOCASE AND id<>?', (filename, iid)):
-                    raise FileExistsError('目标文件夹中已有同名图片或参数记录，未移动任何图片')
+                destination = destination_dir / reserve_pair(source, reserved, number_conflicts)
+                companion = destination.with_suffix('.json')
+                filename = destination.relative_to(image_root).as_posix()
+                result.append({'id': iid, 'folder': folder, 'path': str(destination)})
                 plans.append((iid, filename, source, destination, sidecar, companion))
             cleanup_empty = self.cleanup_enabled(cleanup_empty)
             removed = []
@@ -471,64 +540,224 @@ class Store:
                 raise
             return result
 
-    def rename_image(self, iid, name, folder=None, snapshot=None):
+    def rename_image(self, iid, name, folder=None, snapshot=None, *, before=None, changes=(), create_folder=False):
         title = name.strip()
         if title.lower().endswith('.png'):
             title = title[:-4]
         if (not title or len(title) > 120 or title.endswith(('.', ' '))
                 or re.search(r'[<>:"/\\|?*\x00-\x1f]', title) or RESERVED_FOLDER.fullmatch(title)):
             raise ValueError('名称限 1–120 字，不能含路径符号、保留名称或末尾空格和句点')
+        from contextlib import nullcontext
+        from gallery_folders import ensure_target_folder, removed_category
+        from image_naming import StaleNamingInput, file_versions, draft_role_edits, naming_rows
         with self.lock:
-            rows = self.run('SELECT * FROM images WHERE id=?', (iid,))
-            if not rows:
-                raise ValueError('图片记录不存在')
-            row = rows[0]
-            paths = self.image_paths(row)
+            if before is None:
+                rows = naming_rows(self, [iid])
+                if not rows:
+                    raise ValueError('图片记录不存在')
+                before = rows[0]
+            paths = self.image_paths(before)
             source, sidecar = paths['image.png'], paths['parameters.json']
             destination = (source.parent if folder is None else self.folder_path(folder)) / (title + '.png')
             companion = destination.with_suffix('.json')
             if destination != source and (destination.exists() or companion.exists()):
                 raise FileExistsError('该文件夹已有同名图片或参数文件，请换个名称')
             filename = destination.relative_to((self.root / 'images').resolve()).as_posix()
-            if self.run('SELECT id FROM images WHERE filename=? COLLATE NOCASE AND id<>?', (filename, iid)):
-                raise FileExistsError('该文件夹已有同名图片记录，请换个名称')
-            original_png, original_json = source.read_bytes(), sidecar.read_bytes()
-            saved_snapshot = row['snapshot'] if snapshot is None else dumps(snapshot)
-            png = image_with_snapshot(original_png, json.loads(saved_snapshot), json.loads(row['metadata']), title)
-            record = json.loads(original_json)
-            record['title'] = title
-            if snapshot is not None:
-                record['snapshot'] = snapshot
-            encoded = dumps(record).encode('utf-8')
-            created, source_changed = [], False
-            try:
-                with closing(sqlite3.connect(self.db)) as conn, conn:
-                    conn.execute('UPDATE images SET title=?,filename=?,snapshot=? WHERE id=?', (title, filename, saved_snapshot, iid))
-                    if destination == source:
-                        source_changed = True
-                        source.write_bytes(png)
-                        sidecar.write_bytes(encoded)
-                        if source.name != destination.name:
-                            source.rename(destination)
-                            sidecar.rename(companion)
-                    else:
+            if 'files' in before and (not source.is_file() or not sidecar.is_file() or file_versions(paths) != before['files']):
+                raise StaleNamingInput('图片文件或位置已变化；未覆盖你的修改')
+            files = file_versions(paths)
+            original_png = before['png'] if 'png' in before else source.read_bytes()
+            original_json = sidecar.read_bytes()
+        # PNG decoding/encoding and draft processing must not block other images.
+        saved_snapshot, png, encoded = self._encode_named_pair(before, title, snapshot, original_png, original_json)
+        draft = draft_role_edits(before, changes, snapshot) if changes else None
+        with self.lock:
+            if (self.image_paths(before) != paths or not source.is_file() or not sidecar.is_file()
+                    or file_versions(paths) != files):
+                raise StaleNamingInput('图片文件或位置已变化；未覆盖你的修改')
+            if folder and removed_category(self, folder):
+                raise StaleNamingInput('目标分类已删除；未重建文件夹或修改图片')
+            if folder is not None and self.folder_path(folder) != destination.parent:
+                raise StaleNamingInput('目标分类已变化；未覆盖你的修改')
+            with ensure_target_folder(self, folder) if create_folder else nullcontext():
+                created, staged, unlinked = [], [], []
+                try:
+                    with closing(sqlite3.connect(self.db)) as conn, conn:
+                        self._commit_named_pair(conn, before, title, filename, saved_snapshot, draft)
+                        if destination == source:
+                            # Case-insensitive volumes may silently keep the old directory entry.
+                            # Stage both originals first; rollback never rewrites a linked file.
+                            for old in (source, sidecar):
+                                if not os.access(old, os.W_OK):
+                                    raise PermissionError('图片或参数文件为只读，未修改文件')
+                                temp = old.with_name('_rename_' + secrets.token_hex(12))
+                                old.rename(temp)
+                                staged.append((old, temp))
                         for path, data in [(destination, png), (companion, encoded)]:
                             with path.open('xb') as output:
                                 created.append(path)
                                 output.write(data)
-                        source_changed = True
-                        source.unlink()
-                        sidecar.unlink()
+                        if not staged:
+                            for old, data in ((source, original_png), (sidecar, original_json)):
+                                old.unlink()
+                                unlinked.append((old, data))
+                except Exception:
+                    for old, data in unlinked:
+                        with old.open('xb') as output:
+                            output.write(data)
+                    for path in created:
+                        path.unlink(missing_ok=True)
+                    for old, temp in staged:
+                        temp.rename(old)
+                    raise
+                for old, temp in staged:
+                    try:
+                        temp.unlink()
+                    except OSError as error:
+                        raise OSError(f'已完成改名，但旧文件未能清理：{temp}') from error
+        parent = Path(filename).parent
+        return {'id': iid, 'title': title, 'path': str(destination),
+                'folder': '' if parent == Path('.') else parent.as_posix()}
+
+    @staticmethod
+    def _encode_named_pair(before, title, snapshot, original_png, original_json):
+        saved_snapshot = before['snapshot'] if snapshot is None else dumps(snapshot)
+        png = image_with_snapshot(original_png, json.loads(saved_snapshot), json.loads(before['metadata']), title)
+        record = json.loads(original_json)
+        record['title'] = title
+        if snapshot is not None:
+            record['snapshot'] = snapshot
+        return saved_snapshot, png, dumps(record).encode('utf-8')
+
+    @staticmethod
+    def _commit_named_pair(conn, before, title, filename, saved_snapshot, draft):
+        from image_naming import StaleNamingInput
+        iid = before['id']
+        if conn.execute('SELECT id FROM images WHERE filename=? COLLATE NOCASE AND id<>?', (filename, iid)).fetchone():
+            raise FileExistsError('该文件夹已有同名图片记录，请换个名称')
+        committed = conn.execute("""UPDATE images SET title=?,filename=?,snapshot=?
+            WHERE id=? AND title=? AND filename=? AND snapshot=? AND metadata=?
+              AND (SELECT value FROM state WHERE key=?) IS ?""",
+            (title, filename, saved_snapshot, iid, before['title'], before['filename'],
+             before['snapshot'], before['metadata'], 'image_draft:' + iid, before['draft']))
+        if not committed.rowcount:
+            raise StaleNamingInput('图片、角色或提示词版本已变化；未覆盖你的修改')
+        if draft:
+            payload = dumps(draft)
+            conn.execute('UPDATE state SET value=? WHERE key=?', (payload, 'image_draft:' + iid))
+            conn.execute('UPDATE gallery_versions SET naming=naming+1')
+            conn.execute("""UPDATE state SET value=? WHERE key='draft'
+                AND (SELECT value FROM state WHERE key='draft_image_id')=? AND value=?""",
+                (payload, dumps(iid), before['draft']))
+            if draft.get('prompt_version') == 'ai':
+                conn.execute("""UPDATE state SET value=json_set(value,'$.ai.characters',json(?))
+                    WHERE key=? AND json_extract(value,'$.revision')=? AND json_extract(value,'$.active')='ai'""",
+                    (dumps(draft['characters']), 'image_prompt_versions:' + iid, draft['prompt_revision']))
+
+    def _stage_sort_group_image(self, plan, target, reserved, staging):
+        from gallery_folders import reserve_pair
+        from image_naming import draft_role_edits, file_versions
+        row = plan['row']
+        with self.lock:
+            paths = self.image_paths(row)
+            source, sidecar = paths['image.png'], paths['parameters.json']
+            if not source.is_file() or not sidecar.is_file():
+                raise FileNotFoundError('图片或参数文件缺失，未整理任何图片')
+            if not os.access(source, os.W_OK) or not os.access(sidecar, os.W_OK):
+                raise PermissionError('图片或参数文件为只读，未整理任何图片')
+            plan.update(paths=paths, files=file_versions(paths))
+        # A re-run may reuse this image's own name, never another registered pair.
+        own = {source.name.casefold(), sidecar.name.casefold()} if source.parent == target else set()
+        reserved.difference_update(own)
+        desired = Path(plan['title'] + '.png') if plan['rename'] else source
+        destination = target / reserve_pair(desired, reserved)
+        reserved.update(own)
+        if plan['rename']:
+            plan['title'] = destination.stem
+        plan.update(destination=destination, saved=row['snapshot'], draft=None, encoded=None)
+        snapshot = plan.pop('snapshot')
+        if not plan['changes'] and plan['title'] == row['title']:
+            if source == destination:
+                plan['destination'] = source
+            return
+        # Bound memory to one PNG; do not hold Store.lock while recompressing.
+        saved, png, record = self._encode_named_pair(row, plan['title'], snapshot,
+                                                    source.read_bytes(), sidecar.read_bytes())
+        pair = staging.with_suffix('.png'), staging.with_suffix('.json')
+        pair[0].write_bytes(png)
+        pair[1].write_bytes(record)
+        plan.update(saved=saved, encoded=pair, draft=draft_role_edits(row, plan['changes'], snapshot))
+
+    def _revive_folders(self, conn, names):
+        removed = [n for n in self.get('removed_gallery_folders_v1', []) if n.casefold() not in names]
+        redirects = {k: v for k, v in self.get('gallery_folder_redirects_v1', {}).items() if k.casefold() not in names}
+        conn.executemany('INSERT OR REPLACE INTO state VALUES (?,?)',
+                         [('removed_gallery_folders_v1', dumps(removed)), ('gallery_folder_redirects_v1', dumps(redirects))])
+        conn.execute('UPDATE gallery_versions SET gallery=gallery+1, folders=folders+1')
+
+    def _commit_sort_groups(self, plans, targets, existing, cleanup_empty):
+        from gallery_folders import ensure_target_folder, cleanup_empty_after_change
+        from image_naming import StaleNamingInput, file_versions
+        moves, sources, items, cleaned = [], [], [], []
+
+        def move(before, after):
+            if after.exists() or after.is_symlink():
+                raise FileExistsError('目标位置已被占用，请刷新后重试')
+            before.rename(after)
+            moves.append((before, after))
+
+        with self.lock, ExitStack() as dirs:
+            root = self.folder_path('')
+            for name, path in targets.items():
+                if self.folder_path(name) != path or (name in existing and not path.is_dir()):
+                    raise StaleNamingInput('目标文件夹已变化，请刷新后重试')
+                dirs.enter_context(ensure_target_folder(self, name))
+            try:
+                with closing(sqlite3.connect(self.db)) as conn, conn:
+                    # Only explicitly requested creations can revive a deleted category.
+                    revived = {n.casefold() for name in targets.keys() - existing for n in (name, name.split('/')[0])}
+                    if revived:
+                        self._revive_folders(conn, revived)
+                    for plan in plans:
+                        row, paths, dest = plan['row'], plan['paths'], plan['destination']
+                        if self.image_paths(row) != paths or file_versions(paths) != plan['files']:
+                            raise StaleNamingInput('图片文件或位置已变化；未覆盖你的修改')
+                        filename = dest.relative_to(root).as_posix()
+                        self._commit_named_pair(conn, row, plan['title'], filename, plan['saved'], plan['draft'])
+                        folder = filename.rpartition('/')[0]
+                        state = {'status': 'classified', 'character': plan['role'], 'folder': folder,
+                                 'message': '已按 ' + plan['role'] + ' 归档到 ' + folder, 'source_mode': 'local',
+                                 'model': '', 'request_sent': False, 'updated': time.time()}
+                        conn.execute('INSERT OR REPLACE INTO state VALUES (?,?)',
+                                     ('image_character_sort:' + row['id'], dumps(state)))
+                        # Same-volume rename preserves original bytes and hard links, including
+                        # on exFAT where link() is unavailable. Never rewrite an original in place.
+                        for index, (old, new) in enumerate(((paths['image.png'], dest),
+                                                           (paths['parameters.json'], dest.with_suffix('.json')))):
+                            if plan['encoded']:
+                                staged = plan['encoded'][index]
+                                move(old, staged.with_suffix(staged.suffix + '.old'))
+                                move(staged, new)
+                            elif old != new:
+                                move(old, new)
+                        moved = paths['image.png'].parent != dest.parent
+                        if moved:
+                            sources.append(row['filename'].rpartition('/')[0])
+                        items.append({'id': row['id'], 'title': plan['title'], 'path': str(dest), 'folder': folder,
+                                      'auto_archived_to': folder if moved else '', 'renamed_roles': plan['changes'],
+                                      'character_sort': state})
+                    conn.execute('UPDATE gallery_versions SET characters=characters+1, sorts=sorts+1')
+                    if cleanup_empty:
+                        cleaned = cleanup_empty_after_change(self, conn, sources)
             except Exception:
-                if source_changed:
-                    if destination == source and source.name != destination.name:
-                        destination.rename(source)
-                        companion.rename(sidecar)
-                    source.write_bytes(original_png)
-                    sidecar.write_bytes(original_json)
-                for path in created:
-                    path.unlink(missing_ok=True)
+                for name in reversed(cleaned):
+                    self.folder_path(name).mkdir()
+                for before, after in reversed(moves):
+                    after.rename(before)
                 raise
+        return {'updated': len(items), 'archived': len(sources),
+                'role_updated': sum(bool(item['renamed_roles']) for item in items),
+                'cleaned_folders': cleaned, 'items': items}
 
     def image_paths(self, row):
         from gallery_folders import is_link
@@ -930,6 +1159,9 @@ class Workflows:
 class Api:
     def __init__(self, root):
         self._store = Store(root)
+        self._folder_cache = None
+        self._character_cache = None
+        self._sort_cache = None
         self._workflows = Workflows(self._store)
         self._window = None
         self._account = None
@@ -965,6 +1197,7 @@ class Api:
                 from image_prompt_versions import current
                 self._store.put('draft', current(self._store, iid))
         gallery_folder = self._store.get('gallery_folder', None)
+        gallery = self.gallery_snapshot('', False, gallery_folder)
         return {'version': VERSION, 'draft': self._store.get('draft', DEFAULT),
                 'advanced_prompts_enabled': self._store.get('advanced_prompts_enabled', False),
                 'concise_mode': bool(self._store.get('concise_mode_enabled', False)),
@@ -975,11 +1208,11 @@ class Api:
                 'ai_replace_clean': bool(self._store.get('ai_replace_clean_enabled', True)),
                 'ai_new_chat_replace_old': bool(self._store.get('ai_new_chat_replace_old', False)),
                 'draft_image_id': self._store.get('draft_image_id', None),
-                'presets': self.presets(), 'images': self.images('', False, gallery_folder),
-                'prompt_chunks': self.prompt_chunks(), 'image_lineages': self.image_lineages(),
+                'presets': self.presets(), 'images': gallery['images'], 'hasMore': gallery['hasMore'],
+                'prompt_chunks': self.prompt_chunks(), 'image_lineages': gallery['lineages'],
                 'send_filter': load_send_filter(self._store),
                 'workspace_send_filters': load_workspace_send_filters(self._store),
-                'folders': self.folders(), 'gallery_folder': gallery_folder, 'gallery_characters': self.gallery_characters(),
+                'folders': gallery['folders'], 'gallery_folder': gallery_folder, 'gallery_characters': gallery['characters'],
                 'archive_folder': self._store.get('archive_folder', None),
                 'archive_subfolder_mode': self._store.get('archive_subfolder_mode', False),
                 'auto_cleanup_empty_folders': self._store.get('auto_cleanup_empty_folders', None),
@@ -1101,6 +1334,12 @@ class Api:
     def continuous_last(self, workspace_id=None, pid=None, mode='continuous'):
         return self._continuous.last(workspace_id, pid, mode)
 
+    def continuous_apply_steps(self, run_id, steps):
+        return self._continuous.apply_steps(run_id, steps)
+
+    def continuous_run(self, run_id):
+        return self._continuous.run_details(run_id)
+
     def ai_workspace_state(self, workspace_id):
         return self._ai.workspace_state(workspace_id)
 
@@ -1153,17 +1392,18 @@ class Api:
         if item is None:
             raise ValueError('快捷预设不存在')
         selection = validate_selection(self._ai, item['selection'])
-        with self._ai.lock, self._store.lock:
-            current = next((x for x in read(self._store)['presets'] if x['id'] == iid), None)
-            if current != item:
-                raise ValueError('预设已修改或删除，请重新选择')
+        with self._ai.lock:
             state = self._ai.workspace_state(workspace_id, inherit_preset=False)
-            pid = selection.pop('pid')
-            state['active'] = pid
-            state['profiles'][pid] = selection
-            saved = self._ai.save_workspace(workspace_id, state)
-            set_default(self._store, iid)
-            return {'state': saved, 'instruction': item['instruction'], 'default_preset': iid}
+            with self._store.lock:
+                current = next((x for x in read(self._store)['presets'] if x['id'] == iid), None)
+                if current != item:
+                    raise ValueError('预设已修改或删除，请重新选择')
+                pid = selection.pop('pid')
+                state['active'] = pid
+                state['profiles'][pid] = selection
+                saved = self._ai._save_workspace_locked(workspace_id, state)
+                set_default(self._store, iid)
+                return {'state': saved, 'instruction': item['instruction'], 'default_preset': iid}
 
     def ai_default_instruction(self, workspace_id):
         import chat_sessions
@@ -1211,6 +1451,9 @@ class Api:
 
     def ai_save_profile(self, value):
         return self._ai.save_profile(value)
+
+    def ai_test_profile(self, value):
+        return self._ai.ai_test_profile(value)
 
     def ai_delete_profile(self, pid):
         return self._ai.delete_profile(pid)
@@ -1400,16 +1643,42 @@ class Api:
             raise ValueError('命中已有文件夹自动改名选项须为布尔值')
         return enabled
 
-    def _rename_to_folder_role(self, image_id, title, folder, snapshot=None):
-        base_title, suffix = title, 1
+    def _naming_folders(self):
+        with self._store.lock:
+            rows = self._gallery_folders(self._store.gallery_versions()['folders'], False)
+        return [row['name'] for row in rows if row['name']]
+
+    def _naming_input(self, image_id, source_mode, action):
+        from image_naming import naming_rows, file_versions, effective_image_snapshot
+        with self._store.lock:
+            rows = naming_rows(self._store, [image_id])
+            if not rows:
+                raise ValueError(f'要{action}的图片已删除')
+            row = rows[0]
+            paths = self._store.image_paths(row)
+            if not paths['image.png'].is_file():
+                raise ValueError(f'要{action}的图片文件缺失，原名称未修改')
+            row['files'] = file_versions(paths)
+            if source_mode == 'image':
+                row['png'] = paths['image.png'].read_bytes()
+        return row, effective_image_snapshot(row), row.get('png')
+
+    def _rename_to_folder_role(self, row, title, folder, snapshot=None, changes=(), *, create_folder=False, numbers=None):
+        base_title = title
+        key = (Path(row['filename']).parent if folder is None else Path(folder), title.casefold())
+        suffix = numbers.get(key, 1) if numbers is not None else 1
         while True:
-            try:
-                self._store.rename_image(image_id, title, folder=folder, snapshot=snapshot)
-                return title
-            except FileExistsError:
-                suffix += 1
+            if suffix > 1:
                 tail = '（' + str(suffix) + '）'
                 title = base_title[:120-len(tail)].rstrip(' .') + tail
+            try:
+                item = self._store.rename_image(row['id'], title, folder, snapshot, before=row, changes=changes,
+                                                create_folder=create_folder)
+                if numbers is not None:
+                    numbers[key] = suffix + 1
+                return item
+            except FileExistsError:
+                suffix += 1
 
     def character_sort_statuses(self):
         from image_naming import unrecognized_character_message
@@ -1451,7 +1720,7 @@ class Api:
         if not source_folder or source_folder.casefold() == target_folder.casefold() or not self._store.cleanup_enabled(cleanup_empty):
             return []
         from gallery_folders import cleanup_empty_after_change
-        with closing(sqlite3.connect(self._store.db)) as conn, conn:
+        with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
             return cleanup_empty_after_change(self._store, conn, [source_folder])
 
     def ai_sort_image_by_character(self, pid, image_id, model, reasoning, request_id, source_mode='auto', chatgpt_profile_id=None, workspace_id=None, auto_rename_folder_role=None, cleanup_empty=None):
@@ -1463,19 +1732,14 @@ class Api:
         auto_rename_folder_role = self._folder_role_rename_enabled(auto_rename_folder_role)
         from image_naming import character_sort_input, resolve_character_source, has_character_sort_hints, unrecognized_character_message, library_naming_context
         from gallery_folders import removed_category, ensure_target_folder
+        from image_naming import StaleNamingInput, is_placeholder_character_name, file_versions, naming_rows
         if not isinstance(image_id, str) or not image_id or workspace_id != 'image:' + image_id:
             raise ValueError('角色归档请求必须属于对应图片工作区')
         try:
             source_mode = resolve_character_source(source_mode, self._ai.image_input_support(pid,model,chatgpt_profile_id) if source_mode != 'prompt' else None)
-            with self._store.lock:
-                rows = self._store.run('SELECT id,title,filename,snapshot FROM images WHERE id=?', (image_id,))
-                if not rows:
-                    raise ValueError('要归档的图片已删除')
-                before = rows[0]
-                snapshot = json.loads(before['snapshot'])
-                data = self._store.image_paths(before)['image.png'].read_bytes() if source_mode == 'image' else None
-                folders = [folder['name'] for folder in self.folders() if folder['name']]
-                naming_ctx = library_naming_context(self._store, image_id, snapshot)
+            before, snapshot, data = self._naming_input(image_id, source_mode, '归档')
+            folders = self._naming_folders()
+            naming_ctx = library_naming_context(self._store, image_id, snapshot)
             content, attachments = character_sort_input(snapshot, data)
             if naming_ctx['hint_text']:
                 content += naming_ctx['hint_text']
@@ -1489,45 +1753,50 @@ class Api:
                 trace.finish('ready', '本图无可用身份线索，未发送 AI 请求')
             result = dict(suggestion, image_id=image_id,title=before['title'],classified=False,renamed=False,source_mode=source_mode,request_sent=request_sent)
             status = 'skipped'
-            with self._store.lock:
-                rows = self._store.run('SELECT id,title,filename,snapshot FROM images WHERE id=?', (image_id,))
-                if not rows:
-                    result['message'] = '图片已删除；未修改其他图片'
-                elif any(rows[0][key] != before[key] for key in ('title', 'filename', 'snapshot')):
-                    result['message'] = '图片名称或位置已变化；未覆盖你的修改'
-                elif suggestion['character'] and removed_category(self._store, suggestion['folder']):
-                    result['message'] = '目标分类已删除；保留归档建议，未重建文件夹或移动图片'
-                elif not suggestion['character']:
+            existing = next((name for name in folders if name.casefold() == suggestion['folder'].casefold()), None)
+            folder = suggestion['folder']
+            source_folder = Path(before['filename']).parent.as_posix()
+            source_folder = '' if source_folder == '.' else source_folder
+            try:
+                if not suggestion['character']:
                     status = 'unrecognized'
                     result['message'] = unrecognized_character_message(source_mode, suggestion.get('reason', ''))
+                elif auto_rename_folder_role and existing and self._store.folder_path(existing).is_dir():
+                    changes = []
+                    if snapshot['characters'] and is_placeholder_character_name(snapshot['characters'][0]['name']):
+                        role = snapshot['characters'][0]
+                        changes.append({'index': 0, 'before': role['name'], 'after': existing.split('/')[0]})
+                        role['name'] = changes[0]['after']
+                    item = self._rename_to_folder_role(before, existing.split('/')[-1], folder,
+                                                       snapshot if changes else None, changes)
+                    cleaned = self._cleanup_source_after_move(source_folder, folder, cleanup_empty)
+                    result.update(renamed=True, title=item['title'], role_changes=changes, image=item,
+                                  role_name_change=changes[0] if changes else None, cleaned_folders=cleaned)
                 else:
-                    existing = next((name for name in folders if name.casefold() == suggestion['folder'].casefold()), None)
-                    rename_role = auto_rename_folder_role and existing is not None and self._store.folder_path(existing).is_dir()
-                    source_folder = Path(before['filename']).parent.as_posix()
-                    source_folder = '' if source_folder == '.' else source_folder
-                    with ensure_target_folder(self._store, suggestion['folder']):
-                        if rename_role:
-                            from image_naming import is_placeholder_character_name
-                            updated = copy.deepcopy(snapshot)
-                            role_change = None
-                            if updated['characters'] and is_placeholder_character_name(updated['characters'][0]['name']):
-                                root_name = existing.split('/')[0]
-                                role_change = {'before': updated['characters'][0]['name'], 'after': root_name}
-                                updated['characters'][0]['name'] = root_name
-                            title = self._rename_to_folder_role(image_id, existing.split('/')[-1], suggestion['folder'], updated if role_change else None)
-                            cleaned = self._cleanup_source_after_move(source_folder, suggestion['folder'], cleanup_empty)
-                            result.update(renamed=True, title=title, role_name_change=role_change, cleaned_folders=cleaned)
-                        else:
-                            self._store.move_images([image_id], suggestion['folder'], number_conflicts=True, cleanup_empty=cleanup_empty)
-                            result['cleaned_folders'] = ([source_folder] if source_folder and self._store.cleanup_enabled(cleanup_empty) and not self._store.folder_path(source_folder).exists() else [])
-                        status = 'classified'
-                        result.update(classified=True,message='已按 '+suggestion['character']+' 归档到 '+suggestion['folder'])
+                    with self._store.lock:
+                        rows = naming_rows(self._store, [image_id])
+                        if not rows:
+                            raise StaleNamingInput('图片已删除；未修改其他图片')
+                        if (any(rows[0][key] != before[key] for key in rows[0])
+                                or file_versions(self._store.image_paths(rows[0])) != before['files']):
+                            raise StaleNamingInput('图片、角色或提示词版本已变化；未覆盖你的修改')
+                        if removed_category(self._store, folder):
+                            raise StaleNamingInput('目标分类已删除；保留归档建议，未重建文件夹或移动图片')
+                        with ensure_target_folder(self._store, folder):
+                            moved, = self._store.move_images([image_id], folder, number_conflicts=True, cleanup_empty=cleanup_empty)
+                        result['cleaned_folders'] = ([source_folder] if source_folder and self._store.cleanup_enabled(cleanup_empty) and not self._store.folder_path(source_folder).exists() else [])
+                        result['image'] = dict(moved, title=before['title'])
+                if suggestion['character']:
+                    status = 'classified'
+                    result.update(classified=True, message='已按 '+suggestion['character']+' 归档到 '+folder)
+            except StaleNamingInput as conflict:
+                result['message'] = str(conflict)
+            with self._store.lock:
                 result['classification'] = self._record_character_sort(image_id, {'status':status,'message':result['message'],
                     'source_mode':source_mode,'model':model,'request_id':request_id,'character':suggestion['character'],'folder':suggestion['folder'],'reason':suggestion.get('reason', ''),'request_sent':request_sent})
                 if result['classified']:
                     from image_processing import record_success
                     record_success(self._store, image_id, 'character', model, request_id)
-                    result['image'] = self.image(image_id)
         except Exception as error:
             self._record_character_sort(image_id, {'status':'error','message':str(error),'source_mode':source_mode,'model':model,'request_id':request_id})
             state = self._ai.request_status(pid, request_id, workspace_id)
@@ -1546,20 +1815,14 @@ class Api:
         auto_rename_folder_role = self._folder_role_rename_enabled(auto_rename_folder_role)
         from image_naming import (image_input, prompt_input, resolve_character_source,
                                   library_naming_context, is_placeholder_character_name)
-        from gallery_folders import removed_category, ensure_target_folder
+        from image_naming import StaleNamingInput
         if not isinstance(image_id, str) or not image_id or workspace_id != 'image:' + image_id:
             raise ValueError('整理请求必须属于对应图片工作区')
         source_mode = resolve_character_source(source_mode, self._ai.image_input_support(pid, model, chatgpt_profile_id) if source_mode != 'prompt' else None)
-        with self._store.lock:
-            rows = self._store.run('SELECT id,title,filename,snapshot FROM images WHERE id=?', (image_id,))
-            if not rows:
-                raise ValueError('要整理的图片已删除')
-            before = rows[0]
-            snapshot = json.loads(before['snapshot'])
-            source = self._store.image_paths(before)['image.png'].read_bytes() if source_mode == 'image' else snapshot
-            folders = [folder['name'] for folder in self.folders() if folder['name']]
-            naming_ctx = library_naming_context(self._store, image_id, snapshot)
-        content, attachments = image_input(source) if source_mode == 'image' else prompt_input(source)
+        before, snapshot, data = self._naming_input(image_id, source_mode, '整理')
+        folders = self._naming_folders()
+        naming_ctx = library_naming_context(self._store, image_id, snapshot)
+        content, attachments = image_input(data) if source_mode == 'image' else prompt_input(snapshot)
         primary_hint = naming_ctx['primary_hint']
         slot_matches = naming_ctx['slot_matches']
         if primary_hint:
@@ -1568,48 +1831,42 @@ class Api:
             content += naming_ctx['hint_text']
         suggestion = self._ai.name_image(pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id,workspace_id,folders=folders,**({'naming_folders': folders} if auto_rename_folder_role else {}))
         result = dict(suggestion, image_id=image_id,old_title=before['title'],renamed=False,organized=False)
+        title = suggestion['title']
+        existing = next((name for name in folders if name.casefold() == suggestion['folder'].casefold()), None)
+        if auto_rename_folder_role and existing is not None and self._store.folder_path(existing).is_dir():
+            role = existing.split('/')[-1]
+            if role.casefold() not in title.casefold():
+                title = (role + ' - ' + title)[:120].rstrip(' .')
+        # Draft names are hints, not permission to overwrite a manual override.
+        updated = json.loads(before['snapshot'])
+        suggested_chars = list(suggestion.get('characters') or [])
+        role_changes = []
+        for idx, ch in enumerate(updated.get('characters', [])):
+            new_name = suggested_chars[idx] if idx < len(suggested_chars) else ''
+            if not new_name and idx in slot_matches and is_placeholder_character_name(ch.get('name', '')):
+                folder_root = suggestion['folder'].split('/')[0].casefold() if suggestion.get('folder') else ''
+                if idx > 0 or not folder_root or folder_root == slot_matches[idx].casefold():
+                    new_name = slot_matches[idx]
+            if not new_name and idx == 0 and auto_rename_folder_role and existing is not None and self._store.folder_path(existing).is_dir() and is_placeholder_character_name(ch.get('name', '')):
+                new_name = existing.split('/')[0]
+            if new_name and new_name.casefold() != str(ch.get('name', '')).strip().casefold():
+                role_changes.append({'index': idx, 'before': ch.get('name', ''), 'after': new_name})
+                ch['name'] = new_name
+        source_folder = Path(before['filename']).parent.as_posix()
+        source_folder = '' if source_folder == '.' else source_folder
         try:
+            item = self._rename_to_folder_role(before, title, suggestion['folder'],
+                                               updated if role_changes else None, role_changes, create_folder=True)
+            cleaned = self._cleanup_source_after_move(source_folder, suggestion['folder'], cleanup_empty)
+            slot0_change = next((c for c in role_changes if c['index'] == 0), None)
+            result.update(renamed=True, organized=True, title=item['title'], cleaned_folders=cleaned,
+                          role_changes=role_changes, role_name_change=slot0_change, image=item,
+                          message='已命名并归档到 '+suggestion['folder'])
+            from image_processing import record_success
             with self._store.lock:
-                rows = self._store.run('SELECT id,title,filename FROM images WHERE id=?', (image_id,))
-                if not rows:
-                    result['message'] = '图片已删除；未修改其他图片'
-                elif any(rows[0][key] != before[key] for key in ('title', 'filename')):
-                    result['message'] = '图片名称或位置已变化；未覆盖你的修改'
-                elif removed_category(self._store, suggestion['folder']):
-                    result['message'] = '目标分类已删除；保留命名分类建议，未重建文件夹或修改图片'
-                else:
-                    title = suggestion['title']
-                    existing = next((name for name in folders if name.casefold() == suggestion['folder'].casefold()), None)
-                    if auto_rename_folder_role and existing is not None and self._store.folder_path(existing).is_dir():
-                        role = existing.split('/')[-1]
-                        if role.casefold() not in title.casefold():
-                            title = (role + ' - ' + title)[:120].rstrip(' .')
-                    updated = copy.deepcopy(snapshot)
-                    suggested_chars = list(suggestion.get('characters') or [])
-                    role_changes = []
-                    for idx, ch in enumerate(updated.get('characters', [])):
-                        new_name = suggested_chars[idx] if idx < len(suggested_chars) else ''
-                        if not new_name and idx in slot_matches and is_placeholder_character_name(ch.get('name', '')):
-                            folder_root = suggestion['folder'].split('/')[0].casefold() if suggestion.get('folder') else ''
-                            if idx > 0 or not folder_root or folder_root == slot_matches[idx].casefold():
-                                new_name = slot_matches[idx]
-                        if not new_name and idx == 0 and auto_rename_folder_role and existing is not None and self._store.folder_path(existing).is_dir() and is_placeholder_character_name(ch.get('name', '')):
-                            new_name = existing.split('/')[0]
-                        if new_name and new_name.casefold() != str(ch.get('name', '')).strip().casefold():
-                            role_changes.append({'index': idx, 'before': ch.get('name', ''), 'after': new_name})
-                            ch['name'] = new_name
-                    source_folder = Path(before['filename']).parent.as_posix()
-                    source_folder = '' if source_folder == '.' else source_folder
-                    with ensure_target_folder(self._store, suggestion['folder']):
-                        result['title'] = self._rename_to_folder_role(image_id, title, suggestion['folder'], updated if role_changes else None)
-                        if role_changes:
-                            self._sync_image_draft_role_names(image_id, updated)
-                        cleaned = self._cleanup_source_after_move(source_folder, suggestion['folder'], cleanup_empty)
-                    slot0_change = next((c for c in role_changes if c['index'] == 0), None)
-                    result.update(renamed=True,organized=True,cleaned_folders=cleaned,role_changes=role_changes,
-                                  role_name_change=slot0_change,image=self.image(image_id),message='已命名并归档到 '+suggestion['folder'])
-                    from image_processing import record_success
-                    record_success(self._store, image_id, 'organize', model, request_id)
+                record_success(self._store, image_id, 'organize', model, request_id)
+        except StaleNamingInput as conflict:
+            result['message'] = str(conflict)
         except Exception as error:
             self._ai.applied(pid,request_id,False,'整理保存失败：'+str(error),workspace_id)
             raise
@@ -1628,45 +1885,23 @@ class Api:
             raise ValueError('命名请求必须属于对应图片工作区')
         if source_mode not in ('image', 'prompt'):
             raise ValueError('请选择按图片或按提示词命名')
-        with self._store.lock:
-            rows = self._store.run('SELECT id,title,filename,snapshot FROM images WHERE id=?', (image_id,))
-            if not rows:
-                raise ValueError('要命名的图片已删除，请重新选择图片')
-            before = rows[0]
-            path = self._store.image_paths(before)['image.png']
-            if not path.is_file():
-                raise ValueError('要命名的图片文件缺失，原名称未修改')
-            snapshot = json.loads(before['snapshot'])
-            source = path.read_bytes() if source_mode == 'image' else snapshot
-            folders = [folder['name'] for folder in self.folders() if folder['name']] if auto_rename_folder_role else None
-            naming_ctx = library_naming_context(self._store, image_id, snapshot)
-        content, attachments = image_input(source) if source_mode == 'image' else prompt_input(source)
+        from image_naming import StaleNamingInput
+        before, snapshot, data = self._naming_input(image_id, source_mode, '命名')
+        folders = self._naming_folders() if auto_rename_folder_role else None
+        naming_ctx = library_naming_context(self._store, image_id, snapshot)
+        content, attachments = image_input(data) if source_mode == 'image' else prompt_input(snapshot)
         if naming_ctx['hint_text']:
             content += naming_ctx['hint_text']
         title = self._ai.name_image(pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id,workspace_id,**({'naming_folders': folders} if auto_rename_folder_role else {}))
         result = {'image_id':image_id,'title':title,'old_title':before['title'],'source_mode':source_mode,'renamed':False}
         try:
+            item = self._rename_to_folder_role(before, title, None)
+            result.update(title=item['title'], renamed=True, image=item, message='图片名称已更新')
+            from image_processing import record_success
             with self._store.lock:
-                rows = self._store.run('SELECT id,title,filename FROM images WHERE id=?', (image_id,))
-                if not rows:
-                    result['message'] = '图片已删除；AI 建议名称已保留，未修改其他图片'
-                elif any(rows[0][key] != before[key] for key in ('title', 'filename')):
-                    result['message'] = '图片名称或位置已变化；AI 建议名称已保留，未覆盖你的修改'
-                elif not self._store.image_paths(rows[0])['image.png'].is_file():
-                    result['message'] = '图片文件已缺失；AI 建议名称已保留，原名称未修改'
-                else:
-                    base_title, suffix = title, 1
-                    while True:
-                        try:
-                            self._store.rename_image(image_id, title)
-                            result.update(title=title,renamed=True,image=self.image(image_id),message='图片名称已更新')
-                            from image_processing import record_success
-                            record_success(self._store, image_id, 'name', model, request_id)
-                            break
-                        except FileExistsError:
-                            suffix += 1
-                            tail = '（' + str(suffix) + '）'
-                            title = base_title[:120-len(tail)].rstrip(' .') + tail
+                record_success(self._store, image_id, 'name', model, request_id)
+        except StaleNamingInput as conflict:
+            result['message'] = str(conflict)
         except Exception as error:
             self._ai.applied(pid,request_id,False,'命名保存失败：'+str(error),workspace_id)
             raise
@@ -1800,7 +2035,7 @@ class Api:
                 **self._store.get('workspace_ui', {'left': 0.24, 'right': 0.34, 'core_open': False})}
 
     def gallery_view(self):
-        return self._store.get('gallery_view', {'height': 0.4, 'thumb_size': 88})
+        return self._store.get('gallery_view', {'height': 0.36, 'thumb_size': 144})
 
     def save_concise_workspace_ui(self, value):
         if (not isinstance(value, dict) or set(value) != {'left', 'right'}
@@ -1812,10 +2047,11 @@ class Api:
         return value
 
     def save_gallery_view(self, value):
-        if (not isinstance(value, dict) or set(value) not in ({'height', 'thumb_size'}, {'height', 'thumb_size', 'collapsed'})
+        if (not isinstance(value, dict) or not {'height', 'thumb_size'} <= value.keys() <= {'height', 'thumb_size', 'collapsed', 'width'}
+                or ('width' in value and (type(value['width']) not in (int, float) or not 0.2 <= value['width'] <= 0.8))
                 or ('collapsed' in value and type(value['collapsed']) is not bool)
                 or type(value['height']) not in (int, float) or not 0.15 <= value['height'] <= 0.78
-                or type(value['thumb_size']) is not int or not 64 <= value['thumb_size'] <= 240):
+                or type(value['thumb_size']) is not int or not 64 <= value['thumb_size'] <= 280):
             raise ValueError('图库布局设置无效')
         self._store.put('gallery_view', value)
         return value
@@ -1823,12 +2059,12 @@ class Api:
     def workspace_tabs(self):
         with self._store.lock:
             value = self._store.get('workspace_tabs_v2', {'ids': [], 'active': None})
-            rows = {row['id']: row for row in self._store.run('SELECT id, title FROM images')}
-            current = {'ids': [iid for iid in value['ids'] if iid in rows],
-                       'active': value['active'] if value['active'] in rows else None}
+            titles = self.image_titles(value['ids'] + ([value['active']] if value['active'] else []))
+            current = {'ids': [iid for iid in value['ids'] if iid in titles],
+                       'active': value['active'] if value['active'] in titles else None}
             if current != value:
                 self._store.put('workspace_tabs_v2', current)
-            return {'images': [rows[iid] for iid in current['ids']], 'active': current['active']}
+            return {'images': [{'id': iid, 'title': titles[iid]} for iid in current['ids']], 'active': current['active']}
 
     def save_workspace_tabs(self, value):
         if not isinstance(value, dict) or set(value) != {'ids', 'active'}:
@@ -1838,7 +2074,8 @@ class Api:
                 or len(ids) != len(set(ids)) or (active is not None and (not isinstance(active, str) or not active))):
             raise ValueError('工作区标签无效')
         with self._store.lock:
-            existing = {row['id'] for row in self._store.run('SELECT id FROM images')}
+            existing = {row['id'] for row in self._store.run(
+                'SELECT id FROM images WHERE id IN (SELECT value FROM json_each(?))', (dumps([*ids, active]),))}
             current = {'ids': [iid for iid in ids if iid in existing],
                        'active': active if active in existing else None}
             self._store.put('workspace_tabs_v2', current)
@@ -1865,29 +2102,29 @@ class Api:
         from precise_reference import validate_references
         draft.setdefault('precise_references', [])
         validate_references(draft['precise_references'])
-        with self._store.lock:
-            enabled = self._store.get('advanced_prompts_enabled', False) if advanced_enabled is None else advanced_enabled
-            original_key = 'image_draft:' + image_id if image_id is not None else 'ordinary_draft'
-            before = self._store.get(original_key, self._store.get('draft', DEFAULT))
-            if image_id is not None and not self._store.run('SELECT id FROM images WHERE id=?', (image_id,)):
-                active = self._store.get('draft_image_id', None)
-                if active == image_id:
-                    with closing(sqlite3.connect(self._store.db)) as conn, conn:
-                        self._store._detach_deleted_draft(conn, [image_id])
-                elif active is not None or self._store.get('detached_draft_image_id', None) != image_id:
+        with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
+            store = _DraftTransaction(conn)
+            enabled = store.get('advanced_prompts_enabled', False) if advanced_enabled is None else advanced_enabled
+            if image_id is not None and not store.run('SELECT id FROM images WHERE id=?', (image_id,)):
+                active = store.get('draft_image_id', None)
+                if active != image_id and (active is not None or store.get('detached_draft_image_id', None) != image_id):
                     return {'saved': False, 'image_id': None}
+                if active == image_id:
+                    store.put('ordinary_draft', store.get('draft', DEFAULT))
                 image_id = None
-                before = self._store.get('ordinary_draft', self._store.get('draft', DEFAULT))
             if image_id is not None:
                 from image_prompt_versions import save
-                draft, prompt_changed, prompt_refreshed = save(self._store, image_id, draft, enabled)
+                draft, prompt_changed, prompt_refreshed = save(store, image_id, draft, enabled)
             else:
+                before = store.get('ordinary_draft', None)
+                if before is None:
+                    before = store.get('draft', DEFAULT)
                 validate_core_change(before, draft, enabled)
-            key = 'image_draft:' + image_id if image_id is not None else 'ordinary_draft'
-            self._store.put(key, draft)
-            self._store.put('draft', draft)
-            self._store.put('draft_image_id', image_id)
-            self._store.put('detached_draft_image_id', None)
+                store.put('ordinary_draft', draft)
+            store.put('draft', draft)
+            store.put('draft_image_id', image_id)
+            store.put('detached_draft_image_id', None)
+            store.flush()
         result = {'saved': True, 'image_id': image_id}
         if image_id is not None:
             result.update(prompt_version=draft['prompt_version'], prompt_revision=draft['prompt_revision'], prompt_digest=draft['prompt_digest'], prompt_changed=prompt_changed, prompt_refreshed=prompt_refreshed)
@@ -1910,25 +2147,13 @@ class Api:
         """Browse and activate a prompt branch atomically, without a checkpoint."""
         from image_prompt_versions import current, switch
         with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
-            # Reuse the existing branch contract on this transaction's connection.
-            class TransactionStore:
-                def run(self, sql, args=()):
-                    cursor = conn.execute(sql, args)
-                    return [dict(zip([col[0] for col in cursor.description], row)) for row in cursor.fetchall()]
-
-                def get(self, key, default=None):
-                    row = conn.execute('SELECT value FROM state WHERE key=?', (key,)).fetchone()
-                    return json.loads(row[0]) if row else default
-
-                def put(self, key, value):
-                    conn.execute('INSERT OR REPLACE INTO state VALUES (?,?)', (key, dumps(value)))
-
-            store = TransactionStore()
+            store = _DraftTransaction(conn)
             draft = current(store, iid) if version is None else switch(store, iid, version)
             draft.pop('workflow', None)
-            conn.executemany('INSERT OR REPLACE INTO state VALUES (?,?)',
-                             [('draft', dumps(draft)), ('draft_image_id', dumps(iid)),
-                              ('detached_draft_image_id', 'null')])
+            store.put('draft', draft)
+            store.put('draft_image_id', iid)
+            store.put('detached_draft_image_id', None)
+            store.flush()
         return draft
 
     def load_image_draft(self, iid):
@@ -2114,13 +2339,14 @@ class Api:
         return self.presets()
 
     def folders(self):
-        from gallery_folders import folder_names, empty_folders
         with self._store.lock:
-            counts = {r['folder'].casefold(): r['count'] for r in self._store.run(
-                f'SELECT {FOLDER_SQL} AS folder,COUNT(*) AS count FROM images GROUP BY folder')}
-            names = [''] + folder_names(self._store)
-            empty = set(empty_folders(self._store))
-            return [{'name': name, 'count': counts.get(name.casefold(), 0), 'empty': name in empty} for name in names]
+            return self._gallery_folders(self._store.gallery_versions()['folders'], True)
+
+    def _gallery_folders(self, version, force):
+        from gallery_folders import folder_listing
+        if force or self._folder_cache is None or self._folder_cache[0] != version:
+            self._folder_cache = (version, folder_listing(self._store))
+        return self._folder_cache[1]
 
     def rename_folder(self, old_name, new_name):
         from gallery_folders import rename_folder
@@ -2131,8 +2357,7 @@ class Api:
         return merge_folders(self._store, source_name, target_name)
 
     def empty_folders(self):
-        from gallery_folders import empty_folders
-        return empty_folders(self._store)
+        return [row['name'] for row in self.folders() if row['empty']]
 
     def cleanup_empty_folders(self, names=None):
         from gallery_folders import cleanup_empty_folders
@@ -2184,10 +2409,7 @@ class Api:
                 created.append(path)
                 names = {name.casefold(), name.split('/')[0].casefold()}
                 with closing(sqlite3.connect(self._store.db)) as conn, conn:
-                    deleted = [n for n in self._store.get('removed_gallery_folders_v1', []) if n.casefold() not in names]
-                    redirects = {key: value for key, value in self._store.get('gallery_folder_redirects_v1', {}).items() if key not in names}
-                    conn.executemany('INSERT OR REPLACE INTO state VALUES (?,?)',
-                                     [('removed_gallery_folders_v1', dumps(deleted)), ('gallery_folder_redirects_v1', dumps(redirects))])
+                    self._store._revive_folders(conn, names)
             except Exception:
                 for directory in reversed(created):
                     directory.rmdir()
@@ -2225,75 +2447,57 @@ class Api:
         self._store.rename_image(iid, name)
         return self.image(iid)
 
-    def _sync_image_draft_role_names(self, image_id, updated_snapshot):
-        updated_chars = updated_snapshot.get('characters', []) or []
-        if not updated_chars:
-            return
-        with self._store.lock:
-            for key in ('image_draft:' + image_id, 'draft'):
-                if key == 'draft' and self._store.get('draft_image_id', None) != image_id:
-                    continue
-                draft = self._store.get(key, None)
-                if not isinstance(draft, dict) or not isinstance(draft.get('characters'), list):
-                    continue
-                changed = False
-                while len(draft['characters']) < len(updated_chars):
-                    draft['characters'].append({'name': '', 'positive': '', 'negative': '', 'centers': [{'x': 0.5, 'y': 0.5}]})
-                    changed = True
-                for idx, ch in enumerate(updated_chars):
-                    new_name = str(ch.get('name', '')).strip()
-                    if new_name and new_name != str(draft['characters'][idx].get('name', '')).strip():
-                        draft['characters'][idx]['name'] = new_name
-                        changed = True
-                if changed:
-                    self._store.put(key, draft)
+    def _save_local_name(self, row, title, folder, move_to, updated, changes, cleanup_empty, numbers):
+        item = self._rename_to_folder_role(row, title, move_to, updated if changes else None, changes, numbers=numbers)
+        cleaned = self._cleanup_source_after_move(folder, move_to, cleanup_empty) if move_to else []
+        item.update(renamed_roles=changes, auto_archived_to=move_to or '', cleaned_folders=cleaned)
+        return item
 
-    def _apply_prompt_auto_name(self, iid, profiles, folders, cleanup_empty=None):
-        from image_naming import effective_image_snapshot, resolve_prompt_characters_and_title
+    def _apply_prompt_auto_name(self, row, profiles, folders, cleanup_empty, numbers):
+        from image_naming import effective_image_snapshot, resolve_prompt_characters_and_title, file_versions
         from gallery_folders import removed_category
-        with self._store.lock:
-            rows = self._store.run('SELECT id, title, filename, snapshot FROM images WHERE id=?', (iid,))
-            if not rows:
-                raise ValueError('图片记录不存在')
-            row = rows[0]
-            if not self._store.image_paths(row)['image.png'].is_file():
-                raise ValueError('图片文件缺失，无法按提示词命名')
-            parent = Path(row['filename']).parent.as_posix()
-            folder = '' if parent == '.' else parent
-            effective_snap = effective_image_snapshot(self._store, iid, json.loads(row['snapshot']))
-            updated, title, recognized, role_changes = resolve_prompt_characters_and_title(effective_snap, profiles, folder)
-            move_to = None
-            if recognized:
-                first_role = recognized[0]
-                current_root = folder.split('/')[0].casefold() if folder else ''
-                existing = next((name for name in folders if name.casefold() == first_role.casefold()), None)
-                if existing and current_root != first_role.casefold() and not removed_category(self._store, existing) and self._store.folder_path(existing).is_dir():
-                    move_to = existing
-            self._rename_to_folder_role(iid, title, move_to, snapshot=updated if role_changes else None)
-            if role_changes:
-                self._sync_image_draft_role_names(iid, updated)
-            cleaned = self._cleanup_source_after_move(folder, move_to, cleanup_empty) if move_to else []
-            item = dict(self.image(iid), renamed_roles=role_changes, auto_archived_to=move_to or '', cleaned_folders=cleaned)
-            return item
+        paths = self._store.image_paths(row)
+        if not paths['image.png'].is_file():
+            raise ValueError('图片文件缺失，无法按提示词命名')
+        row['files'] = file_versions(paths)
+        parent = Path(row['filename']).parent.as_posix()
+        folder = '' if parent == '.' else parent
+        effective_snap = effective_image_snapshot(row)
+        updated, title, recognized, role_changes = resolve_prompt_characters_and_title(effective_snap, profiles, folder)
+        move_to = None
+        if recognized:
+            first_role = recognized[0]
+            current_root = folder.split('/')[0].casefold() if folder else ''
+            existing = folders.get(first_role.casefold())
+            if existing and current_root != first_role.casefold() and not removed_category(self._store, existing) and self._store.folder_path(existing).is_dir():
+                move_to = existing
+        item = self._save_local_name(row, title, folder, move_to, updated, role_changes, cleanup_empty, numbers)
+        return item, updated if role_changes else json.loads(row['snapshot'])
 
     def auto_name_image_from_prompt(self, iid, cleanup_empty=None):
-        from image_naming import build_character_prompt_profiles
-        with self._store.lock:
-            profiles = build_character_prompt_profiles(self._store, exclude_image_id=iid)
-            folders = [folder['name'] for folder in self.folders() if folder['name']]
-        return self._apply_prompt_auto_name(iid, profiles, folders, cleanup_empty)
+        from image_naming import build_character_prompt_profiles, naming_rows
+        rows = naming_rows(self._store, [iid])
+        if not rows:
+            raise ValueError('图片记录不存在')
+        profiles = build_character_prompt_profiles(self._store, exclude_image_id=iid)
+        folders = {name.casefold(): name for name in self._naming_folders()}
+        item, snapshot = self._apply_prompt_auto_name(rows[0], profiles, folders, cleanup_empty, None)
+        return dict(item, snapshot=snapshot)
 
     def batch_auto_name_from_prompt(self, ids, cleanup_empty=None):
-        from image_naming import build_character_prompt_profiles
+        from image_naming import naming_index, naming_rows
         if not isinstance(ids, list) or not ids or any(not isinstance(iid, str) or not iid for iid in ids):
             raise ValueError('请选择要按提示词命名的图片')
         unique_ids = list(dict.fromkeys(ids))
-        with self._store.lock:
-            profiles = build_character_prompt_profiles(self._store)
-            folders = [folder['name'] for folder in self.folders() if folder['name']]
+        rows = {r['id']: r for r in naming_rows(self._store, unique_ids)}
+        if len(rows) != len(unique_ids):
+            raise ValueError('图片记录不存在')
+        index = naming_index(self._store)
+        folders = {name.casefold(): name for name in self._naming_folders()}
+        numbers = {}
         items, cleaned_all, archived, role_updated = [], [], 0, 0
         for iid in unique_ids:
-            item = self._apply_prompt_auto_name(iid, profiles, folders, cleanup_empty)
+            item, _ = self._apply_prompt_auto_name(rows[iid], index.profiles(iid), folders, cleanup_empty, numbers)
             items.append(item)
             if item.get('auto_archived_to'):
                 archived += 1
@@ -2305,8 +2509,57 @@ class Api:
         return {'updated': len(items), 'archived': archived, 'role_updated': role_updated,
                 'cleaned_folders': cleaned_all, 'items': items}
 
+    def preview_character_sort_groups(self, scope='unclassified', ids=None):
+        from image_naming import preview_character_sort_groups
+        return preview_character_sort_groups(self._store, scope, ids, self.character_sort_statuses(), self._naming_folders())
+
+    def apply_character_sort_groups(self, groups, cleanup_empty=None):
+        from tempfile import mkdtemp
+        from gallery_folders import reserved_filenames
+        from image_naming import (validate_character_sort_groups, naming_rows, naming_index,
+                                  group_naming_plans, sort_aliases)
+        from image_processing import claim_image_action
+        ids = validate_character_sort_groups(groups)
+        store = self._store
+        cleanup_empty = store.cleanup_enabled(cleanup_empty)
+        with ExitStack() as claims:
+            with store.lock:
+                rows = {row['id']: row for row in naming_rows(store, ids)}
+                if len(rows) != len(ids):
+                    raise ValueError('部分图片记录不存在，请刷新图库')
+                for iid in ids:
+                    claims.enter_context(claim_image_action(self, iid))
+                targets = {g['target_folder']: store.folder_path(g['target_folder']) for g in groups}
+                existing = {name for name, path in targets.items() if path.is_dir()}
+                if any(g['target_folder'] not in existing and not g.get('create_folder') for g in groups):
+                    raise FileNotFoundError('目标文件夹不存在，请确认新建或刷新后重试')
+                reserved = reserved_filenames(store, targets)
+            index = naming_index(store)
+            aliases = sort_aliases(index, self._naming_folders())
+            staging = Path(mkdtemp(prefix='.organize-', dir=store.root))
+            plans, committed = [], False
+            try:
+                for pos, plan in enumerate(group_naming_plans(groups, rows, index, aliases)):
+                    name = plan['folder']
+                    store._stage_sort_group_image(plan, targets[name], reserved[name.casefold()], staging / str(pos))
+                    plans.append(plan)
+                result = store._commit_sort_groups(plans, targets, existing, cleanup_empty)
+                committed = True
+                return result
+            finally:
+                # Never discard originals if the volume itself prevents a rollback.
+                if committed or not any(staging.glob('*.old')):
+                    try:
+                        for path in staging.iterdir():
+                            path.unlink()
+                        staging.rmdir()
+                    except OSError as error:
+                        if not committed:
+                            raise
+                        result['cleanup_warning'] = f'归档已完成，旧文件未能清理：{staging}（{error}）'
+
     def unify_naming_from_reference(self, reference_id, scope='unclassified', ids=None, cleanup_empty=None):
-        from image_naming import build_character_prompt_profiles, effective_image_snapshot, unify_plan_from_reference
+        from image_naming import build_character_prompt_profiles, effective_image_snapshot, unify_plan_from_reference, naming_rows, file_versions
         from gallery_folders import removed_category
         if not isinstance(reference_id, str) or not reference_id:
             raise ValueError('请先选择一张已命名的参考图片')
@@ -2317,18 +2570,17 @@ class Api:
             if not isinstance(ids, list) or not ids or any(not isinstance(iid, str) or not iid for iid in ids):
                 raise ValueError('请先在图库多选要统一命名的图片')
             selected_set = set(ids)
-        with self._store.lock:
-            ref_rows = self._store.run('SELECT id, title, filename, snapshot FROM images WHERE id=?', (reference_id,))
-            if not ref_rows:
-                raise ValueError('参考图片已删除，请重新选择')
-            ref_row = ref_rows[0]
-            ref_snap = effective_image_snapshot(self._store, reference_id, json.loads(ref_row['snapshot']))
-            ref_parent = Path(ref_row['filename']).parent.as_posix()
-            ref_folder = '' if ref_parent == '.' else ref_parent
-            profiles = build_character_prompt_profiles(self._store)
-            folders = [folder['name'] for folder in self.folders() if folder['name']]
-            all_rows = self._store.run('SELECT id, title, filename, snapshot FROM images ORDER BY created, id')
-            states = self.character_sort_statuses()
+        all_rows = naming_rows(self._store)
+        ref_row = next((r for r in all_rows if r['id'] == reference_id), None)
+        if not ref_row:
+            raise ValueError('参考图片已删除，请重新选择')
+        ref_snap = effective_image_snapshot(ref_row)
+        ref_parent = Path(ref_row['filename']).parent.as_posix()
+        ref_folder = '' if ref_parent == '.' else ref_parent
+        profiles = build_character_prompt_profiles(self._store)
+        folders = self._naming_folders()
+        states = self.character_sort_statuses() if scope == 'unclassified' else {}
+        numbers = {}
         items, cleaned_all, archived, role_updated = [], [], 0, 0
         for row in all_rows:
             iid = row['id']
@@ -2340,34 +2592,30 @@ class Api:
             folder = '' if parent == '.' else parent
             if scope == 'unclassified' and folder and states.get(iid, {}).get('status') != 'unrecognized':
                 continue
-            if not self._store.image_paths(row)['image.png'].is_file():
+            paths = self._store.image_paths(row)
+            if not paths['image.png'].is_file():
                 continue
-            cand_snap = effective_image_snapshot(self._store, iid, json.loads(row['snapshot']))
+            row['files'] = file_versions(paths)
+            cand_snap = effective_image_snapshot(row)
             plan = unify_plan_from_reference(ref_row['title'], ref_snap, ref_folder, cand_snap, folder, folders, profiles.get('idf'))
             if plan is None:
                 continue
             move_to = plan['move_to']
             if move_to and (removed_category(self._store, move_to) or not self._store.folder_path(move_to).is_dir()):
                 move_to = None
-            role_changes = plan['role_changes']
-            updated = plan['updated']
-            self._rename_to_folder_role(iid, plan['title'], move_to, snapshot=updated if role_changes else None)
-            if role_changes:
-                self._sync_image_draft_role_names(iid, updated)
-                role_updated += 1
-            cleaned = self._cleanup_source_after_move(folder, move_to, cleanup_empty) if move_to else []
-            if move_to:
-                archived += 1
-            for name in cleaned:
+            item = self._save_local_name(row, plan['title'], folder, move_to, plan['updated'],
+                                         plan['role_changes'], cleanup_empty, numbers)
+            role_updated += bool(plan['role_changes'])
+            archived += bool(move_to)
+            for name in item['cleaned_folders']:
                 if name not in cleaned_all:
                     cleaned_all.append(name)
-            items.append(dict(self.image(iid), renamed_roles=role_changes, auto_archived_to=move_to or '',
-                              cleaned_folders=cleaned, similarity=plan['similarity']))
+            items.append(dict(item, similarity=plan['similarity']))
         return {'reference_id': reference_id, 'matched': len(items), 'updated': len(items),
                 'archived': archived, 'role_updated': role_updated, 'cleaned_folders': cleaned_all, 'items': items}
 
     def batch_unify_name_images(self, ids, base_name='', reference_image_id=None, cleanup_empty=None, role_names=None, create_folder=False):
-        from image_naming import (validate_title, validate_folder_name, effective_image_snapshot,
+        from image_naming import (validate_title, validate_folder_name, effective_image_snapshot, naming_rows, file_versions,
                                   _title_roles_hint, is_placeholder_character_name, prompt_auto_title)
         from gallery_folders import removed_category
         if not isinstance(ids, list) or not ids or any(not isinstance(iid, str) or not iid for iid in ids):
@@ -2393,38 +2641,38 @@ class Api:
                 assigned_roles.append(rname)
 
         unified_roles, ref_folder = list(assigned_roles), ''
-        with self._store.lock:
-            if reference_image_id:
-                ref_rows = self._store.run('SELECT id, title, filename, snapshot FROM images WHERE id=?', (reference_image_id,))
-                if ref_rows:
-                    ref_row = ref_rows[0]
-                    if not raw_name and not assigned_roles:
-                        raw_name = str(ref_row['title']).strip()
-                    ref_parent = Path(ref_row['filename']).parent.as_posix()
-                    ref_folder = '' if ref_parent == '.' else ref_parent
-                    if not assigned_roles:
-                        ref_snap = effective_image_snapshot(self._store, reference_image_id, json.loads(ref_row['snapshot']))
-                        for ch in ref_snap.get('characters', []) or []:
-                            nm = str(ch.get('name', '')).strip()
-                            if nm and not is_placeholder_character_name(nm):
-                                unified_roles.append(nm)
+        rows = {r['id']: r for r in naming_rows(self._store, unique_ids + ([reference_image_id] if reference_image_id else []))}
+        if any(iid not in rows for iid in unique_ids):
+            raise ValueError('所选图片不存在或已删除')
+        if reference_image_id in rows:
+            ref_row = rows[reference_image_id]
             if not raw_name and not assigned_roles:
-                raise ValueError('请输入角色名或统一名称，或先选中一张已命名参考图')
-            if raw_name:
-                if assigned_roles and '·' not in raw_name:
-                    prefix = '、'.join(assigned_roles)
-                    if not raw_name.casefold().startswith(prefix.casefold()):
-                        raw_name = (prefix + ' · ' + raw_name)[:120].rstrip(' .')
-                target_base = validate_title({'title': raw_name})
-            else:
-                target_base = None
+                raw_name = str(ref_row['title']).strip()
+            ref_parent = Path(ref_row['filename']).parent.as_posix()
+            ref_folder = '' if ref_parent == '.' else ref_parent
             if not assigned_roles:
-                title_roles = _title_roles_hint(target_base)
-                if title_roles:
-                    unified_roles = title_roles
-                elif not unified_roles and ref_folder and not is_placeholder_character_name(ref_folder.split('/')[0]):
-                    unified_roles = [ref_folder.split('/')[0].strip()]
-            folders = [folder['name'] for folder in self.folders() if folder['name']]
+                ref_snap = effective_image_snapshot(ref_row)
+                for ch in ref_snap.get('characters', []) or []:
+                    nm = str(ch.get('name', '')).strip()
+                    if nm and not is_placeholder_character_name(nm):
+                        unified_roles.append(nm)
+        if not raw_name and not assigned_roles:
+            raise ValueError('请输入角色名或统一名称，或先选中一张已命名参考图')
+        if raw_name:
+            if assigned_roles and '·' not in raw_name:
+                prefix = '、'.join(assigned_roles)
+                if not raw_name.casefold().startswith(prefix.casefold()):
+                    raw_name = (prefix + ' · ' + raw_name)[:120].rstrip(' .')
+            target_base = validate_title({'title': raw_name})
+        else:
+            target_base = None
+        if not assigned_roles:
+            title_roles = _title_roles_hint(target_base)
+            if title_roles:
+                unified_roles = title_roles
+            elif not unified_roles and ref_folder and not is_placeholder_character_name(ref_folder.split('/')[0]):
+                unified_roles = [ref_folder.split('/')[0].strip()]
+        folders = self._naming_folders()
 
         first_role = unified_roles[0] if unified_roles else ''
         target_folder = None
@@ -2443,62 +2691,56 @@ class Api:
                 target_folder = folder_name
 
         items, cleaned_all, archived, role_updated = [], [], 0, 0
+        numbers = {}
         for iid in unique_ids:
-            with self._store.lock:
-                rows = self._store.run('SELECT id, title, filename, snapshot FROM images WHERE id=?', (iid,))
-                if not rows:
-                    raise ValueError('所选图片不存在或已删除')
-                row = rows[0]
-                if not self._store.image_paths(row)['image.png'].is_file():
-                    raise ValueError('所选图片文件缺失，无法统一命名')
-                parent = Path(row['filename']).parent.as_posix()
-                folder = '' if parent == '.' else parent
-                snap = effective_image_snapshot(self._store, iid, json.loads(row['snapshot']))
-                updated = copy.deepcopy(snap)
-                role_changes = []
-                if unified_roles:
-                    updated.setdefault('characters', [])
-                    if assigned_roles:
-                        while len(updated['characters']) < len(assigned_roles):
-                            updated['characters'].append({'name': '', 'positive': '', 'negative': '', 'centers': [{'x': 0.5, 'y': 0.5}]})
-                        for idx, new_name in enumerate(assigned_roles):
-                            old_name = str(updated['characters'][idx].get('name', '')).strip()
-                            if new_name.casefold() != old_name.casefold():
-                                updated['characters'][idx]['name'] = new_name
-                                role_changes.append({'index': idx, 'before': old_name, 'after': new_name})
-                    elif updated['characters']:
-                        for idx, ch in enumerate(updated['characters']):
-                            if idx >= len(unified_roles):
-                                break
-                            old_name = str(ch.get('name', '')).strip()
-                            if not old_name or is_placeholder_character_name(old_name):
-                                new_name = unified_roles[idx]
-                                ch['name'] = new_name
-                                role_changes.append({'index': idx, 'before': old_name, 'after': new_name})
-                move_to = target_folder if (target_folder and folder.casefold() != target_folder.casefold()) else None
-                if target_base is not None:
-                    desired_title = target_base
-                else:
-                    try:
-                        desired_title = prompt_auto_title(updated, move_to or folder, roles=unified_roles)
-                    except ValueError:
-                        desired_title = validate_title({'title': '、'.join(unified_roles)})
-                self._rename_to_folder_role(iid, desired_title, move_to, snapshot=updated if role_changes else None)
-                if role_changes:
-                    self._sync_image_draft_role_names(iid, updated)
-                    role_updated += 1
-                cleaned = self._cleanup_source_after_move(folder, move_to, cleanup_empty) if move_to else []
-                if move_to:
-                    archived += 1
-                for name in cleaned:
-                    if name not in cleaned_all:
-                        cleaned_all.append(name)
-                items.append(dict(self.image(iid), renamed_roles=role_changes, auto_archived_to=move_to or '', cleaned_folders=cleaned))
+            row = rows[iid]
+            paths = self._store.image_paths(row)
+            if not paths['image.png'].is_file():
+                raise ValueError('所选图片文件缺失，无法统一命名')
+            row['files'] = file_versions(paths)
+            parent = Path(row['filename']).parent.as_posix()
+            folder = '' if parent == '.' else parent
+            updated = effective_image_snapshot(row)
+            role_changes = []
+            if unified_roles:
+                updated.setdefault('characters', [])
+                if assigned_roles:
+                    while len(updated['characters']) < len(assigned_roles):
+                        updated['characters'].append({'name': '', 'positive': '', 'negative': '', 'centers': [{'x': 0.5, 'y': 0.5}]})
+                    for idx, new_name in enumerate(assigned_roles):
+                        old_name = str(updated['characters'][idx].get('name', '')).strip()
+                        if new_name.casefold() != old_name.casefold():
+                            updated['characters'][idx]['name'] = new_name
+                            role_changes.append({'index': idx, 'before': old_name, 'after': new_name})
+                elif updated['characters']:
+                    for idx, ch in enumerate(updated['characters']):
+                        if idx >= len(unified_roles):
+                            break
+                        old_name = str(ch.get('name', '')).strip()
+                        if not old_name or is_placeholder_character_name(old_name):
+                            new_name = unified_roles[idx]
+                            ch['name'] = new_name
+                            role_changes.append({'index': idx, 'before': old_name, 'after': new_name})
+            move_to = target_folder if (target_folder and folder.casefold() != target_folder.casefold()) else None
+            if target_base is not None:
+                desired_title = target_base
+            else:
+                try:
+                    desired_title = prompt_auto_title(updated, move_to or folder, roles=unified_roles)
+                except ValueError:
+                    desired_title = validate_title({'title': '、'.join(unified_roles)})
+            item = self._save_local_name(row, desired_title, folder, move_to, updated, role_changes, cleanup_empty, numbers)
+            role_updated += bool(role_changes)
+            archived += bool(move_to)
+            for name in item['cleaned_folders']:
+                if name not in cleaned_all:
+                    cleaned_all.append(name)
+            items.append(item)
         return {'updated': len(items), 'title': target_base or (items[0]['title'] if items else ''), 'roles': unified_roles,
                 'archived': archived, 'role_updated': role_updated, 'cleaned_folders': cleaned_all, 'items': items}
 
     def locate_image(self, iid):
-        rows = self._store.run('SELECT * FROM images WHERE id=?', (iid,))
+        rows = self._store.run('SELECT id,filename FROM images WHERE id=?', (iid,))
         if not rows:
             raise ValueError('图片记录不存在')
         path = self._store.image_paths(rows[0])['image.png']
@@ -2507,9 +2749,10 @@ class Api:
         subprocess.Popen(['explorer.exe', '/select,', str(path)])
         return str(path)
 
-    def image_lineages(self):
+    def image_lineages(self, version=None):
         from image_lineage import catalog
-        return catalog(self._store)
+        state = catalog(self._store)
+        return None if state['version'] == version else state
 
     def set_image_parent(self, ids, parent_id):
         from image_lineage import set_parent
@@ -2519,68 +2762,164 @@ class Api:
         from image_lineage import save_settings
         return save_settings(self._store, ids, parent_id, name)
 
+    def image_titles(self, ids):
+        if not isinstance(ids, list) or any(not isinstance(iid, str) or not iid for iid in ids):
+            raise ValueError('图片标识无效')
+        rows = self._store.run('SELECT id,title FROM images WHERE id IN (SELECT value FROM json_each(?))', (dumps(ids),))
+        return {row['id']: row['title'] for row in rows}
+
     def image_lineage_thumbnails(self, ids):
         if not isinstance(ids, list) or any(not isinstance(iid, str) or not iid for iid in ids):
             raise ValueError('图片标识无效')
         with self._store.lock:
-            existing = {row['id'] for row in self._store.run('SELECT id FROM images')}
-            result = {}
-            for iid in dict.fromkeys(ids):
-                path = self._store.root / 'thumbs' / (iid + '.jpg') if iid in existing else None
-                result[iid] = data_url(path.read_bytes(), 'image/jpeg') if path is not None and path.is_file() else None
-            return result
+            rows = self._store.run('SELECT id FROM images WHERE id IN (SELECT value FROM json_each(?))', (dumps(ids),))
+            previews = {}
+            for row in rows:
+                path = self._store.root / 'thumbs' / (row['id'] + '.jpg')
+                if path.is_file():
+                    previews[row['id']] = path.read_bytes()
+        return {iid: data_url(previews[iid], 'image/jpeg') if iid in previews else None for iid in dict.fromkeys(ids)}
 
     def promote_images(self, ids):
         if not isinstance(ids, list) or any(not isinstance(iid, str) or not iid for iid in ids):
             raise ValueError('任务图片标识无效')
         with self._store.lock:
-            order = [row['id'] for row in self._gallery_rows('', False, None)]
+            order = self._gallery_ids(self._store.gallery_versions(), '', False, None, full=True)
             existing = set(order)
             front = list(dict.fromkeys(iid for iid in ids if iid in existing))
             selected = set(front)
             self._store.put('gallery_order_v1', front + [iid for iid in order if iid not in selected])
             return front
 
+    def _gallery_character_index(self, version):
+        if self._character_cache is None or self._character_cache['version'] != version:
+            by_id, members = {}, {}
+            # UNION already deduplicates (image, name), including classified names.
+            for row in self._store.run(GALLERY_CHARACTERS_SQL):
+                by_id.setdefault(row['image_id'], []).append(row['name'])
+                members.setdefault(row['name'], []).append(row['image_id'])
+            counts = [{'name': name, 'count': len(ids)} for name, ids in members.items()]
+            # Match SQLite COLLATE NOCASE (ASCII only).
+            fold = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+            counts.sort(key=lambda item: (-item['count'], item['name'].translate(fold), item['name']))
+            self._character_cache = {'version': version, 'counts': counts, 'by_id': by_id, 'members': members}
+        return self._character_cache
+
+    def _gallery_sort_statuses(self, version):
+        if self._sort_cache is None or self._sort_cache[0] != version:
+            self._sort_cache = (version, self.character_sort_statuses())
+        return self._sort_cache[1]
+
+    def _gallery_names(self, ids, version):
+        if self._character_cache is not None and self._character_cache['version'] == version:
+            return self._character_cache['by_id']
+        # Selecting the next picture or filling the tail after a delete should
+        # never rebuild all character statistics just for this small subset.
+        sql = """WITH images AS NOT MATERIALIZED (
+                     SELECT id,snapshot FROM main.images WHERE id IN (SELECT value FROM json_each(?))
+                 ) """ + GALLERY_CHARACTERS_SQL
+        names = {}
+        for row in self._store.run(sql, (dumps(ids),)):
+            names.setdefault(row['image_id'], []).append(row['name'])
+        return names
+
     def gallery_characters(self):
         with self._store.lock:
-            return self._store.run(f'SELECT name,COUNT(*) AS count FROM ({GALLERY_CHARACTERS_SQL}) GROUP BY name ORDER BY count DESC,name COLLATE NOCASE')
+            return self._gallery_character_index(self._store.gallery_versions()['characters'])['counts']
 
-    def _gallery_rows(self, query, favorite, folder, lineage=None, character=None):
+    def _gallery_ids(self, versions, query, favorite, folder, lineage=None, character=None, *, full=False):
+        from image_lineage import index
         if not isinstance(query, str) or type(favorite) is not bool or (folder is not None and not isinstance(folder, str)):
             raise ValueError('图库筛选条件无效')
-        if character is not None and (not isinstance(character, str) or not character.strip()):
-            raise ValueError('请选择有效的图库角色')
+        conditions, args = [], []
+        if query:
+            conditions.append('(title LIKE ? OR snapshot LIKE ?)')
+            args.extend(['%' + query + '%'] * 2)
+        if favorite:
+            conditions.append('favorite=1')
         if folder is not None:
             self._store.folder_path(folder)
-        rows = self._store.run(f'SELECT * FROM images WHERE (title LIKE ? OR snapshot LIKE ?) AND (?=0 OR favorite=1) AND (? IS NULL OR {FOLDER_SQL}=?) ORDER BY created DESC, id',
-                               ('%' + query + '%', '%' + query + '%', int(favorite), folder, folder))
+            conditions.append(FOLDER_SQL + '=?')
+            args.append(folder)
         if character is not None:
-            members = {row['image_id'] for row in self._store.run(f'SELECT image_id FROM ({GALLERY_CHARACTERS_SQL}) WHERE name=?', (character,))}
-            rows = [row for row in rows if row['id'] in members]
+            if not isinstance(character, str) or not character.strip():
+                raise ValueError('请选择有效的图库角色')
+            names = self._gallery_character_index(versions['characters'])
+            conditions.append('images.id IN (SELECT value FROM json_each(?))')
+            args.append(dumps(names['members'].get(character, [])))
         if lineage is not None:
             if not isinstance(lineage, str) or not lineage:
                 raise ValueError('图谱系筛选无效')
-            members = {item['id'] for item in self.image_lineages()['images']
-                       if item['parent_id'] is None} if lineage == '@roots' else {
-                       item['id'] for item in self.image_lineages()['images'] if item['root_id'] == lineage}
-            rows = [row for row in rows if row['id'] in members]
-        positions = {iid: index for index, iid in enumerate(self._store.get('gallery_order_v1', []))}
-        rows.sort(key=lambda row: (row['id'] in positions, positions.get(row['id'], 0)))
-        return rows
+            tree = index(self._store, versions['lineage'])
+            members = tree['children'].get(None, []) if lineage == '@roots' else tree['families'].get(lineage, [])
+            conditions.append('images.id IN (SELECT value FROM json_each(?))')
+            args.append(dumps(members))
+
+        # No LIKE/JSON work on the normal recent-images path. For saved manual
+        # ordering, NULL positions sort first: unseen images precede the old order.
+        sql, order = 'SELECT id FROM images', 'created DESC,id'
+        if versions['custom_order']:
+            sql = """WITH positions(iid,pos) AS MATERIALIZED (
+                         SELECT value,key FROM json_each((SELECT value FROM state WHERE key='gallery_order_v1'))
+                     ) SELECT images.id FROM images LEFT JOIN positions ON positions.iid=images.id"""
+            order = 'positions.pos,created DESC,images.id'
+        if conditions:
+            sql += ' WHERE ' + ' AND '.join(conditions)
+        sql += ' ORDER BY ' + order
+        if not full:
+            sql += ' LIMIT 151'
+        return [row['id'] for row in self._store.run(sql, args)]
+
+    def _gallery_cards(self, ids, versions):
+        from continuous_generation import SOURCE_RUNS_KEY, snapshot_continuous_meta
+        from image_lineage import index
+        if not ids:
+            return []
+        tree = index(self._store, versions['lineage'])['by_id']
+        characters = self._gallery_names(ids, versions['characters'])
+        statuses = self._gallery_sort_statuses(versions['sorts'])
+        source_runs = self._store.get(SOURCE_RUNS_KEY, {})
+        if not isinstance(source_runs, dict):
+            source_runs = {}
+        rows = self._store.run(f"""SELECT id,favorite,{FOLDER_SQL} AS folder,
+                                   json_quote(json_extract(snapshot,'$.continuous_generation')) AS series
+                                   FROM images WHERE id IN (SELECT value FROM json_each(?))""", (dumps(ids),))
+        by_id = {row['id']: row for row in rows}
+        return [{'id': iid, 'title': tree[iid]['title'], 'created': tree[iid]['created'], 'lineage': tree[iid],
+                 'folder': by_id[iid]['folder'], 'favorite': by_id[iid]['favorite'],
+                 'character_sort': statuses.get(iid), 'character_names': characters.get(iid, []),
+                 'continuous': snapshot_continuous_meta({'continuous_generation': json.loads(by_id[iid]['series'])}),
+                 'continuous_root': source_runs.get(iid)} for iid in ids]
+
+    def gallery_snapshot(self, query, favorite, folder=None, lineage=None, character=None, lineage_version=None, force=False, full=False):
+        from image_lineage import index
+        with self._store.lock:
+            versions = self._store.gallery_versions()
+            ids = self._gallery_ids(versions, query, favorite, folder, lineage, character, full=full)
+            folders = self._gallery_folders(versions['folders'], force)
+            tree = index(self._store, versions['lineage'])
+            counts = self._gallery_character_index(versions['characters'])['counts']
+            return {'version': versions['gallery'], 'images': self._gallery_cards(ids if full else ids[:150], versions),
+                    'hasMore': not full and len(ids) > 150, 'folders': folders,
+                    'emptyFolders': [row['name'] for row in folders if row['empty']],
+                    'lineages': None if lineage_version == tree['version'] else tree['catalog'],
+                    'characters': counts}
+
+    def gallery_tail(self, query, favorite, folder, lineage, character, visible_ids):
+        if not isinstance(visible_ids, list) or len(visible_ids) > 150 or any(not isinstance(i, str) for i in visible_ids):
+            raise ValueError('图库图片列表无效')
+        with self._store.lock:
+            versions = self._store.gallery_versions()
+            ids = self._gallery_ids(versions, query, favorite, folder, lineage, character)
+            if ids[:len(visible_ids)] != visible_ids:
+                return None
+            return {'images': self._gallery_cards(ids[len(visible_ids):150], versions), 'hasMore': len(ids) > 150}
 
     def images(self, query, favorite, folder=None, lineage=None, character=None):
         with self._store.lock:
-            rows = self._gallery_rows(query, favorite, folder, lineage, character)[:150]
-            classifications = self.character_sort_statuses()
-            ancestry = {item['id']: item for item in self.image_lineages()['images']}
-            characters = {}
-            for item in self._store.run(GALLERY_CHARACTERS_SQL):
-                characters.setdefault(item['image_id'], []).append(item['name'])
-            return [{'lineage': ancestry[r['id']], 'character_sort': classifications.get(r['id']), 'id': r['id'], 'title': r['title'], 'favorite': r['favorite'], 'created': r['created'],
-                     'character_names': characters.get(r['id'], []),
-                     'folder': (Path(r['filename']).parent.as_posix() if Path(r['filename']).parent != Path('.') else ''),
-                     'thumb': data_url((self._store.root / 'thumbs' / (r['id'] + '.jpg')).read_bytes(), 'image/jpeg')}
-                    for r in rows]
+            versions = self._store.gallery_versions()
+            ids = self._gallery_ids(versions, query, favorite, folder, lineage, character)
+            return self._gallery_cards(ids[:150], versions)
 
     def reorder_images(self, ids, query, favorite, folder=None, lineage=None, character=None):
         if not isinstance(ids, list) or not 1 <= len(ids) <= 150 or any(not isinstance(iid, str) for iid in ids):
@@ -2588,27 +2927,33 @@ class Api:
         if len(ids) != len(set(ids)):
             raise ValueError('图片排序不能重复')
         with self._store.lock:
-            visible = self._gallery_rows(query, favorite, folder, lineage, character)[:150]
+            versions = self._store.gallery_versions()
+            visible = self._gallery_ids(versions, query, favorite, folder, lineage, character)[:150]
             selected = set(ids)
-            if selected != {row['id'] for row in visible}:
+            if selected != set(visible):
                 raise ValueError('图库内容已变化，请刷新后重新拖动')
-            ordered = self._gallery_rows('', False, None)
+            ordered = self._gallery_ids(versions, '', False, None, full=True)
             replacements = iter(ids)
-            order = [next(replacements) if row['id'] in selected else row['id'] for row in ordered]
+            order = [next(replacements) if iid in selected else iid for iid in ordered]
             self._store.put('gallery_order_v1', order)
-            return self.images(query, favorite, folder, lineage, character)
+            return self._gallery_cards(ids, versions)
 
     def image(self, iid):
         with self._store.lock:
-            row = self._store.run('SELECT * FROM images WHERE id=?', (iid,))[0]
+            row = self._store.run('SELECT filename,title,snapshot,metadata,favorite FROM images WHERE id=?', (iid,))[0]
             path = self._store.root / 'images' / row['filename']
             missing = not path.is_file()
-            character_names = [item['name'] for item in self._store.run(f'SELECT name FROM ({GALLERY_CHARACTERS_SQL}) WHERE image_id=?', (iid,))]
-            return {'id': iid, 'title': row['title'], 'snapshot': json.loads(row['snapshot']), 'character_sort': self.character_sort_statuses().get(iid),
-                    'character_names': character_names,
+            snapshot = json.loads(row['snapshot'])
+            versions = self._store.gallery_versions()
+            characters = self._gallery_names([iid], versions['characters'])
+            item = {'id': iid, 'title': row['title'], 'snapshot': snapshot,
+                    'character_sort': self._gallery_sort_statuses(versions['sorts']).get(iid),
+                    'character_names': characters.get(iid, []),
                     'folder': (Path(row['filename']).parent.as_posix() if Path(row['filename']).parent != Path('.') else ''),
                     'metadata': json.loads(row['metadata']), 'favorite': row['favorite'],
                     'image': None if missing else data_url(path.read_bytes()), 'path': str(path), 'missing': missing}
+        item['continuous'], item['continuous_root'], item['continuous_series'] = self._continuous.image_series(iid, snapshot)
+        return item
 
     def favorite(self, iid, enabled):
         self._store.run('UPDATE images SET favorite=? WHERE id=?', (int(enabled), iid))
@@ -3026,7 +3371,9 @@ class Api:
             result = action(selection['pid'], job['image_id'], selection['model'],
                 selection['reasoning'], job['request_id'], options['mode'], options['profileId'], 'image:' + job['image_id'], options.get('autoRenameFolderRole', False), options.get('cleanupEmpty', None))
         except Exception as error:
-            job['future'].set_exception(error)
+            # The traceback can hold the full image and encoded provider request.
+            error.__context__ = error.__cause__ = None
+            job['future'].set_exception(error.with_traceback(None))
             if not isinstance(error, ImageActionBusy):
                 self._record_character_sort(job['image_id'], {'status': 'error', 'message': str(error),
                     'source_mode': options.get('mode', 'auto'), 'model': options.get('selection', {}).get('model', ''),
@@ -3062,7 +3409,7 @@ class Api:
         if folder is not None:
             self._store.folder_path(folder)
         request = build_request(draft, send_filter, reference_root=self._store.root)
-        if not isinstance(max_cost, (int, float)) or not math.isfinite(max_cost) or max_cost < 0:
+        if type(max_cost) not in (int, float) or not 0 <= max_cost < math.inf:
             raise ValueError('确认点数须为非负数')
         if 'workflow' in draft and draft.get('advanced_prompts_enabled', True) and draft['workflow']['scene']['locked']:
             context = draft['workflow']

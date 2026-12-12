@@ -1,5 +1,8 @@
 """Visual prompt reconstruction and comparison reuse ordinary image workspaces."""
 import copy
+import json
+
+from image_lineage import index
 
 
 def image_row(store, image_id):
@@ -13,23 +16,32 @@ def image_row(store, image_id):
 
 def state(store, image_id):
     with store.lock:
-        image_row(store, image_id)
-        parents = store.get('image_lineage_v1', {})
+        if not isinstance(image_id, str) or not image_id:
+            raise ValueError('请选择示例图片')
+        lineage = index(store)
+        by_id = lineage['by_id']
+        if image_id not in by_id:
+            raise ValueError('示例或对比图片已删除，请重新选择')
+        # The closest marked ancestor wins, including a since-deleted example.
+        keys = []
         node = image_id
         while node is not None:
-            saved = store.get('image_prompt_reverse:' + node, None)
-            if saved is not None:
-                example_id = saved['example_id']
-                break
-            node = parents.get(node)
-        else:
+            keys.append('image_prompt_reverse:' + node)
+            node = lineage['parents'].get(node)
+        rows = store.run('SELECT key,value FROM state WHERE key IN (SELECT value FROM json_each(?))',
+                         (json.dumps(keys),))
+        if not rows:
             return None
-        examples = store.run('SELECT id,title FROM images WHERE id=?', (example_id,))
-        results = [row for row in store.run('SELECT id,title FROM images ORDER BY created DESC,id')
-                   if parents.get(row['id']) == image_id or row['id'] == image_id and image_id != example_id]
+        saved = {row['key']: row['value'] for row in rows}
+        example_id = json.loads(next(saved[key] for key in keys if key in saved))['example_id']
+        example = by_id.get(example_id)
+        result_ids = lineage['children'].get(image_id, [])
+        if image_id != example_id:
+            result_ids = sorted([*result_ids, image_id], key=lambda iid: (-by_id[iid]['created'], iid))
+        results = [{'id': iid, 'title': by_id[iid]['title']} for iid in result_ids]
         return {'image_id': image_id, 'example_id': example_id,
-                'example_title': examples[0]['title'] if examples else '示例图已删除',
-                'example_missing': not examples, 'results': results}
+                'example_title': example['title'] if example else '示例图已删除',
+                'example_missing': not example, 'results': results}
 
 
 def set_example(store, image_id):

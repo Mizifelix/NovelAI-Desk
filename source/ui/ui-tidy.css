@@ -1,36 +1,34 @@
-/* 界面整理：AI 助手分组与反推（使用全局浅色色板变量） */
-.chat-panel .ai-connect-card{display:flex;flex-direction:column;gap:7px;padding:9px;border:1px solid var(--line-soft);border-radius:10px;background:#faf8f4;flex-shrink:0}
+/* 界面整理：AI 助手分组与反推（使用全局主题色板） */
+.chat-panel .ai-connect-card{display:flex;flex-direction:column;gap:7px;padding:9px;border:1px solid var(--line-soft);border-radius:10px;background:var(--panel-2);flex-shrink:0}
 .chat-panel .ai-connect-card .ai-source-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.chat-panel .ai-connect-card .ai-source-row{display:flex;gap:6px;margin:0}
-.chat-panel .ai-connect-card .ai-source-row>select{flex:1;min-width:0;height:32px}
-.chat-panel .ai-connect-card .ai-source-row>button{height:32px;padding:0 10px}
+.chat-panel .ai-connect-card .ai-source-row{display:flex;gap:4px;margin:0}
+.chat-panel .ai-connect-card .ai-source-row>select{flex:1;min-width:0}
 .chat-panel .ai-connect-card .api-model-controls,.chat-panel .ai-connect-card .chat-model-controls{margin:0;padding:0;border:0;background:none}
-.chat-panel .ai-connect-card .api-model-row{display:flex;gap:6px;align-items:flex-end}
-.chat-panel .ai-connect-card .api-model-row label{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
-.chat-panel .ai-connect-card .api-model-row select{flex:1;min-width:0;height:30px;padding-top:0;padding-bottom:0}
-.chat-panel .ai-connect-card .api-model-row button{height:30px;padding:0 9px}
+.chat-panel .ai-connect-card .api-model-row{display:flex;gap:4px;align-items:center}
+.chat-panel .ai-connect-card .api-model-row label,.chat-panel .ai-connect-card .chat-model-select{
+  flex:1;min-width:0;display:flex;align-items:center;font-size:0
+}
+.ai-connect-card :is(#aiProvider,#apiModelPicker,#chatModel,#aiSettings,#apiRefreshModels){
+  min-width:0;height:28px;min-height:28px;padding:0 6px;margin:0;font-size:12px;line-height:1.35
+}
+.ai-connect-card :is(#aiSettings,#apiRefreshModels){flex:none;width:42px;border:1px solid var(--line);color:var(--text);background:var(--field)}
 .chat-panel .ai-connect-card #apiCustomModel{font-size:11.5px;color:var(--muted);margin-top:4px}
 .chat-panel .ai-connect-card #apiCustomModel summary{display:inline-block}
-.chat-panel .ai-connect-card .chat-model-select{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
-.chat-panel .ai-connect-card .chat-model-select select{flex:1;min-width:0;height:30px;padding-top:0;padding-bottom:0}
 .chat-panel .ai-connect-card .ai-settings-fold{border:0;background:none;margin:0;padding:0}
-.chat-panel .ai-connect-card .ai-settings-fold>summary{min-height:0;padding:2px 0;font-size:11.5px;color:var(--muted)}
-.chat-panel .ai-connect-card .ai-settings-label{margin-right:6px;color:#7a6542;font-weight:600}
-.chat-panel .ai-connect-card .ai-settings-fold>summary #aiSettingsSummary{opacity:.8}
+#chatPanel .ai-connect-card .ai-settings-fold>summary{min-height:24px;padding:1px 3px;gap:5px;font-size:11.5px;color:var(--muted)}
+.chat-panel .ai-connect-card .ai-settings-label{flex:none;color:var(--gold);font-weight:600}
+.chat-panel .ai-connect-card .ai-settings-fold>summary #aiSettingsSummary{color:var(--muted)}
 .chat-panel .ai-connect-card .ai-settings-fold[open]>summary{margin-bottom:6px}
 .chat-panel .ai-connect-card .ai-settings-body{padding:0}
-.chat-panel .ai-connect-card #aiQuickPresetBar{margin:0;padding-top:7px;border-top:1px dashed #e4ddd0}
-.chat-panel .ai-connect-card #aiQuickPresetBar .ai-quick-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px}
-.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickPreset{width:100%}
-.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickSaveNew,.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickLibraryToggle{height:24px;min-height:24px;border:0;background:none;color:var(--muted);font-size:11.5px;padding:0 2px}
-.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickSaveNew{justify-self:start}
-.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickSaveNew:hover,.chat-panel .ai-connect-card #aiQuickPresetBar #aiQuickLibraryToggle:hover{color:#a8721f}
-.chat-panel .ai-connect-card #aiQuickPresetBar .ai-quick-row>*{height:30px;min-height:30px;font-size:12px;padding-top:0;padding-bottom:0}
-.chat-panel .ai-connect-card #aiQuickPresetBar .ai-quick-row>button{padding:0 8px}
+.chat-panel .ai-connect-card .ai-preset-actions{display:flex;gap:4px;padding-top:4px}
+#chatPanel .ai-preset-actions button{flex:1;min-width:0;padding:0 4px;min-height:28px;font-size:11px;color:var(--text);background:var(--field)}
+#chatPanel .ai-connect-card :is(.ai-preset-actions button,#aiSettings,#apiRefreshModels,#aiSkillToggle,#aiQuickApply):hover{
+  color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
+}
 .chat-panel .chat-conversations{padding:7px 8px;flex-shrink:0}
 .chat-panel .chat-empty-state{min-height:40px;flex:1 1 40px}
 /* 输入工具行 */
-.v2-ai-composer .ai-composer-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:12px;color:#5e574b}
+.v2-ai-composer .ai-composer-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:12px;color:var(--text)}
 .v2-ai-composer .ai-composer-tools>button{height:26px;padding:0 2px;font-size:12px}
 .v2-ai-composer .ai-composer-tools>label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
 .v2-ai-composer .ai-composer-tools>label input{margin:0}
@@ -42,17 +40,17 @@
 .reverse-prompt-panel>summary{display:flex;align-items:center;gap:8px}
 .reverse-summary-badge{margin-left:auto;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:400;color:var(--muted)}
 .reverse-prompt-panel .reverse-prompt-drop{display:grid!important;grid-template-columns:64px minmax(0,1fr);grid-template-rows:auto auto;column-gap:10px;row-gap:6px;align-items:center}
-.reverse-prompt-drop .reverse-thumb{grid-row:1/3;width:64px;height:80px;border-radius:8px;overflow:hidden;display:grid;place-items:center;background-color:#f3f0ea;background-image:conic-gradient(#ebe7df 25%,transparent 0 50%,#ebe7df 0 75%,transparent 0);background-size:12px 12px;border:1px solid var(--line-soft)}
+.reverse-prompt-drop .reverse-thumb{grid-row:1/3;width:64px;height:80px;border-radius:8px;overflow:hidden;display:grid;place-items:center;background-color:var(--tile);background-image:conic-gradient(var(--tile-alt) 25%,transparent 0 50%,var(--tile-alt) 0 75%,transparent 0);background-size:12px 12px;border:1px solid var(--line-soft)}
 .reverse-prompt-drop .reverse-thumb img{width:100%;height:100%;object-fit:cover}
 .reverse-prompt-drop .reverse-thumb span{font-size:10.5px;color:var(--muted);text-align:center;line-height:1.3;padding:0 4px}
 .reverse-prompt-drop #reversePromptSource{font-size:12px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .reverse-prompt-drop .reverse-prompt-actions{display:flex;gap:6px;margin:0}
 .reverse-prompt-drop .reverse-prompt-actions button{flex:1;height:28px;font-size:12px}
-.reverse-capability{display:flex;align-items:center;gap:6px;font-size:11.5px;padding:5px 8px;border-radius:7px;background:#f3efe7;color:#6a6255}
+.reverse-capability{display:flex;align-items:center;gap:6px;font-size:11.5px;padding:5px 8px;border-radius:7px;background:var(--panel-2);color:var(--muted)}
 .reverse-capability::before{content:'●';font-size:9px}
-.reverse-capability[data-level=ok]{background:#eaf5ee;color:#2a7a52}
-.reverse-capability[data-level=warn]{background:#fbf3e2;color:#86591a}
-.reverse-capability[data-level=error]{background:#fbebe7;color:#a8321f}
+.reverse-capability[data-level=ok]{background:var(--success-bg);color:var(--green)}
+.reverse-capability[data-level=warn]{background:var(--accent-soft);color:var(--gold)}
+.reverse-capability[data-level=error]{background:var(--error-bg);color:var(--danger)}
 .reverse-capability .reverse-prompt-model{font-size:inherit;color:inherit}
 .image-prompt-versions #promptCompareOpen{flex:0 0 auto;padding:0 10px}
 
@@ -74,3 +72,170 @@
 .chat-conversation-row:hover .chat-conversation-rename,.chat-conversation-row:hover .chat-conversation-delete,.chat-conversation-row:focus-within .chat-conversation-rename,.chat-conversation-row:focus-within .chat-conversation-delete{opacity:1}
 .chat-panel .chat-request-settings{font-size:10px;opacity:.7}
 .chat-panel .chat-message{padding:9px 10px}
+
+/* 共享的最终呈现层：明暗主题只提供色板，浮层与表单共用状态和焦点。 */
+body.workspace26.workspace-v2.ui-polish{
+  --concise-surface:var(--panel-2);
+  scrollbar-color:var(--thumb) transparent;
+}
+body.workspace26.workspace-v2.ui-polish :is(.editor-scroll,.gallery,.v2-workspace-tabs,dialog,dialog *){
+  scrollbar-width:thin;scrollbar-color:var(--thumb) transparent
+}
+body.workspace26.workspace-v2.ui-polish :is(button,input,select,textarea,summary,[tabindex]):focus-visible:not(.is-armed),
+body.workspace26.workspace-v2.ui-polish .advanced-prompts-toggle input:focus-visible+.advanced-prompts-track{
+  outline:2px solid var(--focus);outline-offset:1px
+}
+body.workspace26.workspace-v2.ui-polish :is(.prompt-parts,.prompt-edit-surface):focus-within{
+  border-color:var(--focus);box-shadow:0 0 0 3px var(--ring)
+}
+body.workspace26.workspace-v2.ui-polish :is(.prompt,.prompt-edit-surface) textarea:focus-visible{outline-offset:-2px}
+body.workspace26.workspace-v2.ui-polish :is(input,textarea)::placeholder{color:var(--muted)!important;opacity:1}
+body.workspace26.workspace-v2.ui-polish :is(select,textarea,input:not([type=checkbox],[type=radio],[type=range])):not(:disabled){
+  caret-color:var(--text)
+}
+body.workspace26.workspace-v2.ui-polish :is(.prompt textarea,#chatInput,#promptTagSearch,#promptTagField,#imageTitle,.parameters input,.parameters select,.image-ai-model-row input,.image-ai-model-row select,#imageAINameMode,#archiveFolder,.ai-connect-card select,dialog input:not([type=checkbox],[type=radio],[type=range]),dialog select,dialog textarea:not(#promptEditorText)){
+  background:var(--field);border-color:var(--line);color:var(--text)
+}
+body.workspace26.workspace-v2.ui-polish :is(.prompt,.prompt-parts,.prompt-meter,.prompt-tags-view,.prompt-tag-modes){background-color:var(--field);border-color:var(--line-soft)}
+body.workspace26.workspace-v2.ui-polish :is(.prompt-meter,.prompt-meter span,.prompt-mini-token,.v2-workspace-close,.draft-context-tag,.generate-dest-hint,.chat-request-settings,.v2-workspace-context,.chat-empty-state){color:var(--muted)}
+body.workspace26.workspace-v2.ui-polish :is(.prompt-meter,.prompt-meter span,.prompt-mini-token).over-limit{color:var(--danger)}
+body.workspace26.workspace-v2.ui-polish :is(.v2-workspace-context,.chat-empty-state,.continuous-panel,.ai-settings-fold,.chat-conversations,.image-ai-tools,.parameter-drawer,.previous-card,.scene-card,.cost-panel,.editor-footer>.cost-panel){background:var(--panel-2);border-color:var(--line-soft)}
+body.workspace26.workspace-v2.ui-polish :is(.scene-card.active,.cost-panel.paid,.chat-message.user,.prompt-tag-modes button.active,.editor-quickbar #artistQuickBtn[aria-expanded=true],#promptInspectorAIAuditBtn.is-on){
+  background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold)
+}
+body.workspace26.workspace-v2.ui-polish :is(.cost-panel.paid .cost-heading strong,#imageAINameStatus,.pay-total,.v2-ai-target){color:var(--gold)}
+body.workspace26.workspace-v2.ui-polish :is(.primary:not(.danger-solid),#chatSend:not(:disabled)){
+  background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg);box-shadow:var(--shadow-1)
+}
+body.workspace26.workspace-v2.ui-polish .primary.danger-solid{background:#98392c;border-color:#98392c;color:#fcf2e8}
+body.workspace26.workspace-v2.ui-polish .prompt-tags-inline .prompt-tags-apply{background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold)}
+body.workspace26.workspace-v2.ui-polish .generate-bar>#generateBtn{
+  background:var(--main-bg);border-color:var(--main-bg);color:var(--main-fg);box-shadow:var(--shadow-1)
+}
+body.workspace26.workspace-v2.ui-polish .generate-bar>#generateBtn span{opacity:1;color:inherit;border-color:currentColor}
+body.workspace26.workspace-v2.ui-polish :is(.primary:not(.danger-solid),#chatSend,.generate-bar>#generateBtn):not(:disabled):hover{
+  box-shadow:inset 0 0 0 2px color-mix(in srgb,currentColor 38%,transparent),var(--shadow-1)
+}
+body.workspace26.workspace-v2.ui-polish :is(.app-guide-popover,.concise-audit-popover,#galleryBrowseDialog.gallery-browse-popover,#featureHelpPopup,.chunk-suggest){
+  color:var(--text);background:var(--overlay);border-color:var(--line);box-shadow:var(--lift)
+}
+body.workspace26.workspace-v2.ui-polish :is(dialog,#sendFilterDialog){
+  color:var(--text);background:var(--overlay);border:1px solid var(--line);border-radius:16px;
+  box-shadow:var(--lift);overscroll-behavior:contain
+}
+body.workspace26.workspace-v2.ui-polish :is(dialog,#sendFilterDialog)::backdrop{background:var(--backdrop);backdrop-filter:blur(3px)}
+.ui-polish dialog :is(.modal-content,#aiQuickSaveForm),.ui-polish #removeFolderDialog form{padding:20px}
+.ui-polish dialog :is(.modal-heading,.send-filter-dialog-header,.dialog-head,.preview-heading),
+.ui-polish #promptInspectorDialog>.prompt-inspector-heading,
+.ui-polish :is(#aiQuickLibrary,#aiSkillDialog)>.ai-quick-row:first-child{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:32px;color:var(--text)
+}
+.ui-polish dialog .modal-heading,.ui-polish #promptInspectorDialog>.prompt-inspector-heading{margin:0 0 14px}
+.ui-polish dialog :is(h2,.qt-heading,.modal-heading .subtle){min-width:0;overflow-wrap:anywhere}
+body.workspace26.workspace-v2.ui-polish dialog :is(h2,.ai-quick-row:first-child>strong){
+  color:var(--text);font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.4
+}
+body.workspace26.workspace-v2.ui-polish dialog :is(.close,#sendFilterDialogClose,#workflowCoreClose,#aiSkillClose,#aiQuickLibraryClose){
+  display:inline-grid;place-items:center;flex:none;min-width:32px;height:32px;
+  background:var(--panel-2);border:1px solid var(--line);color:var(--text);border-radius:9px;padding-block:0
+}
+body.workspace26.workspace-v2.ui-polish dialog .close:hover{color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)}
+.ui-polish dialog :is(.modal-actions,.actions,.prompt-inspector-actions){align-items:center;gap:8px;flex-wrap:wrap}
+.ui-polish dialog :is(.modal-actions,.actions){margin-top:16px}
+.ui-polish dialog :is(.modal-actions,.actions,.prompt-inspector-actions,.ai-quick-row) button{min-height:32px}
+.ui-polish dialog :is(.record-text,.prompt-inspector-text,.prompt-compare-cell,.prompt-edit-surface,.ai-skill-item,.ai-route-card,.ai-paste-preview,.paste-preview,.prompt-paste-tools,.ai-filter-settings,.ai-skill-add-box,.prompt-inspector-card,.send-filter-box,.record-params span,.preview-controls,.preview-heading,.prompt-findbar,.prompt-editor-heading,.prompt-editor-footer,#promptEditorNav){
+  background:var(--panel-2);border-color:var(--line-soft);color:var(--text)
+}
+.workspace26.workspace-v2.ui-polish dialog :is(.prompt-compare-cell pre,.prompt-compare-group h3,.prompt-editor-heading h3,.prompt-compare-field h4,.prompt-editor-heading,.ai-filter-keyword){color:var(--text)}
+.workspace26.workspace-v2.ui-polish dialog :is(.prompt-compare-field,.prompt-compare-cell+.prompt-compare-cell,.prompt-compare-lock){border-color:var(--line)}
+.workspace26.workspace-v2.ui-polish dialog .prompt-compare-field.is-changed{border-color:var(--gold-line)}
+.workspace26.workspace-v2.ui-polish dialog .prompt-compare-field h4{background:var(--field);border-color:var(--line)}
+.workspace26.workspace-v2.ui-polish dialog :is(.prompt-compare-status,.prompt-compare-caption,.prompt-compare-empty){color:var(--muted)}
+.workspace26.workspace-v2.ui-polish dialog .prompt-compare-cell del,.ui-polish .reverse-capability[data-level=error]{color:var(--danger);background:var(--error-bg)}
+.workspace26.workspace-v2.ui-polish dialog .prompt-compare-cell ins,.ui-polish .reverse-capability[data-level=ok]{color:var(--green);background:var(--success-bg)}
+body.workspace26.workspace-v2.ui-polish :is(.error,#imageAINameStatus.error,#continuousStatus.error,#novelStatus.error,.chat-status.error):not(#toast){color:var(--danger)}
+body.workspace26.workspace-v2.ui-polish :is(.success,.chat-status.success){color:var(--green)}
+body.workspace26.workspace-v2.ui-polish :is(textarea,input,select)[aria-invalid=true]{border-color:var(--danger)}
+
+/* 顶栏：以同一基线排齐分区开关、工作台动作和账号。 */
+body.workspace26.workspace-v2.ui-polish .topbar{
+  min-height:46px;height:46px;padding:0 12px;gap:8px
+}
+body.workspace26.workspace-v2.ui-polish .topbar-left{gap:6px}
+body.workspace26.workspace-v2.ui-polish .topbar-left .advanced-prompts-toggle{
+  padding-inline:5px;gap:5px;min-height:30px
+}
+.ui-polish .topbar .advanced-prompts-track{width:26px;height:16px;flex-basis:26px}
+.ui-polish .topbar .advanced-prompts-track::after{width:10px;height:10px}
+.ui-polish .topbar .advanced-prompts-toggle input:checked+.advanced-prompts-track::after{transform:translateX(10px)}
+body.workspace26.workspace-v2.ui-polish .top-actions{gap:4px}
+body.workspace26.workspace-v2.ui-polish .top-actions>button{
+  align-items:center;justify-content:center;height:30px;min-height:30px;padding-inline:8px;line-height:1.3;white-space:nowrap
+}
+body.workspace26.workspace-v2.ui-polish .top-actions .save-status{
+  padding:0 6px;margin:0;border-right:none;line-height:20px;font-size:10.5px;max-width:100px;overflow:hidden;text-overflow:ellipsis
+}
+@media(max-width:1220px){
+  body.workspace26.workspace-v2.ui-polish .topbar{padding-inline:8px;gap:5px}
+  body.workspace26.workspace-v2.ui-polish .topbar-left{gap:3px}
+  body.workspace26.workspace-v2.ui-polish .topbar-left .advanced-prompts-toggle{padding-inline:3px;gap:4px}
+  body.workspace26.workspace-v2.ui-polish .top-actions>button{padding-inline:5px;font-size:11.5px}
+}
+
+/* 左栏：预设动作成组，技能名称再长也不挤掉调用按钮。 */
+body.workspace26.workspace-v2.ui-polish #chatPanel .ai-connect-card{background:var(--panel-2);border-color:var(--line-soft);padding:6px;gap:4px}
+body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar .ai-quick-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,36%);gap:4px}
+body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar .ai-quick-row>*{min-width:0;height:28px;min-height:28px;padding:0 5px;font-size:11px}
+body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar #aiQuickPreset{width:100%}
+body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar #aiSkillToggle{display:flex;align-items:center;justify-content:center}
+.ui-polish #aiSkillSummary{overflow:hidden;text-overflow:ellipsis}
+#chatPanel .chat-conversation-toolbar{gap:4px}
+#chatPanel .chat-conversation-toolbar>:is(#chatConversationToggle,#chatNew,#chatNewReplaceOldToggle){
+  height:29px;min-height:29px;display:flex;align-items:center
+}
+#chatPanel .chat-conversation-toolbar #chatConversationToggle{background:var(--field);color:var(--text);padding-inline:7px}
+#chatPanel .chat-conversation-toolbar #chatNew{min-width:29px;width:29px;justify-content:center}
+body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{border-radius:7px;font-size:11.5px;padding:3px;min-height:28px}
+body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions #v2ReplaceCleanToggle{font-size:11px;padding:3px}
+body.workspace26.workspace-v2.ui-polish .v2-ai-composer .ai-composer-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px}
+body.workspace26.workspace-v2.ui-polish .v2-ai-composer .ai-composer-tools>.ai-prompt-tools{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-column:1/-1;width:100%;gap:4px
+}
+body.workspace26.workspace-v2.ui-polish .ai-composer-tools :is(#chatFixedPrompt,#aiAttach,.ai-auto-generation),
+body.workspace26.workspace-v2.ui-polish .ai-composer-tools>label{
+  min-height:28px;height:28px;padding:0 4px;font-size:11px;line-height:1.35;
+  gap:4px;display:inline-flex;align-items:center;justify-content:center;min-width:0;border-radius:7px
+}
+body.workspace26.workspace-v2.ui-polish .ai-composer-tools :is(#chatFixedPrompt,#aiAttach){
+  color:var(--text);background:var(--field);border:1px solid var(--line)
+}
+body.workspace26.workspace-v2.ui-polish .ai-composer-tools :is(#chatFixedPrompt,#aiAttach):hover{
+  border-color:var(--gold-line);color:var(--gold)
+}
+body.workspace26.workspace-v2.ui-polish .ai-composer-tools label{cursor:pointer;white-space:nowrap}
+body.workspace26.workspace-v2.ui-polish .ai-composer-tools label input{margin:0}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-quick-options{gap:4px}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-quick-options .concise-mini-toggle{
+  padding-inline:2px;white-space:nowrap;letter-spacing:0;font-size:11px;min-height:28px
+}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-chat-bar>*{min-height:28px}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-audit-row{align-items:stretch}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on :is(.concise-prompt-card,.concise-prompt-empty){background:var(--field)}
+@container (max-width:240px){
+  body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-audit-row{gap:4px}
+  body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-audit-row :is(#conciseAuditPeekBtn,#conciseAuditToggle){
+    padding-inline:2px;font-size:10.5px;letter-spacing:0;word-spacing:-1.3px;text-wrap:balance
+  }
+}
+@container (max-width:210px){
+  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{grid-template-columns:minmax(0,1fr) minmax(93px,1fr)}
+  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button,
+  body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-quick-options .concise-mini-toggle{font-size:10.5px}
+}
+@container (min-width:265px){
+  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{grid-template-columns:1fr 1fr minmax(100px,1fr)}
+  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions :is([data-v2-ai-action=viewpoint],#v2ReplaceCleanToggle){grid-column:auto}
+}
+@container (min-width:500px){
+  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{grid-template-columns:repeat(5,minmax(0,1fr)) max-content}
+}

@@ -2,17 +2,60 @@
 let galleryLineage=null,imageLineages={images:[],families:[],nodes:[]},lineageEditIds=[],lineageEditParent='',lineageSaving=false,lineageEditContext=null;
 function imageLineageLabel(item){return item.generation===0?'母图':item.generation===1?'子图':'第 '+item.generation+' 代子图';}
 function imageLineageBadge(image){
-  return '<i class="thumb-lineage" title="'+escapeHTML(imageLineageLabel(image.lineage))+'">'+imageLineageLabel(image.lineage)+'</i>';
+  const item=image.lineage,label=imageLineageLabel(item);
+  const note=item.parent_id&&!item.parent_present?' · 上级已删除':item.root_present===false?' · 母图已删除':'';
+  return '<i class="thumb-lineage" title="'+escapeHTML(label+note)+'">'+label+'</i>';
+}
+let lineageIndex=null,lineagePickerVersion=null;
+function lineageCatalogIndex(){
+  const version=imageLineages.version??imageLineages;
+  if(lineageIndex?.version!==version){
+    lineageIndex={version,images:new Map(imageLineages.images.map(item=>[item.id,item])),
+      families:new Map(imageLineages.families.map(item=>[item.id,item]))};
+    lineageBrowserSignature='';
+  }
+  return lineageIndex;
+}
+function pruneDeletedLineages(ids){
+  // Update only the touched counts while the authoritative catalog is in flight.
+  const index=lineageCatalogIndex();
+  for(const id of ids){
+    lineageThumbCache.delete(id);lineageThumbPending.delete(id);
+    const member=index.images.get(id);
+    index.images.delete(id);
+    const family=index.families.get(member?.root_id);
+    if(!family)continue;
+    if(family.count===1)index.families.delete(family.id);
+    else index.families.set(family.id,{...family,count:family.count-1});
+  }
+  lineagePickerVersion=null;
+}
+function applyGalleryLineages(state){
+  if(!state||state.version<imageLineages.version)return;
+  imageLineages=state;
+  const index=lineageCatalogIndex();
+  for(const image of images){
+    const item=index.images.get(image.id),old=image.lineage;
+    if(!item)continue;
+    image.lineage=item;
+    if(old?.generation!==item.generation||old?.parent_present!==item.parent_present||old?.root_present!==item.root_present)
+      patchGalleryCard(image);
+  }
+  renderImageLineageControls();
 }
 function renderImageLineageControls(){
-  const picker=$('galleryLineage'),value=galleryLineage||'';
-  picker.replaceChildren(new Option('全部图片',''),new Option('仅母图','@roots'));
-  for(const family of imageLineages.families){
-    if(family.count>1||family.id===value)picker.add(new Option(family.title+' · '+family.count+' 张',family.id));
+  const picker=$('galleryLineage'),value=galleryLineage||'',index=lineageCatalogIndex();
+  if(lineagePickerVersion!==index.version||picker.dataset.filter!==value){
+    const options=document.createDocumentFragment();
+    options.append(new Option('全部图片',''),new Option('仅母图','@roots'));
+    for(const family of index.families.values()){
+      if(family.count>1||family.id===value)options.append(new Option(family.title+' · '+family.count+' 张',family.id));
+    }
+    if(value&&value!=='@roots'&&!index.families.has(value))options.append(new Option('该系暂无图片',value));
+    picker.replaceChildren(options);picker.value=value;picker.dataset.filter=value;
+    lineagePickerVersion=index.version;
   }
-  if(value&&value!=='@roots'&&!imageLineages.families.some(family=>family.id===value))picker.add(new Option('该系暂无图片',value));
-  picker.value=value;
-  const present=selected&&imageLineages.images.some(image=>image.id===selected.id);
+  const present=selected&&index.images.has(selected.id);
   $('showImageLineage').disabled=!present;
   $('manageImageLineage').disabled=lineageSaving||(!batchSelection.size&&!present);
   if(lineageBrowserOpen)renderLineageBrowser();
@@ -24,23 +67,25 @@ async function browseImageLineage(root){
   clearGalleryDrag();
   const serial=++galleryBrowseSerial,write=()=>api.set_gallery_folder(null);
   galleryFolderSave=galleryFolderSave.then(write,write);await galleryFolderSave;
-  if(serial===galleryBrowseSerial)await refreshImages();
+  if(serial===galleryBrowseSerial)await refreshImages('view');
 }
 function renderLineageParents(){
   const query=$('lineageParentSearch').value.trim().toLocaleLowerCase(),picker=$('lineageParent');
-  picker.replaceChildren(new Option('独立母图',''));
-  for(const item of imageLineages.images){
-    if(lineageEditIds.includes(item.id))continue;
+  const excluded=new Set(lineageEditIds),index=lineageCatalogIndex(),options=document.createDocumentFragment();
+  options.append(new Option('独立母图',''));
+  for(const item of index.images.values()){
+    if(excluded.has(item.id))continue;
     if(query&&!item.display_name.toLocaleLowerCase().includes(query)&&!item.title.toLocaleLowerCase().includes(query)&&item.id!==lineageEditParent)continue;
-    picker.add(new Option(item.display_name+' · '+imageLineageLabel(item)+' · '+item.id.slice(0,8),item.id));
+    options.append(new Option(item.display_name+' · '+imageLineageLabel(item)+' · '+item.id.slice(0,8),item.id));
   }
-  if(lineageEditParent&&!imageLineages.images.some(item=>item.id===lineageEditParent)){
-    const missing=new Option('上级已删除 · 请选择新归属',lineageEditParent);missing.disabled=true;picker.add(missing);
+  if(lineageEditParent&&!index.images.has(lineageEditParent)){
+    const missing=new Option('上级已删除 · 请选择新归属',lineageEditParent);missing.disabled=true;options.append(missing);
   }
+  picker.replaceChildren(options);
   picker.value=lineageEditParent;
 }
 function renderLineageTree(root){
-  const family=imageLineages.families.find(item=>item.id===root),tree=$('imageLineageTree');
+  const family=lineageCatalogIndex().families.get(root),tree=$('imageLineageTree');
   tree.replaceChildren();
   if(!family)return;
   if(!family.present){const note=document.createElement('div');note.className='subtle';note.textContent='母图已删除 · 子系保留';tree.append(note);}
@@ -59,8 +104,8 @@ async function openImageLineage(ids=null){
   if(lineageSaving)return;
   lineageEditIds=ids===null?(batchSelection.size?[...batchSelection]:[selected.id]):ids.slice();
   lineageEditContext={open:lineageBrowserOpen,epoch:lineageBrowserEpoch};
-  imageLineages=await api.image_lineages();
-  const target=imageLineages.images.find(item=>item.id===lineageEditIds[0]);
+  applyGalleryLineages(await api.image_lineages(imageLineages.version));
+  const target=lineageCatalogIndex().images.get(lineageEditIds[0]);
   if(!target){toast('所选图片已删除，请重新选择',true);return;}
   lineageEditParent=lineageEditIds.length===1?(target.parent_id||''):'';
   $('lineageBranchNameRow').hidden=lineageEditIds.length!==1;
@@ -75,9 +120,9 @@ async function saveImageLineage(){
   lineageSaving=true;$('lineageSave').disabled=true;$('lineageParent').disabled=true;
   $('lineageEditStatus').textContent='';
   try{
-    imageLineages=await api.save_image_lineage_settings(ids,parent,name);
+    applyGalleryLineages(await api.save_image_lineage_settings(ids,parent,name));
     $('imageLineageDialog').close();
-    const root=imageLineages.images.find(item=>item.id===ids[0]).root_id;
+    const root=lineageCatalogIndex().images.get(ids[0]).root_id;
     if(context.open){
       if(lineageBrowserOpen&&context.epoch===lineageBrowserEpoch)openLineageBranch(ids[0]);
       else if(lineageBrowserOpen)renderLineageBrowser(true);
@@ -89,9 +134,14 @@ async function saveImageLineage(){
 }
 function bindImageLineage(){
   $('galleryLineage').onchange=()=>browseImageLineage($('galleryLineage').value||null);
-  $('showImageLineage').onclick=()=>openLineageBrowser(imageLineages.images.find(item=>item.id===selected.id).root_id);
+  $('showImageLineage').onclick=()=>openLineageBrowser(lineageCatalogIndex().images.get(selected.id).root_id);
   $('manageImageLineage').onclick=()=>openImageLineage();
-  $('lineageParentSearch').oninput=renderLineageParents;
+  let parentSearchTimer;
+  $('lineageParentSearch').oninput=()=>{
+    clearTimeout(parentSearchTimer);
+    parentSearchTimer=setTimeout(renderLineageParents,120);
+  };
+  $('imageLineageDialog').addEventListener('close',()=>clearTimeout(parentSearchTimer));
   $('lineageParent').onchange=()=>{lineageEditParent=$('lineageParent').value;};
   $('lineageSave').onclick=saveImageLineage;
   $('imageLineageTree').onclick=async event=>{
@@ -102,19 +152,23 @@ function bindImageLineage(){
 }
 
 let lineageBrowserOpen=false,lineageBrowserFocus=null,lineageBrowserScope='direct',lineageBrowserEpoch=0,lineageBrowserLoad=0,lineageBrowserSignature='';
-let lineageRootQuery='',lineageBranchQuery='',lineageThumbObserver=null,lineageThumbLoading=false;
-const lineageCollapsedBranches=new Set(),lineageThumbCache=new Map(),lineageThumbPending=new Set();
+let lineageRootQuery='',lineageBranchQuery='',lineageThumbObserver=null,lineageThumbLoading=false,lineageSearchTimer;
+const lineageCollapsedBranches=new Set(),lineageThumbCache=new Map(),lineageThumbPending=new Set(),lineageThumbTargets=new Map();
 function lineageBrowserIndex(){
-  const nodes=new Map(imageLineages.nodes.map(node=>[node.id,node])),children=new Map(),counts=new Map();
+  const index=lineageCatalogIndex();
+  if(index.tree)return index.tree;
+  const nodes=new Map(imageLineages.nodes.map(node=>[node.id,node])),children=new Map(),counts=new Map(),texts=new Map();
   for(const node of nodes.values()){
     if(!children.has(node.parent_id))children.set(node.parent_id,[]);
     children.get(node.parent_id).push(node);counts.set(node.id,0);
+    texts.set(node.id,(node.display_name+' '+node.title).toLocaleLowerCase());
   }
   for(const list of children.values())list.sort((a,b)=>b.created-a.created||a.id.localeCompare(b.id));
   for(const node of [...nodes.values()].sort((a,b)=>b.generation-a.generation)){
     if(node.parent_id!==null)counts.set(node.parent_id,counts.get(node.parent_id)+counts.get(node.id)+(node.present?1:0));
   }
-  return {nodes,children,counts};
+  index.tree={nodes,children,counts,texts};
+  return index.tree;
 }
 function setLineageBrowserVisible(open){
   lineageBrowserOpen=open;document.body.classList.toggle('lineage-view',open);
@@ -126,6 +180,7 @@ function setLineageBrowserVisible(open){
 function showLineageEditor(){
   if(!lineageBrowserOpen)return;
   ++lineageBrowserEpoch;++lineageBrowserLoad;setLineageBrowserVisible(false);lineageThumbObserver.disconnect();
+  clearTimeout(lineageSearchTimer);lineageThumbPending.clear();lineageThumbTargets.clear();
 }
 async function openLineageBrowser(root=null){
   ++lineageBrowserEpoch;
@@ -137,9 +192,10 @@ async function openLineageBrowser(root=null){
 async function refreshLineageBrowserCatalog(){
   const load=++lineageBrowserLoad;$('lineageBrowserStatus').textContent='正在读取谱系…';
   try{
-    const catalog=await api.image_lineages();
+    const catalog=await api.image_lineages(imageLineages.version);
     if(load!==lineageBrowserLoad||!lineageBrowserOpen)return;
-    imageLineages=catalog;$('lineageBrowserStatus').textContent='';renderLineageBrowser(true);
+    $('lineageBrowserStatus').textContent='';
+    applyGalleryLineages(catalog);
   }catch(error){if(load===lineageBrowserLoad&&lineageBrowserOpen)$('lineageBrowserStatus').textContent=error.message||String(error);}
 }
 function openLineageBranch(id){
@@ -165,10 +221,11 @@ function lineageDescendants(id,children){
 }
 function renderLineageBrowser(force=false){
   if(!lineageBrowserOpen)return;
-  const signature=JSON.stringify([imageLineages.nodes,imageLineages.families,lineageBrowserFocus,lineageBrowserScope,lineageRootQuery,lineageBranchQuery,$('lineageFamilyFilter').value,[...lineageCollapsedBranches]]);
+  const index=lineageBrowserIndex();
+  const signature=JSON.stringify([lineageBrowserFocus,lineageBrowserScope,lineageRootQuery,lineageBranchQuery,$('lineageFamilyFilter').value,[...lineageCollapsedBranches]]);
   if(!force&&signature===lineageBrowserSignature)return;
   lineageBrowserSignature=signature;
-  const index=lineageBrowserIndex(),content=$('lineageBrowserContent'),scroll=$('lineageBrowserScroll'),top=scroll.scrollTop;
+  const content=$('lineageBrowserContent'),scroll=$('lineageBrowserScroll'),top=scroll.scrollTop;
   const active=document.activeElement,region=active.closest('#lineageBrowserContent,#lineageBranchTree,#lineageBreadcrumbs');
   const focusAttribute=active.getAttributeNames().find(name=>name.startsWith('data-lineage-'));
   const focusSelector=region&&focusAttribute?'#'+region.id+' ['+focusAttribute+'="'+CSS.escape(active.getAttribute(focusAttribute))+'"]':null;
@@ -179,7 +236,8 @@ function renderLineageBrowser(force=false){
   $('lineageBrowserSearch').value=home?lineageRootQuery:lineageBranchQuery;
   let crumbs='<button data-lineage-home>全部母系</button>';
   if(home){
-    const query=lineageRootQuery.trim().toLocaleLowerCase(),matches=new Set(imageLineages.nodes.filter(node=>(node.display_name+' '+node.title).toLocaleLowerCase().includes(query)).map(node=>node.root_id));
+    const query=lineageRootQuery.trim().toLocaleLowerCase(),matches=new Set();
+    if(query)for(const node of index.nodes.values())if(index.texts.get(node.id).includes(query))matches.add(node.root_id);
     const families=imageLineages.families.filter(family=>(!query||matches.has(family.id))&&($('lineageFamilyFilter').value!=='branched'||index.counts.get(family.id)>0));
     $('lineageBrowserCount').textContent=families.length+' 个母系 · '+imageLineages.images.length+' 张图片';
     content.innerHTML=families.length?'<div class="lineage-picture-grid">'+families.map(family=>lineageCardMarkup(index.nodes.get(family.id),index)).join('')+'</div>':'<div class="lineage-empty">没有匹配的母系</div>';
@@ -190,7 +248,7 @@ function renderLineageBrowser(force=false){
     crumbs+=path.map(node=>'<span aria-hidden="true">›</span><button data-lineage-enter="'+escapeHTML(node.id)+'"'+(node.id===focus.id?' aria-current="page"':'')+'>'+escapeHTML(node.display_name)+'</button>').join('');
     const query=lineageBranchQuery.trim().toLocaleLowerCase();
     let members=query||lineageBrowserScope==='all'?lineageDescendants(focus.id,index.children):(index.children.get(focus.id)||[]);
-    if(query)members=members.filter(node=>(node.display_name+' '+node.title).toLocaleLowerCase().includes(query));
+    if(query)members=members.filter(node=>index.texts.get(node.id).includes(query));
     $('lineageBrowserCount').textContent='母系 '+index.nodes.get(focus.root_id).display_name;
     content.innerHTML='<section class="lineage-hero">'+lineageThumbMarkup(focus)+'<div><span class="subtle">'+imageLineageLabel(focus)+'</span><h2>'+escapeHTML(focus.display_name)+'</h2><p>'+escapeHTML(focus.title)+'</p><p>直接子图 '+(index.children.get(focus.id)||[]).filter(item=>item.present).length+' · 后代 '+index.counts.get(focus.id)+'</p><div class="lineage-hero-actions"><button class="primary" data-lineage-edit="'+escapeHTML(focus.id)+'"'+(!focus.present?' disabled':'')+'>以此图编辑</button><button class="quiet" data-lineage-settings="'+escapeHTML(focus.id)+'"'+(!focus.present?' disabled':'')+'>分支设置</button>'+(focus.parent_id!==null?'<button class="quiet" data-lineage-enter="'+escapeHTML(focus.parent_id)+'">返回上级</button>':'')+'</div></div></section><div class="lineage-children-heading"><div class="segmented"><button data-lineage-scope="direct" class="'+(lineageBrowserScope==='direct'?'active':'')+'">直接子图</button><button data-lineage-scope="all" class="'+(lineageBrowserScope==='all'?'active':'')+'">全部后代</button></div><span class="subtle">'+(query?'搜索结果 · ':'')+members.filter(item=>item.present).length+' 张</span></div>'+(members.length?'<div class="lineage-picture-grid">'+members.map(node=>lineageCardMarkup(node,index)).join('')+'</div>':'<div class="lineage-empty">'+(query?'没有匹配的后代图片':'此图还没有子图')+'</div>');
     const tree=[],pending=[index.nodes.get(focus.root_id)];
@@ -208,37 +266,58 @@ function paintLineageThumbnail(img,value){
   if(value!==null)img.src=value;
   else{img.parentElement.classList.add('missing');img.nextElementSibling.textContent='缩略图缺失';}
 }
-function applyLineageThumbnail(id,value){
-  for(const img of $('lineageWorkspace').querySelectorAll('[data-lineage-thumb="'+CSS.escape(id)+'"]'))paintLineageThumbnail(img,value);
-}
 async function loadLineageThumbnails(){
   if(lineageThumbLoading)return;
   lineageThumbLoading=true;
   try{
     while(lineageThumbPending.size){
-      const ids=[...lineageThumbPending].slice(0,24);for(const id of ids)lineageThumbPending.delete(id);
+      const ids=[...lineageThumbPending].slice(0,24);
+      for(const id of ids){
+        lineageThumbPending.delete(id);
+        lineageThumbObserver.unobserve(lineageThumbTargets.get(id));
+      }
       const values=await api.image_lineage_thumbnails(ids);
-      for(const id of ids){lineageThumbCache.set(id,values[id]);applyLineageThumbnail(id,values[id]);}
+      for(const id of ids){
+        const img=lineageThumbTargets.get(id);
+        if(!img||!lineageCatalogIndex().images.has(id))continue;
+        lineageThumbPending.delete(id);lineageThumbObserver.unobserve(img);
+        lineageThumbCache.set(id,values[id]);
+        if(lineageThumbCache.size>96)lineageThumbCache.delete(lineageThumbCache.keys().next().value);
+        paintLineageThumbnail(img,values[id]);
+      }
     }
   }catch(error){lineageThumbPending.clear();if(lineageBrowserOpen)$('lineageBrowserStatus').textContent='预览读取失败：'+(error.message||String(error));}
   finally{lineageThumbLoading=false;}
 }
 function observeLineageThumbnails(){
-  lineageThumbObserver.disconnect();
+  lineageThumbObserver.disconnect();lineageThumbTargets.clear();lineageThumbPending.clear();
   for(const img of $('lineageWorkspace').querySelectorAll('[data-lineage-thumb]')){
     const id=img.dataset.lineageThumb;
-    if(lineageThumbCache.has(id))paintLineageThumbnail(img,lineageThumbCache.get(id));else lineageThumbObserver.observe(img);
+    lineageThumbTargets.set(id,img);
+    if(!lineageThumbCache.has(id))lineageThumbObserver.observe(img);
   }
 }
 function bindLineageBrowser(){
   lineageThumbObserver=new IntersectionObserver(entries=>{
-    for(const entry of entries)if(entry.isIntersecting){lineageThumbObserver.unobserve(entry.target);lineageThumbPending.add(entry.target.dataset.lineageThumb);}
+    for(const {target,isIntersecting} of entries){
+      const id=target.dataset.lineageThumb;
+      if(lineageThumbTargets.get(id)!==target||lineageThumbCache.has(id))continue;
+      if(isIntersecting)lineageThumbPending.add(id);else lineageThumbPending.delete(id);
+    }
     void loadLineageThumbnails();
   },{root:$('lineageBrowserScroll'),rootMargin:'250px'});
   $('lineageEditorTab').onclick=showLineageEditor;$('lineageReturnEditor').onclick=showLineageEditor;
   $('lineageBrowseTab').onclick=()=>openLineageBrowser();
-  $('lineageBrowserRefresh').onclick=()=>{for(const [id,value] of lineageThumbCache)if(value===null)lineageThumbCache.delete(id);return refreshLineageBrowserCatalog();};
-  $('lineageBrowserSearch').oninput=()=>{if(lineageBrowserFocus===null)lineageRootQuery=$('lineageBrowserSearch').value;else lineageBranchQuery=$('lineageBrowserSearch').value;renderLineageBrowser();};
+  $('lineageBrowserRefresh').onclick=()=>{
+    for(const [id,value] of lineageThumbCache)if(value===null)lineageThumbCache.delete(id);
+    renderLineageBrowser(true);
+    return refreshLineageBrowserCatalog();
+  };
+  $('lineageBrowserSearch').oninput=()=>{
+    if(lineageBrowserFocus===null)lineageRootQuery=$('lineageBrowserSearch').value;else lineageBranchQuery=$('lineageBrowserSearch').value;
+    clearTimeout(lineageSearchTimer);
+    lineageSearchTimer=setTimeout(renderLineageBrowser,120);
+  };
   $('lineageFamilyFilter').onchange=()=>renderLineageBrowser();
   $('lineageExpandBranches').onclick=()=>{lineageCollapsedBranches.clear();renderLineageBrowser(true);};
   $('lineageWorkspace').addEventListener('click',async event=>{

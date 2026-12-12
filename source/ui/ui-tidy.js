@@ -6,21 +6,36 @@ function tidyAIPanel(){
   const sourceRow=panel.querySelector('.ai-source-row'),composer=panel.querySelector('.v2-ai-composer');
   if(!sourceRow||!composer)return;
   panel.dataset.tidy='1';
-  // 连接卡：平台 / 模型 / 模型选项 / 快捷预设
+  // 连接卡：平台 / 模型 / 快捷预设与技能 / 更多设置
   const card=document.createElement('section');card.className='ai-connect-card';card.setAttribute('aria-label','AI 连接与模型');
   sourceRow.before(card);
   const label=panel.querySelector('.ai-source-label');if(label)card.append(label);
-  for(const node of [sourceRow,$('apiModelControls'),$('chatModelControls'),$('aiSettingsDetails'),$('aiQuickPresetBar')]){
+  for(const node of [sourceRow,$('apiModelControls'),$('chatModelControls'),$('aiSettingsDetails')]){
     if(node)card.append(node);
   }
   const settingsSummary=$('aiSettingsSummary');
   if(settingsSummary&&!panel.querySelector('.ai-settings-label')){
     const settingsLabel=document.createElement('span');settingsLabel.className='ai-settings-label';settingsLabel.textContent='更多设置';
-    settingsLabel.title='模式、思考、速度、账号、手填模型 ID';
+    settingsLabel.title='模式、思考、速度、账号、手填模型 ID、管理预设与指令';
     settingsSummary.before(settingsLabel);
   }
   // 手填模型 ID 不常用，收进“更多设置”
   const settingsBody=$('aiSettingsDetails')?.querySelector('.ai-settings-body');
+  const groupPresets=()=>{
+    $('aiSettingsDetails').before($('aiQuickPresetBar'));
+    const actions=document.createElement('div');actions.className='ai-preset-actions';
+    actions.append($('aiQuickSaveNew'),$('aiQuickLibraryToggle'));
+    settingsBody.append(actions);
+  };
+  if($('aiQuickPresetBar'))groupPresets();
+  else{
+    // 快捷工具也可以在连接卡之后初始化；只等其插入一次。
+    const mounted=new MutationObserver(()=>{
+      if(!$('aiQuickPresetBar'))return;
+      mounted.disconnect();groupPresets();
+    });
+    mounted.observe(card,{childList:true});
+  }
   if($('apiCustomModel')&&settingsBody&&$('apiModelControls')){
     settingsBody.prepend($('apiCustomModel'));
     // 只对 API 连接显示，跟随原模型区的显示状态
@@ -78,10 +93,10 @@ function tidyReverseUI(){
   const img=$('reverseExampleThumb'),empty=$('reverseThumbEmpty');
   img.hidden=true;img.removeAttribute('src');empty.hidden=false;empty.title='';empty.textContent=key?'读取中…':'拖入 / 粘贴';
   if(!key)return;
-  api.image(key).then(row=>{
+  api.image_lineage_thumbnails([key]).then(thumbs=>{
     if(epoch!==reverseThumbEpoch)return;
-    if(row.missing){empty.textContent='原图缺失';return;}
-    img.src=row.image;img.hidden=false;$('reverseThumbEmpty').hidden=true;
+    if(!thumbs[key]){empty.textContent='缩略图缺失';return;}
+    img.src=thumbs[key];img.hidden=false;empty.hidden=true;
   }).catch(error=>{
     if(epoch!==reverseThumbEpoch)return;
     empty.textContent='预览读取失败';empty.title=error.message||String(error);

@@ -30,24 +30,36 @@ function fillConcisePrompt(text){
 function renderConcisePromptFeed(){
   if(!conciseModeEnabled)return;
   const context=$('draftContextTag').textContent;
-  $('concisePromptContext').textContent=context;$('concisePromptContext').title=context;
-  const list=$('concisePromptList');list.replaceChildren();
-  const requests=[...aiRequests.values()].filter(request=>request.workspaceId===currentAIWorkspace()&&request.pid===currentAI()&&request.cid===chatConversations.active&&request.operation==='prompt').sort((a,b)=>b.sequence-a.sequence);
-  for(const request of requests){
-    const text=aiRequestInputText(request),card=document.createElement('article');
-    card.className='concise-prompt-card';card.dataset.requestId=request.id;
-    const snippet=document.createElement('p');snippet.className='concise-prompt-snippet';snippet.textContent=text;snippet.title=text;
-    const actions=document.createElement('div');actions.className='concise-prompt-actions';
-    const status=document.createElement('span');status.className='concise-prompt-status';status.textContent=concisePromptStatus(request);
-    const refill=document.createElement('button');refill.type='button';refill.textContent='回填';refill.onclick=()=>fillConcisePrompt(text);
-    actions.append(status,refill);card.append(snippet,actions);list.append(card);
+  if($('concisePromptContext').textContent!==context){
+    $('concisePromptContext').textContent=context;$('concisePromptContext').title=context;
   }
-  if(requests.length)return;
-  const empty=document.createElement('div');empty.className='concise-prompt-empty';
-  const summary=document.createElement('p');
-  summary.textContent=[conciseAutoAuditEnabled?'平时仅本地规则过滤':'审查过滤已关闭',conciseFailAutoAIActive()?'未过才用 AI':'未过不自动调用 AI',aiAutoGenerateEnabled?'填入后生图':'填入后手动生图'].join(' · ');
-  empty.append(summary);
+  const list=$('concisePromptList'),scope=chatDraftKey(currentAIWorkspace(),currentAI(),chatConversations.active);
+  const requests=[...aiRequests.values()].filter(request=>request.workspaceId===currentAIWorkspace()&&request.pid===currentAI()&&request.cid===chatConversations.active&&request.operation==='prompt').sort((a,b)=>b.sequence-a.sequence);
+  if(requests.length){
+    patchChatList(list,scope,requests,request=>request.id,(card,request)=>{
+      if(!card){
+        card=document.createElement('article');card.className='concise-prompt-card';card.dataset.requestId=request.id;
+        const snippet=document.createElement('p');snippet.className='concise-prompt-snippet';
+        const actions=document.createElement('div');actions.className='concise-prompt-actions';
+        const status=document.createElement('span');status.className='concise-prompt-status';
+        const refill=document.createElement('button');refill.type='button';refill.textContent='回填';refill.onclick=()=>fillConcisePrompt(snippet.textContent);
+        actions.append(status,refill);card.append(snippet,actions);
+      }
+      const text=aiRequestInputText(request),label=concisePromptStatus(request);
+      const snippet=card.firstElementChild,status=card.lastElementChild.firstElementChild;
+      if(snippet.textContent!==text){snippet.textContent=text;snippet.title=text;}
+      if(status.textContent!==label)status.textContent=label;
+      return card;
+    });
+    return;
+  }
   const recent=aiQuickTools?.instructions.slice(0,3);
+  const label=[conciseAutoAuditEnabled?'平时仅本地规则过滤':'审查过滤已关闭',conciseFailAutoAIActive()?'未过才用 AI':'未过不自动调用 AI',aiAutoGenerateEnabled?'填入后生图':'填入后手动生图'].join(' · ');
+  const signature=JSON.stringify([label,recent?.map(item=>item.text)]);
+  if(list.dataset.scope===scope&&list.firstElementChild?.emptySignature===signature)return;
+  const empty=document.createElement('div');empty.className='concise-prompt-empty';
+  const summary=document.createElement('p');summary.textContent=label;
+  empty.emptySignature=signature;empty.append(summary);
   if(recent?.length){
     const chips=document.createElement('div');chips.className='concise-prompt-chips';
     for(const item of recent){
@@ -58,15 +70,17 @@ function renderConcisePromptFeed(){
   }else{
     const hint=document.createElement('p');hint.textContent='在下方描述画面。发送后可在这里查看进度，点「回填」修改再发。';empty.append(hint);
   }
-  list.append(empty);
+  patchChatList(list,scope,[empty],()=>'',()=>empty);
 }
 function renderConciseMode(){
+  if(document.body.classList.contains('concise-mode-on')!==!!conciseModeEnabled)
+    saveChatListView($(conciseModeEnabled?'chatMessages':'concisePromptList'));
   document.body.classList.toggle('concise-mode-on', !!conciseModeEnabled);
   if(typeof renderWorkspaceLayout==='function')renderWorkspaceLayout();
   $('conciseModeToggle').checked=conciseModeEnabled;
   renderConciseAutoAudit();
   if(typeof syncV2AIComposer==='function')syncV2AIComposer();
-  if(typeof renderConcisePromptFeed==='function')renderConcisePromptFeed();
+  if(!conciseModeEnabled)refreshVisibleSequencePanels();
 }
 function renderConciseFailAutoAI(){
   const btn=$('conciseFailAutoAIToggle');
@@ -165,7 +179,8 @@ function bindConciseAuditPeek(){
 }
 function bindConciseMode(enabled){
   conciseModeEnabled=!!enabled;renderConciseMode();
-  $('conciseModeToggle').onchange=()=>setConciseMode($('conciseModeToggle').checked);
+  $('conciseModeToggle').onchange=()=>setConciseMode($('conciseModeToggle').checked)
+    .catch(error=>toast('简洁模式未保存：'+error.message,true));
 }
 function bindConciseAutoAudit(enabled=true){
   conciseAutoAuditEnabled=enabled!==false;renderConciseAutoAudit();
@@ -178,29 +193,37 @@ function bindConciseFailAutoAI(enabled=true){
   if(btn)btn.onclick=()=>setConciseFailAutoAI(!conciseFailAutoAIEnabled);
 }
 async function setConciseMode(enabled){
-  const control=$('conciseModeToggle');control.disabled=true;
+  const control=$('conciseModeToggle'),previous=conciseModeEnabled;
+  const apply=value=>{
+    conciseModeEnabled=value;renderConciseMode();renderSendFilter();scheduleSendFilterPreview();
+  };
+  control.disabled=true;apply(enabled);
   try{
-    // Older offline API fixtures do not expose this presentation-only setting.
-    conciseModeEnabled=typeof api.save_concise_mode==='function'?await api.save_concise_mode(enabled):enabled;
-  }finally{
-    renderConciseMode();renderSendFilter();scheduleSendFilterPreview();control.disabled=false;
-  }
+    if(api.save_concise_mode)await api.save_concise_mode(enabled);
+  }catch(error){
+    apply(previous);throw error;
+  }finally{control.disabled=false;}
 }
 async function setConciseAutoAudit(enabled){
-  const btn=$('conciseAuditToggle');if(btn)btn.disabled=true;
+  const previous=conciseAutoAuditEnabled;
+  const controls=['conciseAuditToggle','topSendFilterToggle','sendFilterEnabled','characterSendFilterEnabled'].map($);
+  for(const control of controls)control.disabled=true;
+  conciseAutoAuditEnabled=enabled;renderConciseAutoAudit();renderSendFilter();scheduleSendFilterPreview();
   try{
-    conciseAutoAuditEnabled=typeof api.save_concise_auto_audit==='function'?await api.save_concise_auto_audit(enabled):!!enabled;
-  }finally{
-    renderConciseAutoAudit();renderSendFilter();scheduleSendFilterPreview();if(btn)btn.disabled=false;
-  }
+    if(api.save_concise_auto_audit)await api.save_concise_auto_audit(enabled);
+  }catch(error){
+    conciseAutoAuditEnabled=previous;renderConciseAutoAudit();renderSendFilter();scheduleSendFilterPreview();
+    toast('审查过滤未保存：'+error.message,true);
+  }finally{for(const control of controls)control.disabled=false;}
 }
 async function setConciseFailAutoAI(enabled){
-  const btn=$('conciseFailAutoAIToggle');if(btn)btn.disabled=true;
+  const btn=$('conciseFailAutoAIToggle'),previous=conciseFailAutoAIEnabled;
+  btn.disabled=true;conciseFailAutoAIEnabled=enabled;renderConciseAutoAudit();
   try{
-    conciseFailAutoAIEnabled=typeof api.save_concise_fail_auto_ai==='function'?await api.save_concise_fail_auto_ai(enabled):!!enabled;
-  }finally{
-    renderConciseAutoAudit();renderSendFilter();scheduleSendFilterPreview();if(btn)btn.disabled=false;
-  }
+    if(api.save_concise_fail_auto_ai)await api.save_concise_fail_auto_ai(enabled);
+  }catch(error){
+    conciseFailAutoAIEnabled=previous;renderConciseAutoAudit();toast('AI 复核设置未保存：'+error.message,true);
+  }finally{btn.disabled=false;}
 }
 // Persisted local rules, keyed by the same image/scene identity as the editor.
 const workspaceSendFilters=new Map();

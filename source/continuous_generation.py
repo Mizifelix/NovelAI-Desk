@@ -12,6 +12,36 @@ from send_filter_settings import validate_send_filter, filter_outbound_context, 
 
 
 MAX_CONTINUOUS_COUNT = 50
+SOURCE_RUNS_KEY = 'continuous_source_runs_v1'
+
+
+def clean_initial_draft(draft):
+    clean = copy.deepcopy(draft)
+    if isinstance(clean, dict):
+        clean.pop('request', None)
+    return clean
+
+
+def snapshot_continuous_meta(snapshot):
+    if not isinstance(snapshot, dict):
+        return None
+    cg = snapshot.get('continuous_generation')
+    if not isinstance(cg, dict) or not isinstance(cg.get('run_id'), str) or not cg['run_id']:
+        return None
+    mode = cg.get('mode', 'continuous')
+    frame = cg.get('frame')
+    total = cg.get('total')
+    if type(frame) is not int or frame < 1 or type(total) is not int or total < 1:
+        return None
+    return {
+        'run_id': cg['run_id'],
+        'mode': mode if mode in ('continuous', 'novel') else 'continuous',
+        'frame': frame,
+        'total': total,
+        'instruction': cg.get('instruction', '') if isinstance(cg.get('instruction'), str) else '',
+        'initial_source_id': cg.get('initial_source_id') if isinstance(cg.get('initial_source_id'), str) else None,
+        'is_first': frame == 1,
+    }
 
 
 def validate_config(value):
@@ -85,13 +115,105 @@ class ContinuousGeneration:
             return 'continuous_last_run:'
         raise ValueError('不支持的生图模式')
 
-    def _save(self, run):
+    @staticmethod
+    def _public(run):
         # The profile snapshot and NovelAI token stay in memory only.
-        public = {k: copy.deepcopy(run[k]) for k in ('id', 'config', 'steps', 'status', 'completed', 'pending', 'error', 'model', 'pid', 'workspace_id', 'outbound')}
+        return {k: copy.deepcopy(run[k]) for k in (
+            'id', 'config', 'steps', 'status', 'completed', 'pending', 'error',
+            'model', 'pid', 'workspace_id', 'outbound', 'initial_source_id', 'initial_draft', 'skills'
+        )}
+
+    def _save(self, run):
+        public = self._public(run)
         mode = run['config'].get('mode', 'continuous')
         self.api._store.put('continuous_run:' + run['id'], public)
         self.api._store.put(workspace_key(self._last_prefix(mode), run['workspace_id'], run['pid']), run['id'])
+        if run.get('initial_source_id') and run.get('steps'):
+            roots = self.api._store.get(SOURCE_RUNS_KEY, {})
+            if not isinstance(roots, dict):
+                roots = {}
+            roots[run['initial_source_id']] = {
+                'run_id': run['id'],
+                'mode': mode,
+                'count': run['config']['count'],
+                'completed_count': len(run['completed']),
+                'status': run['status'],
+            }
+            self.api._store.put(SOURCE_RUNS_KEY, roots)
         return public
+
+    def _existing_image_titles(self, ids):
+        ordered = [iid for iid in dict.fromkeys(ids) if isinstance(iid, str) and iid]
+        if not ordered or not hasattr(self.api._store, 'run'):
+            return None
+        placeholders = ','.join('?' for _ in ordered)
+        rows = self.api._store.run(f'SELECT id, title FROM images WHERE id IN ({placeholders})', tuple(ordered))
+        return {row['id']: row['title'] for row in rows}
+
+    def run_details(self, rid):
+        if not isinstance(rid, str) or not rid:
+            return None
+        # Image lookups may already own Store.lock. Never take the run lock
+        # here: mutations publish a detached public snapshot in _save.
+        public = self.api._store.get('continuous_run:' + rid, None)
+        if not isinstance(public, dict):
+            return None
+        public['series'] = self.series_summary(public)
+        return public
+
+    def series_summary(self, run):
+        if not isinstance(run, dict):
+            return None
+        mode = run.get('config', {}).get('mode', 'continuous')
+        ids = []
+        if run.get('initial_source_id'):
+            ids.append(run['initial_source_id'])
+        for entry in run.get('completed', []):
+            ids.extend(entry.get('ids', []))
+        existing = self._existing_image_titles(ids)
+        frames = []
+        for entry in run.get('completed', []):
+            frame_ids = [iid for iid in entry.get('ids', []) if isinstance(iid, str) and iid]
+            iid = frame_ids[0] if frame_ids else None
+            present = True if (iid and existing is None) else (iid in existing if iid else False)
+            frames.append({
+                'frame': entry.get('frame'),
+                'id': iid,
+                'present': present,
+                'title': existing.get(iid, '') if existing and iid else '',
+                'instruction': entry.get('instruction', ''),
+            })
+        root_id = run.get('initial_source_id')
+        root_present = bool(root_id) and (True if existing is None else root_id in existing)
+        return {
+            'run_id': run.get('id'),
+            'mode': mode if mode in ('continuous', 'novel') else 'continuous',
+            'status': run.get('status', ''),
+            'count': run.get('config', {}).get('count', len(run.get('steps', []))),
+            'completed_count': len(frames),
+            'initial_source_id': root_id,
+            'initial_source_present': root_present,
+            'initial_source_title': existing.get(root_id, '') if existing and root_id else '',
+            'frames': frames,
+            'has_steps': bool(run.get('steps')) and len(run.get('steps', [])) == run.get('config', {}).get('count'),
+            'error': run.get('error', ''),
+        }
+
+    def image_series(self, image_id, snapshot=None):
+        cg = snapshot_continuous_meta(snapshot)
+        roots = self.api._store.get(SOURCE_RUNS_KEY, {})
+        root_info = roots.get(image_id) if isinstance(roots, dict) else None
+        target_rid = None
+        if isinstance(root_info, dict) and isinstance(root_info.get('run_id'), str):
+            target_rid = root_info['run_id']
+        elif cg:
+            target_rid = cg['run_id']
+        series = None
+        if target_rid:
+            details = self.run_details(target_rid)
+            if details:
+                series = details.get('series')
+        return cg, root_info, series
 
     def last(self, workspace_id=None, pid=None, mode='continuous'):
         prefix = self._last_prefix(mode)
@@ -113,8 +235,6 @@ class ContinuousGeneration:
         if 'workflow' in draft:
             raise ValueError('请在普通图片工作区启动连续出图，原分镜工作流保持独立')
         settings = validate_send_filter(settings)
-        if not draft['advanced_prompts_enabled']:
-            settings['enabled'] = False
         if config['use_image'] and self.api._ai.image_input_support(selection['pid'], selection['model']) is False:
             label = '接入当前图（看图）' if config.get('mode') == 'novel' else '上一张图片'
             raise ValueError(f'当前模型不支持图片：请换看图模型，或取消“{label}”')
@@ -123,18 +243,23 @@ class ContinuousGeneration:
             options = self.api._ai._selected_options(selection['pid'], selection['model'], selection['reasoning'])
         run = dict(id=secrets.token_hex(16), config=config, steps=[], status='created', completed=[], pending=None, error='',
                    pid=selection['pid'], workspace_id=workspace_id, model=selection['model'], profile=profile, options=copy.deepcopy(options),
-                   draft=copy.deepcopy(draft), filter=settings, source_id=source_id, skills=skills,
+                   draft=copy.deepcopy(draft), initial_draft=clean_initial_draft(draft), initial_source_id=source_id,
+                   filter=settings, source_id=source_id, skills=skills,
                    stopped=False, seed=draft['seed'], generation_request=None, outbound=None)
         with self.lock:
             self.runs[run['id']] = run
             return self._save(run)
 
+    def _transition(self, rid, expected, status):
+        run = self.runs[rid]
+        if run['stopped'] or run['status'] != expected:
+            raise ValueError('连续任务已停止或状态已变化；不会重复提交')
+        run['status'] = status
+        return run
+
     def _claim(self, rid, expected, status):
         with self.lock:
-            run = self.runs[rid]
-            if run['stopped'] or run['status'] != expected:
-                raise ValueError('连续任务已停止或状态已变化；不会重复提交')
-            run['status'] = status
+            run = self._transition(rid, expected, status)
             self._save(run)
             return run
 
@@ -205,19 +330,33 @@ class ContinuousGeneration:
             self._failed(run, error)
             raise
 
+    def apply_steps(self, rid, steps):
+        run = self._claim(rid, 'created', 'planning')
+        try:
+            validated = validate_steps(steps, run['config']['count'])
+            with self.lock:
+                run['steps'] = validated
+                run['status'] = 'stopped' if run['stopped'] else 'planned'
+                return self._save(run)
+        except Exception as error:
+            self._failed(run, error)
+            raise
+
     def quote(self, rid):
-        run = self.runs[rid]
-        if run['status'] != 'planned' or run['stopped']:
-            raise ValueError('请先生成分镜计划')
-        return self.api.quote_cost(dict(run['draft'], count=run['config']['count']), True)
+        with self.lock:
+            run = self.runs[rid]
+            if run['status'] != 'planned' or run['stopped']:
+                raise ValueError('请先生成分镜计划')
+            draft = dict(run['draft'], count=run['config']['count'])
+        return self.api.quote_cost(draft, True)
 
     def start(self, rid, steps, max_cost):
         steps = validate_steps(steps, self.runs[rid]['config']['count'])
         if type(max_cost) not in (int, float) or not 0 <= max_cost < float('inf'):
             raise ValueError('请确认本轮生图费用')
         token = self.api._token()
-        run = self._claim(rid, 'planned', 'ready')
         with self.lock:
+            run = self._transition(rid, 'planned', 'ready')
             run['steps'], run['max_cost'], run['token'] = steps, max_cost, token
             return self._save(run)
 
@@ -284,7 +423,11 @@ class ContinuousGeneration:
             snapshot['count'] = 1
             snapshot['seed'] = secrets.randbits(32) if str(run['seed']).strip() == '' else (int(run['seed']) + index) & 0xffffffff
             snapshot['title'] = f'{prefix} {index + 1}/{len(run["steps"])} · ' + run['steps'][index][:60]
-            snapshot['continuous_generation'] = {'run_id': rid, 'mode': mode, 'frame': index + 1, 'total': len(run['steps']), 'instruction': run['steps'][index]}
+            snapshot['continuous_generation'] = {
+                'run_id': rid, 'mode': mode, 'frame': index + 1,
+                'total': len(run['steps']), 'instruction': run['steps'][index],
+                'initial_source_id': run.get('initial_source_id'),
+            }
             with self.lock:
                 if run['stopped']:
                     run['status'] = 'stopped'
@@ -328,4 +471,4 @@ class ContinuousGeneration:
 
     def state(self, rid):
         with self.lock:
-            return self._save(self.runs[rid])
+            return self._public(self.runs[rid])

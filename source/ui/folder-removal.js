@@ -11,14 +11,14 @@ function hierarchicalFolders(items,compare){
   const roots=items.filter(item=>!item.name.includes('/')).sort(compare);
   return roots.flatMap(root=>[root,...items.filter(item=>item.name.startsWith(root.name+'/')).sort(compare)]);
 }
-function sortedGalleryFolders(){
+function sortedGalleryFolders(source=folders){
   const pins=galleryFolderPreferences.pinned;
   const compare=(a,b)=>{
     if(a.name==='')return b.name===''?0:-1;if(b.name==='')return 1;
     const pinned=Number(pins.includes(b.name))-Number(pins.includes(a.name));
     return pinned||(galleryFolderPreferences.sort==='count'?b.count-a.count:0)||a.name.localeCompare(b.name,'zh-CN',{numeric:true});
   };
-  return hierarchicalFolders(folders,compare);
+  return hierarchicalFolders(source,compare);
 }
 // Extend the existing browser renderer without changing the shared layout module.
 function bindFolderHierarchy(){
@@ -57,7 +57,7 @@ function beginFolderInlineEdit(button,name){
     try{
       await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;
       const result=await api.rename_folder(name,target);committed=true;
-      await syncFolderChange(name,target,result.ids,result.renames);await refreshImages();
+      await syncFolderChange(name,target,result.ids,result.renames);await refreshImages('view');
     }catch(error){toast((committed?'目录已改名，刷新失败：':'')+(error.message||String(error)),true);}
     finally{folderInlineEdit=null;folderOperationBusy=false;renderGalleryNavigation();}
   };
@@ -125,15 +125,16 @@ async function applyFolderRoleRename(folder,roleName){
   if($('renameFolderRoleBtn'))$('renameFolderRoleBtn').disabled=true;
   try{
     await flush();
+    const first=draft.characters[0],before=first?.name;
     const result=await api.batch_rename_folder_character(folder,target);
     if(selected&&result.ids.includes(selected.id)){
       const fresh=await api.image(selected.id);
       if(selected?.id===fresh.id){selected=fresh;syncImageNamingUI();}
     }
-    if(draftImageId&&result.ids.includes(draftImageId)&&draft.characters?.length){
-      draft.characters[0].name=result.role;renderCharacters();
+    if(result.ids.includes(draftImageId)&&first&&draft.characters[0]===first&&first.name===before){
+      first.name=result.role;renderCharacters();
     }
-    await refreshImages();
+    await refreshImages('view');
     toast('已将「'+result.folder+'」内 '+result.updated+' 张图角色名改为「'+result.role+'」');
   }catch(error){toast(error.message||String(error),true);}
   finally{
@@ -188,7 +189,7 @@ function folderRowActions(item){
             await syncFolderChange(item.name,'',result.ids);
             toast('已删除分类，'+result.count+' 张图片已移到未分类');
           }
-          await refreshImages();
+          await refreshImages('view');
         }catch(error){toast((committed?'目录操作已完成，刷新失败：':'')+(error.message||String(error)),true);}
         finally{folderOperationBusy=false;renderGalleryNavigation();}
       });
@@ -301,6 +302,12 @@ async function syncFolderChange(oldName,newName,ids=[],renames={}){
   const exact=new Map(Object.entries(renames).map(([old,target])=>[old.toLocaleLowerCase(),target]));
   const mapped=value=>typeof value==='string'&&exact.has(value.toLocaleLowerCase())?exact.get(value.toLocaleLowerCase()):same(value)?newName+value.slice(oldName.length):value;
   ++galleryRefreshSerial;++galleryBrowseSerial;
+  for(const [folder,id] of [...galleryFolderSelections]){
+    if(!same(folder))continue;
+    galleryFolderSelections.delete(folder);
+    const target=mapped(folder);
+    if(target&&!galleryFolderSelections.has(target))galleryFolderSelections.set(target,id);
+  }
   galleryFolder=mapped(galleryFolder);
   archiveFolder=mapped(archiveFolder);
   if(workflow)workflow.folder=mapped(workflow.folder);
@@ -362,7 +369,7 @@ async function confirmFolderManagement(){
       await syncFolderChange(action.name,target,result.ids,result.renames);
       toast(action.kind==='rename'?'文件夹已重命名':'已合并 '+result.count+' 张图片');
     }
-    $('folderManageDialog').close();await refreshImages();
+    $('folderManageDialog').close();await refreshImages('view');
   }catch(error){toast((committed?'目录操作已完成，刷新失败：':'')+(error.message||String(error)),true);}
   finally{folderOperationBusy=false;setFolderManagementBusy(false);renderGalleryNavigation();}
 }
@@ -423,7 +430,7 @@ function bindFolderRemoval(){
       await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;
       const result=await api.delete_folder(target);committed=true;
       await syncFolderChange(target,'',result.ids);
-      await refreshImages();dialog.close();toast('已删除分类，'+result.count+' 张图片已移到未分类');
+      await refreshImages('view');dialog.close();toast('已删除分类，'+result.count+' 张图片已移到未分类');
     }catch(error){toast((committed?'目录操作已完成，刷新失败：':'')+(error.message||String(error)),true);}
     finally{folderOperationBusy=false;for(const button of dialog.querySelectorAll('button'))button.disabled=false;renderGalleryNavigation();}
   };
@@ -433,6 +440,7 @@ async function syncAutoCleanedFolders(){
   const next=await api.folders(),names=new Set(next.map(item=>item.name));
   const removed=folders.filter(item=>item.name&&!names.has(item.name)).map(item=>item.name),gone=new Set(removed);
   if(!removed.length)return [];
+  for(const name of removed)galleryFolderSelections.delete(name);
   ++galleryRefreshSerial;++galleryBrowseSerial;
   if(gone.has(galleryFolder)){galleryFolder=null;await api.set_gallery_folder(null);}
   if(gone.has(archiveFolder))archiveFolder='';

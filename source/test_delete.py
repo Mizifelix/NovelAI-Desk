@@ -52,6 +52,32 @@ class DeleteTests(unittest.TestCase):
         self.api.delete_image(self.iid)
         self.assertNotIn(self.draft['positive'].encode(), self.api._store.db.read_bytes())
 
+    def test_lineage_versions_survive_failed_delete_and_refresh_missing_parent(self):
+        store = self.api._store
+        child = store.archive(fixture(color='#976342')[0], 'child', self.draft, folder='', parent_id=self.iid)
+        first = self.api.gallery_snapshot('', False, lineage=self.iid)
+        version = first['lineages']['version']
+        self.assertEqual(first['lineages']['families'][0]['count'], 2)
+        store.run("CREATE TRIGGER bad_delete AFTER DELETE ON images BEGIN SELECT RAISE(ABORT,'rollback lineage'); END")
+        with self.assertRaisesRegex(Exception, 'rollback lineage'):
+            self.api.delete_images([self.iid], True)
+        self.assertEqual(store.gallery_version(), first['version'])
+        self.assertIsNone(self.api.image_lineages(version))
+        store.run('DROP TRIGGER bad_delete')
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('metadata only')):
+            self.api.delete_images([self.iid], True)
+            current = self.api.gallery_snapshot('', False, lineage=self.iid, lineage_version=version)
+        self.assertGreater(current['lineages']['version'], version)
+        self.assertEqual(current['lineages']['families'][0]['count'], 1)
+        self.assertFalse(current['lineages']['families'][0]['present'])
+        self.assertEqual([row['id'] for row in current['images']], [child])
+        self.assertFalse(current['images'][0]['lineage']['parent_present'])
+        self.assertEqual(current['images'][0]['lineage']['generation'], 1)
+        self.assertEqual(self.api.images('', False, lineage='@roots'), [])
+        relabeled = self.api.save_image_lineage_settings([child], None, '分支')
+        self.assertGreater(relabeled['version'], current['lineages']['version'])
+        self.assertEqual(self.api.images('', False, lineage='@roots')[0]['lineage']['display_name'], '分支')
+
     def test_delete_does_not_move_or_copy_files(self):
         with patch.object(Path,'rename',side_effect=AssertionError('must not move to trash')):
             self.api.delete_image(self.iid)

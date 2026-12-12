@@ -137,8 +137,9 @@ class SamplerImageTests(unittest.TestCase):
 
     def test_source_unlink_error_rolls_back_files_and_record(self):
         original_unlink=Path.unlink
+        sidecar=self.path.with_suffix('.json').resolve()
         def failing(path,*args,**kwargs):
-            if path==self.path.with_suffix('.json'): raise PermissionError('fixture denied')
+            if path==sidecar: raise PermissionError('fixture denied')
             return original_unlink(path,*args,**kwargs)
         with patch.object(Path,'unlink',failing):
             with self.assertRaisesRegex(PermissionError,'fixture denied'): self.api.rename_image(self.iid,'changed')

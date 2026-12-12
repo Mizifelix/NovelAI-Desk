@@ -1,6 +1,6 @@
 // 本地完整收藏与例图：中间分区浏览，可完整填入、引用 AI 或直接拖入右侧图片区。
 let artistStyles=[],artistEdit=null,artistBusy=false;
-let artistArmedDeleteId=null;
+let artistArmedDeleteId=null,artistDeleteArm=null;
 const artistDeletingIds=new Set();
 let artistCategories=[],artistSection='all',artistClassifying=false,artistLoadVersion=0,artistImportViewVersion=0;
 let artistGalleryDrag=null,artistImportingToGallery=false,artistIgnoreClickUntil=0;
@@ -26,16 +26,27 @@ function renderArtistSections(){
   }
 }
 
+const artistSearchIndex=new WeakMap();
+let artistSearchTimer;
+function artistSearchText(item){
+  if(!artistSearchIndex.has(item))artistSearchIndex.set(item,(item.name+'\n'+artistCopyText(item)+'\n'+(item.source_path||'')).toLowerCase());
+  return artistSearchIndex.get(item);
+}
 function renderArtistStyles(){
+  clearTimeout(artistSearchTimer);
   clearArtistDeleteArm();
-  const query=$('artistSearch').value.trim().toLowerCase();
-  const list=$('artistList');list.replaceChildren();
   $('artistCount').textContent=artistStyles.length;
   renderArtistSections();
+  renderArtistResults();
+}
+function renderArtistResults(){
+  const query=$('artistSearch').value.trim().toLowerCase();
+  const list=$('artistList');list.replaceChildren();
+
   if(!artistSupported()){list.innerHTML='<div class="artist-empty">更新程序后可用</div>';$('artistNew').disabled=true;return;}
   $('artistNew').disabled=artistBusy;$('artistQuicktag').hidden=!api.artist_open_quicktag;
   const shown=artistStyles.filter(item=>(artistSection==='all'||item.category===artistSection)&&
-    (!query||(item.name+'\n'+artistCopyText(item)+'\n'+(item.source_path||'')).toLowerCase().includes(query)));
+    (!query||artistSearchText(item).includes(query)));
   if(!shown.length){list.innerHTML='<div class="artist-empty">'+(artistStyles.length?'没有匹配的画师串':'还没有画师串')+'</div>';return;}
   for(const item of shown){
     const canDrag=!!(item.has_example||item.thumb);
@@ -127,6 +138,7 @@ function openArtistDialog(id=null){
   $('artistTextLabel').textContent=artistEdit.full?'完整提示词（JSON）':'画师串';
   $('artistText').value=item?artistCopyText(item):'';
   $('artistDelete').hidden=!item;
+  if(item)$('artistDelete').setAttribute('aria-label','删除画师串 '+artistLabel(item));
   $('artistStatus').textContent='';
   $('artistUseCurrent').disabled=!selected||selected.missing;
   setArtistEditImage(item?.thumb||null);
@@ -171,24 +183,22 @@ async function saveArtistDialog(){
 }
 
 function clearArtistDeleteArm(){
-  artistArmedDeleteId=null;
-  for(const button of document.querySelectorAll('[data-artist-delete],#artistDelete')){
-    button.classList.remove('is-armed');
-    button.setAttribute('aria-pressed','false');
-    button.title='连续点击两下删除';
-    const id=button.closest('.artist-card')?.dataset.id||artistEdit?.id;
-    const item=artistStyles.find(entry=>entry.id===id);
-    button.setAttribute('aria-label','删除画师串'+(item?' '+artistLabel(item):''));
-  }
-  $('artistDelete').textContent='删除';
+  if(!artistDeleteArm)return;
+  const {button,title,label}=artistDeleteArm;
+  artistDeleteArm=null;artistArmedDeleteId=null;
+  button.classList.remove('is-armed');
+  button.setAttribute('aria-pressed','false');
+  button.title=title;button.setAttribute('aria-label',label);
+  if(button.id==='artistDelete')button.textContent='删除';
 }
 async function deleteArtistStyle(id=artistEdit.id,button=$('artistDelete')){
   if(artistDeletingIds.has(id))return;
-  if(artistArmedDeleteId!==id||!button.classList.contains('is-armed')){
+  if(artistArmedDeleteId!==id||artistDeleteArm.button!==button){
     clearArtistDeleteArm();artistArmedDeleteId=id;
+    artistDeleteArm={button,title:button.title,label:button.getAttribute('aria-label')};
     button.classList.add('is-armed');button.setAttribute('aria-pressed','true');
     button.title=button.id==='artistDelete'?'再点一次删除':'再点一次 × 确认删除';
-    button.setAttribute('aria-label',button.title+' '+artistLabel(artistItem(id)));
+    button.setAttribute('aria-label',button.title+' · '+artistDeleteArm.label);
     if(button.id==='artistDelete')button.textContent='再点删除';
     return;
   }
@@ -268,14 +278,17 @@ function closeArtistPreview(){ $('artistPreviewPanel').hidden=true;$('artistPane
 
 function bindArtistStyles(){
   const cancelOutsideDelete=event=>{
-    if(!event.target.closest('[data-artist-delete],#artistDelete'))clearArtistDeleteArm();
+    if(artistDeleteArm&&!artistDeleteArm.button.contains(event.target))clearArtistDeleteArm();
   };
   document.addEventListener('pointerdown',cancelOutsideDelete,true);
   document.addEventListener('click',cancelOutsideDelete,true);
   document.addEventListener('keydown',event=>{if(event.key==='Escape')clearArtistDeleteArm();});
   $('artistDialog').addEventListener('close',clearArtistDeleteArm);
   $('artistDialog').addEventListener('input',clearArtistDeleteArm);
-  $('artistSearch').oninput=()=>{closeArtistPreview();renderArtistStyles();};
+  $('artistSearch').oninput=()=>{
+    clearArtistDeleteArm();closeArtistPreview();clearTimeout(artistSearchTimer);
+    artistSearchTimer=setTimeout(renderArtistResults,100);
+  };
   $('artistSections').onclick=event=>{const button=event.target.closest('[data-section]');if(button){artistSection=button.dataset.section;closeArtistPreview();renderArtistStyles();}};
   $('artistClassify').onclick=()=>void classifyArtistStyles().catch(error=>toast('分类失败：'+error.message,true));
   $('artistNew').onclick=()=>openArtistDialog();
@@ -471,9 +484,7 @@ function bindArtistGalleryDrop(){
   });
 }
 
-window.addEventListener('pywebviewready',()=>{
-  const wait=()=>{if(api)bindArtistStyles();else setTimeout(wait,30);};wait();
-});
+
 
 // ---------- 引用给 AI 编辑 ----------
 function dataUrlFile(url,name){

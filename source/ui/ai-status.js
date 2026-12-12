@@ -13,6 +13,7 @@ function aiActivityStatusText(state){
 }
 let galleryTaskOrderSignature='[]';
 let galleryPreviousActiveTasks=new Set(),galleryPromotionSave=Promise.resolve();
+let pendingGalleryPromotions=[];
 function rememberGalleryTaskOrder(active){
   const added=[...active].filter(id=>!galleryPreviousActiveTasks.has(id));
   const finished=[...galleryPreviousActiveTasks].filter(id=>!active.has(id));
@@ -21,7 +22,15 @@ function rememberGalleryTaskOrder(active){
   if(!promoted.length)return;
   const front=new Set(promoted);
   images=[...images.filter(image=>front.has(image.id)),...images.filter(image=>!front.has(image.id))];
-  const save=async()=>{await api.promote_images(promoted);await refreshImages(true);};
+  const queued=pendingGalleryPromotions.length;
+  pendingGalleryPromotions=[...promoted,...pendingGalleryPromotions.filter(id=>!front.has(id))];
+  if(queued)return;
+  const save=async()=>{
+    const ids=pendingGalleryPromotions;
+    pendingGalleryPromotions=[];
+    await api.promote_images(ids);
+    await queueGalleryRefresh();
+  };
   galleryPromotionSave=galleryPromotionSave.then(save,save).catch(error=>toast('任务图片排序未保存：'+(error.message||String(error)),true));
 }
 function galleryTaskImageIds(){
@@ -80,11 +89,15 @@ function renderAIActivity(state){
 function selectedAIRequest(){return aiRequests.get(aiSelectedRequestId);}
 function aiRequestInputText(task){return task?(task.inputText??task.activity.input_text??task.paste?.text??''):'';}
 function renderAIRequests(){
-  const picker=$('aiRequestSelect');picker.replaceChildren();
+  const picker=$('aiRequestSelect'),options=new Map([...picker.options].map(node=>[node.value,node]));
   for(const task of aiRequests.values()){
     const state=task.activity,label=(task.operation==='character_sort'?'角色归档':task.operation==='workflow_core'?'核心识别':task.operation==='image_name'?'命名':task.operation==='paste'?'分框':task.operation==='filter'?'筛除':task.operation==='prompt_review'?'深度审查':task.operation==='failure_diagnosis'?'失败分析':'提示词')+' '+task.sequence+(task.conversationTitle?' · '+task.conversationTitle:'')+(task.workspaceTitle?' · '+task.workspaceTitle:'')+' · '+task.model+' · '+aiActivityStatusText(state);
-    picker.add(new Option(label,task.id));
+    const option=options.get(task.id);
+    if(!option)picker.add(new Option(label,task.id));
+    else if(option.text!==label)option.text=label;
+    options.delete(task.id);
   }
+  for(const stale of options.values())stale.remove();
   picker.value=aiSelectedRequestId;
   const task=selectedAIRequest();
   renderAIActivity(task?task.activity:null);
@@ -111,6 +124,20 @@ function selectCurrentAIRequest(){
   const tasks=[...aiRequests.values()].filter(task=>task.workspaceId===currentAIWorkspace()&&task.pid===currentAI()&&task.cid===chatConversations.active);
   selectAIRequest(tasks.length?tasks[tasks.length-1].id:'');
 }
+function onlyAIClockChanged(before,after){
+  // Poll snapshots are fresh JSON objects. Compare nested values only when
+  // the backend revision changed; don't reserialize the entire prompt.
+  const sameRevision=before.updated!==undefined&&before.updated===after.updated;
+  const keys=new Set([...Object.keys(before),...Object.keys(after)]);
+  keys.delete('elapsed');keys.delete('updated');
+  for(const key of keys){
+    const a=before[key],b=after[key];
+    if(a===b)continue;
+    if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
+    if((!sameRevision||key==='auto_generation')&&JSON.stringify(a)!==JSON.stringify(b))return false;
+  }
+  return true;
+}
 function updateAIRequest(request,state){
   if(aiRequests.get(request.id)!==request)return;
   const previous=request.activity;
@@ -118,12 +145,19 @@ function updateAIRequest(request,state){
   if(!AI_LIVE_STATES.has(previous.status)&&AI_LIVE_STATES.has(state.status))return;
   if(['applied','not_applied'].includes(previous.status)&&state.status==='ready')return;
   request.activity=state;request.activityRevision=(request.activityRevision||0)+1;
+  if(onlyAIClockChanged(previous,state)){
+    if(aiSelectedRequestId===request.id){
+      aiActivity=state;
+      const time=Number(state.elapsed).toFixed(1)+' s';
+      if($('aiRequestTime').textContent!==time)$('aiRequestTime').textContent=time;
+    }
+    return;
+  }
   renderAIRequests();
-  if(typeof renderConcisePromptFeed==='function')renderConcisePromptFeed();
   if(typeof conciseModeEnabled!=='undefined'&&conciseModeEnabled&&aiSelectedRequestId===request.id&&typeof chatStatus==='function'){
     const msg=state.auto_generation?.message||state.message;
     const text=aiActivityStatusText(state)+(msg&&msg!==aiActivityStatusText(state)?' · '+msg:'');
-    chatStatus(text,state.status==='error'||state.status==='refused'||state.auto_generation?.status==='error');
+    chatStatus(text,state.status==='error'||state.status==='refused'||state.auto_generation?.status==='error',request.viewCleanup||null);
   }
 }
 function watchAIRequest(request){

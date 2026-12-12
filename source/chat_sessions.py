@@ -32,13 +32,30 @@ def migrate_workspace(store, workspace_id, pids):
         return True
 
 
+def _identify_turns(messages):
+    # Legacy messages predate request ids. Persist one id per pair so deleting
+    # an earlier turn never shifts a surviving message's UI key.
+    for index in range(0, len(messages), 2):
+        user, assistant = messages[index:index + 2]
+        request_id = (user.get('request_id') or assistant.get('request_id') or
+                      assistant.get('activity', {}).get('request_id') or secrets.token_hex(12))
+        user['request_id'] = assistant['request_id'] = request_id
+
+
 def _load(store, pid, workspace_id=None):
     value = store.get(_key(pid, workspace_id), None)
+    changed = value is None
     if value is None:
         legacy = store.get('chatgpt_history' if pid == 'chatgpt' else 'ai_history:' + pid, []) if workspace_id is None else []
         cid = secrets.token_hex(12)
         value = {'active': cid, 'items': [{'id': cid, 'title': '历史对话' if legacy else '新对话',
                                          'named': bool(legacy), 'messages': legacy}]}
+    for item in value['items']:
+        messages = item['messages']
+        if messages and not messages[0].get('request_id'):
+            _identify_turns(messages)
+            changed = True
+    if changed:
         store.put(_key(pid, workspace_id), value)
     return value
 

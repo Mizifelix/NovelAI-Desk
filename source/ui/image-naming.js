@@ -92,7 +92,8 @@ function syncImageOrganizingBatchUI(){
     const uScope=$('unifySimilarScope')?.value||'unclassified';
     $('unifySimilarBtn').disabled=!selected||selected.missing||switchingImage||renamingImage||deletingImage||movingImages||(uScope==='selected'&&!batchSelection.size);
   }
-  button.textContent=imageOrganizeBatch?.running?'整理中…':`识别改名并归档${pending.length?'（'+pending.length+'）':''}`;
+  button.textContent=imageOrganizeBatch?.running?'整理中…':'AI 改名归档';
+  button.title=`并发识别角色、命名并归档所选图片（待处理 ${pending.length} 张）`;
   const running=!!imageOrganizeBatch?.running,ready=imageNamingReady();
   if($('imageAIOrganizeAll')){
     const scope=$('imageAIParallelScope')?.value||'unclassified';
@@ -132,6 +133,46 @@ function imageNamingSelection(character=false){
   const mode=characterSortSettingsReady?characterSortSettings.mode:($('imageAINameMode')?.value||'auto');
   return {selection:{pid,model:profile.model,reasoning:clone(profile.options),workspace_id:'image-naming'},mode,profileId:pid==='chatgpt'?profile.profile_id:null,autoRenameFolderRole:characterSortSettings.auto_rename_folder_role===true,cleanupEmpty:$('autoCleanupEmptyFolders')?.checked!==false};
 }
+function applyNamingRoles(id,characters,changes,live=false){
+  let changed=false;
+  for(const change of changes){
+    if(live&&change.prompt_revision!=null&&
+       (draft.prompt_revision!==change.prompt_revision||draft.prompt_version!==change.prompt_version))continue;
+    const index=change.core_id?characters.findIndex((c,i)=>(c.core_id||'image:'+id+':character:'+(i+1))===change.core_id):change.index;
+    if((index<0||index===characters.length)&&!change.before&&change.index===characters.length){
+      characters.push({core_id:change.core_id,name:change.after,positive:'',negative:'',centers:[{x:0.5,y:0.5}]});
+      changed=true;
+    }else if(characters[index]?.name.trim()===change.before){
+      characters[index].name=change.after;
+      changed=true;
+    }
+  }
+  return changed;
+}
+function applyNamingItem(item,changes=[],inputTitle=null){
+  const {id,title,folder,path}=item;
+  const card=images.find(image=>image.id===id);
+  if(card){
+    Object.assign(card,{title,folder});
+    if(item.character_sort)card.character_sort=item.character_sort;
+    patchGalleryCard(card);
+  }
+  if(selected?.id===id){
+    const previousTitle=selected.title;
+    // Keep the decoded image and metadata. A naming response contains no pixels.
+    Object.assign(selected,{title,folder,path});
+    if(item.character_sort)selected.character_sort=item.character_sort;
+    if(item.snapshot)selected.snapshot=item.snapshot;
+    else if(changes.length&&selected.snapshot)applyNamingRoles(id,selected.snapshot.characters,changes);
+    const input=$('imageTitle');
+    if(input.value===(inputTitle??previousTitle))input.value=title;
+    input.title=path;
+    if($('imagePreviewDialog').open)void updateImagePreview();
+  }
+  if(draftImageId===id&&changes.length&&applyNamingRoles(id,draft.characters,changes,true)){
+    renderCharacters();persist();
+  }
+}
 async function runImageAIAction(image,options,organize,character=false){
   const imageId=image.id;if(imageNameJobs.get(imageId)?.request.running)return null;
   const isOrganize=options.requestId?(options.autoOrganize===true):organize;
@@ -148,35 +189,24 @@ async function runImageAIAction(image,options,organize,character=false){
     const result=options.requestId?await api.generated_character_sort_result(imageId,options.requestId)
       :isCharacter||isOrganize?await api[method](selection.pid,imageId,selection.model,selection.reasoning,request.id,mode,profileId,workspaceId,options.autoRenameFolderRole===true,options.cleanupEmpty===true)
       :await api[method](selection.pid,imageId,selection.model,selection.reasoning,request.id,mode,profileId,workspaceId,options.autoRenameFolderRole===true);
-    job.result=result;
+    const {image:updated,...receipt}=result;
+    job.result=receipt;
     const applied=imageActionApplied(result,isOrganize,isCharacter);
     job.message=isCharacter?characterSourceLabel(result.source_mode)+' · '+result.message:applied?(isOrganize?'已命名并归档到 '+result.folder+'：':'已命名：')+result.title
       :'建议名：'+result.title+(isOrganize?' · 文件夹：'+result.folder:'')+' · '+result.message;
     if(applied&&result.cleaned_folders?.length)job.message+='（已自动清理空夹：'+result.cleaned_folders.join('、')+'）';
     request.message=job.message;request.applied=applied;
-    // Naming and organizing always update the captured image, never a later selection.
-    if((result.renamed||result.classified)&&selected?.id===imageId){
-      selected=result.image;
-      if($('imageTitle').value===job.inputTitle)$('imageTitle').value=selected.title;
-      $('imageTitle').title=selected.path;
-      if($('imagePreviewDialog').open)updateImagePreview();
+    if(applied&&updated){
+      const changes=result.role_changes??(result.role_name_change?[{index:0,...result.role_name_change}]:[]);
+      applyNamingItem({...updated,character_sort:result.classification},changes,job.inputTitle);
+    }else if(isCharacter&&result.classification){
+      const card=images.find(row=>row.id===imageId);
+      if(card){card.character_sort=result.classification;patchGalleryCard(card);}
+      if(selected?.id===imageId)selected.character_sort=result.classification;
     }
-    if(isCharacter&&selected?.id===imageId)selected.character_sort=result.classification;
-    if(draftImageId===imageId&&Array.isArray(draft.characters)){
-      let changed=false;
-      if(Array.isArray(result.role_changes)&&result.role_changes.length){
-        for(const rc of result.role_changes){
-          if(draft.characters[rc.index]){draft.characters[rc.index].name=rc.after;changed=true;}
-        }
-      }else if(result.role_name_change&&draft.characters[0]?.name===result.role_name_change.before){
-        draft.characters[0].name=result.role_name_change.after;changed=true;
-      }
-      if(changed){renderCharacters();persist();}
-    }
-    if(applied&&isOrganize)batchSelection.delete(imageId);
     if(!options.deferRefresh){
-      if(applied&&(isOrganize||isCharacter))await syncAutoCleanedFolders();
-      await refreshImages(true);
+      if(result.cleaned_folders?.length)await syncAutoCleanedFolders();
+      await queueGalleryRefresh();
     }
     const unknown=isCharacter&&result.classification?.status==='unrecognized';
     if(!unknown||!options.requestId)toast(job.message,!applied&&!unknown);
@@ -195,11 +225,13 @@ async function runImageAIAction(image,options,organize,character=false){
 }
 async function requestImageAIName(organize=false,character=false){
   if(!selected||selected.missing||switchingImage||!imageNamingReady()||imageOrganizeQueued.has(selected.id))return;
-  return runImageAIAction({id:selected.id,title:selected.title},imageNamingSelection(character),organize,character);
+  const image={id:selected.id,title:selected.title},options=imageNamingSelection(character);
+  await flushPendingImageDraft();
+  return runImageAIAction(image,options,organize,character);
 }
-async function requestImageAIBatchOrganize(organize=true,all=false,character=false,unrecognized=false,parallel=true,unclassifiedOnly=false){
+async function requestImageAIBatchOrganize(organize=true,all=false,character=false,unrecognized=false,parallel=true,unclassifiedOnly=false,groupIds=null){
   if(imageOrganizeBatch?.running||deletingImage||movingImages||!imageNamingReady())return;
-  const settings=clone(imageOrganizingSettings),options=imageNamingSelection(character),selection=all?null:[...batchSelection];
+  const settings=clone(imageOrganizingSettings),options=imageNamingSelection(character),selection=groupIds??(all?null:[...batchSelection]);
   const concurrency=parallel?settings.parallel_count:1;
   if(!Number.isSafeInteger(concurrency)||concurrency<1){toast('并发数量须为正整数',true);return;}
   const batch={running:true,character,cancelled:false,total:0,done:0,failed:0,skipped:0,active:0,queued:new Set(),message:'正在读取待整理图片…'};
@@ -209,6 +241,7 @@ async function requestImageAIBatchOrganize(organize=true,all=false,character=fal
     syncImageNamingUI();
   };
   try{
+    await flushPendingImageDraft();
     const action=character?'character':organize?'organize':'name',skip=settings.repeat==='skip'&&!unrecognized&&!unclassifiedOnly;
     const targets=unclassifiedOnly?await api.ai_unclassified_image_targets():unrecognized?await api.ai_unrecognized_image_targets():await api.ai_image_processing_targets(action,selection,skip);
     const chosen=targets.filter(image=>{
@@ -218,7 +251,7 @@ async function requestImageAIBatchOrganize(organize=true,all=false,character=fal
     });
     batch.total=chosen.length;
     for(const image of chosen){imageOrganizeQueued.add(image.id);batch.queued.add(image.id);}
-    let cursor=0,settledCount=0;
+    let cursor=0;
     const worker=async()=>{
       while(!batch.cancelled&&cursor<chosen.length){
         const image=chosen[cursor++];batch.queued.delete(image.id);imageOrganizeQueued.delete(image.id);batch.active++;update();
@@ -229,8 +262,7 @@ async function requestImageAIBatchOrganize(organize=true,all=false,character=fal
           if(imageActionApplied(imageNameJobs.get(image.id)?.result,organize,character))batch.done++;else batch.failed++;
           toast('图片处理状态更新失败：'+(error.message||String(error)),true);
         }finally{
-          batch.active--;settledCount++;update();
-          if(settledCount%8===0){await syncAutoCleanedFolders();await refreshImages(true);}
+          batch.active--;update();
         }
       }
     };
@@ -319,19 +351,9 @@ async function bindImageNaming(){
 
   const applyBatchZeroCostRenameResult=async(res,emptyMsg,verbLabel)=>{
     const items=res?.items||[];
-    const updatedSel=selected&&items.find(x=>x.id===selected.id);
-    if(updatedSel){
-      selected=updatedSel;$('imageTitle').value=selected.title;$('imageTitle').title=selected.path;
-      if($('imagePreviewDialog').open)updateImagePreview();
-      if(updatedSel.renamed_roles?.length&&draftImageId===updatedSel.id&&Array.isArray(draft.characters)){
-        for(const rc of updatedSel.renamed_roles){
-          while(draft.characters.length<=rc.index)draft.characters.push({name:'',positive:'',negative:'',centers:[{x:0.5,y:0.5}]});
-          draft.characters[rc.index].name=rc.after;
-        }
-        renderCharacters();persist();
-      }
-    }
-    await syncAutoCleanedFolders();await refreshImages(true);
+    for(const item of items)applyNamingItem(item,item.renamed_roles);
+    if(res.cleaned_folders?.length)await syncAutoCleanedFolders();
+    await refreshImages(true);
     if(!res?.updated){toast(emptyMsg);return;}
     toast(`已${verbLabel} ${res.updated} 张（对齐角色 ${res.role_updated||0} 张 · 归档 ${res.archived||0} 张）`);
   };
@@ -358,6 +380,7 @@ async function bindImageNaming(){
     const ids=[...batchSelection];if(!ids.length||renamingImage||deletingImage||movingImages)return;
     renamingImage=true;syncImageOrganizingBatchUI();
     try{
+      await flushPendingImageDraft();
       const res=await api.batch_auto_name_from_prompt(ids,$('autoCleanupEmptyFolders')?.checked!==false);
       await applyBatchZeroCostRenameResult(res,'所选图片没有可用的提示词命名信息','免费命名');
     }catch(error){toast(error.message||String(error),true);}

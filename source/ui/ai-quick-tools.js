@@ -127,21 +127,33 @@ async function deleteAISkill(skillId){
     aiSkills=await api.ai_skills();
   }finally{aiSkillsSaving=false;renderAISkills();}
 }
+const instructionSearchIndex=new WeakMap();
+let instructionSearchTimer;
+function instructionMatches(item,query){
+  if(!query)return true;
+  if(!instructionSearchIndex.has(item))instructionSearchIndex.set(item,(item.title+'\n'+item.text).toLocaleLowerCase());
+  return instructionSearchIndex.get(item).includes(query);
+}
 function renderAIQuickTools(){
   if(!$('aiQuickPreset'))return;
-  const preset=$('aiQuickPreset').value,managed=$('aiQuickManagePreset').value,instruction=$('aiSavedInstruction').value;
+  const preset=$('aiQuickPreset').value,managed=$('aiQuickManagePreset').value;
   const choices=aiQuickTools.presets.map(x=>`<option value="${escapeHTML(x.id)}">${escapeHTML(x.title)}${x.id===aiQuickTools.default_preset?' · 默认':''}</option>`).join('');
   $('aiQuickPreset').innerHTML='<option value="">选择 AI 快捷预设</option>'+choices;
   if(aiQuickTools.presets.some(x=>x.id===preset))$('aiQuickPreset').value=preset;
   $('aiQuickManagePreset').innerHTML=choices;
   const next=aiQuickTools.presets.some(x=>x.id===managed)?managed:aiQuickTools.presets.some(x=>x.id===preset)?preset:aiQuickTools.presets[0]?.id;
   if(next)$('aiQuickManagePreset').value=next;
-  const query=$('aiInstructionSearch').value.trim().toLocaleLowerCase();
-  $('aiSavedInstruction').innerHTML=aiQuickTools.instructions.filter(x=>(x.title+'\n'+x.text).toLocaleLowerCase().includes(query)).map(x=>`<option value="${escapeHTML(x.id)}">${x.saved?'★ ':''}${escapeHTML(x.title)}</option>`).join('');
+  renderInstructionResults();
+  syncAIQuickPreset();
+  renderConcisePromptFeed();
+}
+function renderInstructionResults(){
+  clearTimeout(instructionSearchTimer);
+  const instruction=$('aiSavedInstruction').value,query=$('aiInstructionSearch').value.trim().toLocaleLowerCase();
+  $('aiSavedInstruction').innerHTML=aiQuickTools.instructions.filter(x=>instructionMatches(x,query)).map(x=>`<option value="${escapeHTML(x.id)}">${x.saved?'★ ':''}${escapeHTML(x.title)}</option>`).join('');
   if([...$('aiSavedInstruction').options].some(x=>x.value===instruction))$('aiSavedInstruction').value=instruction;
   else if($('aiSavedInstruction').options.length)$('aiSavedInstruction').selectedIndex=0;
-  syncAIQuickPreset();
-  if(typeof renderConcisePromptFeed==='function')renderConcisePromptFeed();
+
 }
 function aiQuickSelectionLabel(selection){
   return selection.model+' · '+aiOptionLabel('mode',selection.options.mode)+' · '+aiOptionLabel('effort',selection.options.effort)+' · '+aiOptionLabel('speed',selection.options.speed);
@@ -166,17 +178,22 @@ function syncAIQuickWorkspacePreset(){
   syncAIQuickPreset();
 }
 function stageSavedAIInstruction(text){
-  $('chatInput').value=text;stashChatConversationDraft();$('chatInput').focus();
+  const input=$('chatInput');
+  input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));
+  stashChatConversationDraft();input.focus();
 }
 async function rememberSentAIInstruction(message){
   aiQuickTools=await api.remember_ai_instruction(message);renderAIQuickTools();
 }
 async function stageDefaultAIInstruction(id,revision){
   if(!id.startsWith('image:')&&aiDefaultInstructionsStaged.has(id))return;
+  const input=$('chatInput'),inputRevision=chatInputRevision,pid=currentAI(),cid=chatConversations.active;
+  if(input.value||chatInputEdited())return;
   const text=await api.ai_default_instruction(id);
-  if(!isAIWorkspaceCurrent(id,revision))return;
+  if(!isAIWorkspaceCurrent(id,revision)||pid!==currentAI()||cid!==chatConversations.active)return;
+  if(inputRevision!==chatInputRevision||input.value||chatInputEdited())return;
   aiDefaultInstructionsStaged.add(id);
-  if(text&&!$('chatInput').value.trim())stageSavedAIInstruction(text);
+  if(text){input.value=text;stashChatConversationDraft();}
 }
 function openAIQuickPresetSave(shortcutId=null){
   const {pid,model,reasoning}=clone(aiRequestSelection());
@@ -207,7 +224,7 @@ async function saveAIQuickPreset(){
 }
 async function applyAIQuickPreset(iid=$('aiQuickPreset').value){
   if(!iid||aiQuickApplying)return;
-  const workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
+  const workspace=currentAIWorkspace(),revision=aiWorkspaceRevision,inputRevision=chatInputRevision;
   let finishChange;aiQuickPresetChange=new Promise(resolve=>{finishChange=resolve;});
   aiQuickApplying=true;$('aiQuickPreset').disabled=true;$('aiQuickApply').disabled=true;
   try{
@@ -218,7 +235,7 @@ async function applyAIQuickPreset(iid=$('aiQuickPreset').value){
     if(!isAIWorkspaceCurrent(workspace,revision))return;
     await restoreAIWorkspace();
     if(!isAIWorkspaceCurrent(workspace,revision))return;
-    if(result.instruction)stageSavedAIInstruction(result.instruction);
+    if(result.instruction&&inputRevision===chatInputRevision)stageSavedAIInstruction(result.instruction);
     $('aiQuickPreset').value=iid;syncAIQuickPreset();chatStatus('已调用：'+aiQuickTools.presets.find(x=>x.id===iid).title);
   }catch(error){quickToolError(error);}
   finally{aiQuickApplying=false;$('aiQuickPreset').disabled=false;syncAIQuickPreset();finishChange();}
@@ -266,7 +283,11 @@ async function bindAIQuickTools(){
     autoEnable:$('aiNewSkillAutoEnable').checked,
   });
   $('aiNewSkillInstruction').onkeydown=event=>{
-    if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();$('aiNewSkillAdd').click();}
+    if(event.isComposing||event.defaultPrevented)return;
+    if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){
+      event.preventDefault();event.stopPropagation();
+      if(!event.repeat)$('aiNewSkillAdd').click();
+    }
   };
   $('aiQuickLibraryClose').onclick=()=>$('aiQuickLibrary').close();
   $('aiQuickSaveNew').onclick=run(()=>openAIQuickPresetSave());
@@ -277,7 +298,10 @@ async function bindAIQuickTools(){
   $('aiQuickManagePreset').onchange=syncAIQuickPreset;
   $('aiQuickManageApply').onclick=()=>{const id=$('aiQuickManagePreset').value;$('aiQuickLibrary').close();return applyAIQuickPreset(id);};
   $('aiQuickUpdate').onclick=run(()=>openAIQuickPresetSave($('aiQuickManagePreset').value));
-  $('aiInstructionSearch').oninput=renderAIQuickTools;
+  $('aiInstructionSearch').oninput=()=>{
+    clearTimeout(instructionSearchTimer);
+    instructionSearchTimer=setTimeout(renderInstructionResults,100);
+  };
   $('aiInstructionUse').onclick=()=>{
     const item=aiQuickTools.instructions.find(x=>x.id===$('aiSavedInstruction').value);
     if(item){$('aiQuickLibrary').close();stageSavedAIInstruction(item.text);$('aiInstructionName').value=item.title;}

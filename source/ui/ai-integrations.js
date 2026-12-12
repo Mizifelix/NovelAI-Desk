@@ -63,24 +63,46 @@ function renderAIOptionControls(){
   const busy=chatActionsBusy(),ready=aiOptionsReady();
   for(const id of ['chatReasoningMode','chatReasoningEffort','chatSpeed'])$(id).disabled=busy||!ready||$(id).options.length<2;
 }
+// Cache capabilities, never workspace-specific selections. Share in-flight reads.
+const aiOptionCatalogs=new Map();
+function modelOptionsFor(pid,account,model){
+  const key=JSON.stringify([pid,account,model]);
+  if(!aiOptionCatalogs.has(key)){
+    const read=api.ai_model_options(pid,model,account).catch(error=>{
+      if(aiOptionCatalogs.get(key)===read)aiOptionCatalogs.delete(key);
+      throw error;
+    });
+    aiOptionCatalogs.set(key,read);
+  }
+  return aiOptionCatalogs.get(key);
+}
+function invalidateModelOptions(pid){
+  for(const key of aiOptionCatalogs.keys())if(JSON.parse(key)[0]===pid)aiOptionCatalogs.delete(key);
+}
 async function loadAIModelOptions(){
   const pid=currentAI(),model=currentAIModel(),workspace=currentAIWorkspace(),revision=aiWorkspaceRevision,request=++aiOptionsRequest;
+  const account=pid==='chatgpt'?chatState.active:null;
+  const current=()=>isAIWorkspaceCurrent(workspace,revision)&&request===aiOptionsRequest&&pid===currentAI()&&
+    model===currentAIModel()&&(pid!=='chatgpt'||account===chatState.active);
   aiOptions=null;aiOptionsLoading=!!model;renderAIOptionChoices();renderChatState(chatState);
-  if(!model)return;
+  if(!model)return true;
   try{
-    const options=await api.ai_model_options(pid,model,pid==='chatgpt'?chatState.active:null);
-    if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiOptionsRequest||pid!==currentAI()||model!==currentAIModel())return;
+    const options=await modelOptionsFor(pid,account,model);
+    if(!current())return false;
     const saved=aiWorkspaceProfile(pid);
-    if(saved?.model===model&&Object.keys(saved.options).length)options.selected=clone(saved.options);
-    aiOptions={...options,pid,model};renderAIOptionChoices();
+    const useSaved=saved?.model===model&&(pid!=='chatgpt'||saved.profile_id===account)&&Object.keys(saved.options).length;
+    aiOptions={...options,pid,model,selected:clone(useSaved?saved.options:options.selected)};
+    return true;
   }catch(error){
-    if(isAIWorkspaceCurrent(workspace,revision)&&request===aiOptionsRequest)chatStatus('模型设置读取失败，发送暂不可用：'+(error.message||String(error)),true);
+    if(current())chatStatus('模型设置读取失败：'+(error.message||String(error)),true);
+    return false;
   }finally{
     if(isAIWorkspaceCurrent(workspace,revision)&&request===aiOptionsRequest){aiOptionsLoading=false;renderAIOptionChoices();renderChatState(chatState);}
   }
 }
 async function saveAIModelOptions(){
-  if(chatActionsBusy()||!aiOptionsReady())return;
+  if(chatActionsBusy()||!aiOptionsReady())return false;
+  const confirmed=aiOptions;
   const pid=currentAI(),model=currentAIModel(),options=selectedAIOptions(),workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
   const efforts=aiOptions.efforts_by_mode[options.mode];
   if(!efforts.includes(options.effort))options.effort='default';
@@ -91,11 +113,14 @@ async function saveAIModelOptions(){
   try{
     aiOptions={...aiOptions,selected:options,pid,model};
     await rememberAIWorkspaceSelection();
-    if(!isAIWorkspaceCurrent(workspace,revision)||pid!==currentAI()||model!==currentAIModel())return;
+    if(!isAIWorkspaceCurrent(workspace,revision)||pid!==currentAI()||model!==currentAIModel())return false;
     if(pid==='chatgpt'){chatState.model=model;chatState.reasoning[model]={...options};}
     else currentAIProfile().model=model;
-    renderAIOptionChoices();chatStatus('');
-  }catch(error){if(isAIWorkspaceCurrent(workspace,revision)){renderAIOptionChoices();chatStatus(error.message||String(error),true);}}
+    renderAIOptionChoices();chatStatus('');return true;
+  }catch(error){
+    if(isAIWorkspaceCurrent(workspace,revision)){aiOptions=confirmed;renderAIOptionChoices();chatStatus(error.message||String(error),true);}
+    return false;
+  }
   finally{if(isAIWorkspaceCurrent(workspace,revision)){aiOptionsSaving=false;renderChatState(chatState);}}
 }
 function aiRequestSelection(){
@@ -137,31 +162,40 @@ function renderAPIModelPicker(){
   if(selected&&!aiModelCatalog.some(m=>m.id===selected))picker.add(new Option(selected+' · 自定义 / 已保存',selected));
   picker.value=selected;picker.title=selected;
 }
-async function selectAI(pid){
+async function selectAI(pid,configuredModel){
   if(chatActionsBusy())return;
   const workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
-  stashChatConversationDraft();const saved=rememberAIWorkspaceSelection();
+  beginChatRestore(workspace,pid);const saved=rememberAIWorkspaceSelection();
   aiSelecting=true;aiModelsRequest++;aiModelsLoading=false;aiModelsError=false;aiOptionsRequest++;aiOptions=null;renderAIOptionChoices();renderAIControls();
   try{
     await saved;
     if(!isAIWorkspaceCurrent(workspace,revision))return;
     aiState.active=pid;aiModelCatalog=aiModelCatalogs.get(pid)||[];
     const profile=aiWorkspaceProfile(pid);
-    if(pid==='chatgpt')chatState.model=profile.model;else if(profile)currentAIProfile().model=profile.model;
+    if(pid==='chatgpt')chatState.model=profile.model;
+    else if(configuredModel!==undefined){
+      currentAIProfile().model=configuredModel;
+      if(aiWorkspaceReady)aiWorkspaceDefaults.profiles[pid]={model:configuredModel,options:{},profile_id:null};
+    }else if(profile)currentAIProfile().model=profile.model;
     $('apiModel').value=pid==='chatgpt'?'':currentAIProfile().model;
     $('apiCustomModel').open=false;renderAPIModelPicker();
-    await refreshChatConversations();await clearChatTransient();
+    await refreshChatConversations();
+    if(!isAIWorkspaceCurrent(workspace,revision))return;
+    await clearChatTransient();
     if(!isAIWorkspaceCurrent(workspace,revision))return;
     chatStatus('');await loadAIActivity();
     if(!isAIWorkspaceCurrent(workspace,revision))return;
     await loadSelectedAIModels();
     if(isAIWorkspaceCurrent(workspace,revision))await rememberAIWorkspaceSelection();
-  }finally{if(isAIWorkspaceCurrent(workspace,revision)){aiSelecting=false;renderChatState(chatState);}}
+  }finally{if(isAIWorkspaceCurrent(workspace,revision)){cancelChatRestore();aiSelecting=false;renderChatState(chatState);}}
 }
 async function loadSelectedAIModels(){
   if(currentAI()!=='chatgpt')return refreshAPIModels(false);
   if(chatState.sharing&&!chatModels.length){await loadChatModels();renderChatState(chatState);}
-  else await loadAIModelOptions();
+  else {
+    setChatModelCatalog(chatModels);
+    await loadAIModelOptions();
+  }
 }
 async function refreshAPIModels(force=true){
   const pid=currentAI(),workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
@@ -172,6 +206,7 @@ async function refreshAPIModels(force=true){
   try{
     const models=await api.ai_models(pid);
     if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiModelsRequest||currentAI()!==pid)return;
+    if(force)invalidateModelOptions(pid);
     aiModelCatalog=models;aiModelCatalogs.set(pid,models);
     await loadAIModelOptions();
     if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid&&(!currentAIModel()||aiOptionsReady()))chatStatus(models.length?'已获取 '+models.length+' 个模型，请选择；自动协议、思考选项与看图能力以接口声明为准':'接口未返回模型，可手填模型 ID',!models.length);
@@ -187,14 +222,84 @@ async function chooseAPIModel(model){
   model=model.trim();
   if(!model||chatActionsBusy())return;
   const pid=currentAI(),profile=currentAIProfile(),workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
-  aiModelSaving=true;renderAIControls();
+  const confirmed={model:profile.model,options:aiOptions};
+  const current=()=>isAIWorkspaceCurrent(workspace,revision)&&pid===currentAI();
+  let committed=false;
+  aiModelSaving=true;$('apiModel').value=model;renderAIControls();
   try{
-    profile.model=model;$('apiModel').value=model;await rememberAIWorkspaceSelection();
-    if(!isAIWorkspaceCurrent(workspace,revision)||pid!==currentAI())return;
-    await loadAIModelOptions();
-    if(isAIWorkspaceCurrent(workspace,revision)&&aiOptionsReady())chatStatus('');
-  }catch(error){if(isAIWorkspaceCurrent(workspace,revision)){$('apiModel').value=profile.model;chatStatus(error.message||String(error),true);}}
-  finally{if(isAIWorkspaceCurrent(workspace,revision)){aiModelSaving=false;renderAPIModelPicker();renderAIControls();}}
+    if(!await loadAIModelOptions()||!current())return;
+    await rememberAIWorkspaceSelection();
+    if(!current())return;
+    profile.model=model;committed=true;chatStatus('');
+  }catch(error){
+    if(current())chatStatus('模型未保存：'+error.message,true);
+  }finally{
+    if(current()){
+      if(!committed){$('apiModel').value=confirmed.model;aiOptions=confirmed.options;renderAIOptionChoices();}
+      aiModelSaving=false;renderAPIModelPicker();renderChatState(chatState);
+    }
+  }
+}
+let aiConfigRevision=0,aiConfigModels=[];
+function normalizeAIConfigURL(){
+  const input=$('aiConfigURL');
+  let url=input.value.trim().replace(/\/+$/,'');
+  if(/^https?:\/\/[^/]+\//i.test(url)&&!/[?#]/.test(url)){
+    url=url.replace(/\/+(?:chat\/completions|messages|responses|models)$/i,'');
+  }
+  return input.value=url;
+}
+function readAIConnection(){
+  return {id:aiConfigId,provider:$('aiConfigProvider').value,name:$('aiConfigName').value,
+    base_url:normalizeAIConfigURL(),key:$('aiConfigKey').value,model:$('aiConfigModel').value,workspace:$('aiConfigWorkspace').value};
+}
+function showAIConfigKey(visible){
+  $('aiConfigKey').type=visible?'text':'password';
+  $('aiConfigKeyToggle').textContent=visible?'👁 隐藏':'👁 显示';
+  $('aiConfigKeyToggle').setAttribute('aria-pressed',String(visible));
+}
+function aiConfigStatus(text,level=''){
+  $('aiConnectionTestStatus').textContent=text;
+  $('aiConnectionTestStatus').dataset.level=level;
+}
+function renderAIConfigModels(){
+  const query=$('aiConfigModelSearch').value.trim().toLowerCase(),list=$('aiConfigModels');
+  const fragment=document.createDocumentFragment();
+  for(const id of aiConfigModels){
+    if(!id.toLowerCase().includes(query))continue;
+    const button=document.createElement('button');
+    button.type='button';button.dataset.aiModel=id;button.textContent=id;
+    button.setAttribute('aria-pressed',String(id===$('aiConfigModel').value));
+    fragment.append(button);
+  }
+  list.replaceChildren(fragment.childElementCount?fragment:'无匹配模型，可直接填写 ID');
+}
+function setAIConfigModels(ids){
+  aiConfigModels=[...new Set(ids)];
+  $('aiConfigModelPicker').hidden=!ids.length;
+  $('aiConfigModelSearch').value='';
+  renderAIConfigModels();
+}
+function resetAIConnectionTest(){
+  ++aiConfigRevision;
+  $('aiTestConnection').disabled=false;
+  $('aiSettingsStatus').textContent='';
+  aiConfigStatus('仅读取 /models · 不发送对话');
+  setAIConfigModels([]);
+}
+function markAIConfigTemplate(template){
+  for(const button of $('aiConnectionTemplates').children){
+    button.setAttribute('aria-pressed',String(button.dataset.aiTemplate===template));
+  }
+}
+function applyAIConfigTemplate(template){
+  const local=template==='local',provider=local?'compatible':template,preset=aiState.presets[provider];
+  $('aiConfigProvider').value=provider;
+  $('aiConfigName').value=local?'本机 Ollama/vLLM':preset.label;
+  $('aiConfigURL').value=local?'http://localhost:11434/v1':provider==='compatible'?'https://api.openai.com/v1':preset.base_url;
+  $('aiConfigKey').placeholder=local?'无鉴权时可填 ollama':'在本机加密保存';
+  $('aiConfigModel').value='';$('aiConfigWorkspace').value='';$('aiWorkspaceLabel').hidden=provider!=='claude';
+  showAIConfigKey(false);markAIConfigTemplate(template);resetAIConnectionTest();
 }
 function editAIConnection(pid=''){
   aiConfigId=pid;
@@ -203,20 +308,56 @@ function editAIConnection(pid=''){
   $('aiConfigModel').value=p.model;$('aiConfigWorkspace').value=p.workspace;$('aiConfigKey').value='';
   $('aiConfigKey').placeholder=pid?'留空保留已保存的 Key':'在本机加密保存';
   $('aiWorkspaceLabel').hidden=p.provider!=='claude';$('aiDeleteConnection').hidden=!pid;
-  $('aiSettingsStatus').textContent='';
+  showAIConfigKey(false);resetAIConnectionTest();
+  markAIConfigTemplate(p.provider==='compatible'&&/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])[:/]/i.test(p.base_url)?'local':p.provider);
+  if(aiModelCatalogs.has(pid))setAIConfigModels(aiModelCatalogs.get(pid).map(m=>m.id));
   $('aiConnectionList').innerHTML='<button type="button" data-ai-edit="" class="'+(!pid?'active':'')+'">＋ 新连接</button>'+aiState.profiles.map(p=>'<button type="button" data-ai-edit="'+escapeHTML(p.id)+'" class="'+(p.id===pid?'active':'')+'">'+escapeHTML(p.name)+'</button>').join('');
 }
+async function testAIConnection(){
+  if(!$('aiConnectionForm').reportValidity())return;
+  const request=++aiConfigRevision;
+  $('aiTestConnection').disabled=true;$('aiSettingsStatus').textContent='';
+  aiConfigStatus('正在读取 /models…');setAIConfigModels([]);
+  try{
+    const r=await api.ai_test_profile(readAIConnection());
+    if(request!==aiConfigRevision||!$('aiSettingsDialog').open)return;
+    const detail=r.ok?r.model_count+' 个模型 · '+r.protocol_hint+' · ':'';
+    aiConfigStatus(r.latency_ms+' ms · '+detail+r.message,r.ok?'ok':'error');
+    if(r.ok)setAIConfigModels(r.sample_models);
+  }catch(error){
+    if(request===aiConfigRevision)aiConfigStatus('测试未完成，请检查本机服务与连接设置','error');
+  }finally{if(request===aiConfigRevision)$('aiTestConnection').disabled=false;}
+}
 async function saveAIConnection(event){
-  event.preventDefault();$('aiSaveConnection').disabled=true;$('aiSettingsStatus').textContent='';
+  event.preventDefault();
+  const value=readAIConnection(),fetchModels=event.submitter?.id==='aiSaveFetchModels',request=++aiConfigRevision;
+  $('aiSaveConnection').disabled=true;$('aiSettingsStatus').textContent='';
+  $('aiConnectionFields').disabled=true;$('aiConnectionList').inert=true;
   const workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
   try{
-    const state=await api.ai_save_profile({id:aiConfigId,provider:$('aiConfigProvider').value,name:$('aiConfigName').value,
-      base_url:$('aiConfigURL').value,key:$('aiConfigKey').value,model:$('aiConfigModel').value,workspace:$('aiConfigWorkspace').value});
+    const state=await api.ai_save_profile(value);
     if(!isAIWorkspaceCurrent(workspace,revision))return;
     const pid=state.active;aiState={...state,active:currentAI()};
-    $('aiConfigKey').value='';$('aiSettingsDialog').close();aiModelCatalogs.delete(pid);await selectAI(pid);
-  }catch(error){$('aiSettingsStatus').textContent=error.message||String(error);}
-  finally{$('aiSaveConnection').disabled=false;}
+    aiModelCatalogs.delete(pid);invalidateModelOptions(pid);
+    if(request===aiConfigRevision){
+      $('aiConfigKey').value='';
+      if(fetchModels){
+        aiConfigId=pid;showAIConfigKey(false);setAIConfigModels([]);aiConfigStatus('已保存，正在读取模型…');
+      }else $('aiSettingsDialog').close();
+    }
+    await selectAI(pid,value.model.trim());
+    if(fetchModels&&request===aiConfigRevision&&isAIWorkspaceCurrent(workspace,revision)){
+      editAIConnection(pid);
+      if(aiModelCatalogs.has(pid))aiConfigStatus('已保存 · '+aiConfigModels.length+' 个模型','ok');
+      else aiConfigStatus('已保存，模型读取失败。可测试连接或手填 ID。','error');
+    }
+  }catch(error){
+    const message=error.message||String(error),key=value.key.trim();
+    if(request===aiConfigRevision)$('aiSettingsStatus').textContent=key?message.replaceAll(key,'[Key]'):message;
+  }finally{
+    $('aiConnectionFields').disabled=false;$('aiConnectionList').inert=false;
+    $('aiSaveConnection').disabled=false;$('aiTestConnection').disabled=false;
+  }
 }
 function renderAIAttachments(){
   const list=$('aiAttachments');list.replaceChildren();list.hidden=!aiAttachments.length;
@@ -544,14 +685,21 @@ async function applyAIPaste(){
   if(view===aiPasteViewId&&revision===aiPasteRevision){$('aiPasteStatus').textContent=message;if(applied)$('aiPasteDialog').close();}
 }
 async function runLocalAIPaste(){
+  const revision=++aiPasteRevision;
   let text=$('aiPasteInput').value;
   if(!text.trim()){
-    try{text=await api.read_clipboard();$('aiPasteInput').value=text;}
-    catch(error){$('aiPasteStatus').textContent=error.message||String(error);return;}
+    try{
+      text=await api.read_clipboard();
+      if(revision!==aiPasteRevision)return;
+      $('aiPasteInput').value=text;
+    }catch(error){if(revision===aiPasteRevision)$('aiPasteStatus').textContent=error.message||String(error);return;}
   }
   if(!text.trim()){$('aiPasteStatus').textContent='剪贴板里没有可识别的文本';$('aiPasteInput').focus();return;}
-  const revision=++aiPasteRevision,target=captureChatTarget(),settings=clone(aiFilterSettings);
+  const target=captureChatTarget(),settings=clone(aiFilterSettings);
   aiPasteViewId='';aiPasteRequest=null;aiPasteTarget=target;aiPasteResult=null;renderAIPaste();
+  $('aiPasteStatus').textContent='正在本地分框…';
+  await new Promise(resolve=>setTimeout(resolve,80));
+  if(revision!==aiPasteRevision)return;
   try{
     const result=localAIPasteResult(text),removed=filterAIPasteResult(result,settings,'rule');
     await flush();
@@ -589,7 +737,9 @@ async function runAIPaste(mode='normal'){
     if(paste.result.groups.some(g=>g.field==='review'||g.field==='skip'))request.message='请核对待选择或不填入的片段';
     else if(mode==='ai')request.message=paste.removed.length?'AI 建议移除 '+paste.removed.length+' 个标签，请确认前后差异':'AI 未建议移除标签，请确认后填入';
     else if(paste.removed.length)request.message='已筛除 '+paste.removed.length+' 个标签，请查看前后差异';
-    else {
+    else if(revision!==aiPasteRevision||aiPasteViewId!==request.id){
+      await recordAIApply(request,false,'原文或预览已变化，结果已保留');
+    }else {
       const applied=await applyAIPasteTarget(paste.result,request.target,request);
       await recordAIApply(request,applied,applied?(request.target.kind==='image'?'已保存到 AI 编辑版':'已填入对应任务'):'原任务已编辑，结果已保留');
     }
@@ -602,12 +752,12 @@ async function runAIPaste(mode='normal'){
     await endAIRequest(request,failure);renderAIRequests();
   }
 }
-async function bindAIIntegrations(){
+async function bindAIIntegrations(deferConversations=false){
   aiSelecting=true;renderChatState(chatState);
   try {
     aiState=await api.ai_state();aiState.active=aiWorkspaceStates.get(currentAIWorkspace()).active;bindAIFilter();
     if(currentAI()!=='chatgpt')$('apiModel').value=currentAIProfile().model;
-    await refreshChatConversations();
+    if(!deferConversations)await refreshChatConversations();
   } finally {aiSelecting=false;renderChatState(chatState);}
   $('aiProvider').onchange=()=>{
     const value=$('aiProvider').value;
@@ -619,15 +769,40 @@ async function bindAIIntegrations(){
   };
   $('aiSettings').onclick=()=>{editAIConnection(currentAI()==='chatgpt'?'':currentAI());$('aiSettingsDialog').showModal();};
   $('aiConnectionList').onclick=e=>{const b=e.target.closest('[data-ai-edit]');if(b)editAIConnection(b.dataset.aiEdit);};
-  $('aiConfigProvider').onchange=()=>{
-    const key=$('aiConfigProvider').value,p=aiState.presets[key];
-    $('aiConfigName').value=p.label;$('aiConfigURL').value=p.base_url;$('aiConfigKey').value='';
-    $('aiConfigModel').value='';$('aiConfigWorkspace').value='';$('aiWorkspaceLabel').hidden=key!=='claude';
+  $('aiConfigProvider').onchange=()=>applyAIConfigTemplate($('aiConfigProvider').value);
+  $('aiConnectionTemplates').onclick=e=>{
+    const b=e.target.closest('[data-ai-template]');if(b)applyAIConfigTemplate(b.dataset.aiTemplate);
+  };
+  $('aiConfigKeyToggle').onclick=()=>showAIConfigKey($('aiConfigKey').type==='password');
+  $('aiConfigURL').onblur=normalizeAIConfigURL;
+  for(const id of ['aiConfigURL','aiConfigKey','aiConfigWorkspace'])$(id).oninput=resetAIConnectionTest;
+  $('aiTestConnection').onclick=testAIConnection;
+  $('aiConfigModelSearch').oninput=renderAIConfigModels;
+  $('aiConfigModelSearch').onkeydown=e=>{
+    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('aiConfigModels').querySelector('button')?.click();}
+  };
+  $('aiConfigModel').oninput=()=>{
+    for(const button of $('aiConfigModels').children)button.setAttribute('aria-pressed',String(button.dataset.aiModel===$('aiConfigModel').value));
+  };
+  $('aiConfigModels').onclick=e=>{
+    const button=e.target.closest('[data-ai-model]');if(!button)return;
+    $('aiConfigModel').value=button.dataset.aiModel;$('aiConfigModel').oninput();
+  };
+  $('aiConfigModels').ondblclick=e=>{
+    if(e.target.closest('[data-ai-model]'))$('aiConnectionForm').requestSubmit($('aiSaveConnection'));
+  };
+  $('aiSettingsDialog').onbeforetoggle=event=>{
+    if(event.newState==='closed'){$('aiConfigKey').value='';showAIConfigKey(false);}
+  };
+  $('aiSettingsDialog').onclose=()=>{
+    if($('aiSettingsDialog').open)return;
+    $('aiConfigKey').value='';showAIConfigKey(false);resetAIConnectionTest();
   };
   $('aiConnectionForm').onsubmit=saveAIConnection;
   $('aiDeleteConnection').onclick=async()=>{
     const workspace=currentAIWorkspace(),revision=aiWorkspaceRevision,state=await api.ai_delete_profile(aiConfigId);
     if(!isAIWorkspaceCurrent(workspace,revision))return;
+    aiModelCatalogs.delete(aiConfigId);invalidateModelOptions(aiConfigId);
     const pid=state.active;aiState={...state,active:currentAI()};$('aiSettingsDialog').close();await selectAI(pid);
   };
   $('apiRefreshModels').onclick=()=>refreshAPIModels(true);
@@ -648,12 +823,12 @@ async function bindAIIntegrations(){
   panel.addEventListener('dragleave',e=>{if(!panel.contains(e.relatedTarget))panel.classList.remove('file-drag');});
   panel.addEventListener('drop',async e=>{
     if(!e.dataTransfer.files.length)return;e.preventDefault();e.stopPropagation();panel.classList.remove('file-drag');
-    if(chatBusy||chatLoginBusy)return;
+    if(chatActionsBusy())return;
     try{await addAIFiles([...e.dataTransfer.files]);}catch(error){chatStatus(error.message||String(error),true);}
   });
   $('chatInput').addEventListener('paste',async e=>{
     if(!e.clipboardData.files.length)return;e.preventDefault();e.stopPropagation();
-    if(chatBusy)return;
+    if(chatActionsBusy())return;
     try{await addAIFiles([...e.clipboardData.files]);}catch(error){chatStatus(error.message||String(error),true);}
   });
   $('aiPasteBtn').onclick=()=>{
@@ -663,7 +838,15 @@ async function bindAIIntegrations(){
   $('aiPasteRun').onclick=()=>runAIPaste('normal');
   $('aiPasteApply').onclick=async()=>{try{await applyAIPaste();}catch(error){$('aiPasteStatus').textContent=error.message||String(error);}};
   $('aiPasteInput').oninput=()=>{++aiPasteRevision;aiPasteViewId='';aiPasteRequest=null;aiPasteTarget=null;aiPasteResult=null;aiFilterRemoved=[];aiFilterMode=null;aiFilterUndone=false;renderAIPaste();$('aiPasteStatus').textContent='';};
-  $('aiPasteClipboard').onclick=async()=>{try{$('aiPasteInput').value=await api.read_clipboard();$('aiPasteInput').dispatchEvent(new Event('input'));}catch(error){$('aiPasteStatus').textContent=error.message||String(error);}};
+  $('aiPasteClipboard').onclick=async()=>{
+    const revision=++aiPasteRevision;
+    try{
+      const text=await api.read_clipboard();
+      if(revision!==aiPasteRevision)return;
+      $('aiPasteInput').value=text;$('aiPasteInput').dispatchEvent(new Event('input'));
+    }catch(error){if(revision===aiPasteRevision)$('aiPasteStatus').textContent=error.message||String(error);}
+  };
+  $('aiPasteDialog').addEventListener('close',()=>{if(!$('aiPasteDialog').open)++aiPasteRevision;});
   $('aiPasteClose').onclick=()=>$('aiPasteDialog').close();
 }
 const WORKBENCH_ICONS={

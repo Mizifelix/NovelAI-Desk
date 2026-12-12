@@ -18,6 +18,15 @@ class AIReplyError(ValueError):
 def ignore_progress(kind, value=None):
     pass
 
+
+OUTPUT_LIMIT_REASONS = ('length', 'max_tokens', 'max_output_tokens', 'incomplete')
+
+
+def normalize_finish_reason(reason):
+    # Relay strings are an API boundary; retain the raw value in progress events.
+    return reason.strip().lower() if isinstance(reason, str) else reason
+
+
 class RequestTrace:
     def __init__(self, store, pid, rid, model, operation, conversation_id=None, workspace_id=None):
         self.store, self.pid = store, pid
@@ -141,9 +150,10 @@ def read_chat_stream(stream, emit):
             refusal.append(str(declined))
         if choice.get('finish_reason') is not None:
             finish = choice['finish_reason']; emit('finish_reason',finish)
+    finish = normalize_finish_reason(finish)
     if refusal or finish in ('content_filter','refusal'):
         raise AIReplyError('refused',''.join(refusal) or '接口标记为拒绝或内容受限；未填入')
-    if finish not in ('stop', 'length'):
+    if finish not in ('stop', *OUTPUT_LIMIT_REASONS):
         raise AIReplyError('incomplete','回复未完整结束（'+str(finish or '连接中断')+'）；未填入')
     return ''.join(output)
 
@@ -175,8 +185,9 @@ def read_claude_stream(stream, emit):
                 emit('usage',event['usage'])
         elif kind == 'message_stop':
             completed = True
-    if refused or finish == 'refusal':
+    finish = normalize_finish_reason(finish)
+    if refused or finish in ('refusal', 'content_filter'):
         raise AIReplyError('refused',''.join(output) or '接口标记为拒绝；未填入')
-    if not completed or finish not in ('end_turn', 'max_tokens'):
+    if not completed or finish not in ('end_turn', 'stop', *OUTPUT_LIMIT_REASONS):
         raise AIReplyError('incomplete','回复未完整结束（'+str(finish or '连接中断')+'）；未填入')
     return ''.join(output)

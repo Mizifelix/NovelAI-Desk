@@ -15,7 +15,15 @@ function presetRecordKey(presetKind) {
   const owner=workflowActive?workflowScene().basis:draft,index=workflowActive?workflowCharacter:activeCharacter;
   return presetWorkspaceKey()+'|'+presetKind+(presetKind==='character'?'|'+(owner.characters[index]?.core_id||'empty'):'');
 }
-function presetIsActive(id) {const preset=presets.find(p=>p.id===id),record=presetUndoRecords.get(presetRecordKey(preset.kind));return !!record?.committed&&record.presetId===id;}
+let presetIndexSource;
+const presetIndex=new Map();
+function presetById(id){
+  if(presetIndexSource!==presets){
+    presetIndexSource=presets;presetIndex.clear();
+    for(const preset of presets)presetIndex.set(preset.id,preset);
+  }
+  return presetIndex.get(id);
+}
 function presetMatchingCharacter(character,characters,used=new Set()) {
   return characters.find(c=>!used.has(c)&&character.core_id&&c.core_id===character.core_id)
     ||characters.find(c=>!used.has(c)&&c.name.trim()===character.name.trim());
@@ -207,8 +215,8 @@ async function togglePreset(preset) {
 function renderPresetUndo() {
   const busy=presetToggleBusy.has(editorAIWorkspace());
   for(const button of document.querySelectorAll('#presetList [data-preset]')){
-    const preset=presets.find(p=>p.id===button.dataset.preset),record=presetUndoRecords.get(presetRecordKey(preset.kind));
-    const active=presetIsActive(button.dataset.preset),pending=record?.presetId===button.dataset.preset&&!record.committed;
+    const id=button.dataset.preset,record=presetUndoRecords.get(presetRecordKey(presetById(id).kind));
+    const matches=record?.presetId===id,active=matches&&record.committed,pending=matches&&!record.committed;
     button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));button.disabled=busy;
     button.title=active?'再次点击恢复替换前内容':pending?'替换尚未保存，点击恢复':'点击替换，再次点击恢复';
   }

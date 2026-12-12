@@ -14,8 +14,11 @@ from unittest.mock import patch
 import urllib.error
 
 from ai_model_options import DEFAULT, external_capabilities, resolve_auto_profile
-from ai_providers import AIProviders, PRESETS, is_heju_auto, model_request_profile, validate_url
-from ai_runtime import AIReplyError
+from ai_providers import (AIProviders, PRESETS, is_heju_auto, model_request_profile, validate_url,
+                          _build_incomplete_retry_candidates, _retry_output_limit)
+from ai_runtime import AIReplyError, RequestTrace, read_chat_stream, read_claude_stream
+from chatgpt_client import ChatGPTClient, decode_reply_json, read_completed_response
+from send_filter_settings import DEFAULT_SEND_FILTER
 
 SOURCE = Path(__file__).resolve().parent
 PROFILE = dict(id='relay', provider='responses', name='Relay',
@@ -24,6 +27,25 @@ CLAUDE = {'thinking': {'types': {'adaptive': {'supported': True}, 'disabled': {'
           'effort': {'low': {'supported': True}, 'high': {'supported': True}}}
 OPENAI = {'supported_reasoning_levels': [{'effort': 'low'}, {'effort': 'high'}],
           'supported_reasoning_modes': ['standard', 'pro'], 'service_tiers': [{'id': 'priority'}]}
+
+
+def event_stream(*events):
+    stream = io.BytesIO(''.join('data: ' + json.dumps(event) + '\n\n' for event in events).encode())
+    stream.headers = Message()
+    stream.headers['Content-Type'] = 'text/event-stream'
+    return stream
+
+
+def reply_stream(protocol, text, finish):
+    if protocol == 'claude':
+        return event_stream({'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': text}},
+                            {'type': 'message_delta', 'delta': {'stop_reason': finish}},
+                            {'type': 'message_stop'})
+    if protocol == 'responses':
+        return event_stream({'type': 'response.incomplete', 'response': {
+            'status': 'incomplete', 'incomplete_details': {'reason': finish},
+            'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': text}]}]}})
+    return event_stream({'choices': [{'delta': {'content': text}, 'finish_reason': finish}]})
 
 
 class OfflineTests(unittest.TestCase):
@@ -49,6 +71,38 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(request.call_args.args[1], '/models')
         self.assertEqual(result, self.api.models['relay'])
         return result
+
+    def test_workspace_migration_shortcuts_and_account_lock_order(self):
+        from app import Api
+        api = Api(self.api.store.root)
+        client = api._chatgpt
+        client.state.update(active='local', profiles=[{'client_id': 'local'}])
+        client.models['local'] = [dict(slug='fixture', modes=['default'], efforts=['default'], speeds=['default'])]
+        selection = dict(pid='chatgpt', profile_id='local', model='fixture', options=DEFAULT)
+        held = []
+
+        class RankedLock:
+            def __init__(self, rank):
+                self.rank = rank
+
+            def __enter__(self):
+                if any(level > self.rank for level in held):
+                    raise AssertionError(f'inverted lock acquisition: {held} -> {self.rank}')
+                held.append(self.rank)
+
+            def __exit__(self, *args):
+                held.pop()
+
+        api._ai.lock, client.lock, api._store.lock = map(RankedLock, (1, 2, 3))
+        item = api.save_ai_shortcut('workspace', selection, 'fixture prompt')['presets'][0]
+        applied = api.apply_ai_shortcut(item['id'], 'image:first')
+        self.assertEqual(applied['state']['profiles']['chatgpt']['profile_id'], 'local')
+        inherited = api.ai_workspace_state('image:second')
+        self.assertEqual(inherited, applied['state'])
+        self.assertEqual(api.ai_default_instruction('image:second'), 'fixture prompt')
+        client.set_reasoning('fixture', DEFAULT)
+        self.assertEqual(client.public_state()['model'], 'fixture')
+        self.assertEqual(held, [])
 
     def complete(self, info=None, detail=None, profile=None):
         profile = profile or self.profile
@@ -300,6 +354,432 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(opened.call_count,2)
         self.assertTrue(opened.call_args.args[0].full_url.endswith('/responses'))
 
+    def test_output_limit_retry_claude_always_thinks_bumps_limit_and_keeps_user_turn(self):
+        self.api.models['relay'] = [{'id': 'claude-fable-5-2', 'endpoint_types': ['claude']}]
+        sent = []
+        events = []
+        def fake_request(actual, path, payload=None, progress=None, **_kwargs):
+            if payload is None:
+                return {}
+            sent.append(copy.deepcopy(payload))
+            if len(sent) == 1:
+                progress('finish_reason', 'max_tokens')
+                return '{"positive":"1girl'
+            progress('finish_reason', 'end_turn')
+            return '{"ok":true}'
+        with patch.object(self.api, '_request', side_effect=fake_request):
+            result = self.api._complete(
+                self.profile, 'claude-fable-5-2', 'system', [{'role': 'user', 'content': 'hello'}],
+                {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT, lambda *item: events.append(item),
+            )
+        self.assertEqual(result, {'ok': True})
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0]['max_tokens'], 16384)
+        self.assertEqual(sent[1]['max_tokens'], 32768)
+        self.assertEqual(sent[1]['output_config'].get('effort'), 'low')
+        self.assertNotIn('thinking', sent[1])
+        self.assertEqual([m['role'] for m in sent[1]['messages']], ['user'])
+        self.assertEqual(sent[1]['messages'][-1]['content'][-1]['type'], 'text')
+        self.assertIn('紧凑单行完整 JSON', sent[1]['messages'][-1]['content'][-1]['text'])
+        self.assertIn(('retrying',), events)
+
+    def test_output_limit_retry_4xx_fallback_compatible_responses_and_limits(self):
+        # 1) Claude retry rejects bumped limit / effort -> falls back cleanly to original limit + compact retry
+        self.api.models['relay'] = [{'id': 'claude-fable-5-2', 'endpoint_types': ['claude'], 'max_tokens': 8192}]
+        calls = []
+        def claude_fallback(actual, path, payload=None, progress=None, **_kwargs):
+            calls.append(copy.deepcopy(payload))
+            if len(calls) == 1:
+                progress('finish_reason', 'max_tokens')
+                return ''
+            if payload['max_tokens'] > 8192:
+                raise ValueError('Relay 400: max_tokens exceeds 8192') from urllib.error.HTTPError(
+                    actual['base_url'] + path, 400, 'bad parameter', {}, None)
+            if payload.get('output_config', {}).get('effort') == 'low':
+                raise ValueError('Relay 400: effort unsupported') from urllib.error.HTTPError(
+                    actual['base_url'] + path, 400, 'bad parameter', {}, None)
+            progress('finish_reason', 'end_turn')
+            return '{"ok":true}'
+        with patch.object(self.api, '_request', side_effect=claude_fallback):
+            result = self.api._complete(
+                self.profile, 'claude-fable-5-2', 'system',
+                [{'role': 'user', 'content': 'hello', 'attachments': [{'kind': 'text', 'name': 'ref.txt', 'text': 'ctx'}]}],
+                {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT,
+            )
+        self.assertEqual(result, {'ok': True})
+        self.assertGreaterEqual(len(calls), 3)
+        self.assertEqual(calls[-1]['max_tokens'], 8192)
+        self.assertEqual(calls[-1]['messages'][-1]['content'][-1]['type'], 'text')
+
+        # 2) Compatible with omitted max_tokens bumps to 32768 and uses minimal effort on retry
+        self.api.models['relay'] = [{'id': 'opaque', 'endpoint_types': ['openai'],
+                                     'supported_reasoning_levels': [{'effort': 'minimal'}, {'effort': 'high'}]}]
+        comp_calls = []
+        def compatible_retry(actual, path, payload=None, progress=None, **_kwargs):
+            comp_calls.append(copy.deepcopy(payload))
+            if len(comp_calls) == 1:
+                progress('finish_reason', 'length')
+                return '{"partial":'
+            progress('finish_reason', 'stop')
+            return '{"ok":true}'
+        with patch.object(self.api, '_request', side_effect=compatible_retry):
+            result = self.api._complete(
+                self.profile, 'opaque', 'system', [{'role': 'user', 'content': 'hi'}],
+                {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT,
+            )
+        self.assertEqual(result, {'ok': True})
+        self.assertNotIn('max_tokens', comp_calls[0])
+        self.assertEqual(comp_calls[1]['max_tokens'], 32768)
+        self.assertEqual(comp_calls[1]['reasoning_effort'], 'minimal')
+
+        # 3) Responses hitting max_output_tokens retries via input with bumped max_output_tokens
+        self.api.models['relay'] = [{'id': 'opaque', 'endpoint_types': ['responses'], **OPENAI}]
+        resp_calls = []
+        def responses_retry(actual, path, payload=None, progress=None, **_kwargs):
+            resp_calls.append(copy.deepcopy(payload))
+            if len(resp_calls) == 1:
+                progress('finish_reason', 'max_output_tokens')
+                raise AIReplyError('incomplete', 'ChatGPT 达到输出上限，回复仍不完整；原回复已保留')
+            progress('finish_reason', 'completed')
+            return '{"ok":true}'
+        with patch.object(self.api, '_request', side_effect=responses_retry):
+            result = self.api._complete(
+                self.profile, 'opaque', 'system', [{'role': 'user', 'content': 'hi'}],
+                {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT,
+            )
+        self.assertEqual(result, {'ok': True})
+        self.assertEqual(resp_calls[1]['max_output_tokens'], 32768)
+        self.assertEqual(resp_calls[1]['reasoning']['effort'], 'low')
+        self.assertEqual(resp_calls[1]['input'][-1]['content'][-1]['type'], 'input_text')
+        self.assertIn('紧凑单行完整 JSON', resp_calls[1]['input'][-1]['content'][-1]['text'])
+
+        # 4) Double truncation still reports incomplete cleanly; retry_incomplete=False skips retry
+        with patch.object(self.api, '_request', side_effect=lambda a, p, pl, pr=None, **_k: (pr('finish_reason', 'length'), '{"cut"')[1]):
+            with self.assertRaisesRegex(AIReplyError, '回复达到输出上限，自动重试后仍未返回完整 JSON；原提示词未修改'):
+                self.api._complete(self.profile, 'opaque', 'system', [{'role': 'user', 'content': 'hi'}],
+                                    {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT)
+            with self.assertRaisesRegex(AIReplyError, '连续出图回复不完整'):
+                self.api._complete(self.profile, 'opaque', 'system', [{'role': 'user', 'content': 'hi'}],
+                                    {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT, retry_incomplete=False)
+
+    def run_reply(self, provider='compatible', **kwargs):
+        self.api.models['relay'] = [{'id': 'opaque', 'endpoint_types': [provider],
+                                     'max_output_tokens': 16384, **OPENAI}]
+        return self.api._complete(
+            dict(self.profile, provider=provider), 'opaque', 'system',
+            [{'role': 'user', 'content': 'hello'}],
+            {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT, **kwargs)
+
+    def test_stream_finish_aliases_and_raw_progress(self):
+        for protocol, reader in (('chat', read_chat_stream), ('claude', read_claude_stream),
+                                 ('responses', read_completed_response)):
+            for reason in ('length', 'LENGTH', 'max_tokens', 'MAX_TOKENS',
+                           'max_output_tokens', ' MAX_OUTPUT_TOKENS ', 'incomplete', 'INCOMPLETE'):
+                with self.subTest(protocol=protocol, reason=reason):
+                    events = []
+                    result = reader(reply_stream(protocol, '{"ok":true}', reason),
+                                    lambda *event: events.append(event))
+                    self.assertEqual(result, '{"ok":true}')
+                    self.assertIn(('finish_reason', reason), events)
+
+    def test_stream_success_and_refusal_case_variants(self):
+        for protocol, reader, success in (('chat', read_chat_stream, 'STOP'),
+                                          ('claude', read_claude_stream, 'END_TURN')):
+            with self.subTest(protocol=protocol):
+                self.assertEqual(reader(reply_stream(protocol, '{}', success), lambda *a: None), '{}')
+                for reason in ('REFUSAL', 'CONTENT_FILTER'):
+                    with self.assertRaises(AIReplyError) as caught:
+                        reader(reply_stream(protocol, '{}', reason), lambda *a: None)
+                    self.assertEqual(caught.exception.status, 'refused')
+        stream = event_stream({'type': 'response.completed', 'response': {
+            'status': 'COMPLETED', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': '{}'}]}]}})
+        self.assertEqual(read_completed_response(stream), '{}')
+
+    def test_stream_disconnect_and_unknown_finish_are_not_success(self):
+        streams = [(read_chat_stream, reply_stream('chat', '{}', None)),
+                   (read_chat_stream, reply_stream('chat', '{}', 'tool_calls')),
+                   (read_claude_stream, reply_stream('claude', '{}', 'tool_use')),
+                   (read_claude_stream, event_stream(
+                       {'type': 'message_delta', 'delta': {'stop_reason': 'max_tokens'}})),
+                   (read_completed_response, event_stream({'type': 'response.output_text.delta',
+                       'output_index': 0, 'content_index': 0, 'delta': '{}'}))]
+        for reader, stream in streams:
+            with self.subTest(reader=reader.__name__), self.assertRaises(AIReplyError) as caught:
+                reader(stream, lambda *a: None)
+            self.assertEqual(caught.exception.status, 'incomplete')
+
+    def test_json_ignores_complete_thinking_outside_result(self):
+        for text in ('<think>{"draft":1}</think>{"ok":true}',
+                     '说明 <THINK>```json\n{"draft":1}\n```</THINK> {"ok":true}',
+                     '<think><think>[1]</think>分析</think>```json\n{"ok":true}\n```',
+                     '{"ok":true}<think>{"draft":2}</think>',
+                     '<think>分析</think>{"ok":true}<think>[1,2]</think>'):
+            with self.subTest(text=text):
+                self.assertEqual(decode_reply_json(text), {'ok': True})
+
+    def test_json_think_tags_inside_strings_are_untouched(self):
+        value = {'text': '<think>{draft}</think>', 'nested': {'text': '```json\n[]\n```'}}
+        for text in (json.dumps(value), '结果：' + json.dumps(value),
+                     '<think>分析</think>```json\n' + json.dumps(value) + '\n```'):
+            with self.subTest(text=text):
+                self.assertEqual(decode_reply_json(text), value)
+
+    def test_json_unclosed_fence_requires_exact_complete_body(self):
+        for newline in ('\n', '\r\n'):
+            for ending in ('', newline + '```'):
+                with self.subTest(newline=newline, ending=ending):
+                    self.assertEqual(decode_reply_json('```json' + newline + '{"ok":true}' + ending), {'ok': True})
+        for text in ('```json\n{"ok":', '```json\n{"ok":true}\n{"next":',
+                     '```json\n{"outer":{"ok":true}', '```json\n{"ok":true}\nextra'):
+            with self.subTest(text=text), self.assertRaises(json.JSONDecodeError):
+                decode_reply_json(text)
+
+    def test_json_never_repairs_or_selects_thinking_fragments(self):
+        for text in ('<think>{"ok":true}', '<think>{"draft":1}</think>{"ok":',
+                     '{"ok":<think>analysis</think>true}', '{"outer":{"ok":true}',
+                     '{"ok":true}<think>unfinished', '</think>{"ok":true}',
+                     '{"ok":true} {"second":false}', '{"ok":true} {"second":',
+                     '{"ok":true}<think>analysis</think>{"second":false}',
+                     '```json\n{"ok":true}\n```\n```json\n{}\n```'):
+            with self.subTest(text=text), self.assertRaises(json.JSONDecodeError):
+                decode_reply_json(text)
+        with self.assertRaises(AIReplyError) as caught:
+            decode_reply_json('<think>{"draft":1}</think>')
+        self.assertEqual(caught.exception.status, 'error')
+
+    def test_plain_refusal_after_thinking_is_not_retried(self):
+        for provider in ('compatible', 'claude', 'responses'):
+            with self.subTest(provider=provider), patch('ai_providers.open_response', return_value=reply_stream(
+                    provider, '<think>analysis</think>I cannot provide that.', 'MAX_TOKENS')) as opened:
+                with self.assertRaises(AIReplyError) as caught:
+                    self.run_reply(provider)
+                self.assertEqual(caught.exception.status, 'refused')
+                self.assertEqual(opened.call_count, 1)
+
+    def test_real_stream_retries_empty_prose_thinking_and_truncated_json(self):
+        for provider in ('compatible', 'claude', 'deepseek', 'grok', 'responses'):
+            for body in ('', 'still thinking', '<think>{"draft":1}</think>', '{"cut":'):
+                with self.subTest(provider=provider, body=body), patch('ai_providers.open_response', side_effect=[
+                        reply_stream(provider, body, 'MAX_TOKENS'),
+                        reply_stream(provider, '{"ok":true}', 'MAX_TOKENS')]) as opened:
+                    events = []
+                    self.assertEqual(self.run_reply(provider, emit=lambda *e: events.append(e)), {'ok': True})
+                    self.assertEqual(opened.call_count, 2)
+                    self.assertEqual(events.count(('retrying',)), 1)
+                    payloads = [json.loads(c.args[0].data) for c in opened.call_args_list]
+                    field = 'max_output_tokens' if provider == 'responses' else 'max_completion_tokens' if provider == 'grok' else 'max_tokens'
+                    self.assertEqual([p[field] for p in payloads], [16384, 32768])
+
+    def test_complete_json_at_output_limit_does_not_retry(self):
+        for provider in ('compatible', 'claude', 'deepseek', 'grok', 'responses'):
+            with self.subTest(provider=provider), patch('ai_providers.open_response', return_value=reply_stream(
+                    provider, '<think>{"draft":1}</think>{"ok":true}', 'INCOMPLETE')) as opened:
+                self.assertEqual(self.run_reply(provider, retry_incomplete=False), {'ok': True})
+                self.assertEqual(opened.call_count, 1)
+
+    def test_continuous_generation_never_resends_incomplete_body(self):
+        for provider in ('compatible', 'claude', 'deepseek', 'grok', 'responses'):
+            for body in ('', 'thinking', '<think>{"draft":1}</think>', '{"cut":'):
+                with self.subTest(provider=provider, body=body), patch('ai_providers.open_response', return_value=reply_stream(
+                        provider, body, 'INCOMPLETE')) as opened:
+                    events = []
+                    with self.assertRaisesRegex(AIReplyError, '连续出图回复不完整，已停止；未自动重发或生图') as caught:
+                        self.run_reply(provider, retry_incomplete=False, emit=lambda *e: events.append(e))
+                    self.assertEqual(caught.exception.status, 'incomplete')
+                    self.assertEqual(opened.call_count, 1)
+                    self.assertNotIn(('retrying',), events)
+
+    def test_exhausted_retry_keeps_status_and_only_latest_body(self):
+        for provider in ('compatible', 'claude', 'responses'):
+            with self.subTest(provider=provider), patch('ai_providers.open_response', side_effect=[
+                    reply_stream(provider, '{"first":', 'MAX_TOKENS'),
+                    reply_stream(provider, '{"second":', 'LENGTH')]) as opened:
+                trace = RequestTrace(self.api.store, 'relay', provider, 'opaque', 'prompt')
+                with self.assertRaisesRegex(AIReplyError, '回复达到输出上限，自动重试后仍未返回完整 JSON；原提示词未修改') as caught:
+                    self.run_reply(provider, emit=trace.emit)
+                state = trace.finish(caught.exception.status, str(caught.exception))
+                self.assertEqual(state['status'], 'incomplete')
+                self.assertEqual(state['raw_text'], '{"second":')
+                self.assertEqual(state['finish_reason'], 'LENGTH')
+                self.assertEqual(opened.call_count, 2)
+
+    def test_nonlimited_invalid_json_prose_and_empty_do_not_retry(self):
+        for body, status in (('{"cut":', 'error'), ('plain text', 'error'), ('', 'empty')):
+            with self.subTest(body=body), patch('ai_providers.open_response', return_value=reply_stream(
+                    'compatible', body, 'STOP')) as opened:
+                with self.assertRaises(AIReplyError) as caught:
+                    self.run_reply()
+                self.assertEqual(caught.exception.status, status)
+                self.assertEqual(opened.call_count, 1)
+
+    def test_retry_candidates_are_pure_deduplicated_and_protocol_specific(self):
+        for provider in ('claude', 'compatible', 'deepseek', 'grok', 'responses'):
+            protocol = 'responses' if provider == 'responses' else 'claude' if provider == 'claude' else 'chat'
+            key = 'input' if protocol == 'responses' else 'messages'
+            field = 'max_output_tokens' if provider == 'responses' else 'max_completion_tokens' if provider == 'grok' else 'max_tokens'
+            payload = {key: [{'role': 'user', 'content': 'hello'}], field: 8192, 'model': 'opaque'}
+            if provider == 'claude':
+                payload['output_config'] = {'format': {'type': 'json_schema', 'schema': {'type': 'object'}}}
+            info = {'capabilities': CLAUDE, **OPENAI, 'effort': {'supported_levels': ['low', 'high']}}
+            before = copy.deepcopy((payload, info))
+            with self.subTest(provider=provider):
+                candidates = _build_incomplete_retry_candidates(dict(PROFILE, provider=provider), 'opaque', provider, protocol, info, payload)
+                self.assertEqual((payload, info), before)
+                self.assertEqual(len(candidates), 4)
+                self.assertEqual([p[field] for p in candidates], [32768, 8192, 32768, 8192])
+                for candidate in candidates:
+                    self.assertEqual([m['role'] for m in candidate[key]], ['user'])
+                    self.assertEqual(candidate[key][0]['content'].count('紧凑单行完整 JSON'), 1)
+                candidates[0][key][0]['content'] = 'changed'
+                self.assertNotEqual(candidates[1][key][0]['content'], 'changed')
+        plain = {'messages': [{'role': 'assistant', 'content': 'history'}], 'max_tokens': 65536}
+        candidates = _build_incomplete_retry_candidates(dict(PROFILE, provider='compatible'), 'opaque', 'compatible', 'chat', {}, plain)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual([m['role'] for m in candidates[0]['messages']], ['assistant', 'user'])
+
+    def test_retry_output_limit_is_bounded_and_never_reduces_high_limit(self):
+        for current, expected in ((None, 32768), (8192, 32768), (16384, 32768),
+                                  (32768, 65536), (50000, 65536), (65536, 65536), (393216, 393216)):
+            with self.subTest(current=current):
+                self.assertEqual(_retry_output_limit(current), expected)
+
+    def test_low_reasoning_retry_keeps_valid_claude_and_deepseek_options(self):
+        for model, thinking, expected in (('claude-fable-5-2', 'adaptive', 'adaptive'),
+                                           ('claude-sonnet-5-5', 'between_tools', 'between_tools'),
+                                           ('claude-opus-5', 'adaptive', 'disabled')):
+            payload = {'messages': [], 'max_tokens': 16384, 'thinking': {'type': thinking},
+                       'output_config': {'effort': 'max', 'format': {'type': 'json_schema'}}}
+            candidates = _build_incomplete_retry_candidates(dict(PROFILE, provider='claude'), model,
+                'claude', 'claude', {'capabilities': CLAUDE}, payload)
+            with self.subTest(model=model):
+                self.assertEqual(candidates[0]['thinking']['type'], expected)
+                self.assertEqual(candidates[0]['output_config'].get('effort'), None if expected == 'disabled' else 'low')
+                self.assertEqual(candidates[0]['output_config']['format'], payload['output_config']['format'])
+        payload = {'messages': [], 'thinking': {'type': 'enabled', 'budget_tokens': 4096}, 'output_config': {}}
+        candidate = _build_incomplete_retry_candidates(dict(PROFILE, provider='claude'), 'opaque',
+            'claude', 'claude', {}, payload)[0]
+        self.assertEqual(candidate['thinking']['budget_tokens'], 1024)
+        payload = {'messages': [], 'thinking': {'type': 'enabled'}, 'reasoning_effort': 'high'}
+        candidate = _build_incomplete_retry_candidates(dict(PROFILE, provider='deepseek'), 'opaque',
+            'deepseek', 'chat', {}, payload)[0]
+        self.assertEqual(candidate['thinking'], {'type': 'disabled'})
+        self.assertNotIn('reasoning_effort', candidate)
+
+    def test_retry_parameter_fallback_preserves_filter_on_every_candidate(self):
+        for provider in ('claude', 'compatible', 'deepseek', 'grok', 'responses'):
+            metadata = {'id': 'opaque', 'endpoint_types': [provider], 'max_output_tokens': 8192,
+                        'capabilities': CLAUDE, **OPENAI, 'effort': {'supported_levels': ['low', 'high']}}
+            self.api.models['relay'] = [metadata]
+            settings = {**DEFAULT_SEND_FILTER, 'enabled': True}
+            messages = [{'role': 'user', 'content': 'child, adult',
+                         'attachments': [{'kind': 'text', 'name': 'ref.txt', 'text': 'child, adult'}]}]
+            before = copy.deepcopy((messages, settings, metadata))
+            rejected = [urllib.error.HTTPError(PROFILE['base_url'], code, 'parameter', {}, io.BytesIO(b'bad parameter'))
+                        for code in (400, 422, 400)]
+            with self.subTest(provider=provider), patch('ai_providers.open_response', side_effect=[
+                    reply_stream(provider, '{"cut":', 'MAX_TOKENS'), *rejected,
+                    reply_stream(provider, '{"ok":true}', 'MAX_TOKENS')]) as opened:
+                events = []
+                result = self.api._complete(dict(PROFILE, provider=provider), 'opaque', 'system', messages,
+                    {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT,
+                    lambda *e: events.append(e), send_filter=settings)
+                self.assertEqual(result, {'ok': True})
+                self.assertEqual(opened.call_count, 5)
+                for call in opened.call_args_list:
+                    payload = json.loads(call.args[0].data)
+                    self.assertNotIn('child', json.dumps(payload))
+                    self.assertIn('adult', json.dumps(payload))
+                    items = payload['input'] if provider == 'responses' else payload['messages']
+                    self.assertFalse(any(a['role'] == b['role'] == 'user' for a, b in zip(items, items[1:])))
+                audits = [e[1] for e in events if e[0] == 'outbound' and e[1]['stage'] == 'prepared']
+                self.assertEqual(len(audits), 5)
+                self.assertTrue(all(a['enabled'] and a['remaining_blocks'] == 0 for a in audits))
+                self.assertEqual((messages, settings, metadata), before)
+
+    def test_retry_does_not_fallback_on_auth_quota_server_or_local_errors(self):
+        errors = [urllib.error.HTTPError(PROFILE['base_url'], code, 'terminal', {}, io.BytesIO(b'terminal'))
+                  for code in (401, 403, 404, 408, 429, 500, 503)]
+        errors += [ValueError('发送过滤复检未通过'), urllib.error.URLError('offline'),
+                   json.JSONDecodeError('invalid SSE', '{', 0), AIReplyError('refused', 'refused')]
+        for error in errors:
+            with self.subTest(error=str(error)), patch('ai_providers.open_response', side_effect=[
+                    reply_stream('compatible', '{"cut":', 'LENGTH'), error]) as opened:
+                with self.assertRaises((ValueError, urllib.error.URLError)):
+                    self.run_reply()
+                self.assertEqual(opened.call_count, 2)
+
+    def test_initial_parameter_error_is_never_retried(self):
+        error = urllib.error.HTTPError(PROFILE['base_url'], 400, 'parameter', {}, io.BytesIO(b'bad parameter'))
+        with patch('ai_providers.open_response', side_effect=error) as opened:
+            with self.assertRaises(ValueError):
+                self.run_reply()
+            self.assertEqual(opened.call_count, 1)
+
+    def test_retry_never_stitches_two_incomplete_responses(self):
+        for provider in ('compatible', 'claude', 'responses'):
+            with self.subTest(provider=provider), patch('ai_providers.open_response', side_effect=[
+                    reply_stream(provider, '{"ok":', 'MAX_TOKENS'),
+                    reply_stream(provider, 'true}', 'MAX_TOKENS')]) as opened:
+                with self.assertRaises(AIReplyError) as caught:
+                    self.run_reply(provider)
+                self.assertEqual(caught.exception.status, 'incomplete')
+                self.assertEqual(opened.call_count, 2)
+
+    def test_retry_filter_failure_blocks_transport_without_fallback(self):
+        from send_filter_settings import prepare_outbound_payload
+        calls = []
+        def check(payload, settings):
+            calls.append(payload)
+            if len(calls) == 2:
+                raise ValueError('发送过滤复检未通过，已阻止发送；原内容未修改')
+            return prepare_outbound_payload(payload, settings)
+        with patch('ai_providers.prepare_outbound_payload', side_effect=check), patch(
+                'ai_providers.open_response', return_value=reply_stream('compatible', '{"cut":', 'LENGTH')) as opened:
+            with self.assertRaisesRegex(ValueError, '发送过滤复检未通过'):
+                self.run_reply(send_filter={**DEFAULT_SEND_FILTER, 'enabled': True})
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(opened.call_count, 1)
+
+    def test_retry_exhausted_parameter_candidates_surface_last_error(self):
+        errors = [urllib.error.HTTPError(PROFILE['base_url'], 400, 'parameter', {},
+                                        io.BytesIO(('rejected ' + str(i)).encode())) for i in range(4)]
+        with patch('ai_providers.open_response', side_effect=[
+                reply_stream('compatible', '{"cut":', 'LENGTH'), *errors]) as opened:
+            with self.assertRaisesRegex(ValueError, 'Relay 400: rejected 3'):
+                self.run_reply()
+            self.assertEqual(opened.call_count, 5)
+
+    def test_interrupted_stream_is_not_retried_even_with_limit_reason(self):
+        for provider, stream in (
+                ('compatible', reply_stream('chat', '{}', None)),
+                ('claude', event_stream({'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': '{}'}},
+                                       {'type': 'message_delta', 'delta': {'stop_reason': 'MAX_TOKENS'}})),
+                ('responses', event_stream({'type': 'response.output_text.delta', 'output_index': 0,
+                                            'content_index': 0, 'delta': '{}'}))):
+            with self.subTest(provider=provider), patch('ai_providers.open_response', return_value=stream) as opened:
+                with self.assertRaises(AIReplyError) as caught:
+                    self.run_reply(provider)
+                self.assertEqual(caught.exception.status, 'incomplete')
+                self.assertEqual(opened.call_count, 1)
+
+    def test_responses_incomplete_preserves_chatgpt_message(self):
+        for body in ('', 'thinking', '<think>{"draft":1}</think>', '{"cut":'):
+            with self.subTest(body=body), self.assertRaisesRegex(AIReplyError,
+                    'ChatGPT 达到输出上限，回复仍不完整；原回复已保留') as caught:
+                read_completed_response(reply_stream('responses', body, 'MAX_TOKENS'))
+            self.assertEqual(caught.exception.status, 'incomplete')
+
+    def test_chatgpt_client_does_not_adopt_provider_retry_policy(self):
+        client = ChatGPTClient(self.api.store, lambda value, *args: value)
+        with patch.object(client, '_token', return_value='offline'), patch.object(client, '_reasoning', return_value=DEFAULT), \
+                patch.object(client, '_open', return_value=reply_stream('responses', 'thinking', 'MAX_TOKENS')) as opened:
+            with self.assertRaisesRegex(AIReplyError, 'ChatGPT 达到输出上限，回复仍不完整；原回复已保留'):
+                client.review_text('hello', 'opaque', DEFAULT, 'system', {'name': 'prompt_review'}, profile_id='account')
+            self.assertEqual(opened.call_count, 1)
+            payload = opened.call_args.args[1]
+            self.assertNotIn('max_output_tokens', payload)
+            self.assertNotIn('紧凑单行完整 JSON', str(payload))
+
     def test_manual_compatible_does_not_probe_or_override(self):
         calls = self.complete({'endpoint_types':['claude']}, profile=dict(self.profile,provider='compatible'))
         self.assertEqual([c[1] for c in calls], ['/chat/completions'])
@@ -376,10 +856,133 @@ class OfflineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '^这是控制台页面，不是 API 地址；请填写服务商提供的 /v1 接口基础地址（如 https://www.hejuapi.com/v1）$'):
             validate_url('https://relay.example.com/console')
         for url in ('http://relay.example.com/v1','https://key@relay.example.com/v1','https://relay.example.com/v1?key=x',
-                    'https://relay.example.com/v1#x','https://relay.example.com/v1/models','https://relay.example.com/v1/messages',
-                    'https://relay.example.com/v1/chat/completions','https://relay.example.com/v1/responses'):
+                    'https://relay.example.com/v1#x','https://@relay.example.com/v1','http://localhost.evil.invalid/v1',
+                    'https://relay.example.com:65536/v1','https://relay.example.com/v1 /models','https://re\nlay.example.com/v1',
+                    'https://relay.example.com/v1/messages?key=secret','https://relay.example.com/v1#x/models'):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 validate_url(url)
+
+    def test_url_suffixes_are_normalized_before_saving_or_comparing(self):
+        for endpoint in ('models', 'messages', 'chat/completions', 'responses', 'CHAT/COMPLETIONS'):
+            with self.subTest(endpoint=endpoint):
+                url = ' \n' + PROFILE['base_url'] + '/' + endpoint + '/// \t'
+                self.assertEqual(validate_url(url), PROFILE['base_url'])
+                self.assertEqual(self.api.save_profile(dict(self.profile, key='', base_url=url))['profiles'][0]['base_url'],
+                                 PROFILE['base_url'])
+        self.assertEqual(validate_url('http://[::1]:11434/v1/chat/completions'), 'http://[::1]:11434/v1')
+        self.assertEqual(validate_url('https://relay.example.com/prefix/models/v1'), 'https://relay.example.com/prefix/models/v1')
+        for url in ('https://relay.example.com/console/models','https://relay.example.com/en/DASHBOARD/api-keys',
+                    'https://console.anthropic.com/', 'https://platform.openai.com/settings/organization'):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, '控制台'):
+                validate_url(url)
+
+    def test_probe_ephemeral_form_get_only_and_safe_result(self):
+        from app import Api
+        form = dict(self.profile, id='', key='temporary-key', base_url=' https://service.example.com/proxy/v1/messages/ ')
+        self.api.models['relay'] = [{'id': 'old'}]
+        before = copy.deepcopy((self.api.config, self.api.models, form))
+        raw = {'models': [{'id':'alpha', 'architecture':{'input_modalities':['text','image']}},
+                          {'name':'models/beta', 'display_name':'temporary-key'}, {'id':'reflected-temporary-key'}]}
+        body = io.BytesIO(json.dumps(raw).encode())
+        body.status = 200
+        with patch('ai_providers.open_response',return_value=body) as opened, \
+                patch('ai_providers.time.monotonic',side_effect=[1.0, 1.02, 1.125]):
+            result = Api.ai_test_profile(SimpleNamespace(_ai=self.api), form)
+        opened.assert_called_once()
+        request = opened.call_args.args[0]
+        self.assertEqual((request.get_method(),request.full_url,request.data),
+                         ('GET','https://service.example.com/proxy/v1/models',None))
+        self.assertEqual(request.get_header('Authorization'),'Bearer temporary-key')
+        self.assertLessEqual(opened.call_args.kwargs['timeout'],8)
+        with self.assertRaisesRegex(ValueError,'重定向'):
+            opened.call_args.kwargs['redirect_handler'].redirect_request(request,None,302,'',{},'https://other.invalid/')
+        self.assertTrue(result['ok'])
+        self.assertEqual((result['http_status'],result['latency_ms'],result['model_count']), (200,125,3))
+        self.assertEqual(result['sample_models'],['alpha','beta'])
+        self.assertIn('自动', result['protocol_hint'])
+        self.assertTrue(result['image_input'])
+        self.assertNotIn('temporary-key', json.dumps(result))
+        self.assertEqual((self.api.config,self.api.models,form),before)
+        self.assertFalse(self.api.path.exists())
+        self.assertEqual(self.api.state()['active'],'chatgpt')
+
+    def test_probe_declared_protocols_only_and_relay_echo_not_cached(self):
+        models = [{'id':'a','endpoint_types':['openai']}, {'id':'b','endpoint_types':['anthropic']},
+                  {'id':'c','supported_endpoint_types':['responses']}, {'id':'d','endpoint_types':['unknown']}]
+        with patch.object(self.api,'_request',return_value=models) as request:
+            report = self.api.ai_test_profile(self.profile)
+        request.assert_called_once()
+        self.assertEqual(request.call_args.args[1],'/models')
+        for label in ('Claude','Chat Completions','Responses','不支持'):
+            self.assertIn(label,report['protocol_hint'])
+        self.assertFalse(report['image_input'])
+        with patch.object(self.api,'_request',return_value=[{'id':'opaque','display_name':'offline-key'}]):
+            with self.assertRaisesRegex(ValueError,'敏感信息'):
+                self.api.list_models('relay')
+        self.assertEqual(self.api.models,{})
+
+    def test_probe_reuses_key_only_for_unchanged_connection(self):
+        state = self.api.save_profile(self.profile)
+        encrypted = self.api.path.read_bytes()
+        profile = dict(self.profile, key='', base_url=self.profile['base_url']+'/models/')
+        with patch('ai_providers.open_response',return_value=io.BytesIO(b'[{"id":"opaque"}]')) as opened:
+            result = self.api.ai_test_profile(profile)
+        self.assertTrue(result['ok'])
+        self.assertFalse(result['image_input'])
+        self.assertNotIn(self.profile['key'], json.dumps(result))
+        self.assertEqual(opened.call_args.args[0].get_header('Authorization'),'Bearer '+self.profile['key'])
+        with patch('ai_providers.open_response') as opened:
+            for delta in ({'base_url':'https://other.invalid/v1'}, {'base_url':'https://relay.example.com/v2'},
+                          {'provider':'claude'}, {'id':'no-such-id'}, {'id':''}, {'workspace':'a\r\nb'},
+                          {'key':'foo bar'}, {'provider':'unknown'}, {'name':''}, {'extra':True}):
+                with self.subTest(delta=delta):
+                    result = self.api.ai_test_profile({**profile, **delta})
+                    self.assertFalse(result['ok'])
+                    self.assertTrue(result['message'])
+                    self.assertNotIn(self.profile['key'],json.dumps(result))
+            opened.assert_not_called()
+        self.assertEqual(self.api.path.read_bytes(),encrypted)
+        self.assertEqual(self.api.state(),state)
+
+    def test_probe_http_and_network_diagnostics_never_echo_secrets(self):
+        for status, expected in ((401,'Key'),(403,'CORS'),(404,'/v1'),(407,'代理'),(429,'限流'),(502,'代理')):
+            with self.subTest(status=status):
+                error = urllib.error.HTTPError(self.profile['base_url'],status,'offline-key',{},io.BytesIO(b'offline-key'))
+                with patch('ai_providers.open_response',side_effect=error):
+                    result = self.api.ai_test_profile(self.profile)
+                self.assertFalse(result['ok'])
+                self.assertEqual(result['http_status'],status)
+                self.assertIn(expected,result['message'])
+                self.assertNotIn(self.profile['key'],json.dumps(result))
+        for error,expected in ((TimeoutError('offline-key'),'超时'), (RuntimeError('offline-key'),'代理'),
+                               (ValueError('offline-key'),'重定向')):
+            with self.subTest(error=error),patch('ai_providers.open_response',side_effect=error):
+                result = self.api.ai_test_profile(self.profile)
+                self.assertFalse(result['ok'])
+                self.assertIn(expected,result['message'])
+                self.assertNotIn(self.profile['key'],json.dumps(result))
+        for body in (b'<html>offline-key</html>', b'{"data": "offline-key"}',b'[{}]'):
+            with self.subTest(body=body), patch('ai_providers.open_response',return_value=io.BytesIO(body)):
+                result = self.api.ai_test_profile(self.profile)
+                self.assertFalse(result['ok'])
+                self.assertNotIn(self.profile['key'],json.dumps(result))
+
+    def test_probe_claude_pagination_preserves_headers_and_catalog(self):
+        form = dict(self.profile, id='', provider='claude', workspace='local')
+        first = b'{"data":[{"id":"a"}],"has_more":true,"last_id":"a /"}'
+        second = b'{"data":[{"id":"b","vision":true}]}'
+        with patch('ai_providers.open_response', side_effect=[io.BytesIO(first),io.BytesIO(second)]) as opened:
+            result = self.api.ai_test_profile(form)
+        self.assertEqual(result['model_count'],2)
+        self.assertTrue(result['image_input'])
+        self.assertEqual(result['protocol_hint'],'Claude')
+        self.assertEqual(self.api.models,{})
+        page = opened.call_args.args[0]
+        self.assertEqual((page.get_method(),page.full_url),('GET',self.profile['base_url']+'/models?after_id=a%20%2F'))
+        self.assertEqual(page.get_header('Anthropic-workspace-id'),'local')
+        with patch('ai_providers.open_response',side_effect=[io.BytesIO(first),io.BytesIO(first)]) as opened:
+            self.assertFalse(self.api.ai_test_profile(form)['ok'])
+        self.assertEqual(opened.call_count,2)
 
     def test_save_and_refresh_both_relay_connection_types(self):
         for provider in ('responses','compatible'):

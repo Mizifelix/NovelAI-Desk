@@ -1166,6 +1166,86 @@ process.stdout.write(JSON.stringify(values));
                           'characters':[{'positive':None, 'negative':None, 'core':core, 'prompt_chunks':None}]})
         self.assertEqual(self.assert_view_parity(cases), [[], []])
 
+    def test_batch1_semantic_variants_polarity_and_lock_parity(self):
+        from prompt_core import parse_view_instruction_intent as parse, reconcile_view_conflicts_for_instruction as reconcile
+        def scene(pos, neg=''):
+            return dict(owner(pos, neg), characters=[])
+        preserved = ('no_facing_away, avoid (back view, facing away), -1.2::back turned, rear view::, '
+                     'negative_prompt: facing away, back turned')
+        shots = 'cinematic long shot, full-body, wide smile, close friends, crop top'
+        rear = "facing away, back of the head, bird's-eye view, head tilt, eye patch, face mask, silver hair"
+        turn = 'back fully turned, glancing over her left shoulder, intense blue eyes, looking into the lens'
+        shoulder = 'from behind, over_the_shoulder, facing viewer, clear green eyes'
+        cases = [
+            (scene('looking straight into camera, facing slightly away from the camera, back fully turned, '+preserved,
+                   'looking into the lens, direct eye contact, no eye contact, blurry'), '第二人称'),
+            (scene('camera hovering high above, dramatic low-angle shot, tilted camera, camera tilted down, '
+                   'eye-level perspective, head tilted, overhead lighting, wide smile',
+                   'eye level camera, negative: eye level, camera at eye height'), '平视'),
+            (scene(shots+', tightly cropped portrait, camera zoomed in tightly, face close up, over her left shoulder',
+                   'dramatic long-shot, lowres'), 'full body long-shot'),
+            (scene(rear+', green eyes, calm face, head fully visible, intricate eyelashes',
+                   "head turned away from the camera, person's face entirely hidden, blur"), '背面'),
+            (scene(turn, 'back turned, blur'), '从背后回眸'),
+            (scene(shoulder, 'back turned, blur'), '背面过肩'),
+            (scene('overhead camera, low-angle shot, no low angle, long shot, tight portrait',
+                   'overhead camera, very long shot'), ''),
+            (dict(scene('garden, tightly cropped portrait'), characters=[
+                owner('full body, looking over her shoulder',''), owner('upper body','')]), ''),
+            (dict(scene('garden'), characters=[
+                owner('back fully turned, green eyes','front view'), owner('back fully turned','front view')]),
+                '角色1正面'),
+        ]
+        locked = dict(scene('facing away, 1.3::silver hair, bright eyes::'),
+                      core=dict(owner('eyes shining', 'back fully turned'), positive_locked=True, negative_locked=True),
+                      prompt_chunks={'positive':[{'text':'visible face','enabled':True,'locked':True}], 'negative':[]})
+        cases.append((locked, '背面'))
+        mixed = dict(scene('', 'facing away, front view'), characters=[
+            owner('facing away, bright eyes', 'back fully turned, front view'),
+            owner('front view, bright eyes', 'back fully turned, front view')])
+        cases.append((mixed, '角色1背面，角色2正面'))
+        original = copy.deepcopy(cases)
+        warnings = self.assert_view_parity([d for d, _ in cases])
+        self.assertTrue(all(warnings))
+        results = [reconcile(d, None, i, auto_resolve=not i) for d, i in cases]
+        self.assertEqual(cases, original)
+        clean = [result['draft'] for result in results]
+        for actual, expected in zip(clean, [
+            ('looking straight into camera, '+preserved, 'no eye contact, blurry'),
+            ('eye-level perspective, head tilted, overhead lighting, wide smile', 'negative: eye level, camera at eye height'),
+            (shots, 'lowres'), (rear, 'blur'), (turn, 'blur'), (shoulder, 'blur'),
+            ('overhead camera, no low angle, long shot', ''),
+        ]):
+            self.assertEqual((actual['positive'], actual['negative']), expected)
+        self.assertEqual(clean[7]['positive'], 'garden')
+        self.assertEqual(clean[7]['characters'], original[7][0]['characters'])
+        self.assertEqual(clean[8]['characters'], [owner('green eyes',''), owner('back fully turned','front view')])
+        self.assertEqual(self.assert_view_parity(clean[:9]), [[] for _ in cases[:9]])
+        self.assertTrue(results[-2]['skipped_locked'])
+        self.assertEqual(clean[-2]['core'], locked['core'])
+        self.assertEqual(clean[-2]['prompt_chunks'], locked['prompt_chunks'])
+        self.assertEqual(clean[-2]['positive'], 'facing away, 1.3::silver hair::')
+        self.assertEqual(clean[-1]['negative'], '')
+        self.assertEqual(clean[-1]['characters'], [owner('facing away','front view'),
+                                                  owner('front view, bright eyes','back fully turned')])
+        inputs = ['no_low_angle', 'negative_prompt: back view, close-up', 'over_the_shoulder', 'cinematic long shot']
+        self.assertTrue(parse(inputs[0])['forbidden']['below'])
+        self.assertFalse(parse(inputs[1])['wants_close'])
+        self.assertTrue(parse(inputs[2])['wants_over_shoulder'])
+        self.assertTrue(parse(inputs[3])['wants_full'])
+        script = (SOURCE/'ui/prompt-core.js').read_text(encoding='utf-8') + """
+const [cases,inputs]=JSON.parse(require('fs').readFileSync(0,'utf8')),before=JSON.stringify(cases);
+const results=cases.map(([d,i])=>{
+  const r=reconcileViewConflictsForInstruction(d,null,i,{enabled:true,autoResolve:!i});
+  return {draft:r.draft,cleaned:r.cleaned,skipped_locked:r.skippedLocked};
+});
+if(before!==JSON.stringify(cases))throw new Error('input mutated');
+console.log(JSON.stringify([results,inputs.map(parseViewInstructionIntent)]));
+"""
+        result = run_node(script,input=json.dumps([cases,inputs]),capture_output=True,text=True,encoding='utf-8')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout), [results,list(map(parse, inputs))])
+
     def test_real_33677c3a_and_55aa11b6_reproductions(self):
         # User-supplied failure excerpts only; no database or paid provider access.
         failed_33677 = {'positive':'full body, full body of both characters, behind-the-back view, '
@@ -1299,6 +1379,325 @@ console.log('warning formats and nonblocking chat: OK');
             result=subprocess.run(['node',str(path)],input=json.dumps(examples),capture_output=True,text=True,encoding='utf-8')
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),expected)
+
+    def test_universal_view_reconcile_python_js_parity_and_safety(self):
+        from prompt_core import detect_prompt_view_conflicts, reconcile_view_conflicts_for_instruction
+        def char_owner(pos='', neg='', core_pos='', core_neg='', locked_pos=False):
+            return {
+                'name': '角色 1', 'positive': pos, 'negative': neg,
+                'core': {'positive': core_pos, 'negative': core_neg, 'positive_locked': locked_pos, 'negative_locked': False},
+                'prompt_chunks': {'positive': [], 'negative': []},
+            }
+        # 1) User asks for behind + full body while AI leaves old over-the-shoulder, back negatives & core facial tags.
+        before_rear = {
+            'positive': 'over-the-shoulder, over-the-shoulder framing, night street', 'negative': 'back of head only',
+            'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False},
+            'prompt_chunks': {'positive': [], 'negative': []},
+            'characters': [
+                char_owner('standing', 'back of head only, back to viewer', 'silver hair, cheeks, nose, lips, irises, iris, catchlights, eyelashes, eyebrows'),
+                char_owner('standing', ''),
+            ],
+        }
+        after_rear = {
+            'positive': 'full body, over-the-shoulder, over-the-shoulder framing, night street', 'negative': 'back of head only',
+            'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False},
+            'prompt_chunks': {'positive': [], 'negative': []},
+            'characters': [
+                char_owner('from behind, full body', 'back of head only, back to viewer', 'silver hair, cheeks, nose, lips, irises, iris, catchlights, eyelashes, eyebrows'),
+                char_owner('from behind, full body', ''),
+            ],
+        }
+        # 2) High angle replacing stale low angle / upper body + negative high angle.
+        before_above = {'positive': 'from below, low angle, upper body', 'negative': 'high angle, from above', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        after_above = {'positive': 'from above, high angle, full body, from below, low angle, upper body', 'negative': 'high angle, from above, blurry', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        # 3) Low angle close-up replacing stale from above + full body.
+        before_below = {'positive': "from above, bird's-eye view, full body shot", 'negative': 'low angle', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        after_below = {'positive': "low angle, close-up, from above, bird's-eye view, full body shot", 'negative': 'low angle, watermark', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        # 4) Negated rear + looking back: wants front portrait, must NOT strip front or looking back!
+        after_neg_rear = {'positive': 'facing the camera, portrait, from behind, full body', 'negative': 'facing the camera, back of head only', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': [char_owner('facing the camera, ruby-red irises, silver hair', '')]}
+        # 5) Side view close-up keeps facial details!
+        before_side = {'positive': 'front view, full body', 'negative': 'side view', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': [char_owner('front view, blue irises', '')]}
+        after_side = {'positive': 'side view, close-up, front view, full body', 'negative': 'side view', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': [char_owner('side view, blue irises', '')]}
+        # 6) Locked core must NEVER be mutated even when rear view is requested.
+        after_locked = {
+            'positive': 'from behind, full body', 'negative': '',
+            'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False},
+            'prompt_chunks': {'positive': [], 'negative': []},
+            'characters': [char_owner('from behind, 1.2::silver hair, fine upper eyelashes::', '', 'irises, lips', '', locked_pos=True)],
+        }
+        # 7) Explicit looking-back exemption preserves facial tags cleanly.
+        after_look = {
+            'positive': 'from behind, looking back, irises, lips', 'negative': 'back view',
+            'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False},
+            'prompt_chunks': {'positive': [], 'negative': []},
+            'characters': [],
+        }
+        # 8) First-person POV removes stale third-person view and opposing POV negative.
+        before_pov = {'positive': 'third-person view, standing in hall', 'negative': 'pov, first-person view, blurry', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        after_pov = {'positive': 'pov, first-person view, third-person view, standing in hall', 'negative': 'pov, first-person view, blurry', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        # 9) Second-person viewer interaction removes facing away / negative eye contact.
+        before_2p = {'positive': 'facing away, back turned', 'negative': 'looking at viewer, eye contact', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': [char_owner('facing away, silver hair', 'looking at viewer')]}
+        after_2p = {'positive': 'looking at viewer, eye contact, facing away', 'negative': 'looking at viewer, eye contact', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': [char_owner('looking at viewer, smiling, facing away, blue irises', 'looking at viewer')]}
+        # 10) Third-person behind clears stale POV & POV hands.
+        before_3p = {'positive': 'pov, first-person pov, pov hands', 'negative': 'third-person view, back turned', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        after_3p = {'positive': 'third-person view, from behind, pov, first-person pov, pov hands', 'negative': 'third-person view, back turned, lowres', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        # 11) Eye-level clears stale high/low/dutch angles and medium upper-body framing clears full body / extreme close-up.
+        before_level = {'positive': 'high angle, low angle, dutch angle, full body, extreme close-up', 'negative': 'eye-level', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        after_level = {'positive': 'eye-level, upper body, three-quarter view, high angle, low angle, dutch angle, full body, extreme close-up', 'negative': 'eye-level, watermark', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': []}
+        # 12) Transition "从角色1背面视角变成角色2的第一人称视角": clears stale OTS, from behind, third-person view across scene & character.
+        before_swap = {'positive': 'over-the-shoulder, third-person view', 'negative': 'pov', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': [char_owner('from behind, seen from behind', 'pov')]}
+        after_swap = {'positive': 'pov, first-person view, over-the-shoulder, third-person view', 'negative': 'pov, blur', 'core': {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}, 'prompt_chunks': {'positive': [], 'negative': []}, 'characters': [char_owner('facing viewer, looking at viewer, from behind, third-person view', 'pov')]}
+
+        cases = [
+            (after_rear, before_rear, '换成全身背后视角', False),
+            (after_above, before_above, '改成俯视全身构图', True),
+            (after_below, before_below, '换成低角度仰拍特写', True),
+            (after_neg_rear, before_rear, '不要背面，改成正面特写', True),
+            (after_side, before_side, '改成侧面特写', True),
+            (after_locked, before_rear, '换成背后视角', True),
+            (after_look, before_rear, '从背后回头看镜头', True),
+            (after_pov, before_pov, '切成第一人称主观视角', True),
+            (after_2p, before_2p, '第二人称面向我并跟我对视', True),
+            (after_3p, before_3p, '切回第三人称背后视角', True),
+            (after_level, before_level, '改成平视半身斜侧视角', True),
+            (after_swap, before_swap, '从角色1背面视角变成角色2的第一人称视角', True),
+        ]
+        py_results = [reconcile_view_conflicts_for_instruction(d, b, inst, enabled=en) for d, b, inst, en in cases]
+
+        # Rear + full body: all 16 conflicts cleared, hair & night street kept!
+        self.assertEqual(detect_prompt_view_conflicts(py_results[0]['draft']), [])
+        self.assertIn('silver hair', py_results[0]['draft']['characters'][0]['core']['positive'])
+        self.assertIn('night street', py_results[0]['draft']['positive'])
+        # High angle: keeps high angle + full body + blurry, drops low angle / upper body / opposing negatives.
+        self.assertEqual(detect_prompt_view_conflicts(py_results[1]['draft']), [])
+        self.assertIn('from above', py_results[1]['draft']['positive'])
+        self.assertNotIn('low angle', py_results[1]['draft']['positive'])
+        self.assertEqual(py_results[1]['draft']['negative'], 'blurry')
+        # Low angle close-up: keeps low angle + close-up + watermark, drops bird's-eye / full body.
+        self.assertEqual(detect_prompt_view_conflicts(py_results[2]['draft']), [])
+        self.assertIn('low angle', py_results[2]['draft']['positive'])
+        self.assertNotIn('full body', py_results[2]['draft']['positive'])
+        self.assertEqual(py_results[2]['draft']['negative'], 'watermark')
+        # Negated rear -> front portrait: keeps facing the camera & irises!
+        self.assertIn('facing the camera', py_results[3]['draft']['positive'])
+        self.assertIn('ruby-red irises', py_results[3]['draft']['characters'][0]['positive'])
+        self.assertNotIn('from behind', py_results[3]['draft']['positive'])
+        # Side close-up: keeps side view & blue irises, drops full body & front view.
+        self.assertEqual(detect_prompt_view_conflicts(py_results[4]['draft']), [])
+        self.assertIn('blue irises', py_results[4]['draft']['characters'][0]['positive'])
+        self.assertNotIn('full body', py_results[4]['draft']['positive'])
+        # Locked core preserved untouched, weighted block inner hair kept cleanly!
+        self.assertTrue(py_results[5]['skipped_locked'])
+        self.assertEqual(py_results[5]['draft']['characters'][0]['core']['positive'], 'irises, lips')
+        self.assertEqual(py_results[5]['draft']['characters'][0]['positive'], 'from behind, 1.2::silver hair::')
+        # Looking-back preserves irises & lips while clearing opposing negative.
+        self.assertIn('irises', py_results[6]['draft']['positive'])
+        self.assertEqual(py_results[6]['draft']['negative'], '')
+        # First-person POV clears third-person view and POV negatives.
+        self.assertEqual(detect_prompt_view_conflicts(py_results[7]['draft']), [])
+        self.assertNotIn('third-person', py_results[7]['draft']['positive'])
+        self.assertEqual(py_results[7]['draft']['negative'], 'blurry')
+        # Second-person keeps looking at viewer + irises, drops facing away & negative blocks.
+        self.assertEqual(detect_prompt_view_conflicts(py_results[8]['draft']), [])
+        self.assertIn('blue irises', py_results[8]['draft']['characters'][0]['positive'])
+        self.assertNotIn('facing away', py_results[8]['draft']['characters'][0]['positive'])
+        self.assertEqual(py_results[8]['draft']['negative'], '')
+        # Third-person behind clears POV & pov hands + opposing negatives.
+        self.assertEqual(detect_prompt_view_conflicts(py_results[9]['draft']), [])
+        self.assertNotIn('pov', py_results[9]['draft']['positive'])
+        self.assertEqual(py_results[9]['draft']['negative'], 'lowres')
+        # Eye-level + medium + 3/4 view clears high/low/dutch/full body/extreme close-up.
+        self.assertEqual(detect_prompt_view_conflicts(py_results[10]['draft']), [])
+        self.assertEqual(py_results[10]['draft']['positive'], 'eye-level, upper body, three-quarter view')
+        self.assertEqual(py_results[10]['draft']['negative'], 'watermark')
+        # Role-swap POV transition clears OTS, from behind, and third-person across scene & character while keeping facing target.
+        self.assertEqual(detect_prompt_view_conflicts(py_results[11]['draft']), [])
+        self.assertEqual(py_results[11]['draft']['positive'], 'pov, first-person view')
+        self.assertEqual(py_results[11]['draft']['negative'], 'blur')
+        self.assertEqual(py_results[11]['draft']['characters'][0]['positive'], 'facing viewer, looking at viewer')
+        self.assertEqual(py_results[11]['draft']['characters'][0]['negative'], '')
+
+        script = (SOURCE/'ui/prompt-core.js').read_text(encoding='utf-8') + """
+const input=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const out=input.map(([d,b,inst,en])=>{
+  const r=reconcileViewConflictsForInstruction(d,b,inst,{enabled:en});
+  return {draft:r.draft,cleanedCount:r.cleaned.length,skipped_locked:r.skippedLocked};
+});
+process.stdout.write(JSON.stringify(out));
+"""
+        node_res = run_node(script, input=json.dumps(cases), capture_output=True, text=True, encoding='utf-8', timeout=30)
+        self.assertEqual(node_res.returncode, 0, node_res.stderr)
+        js_results = json.loads(node_res.stdout)
+        for idx, (py_r, js_r) in enumerate(zip(py_results, js_results)):
+            self.assertEqual(js_r['draft'], py_r['draft'], f'parity draft mismatch on case {idx}')
+            self.assertEqual(js_r['skipped_locked'], py_r['skipped_locked'], f'parity lock mismatch on case {idx}')
+            self.assertEqual(js_r['cleanedCount'], len(py_r['cleaned']), f'parity clean count mismatch on case {idx}')
+
+
+    def test_natural_pov_transition_and_second_person_parity(self):
+        from prompt_core import parse_view_instruction_intent as parse, reconcile_view_conflicts_for_instruction as reconcile
+        natural = ['站在角色2视角看角色1', '以角色2视角看角色1', '从角色2视角看1',
+                   '用角色2的眼睛看角色1', '2看向1的视角', '角色2看向角色1的视角',
+                   '切换到角色2的视角', '站在Alice的视角看Bob']
+        third = ['他人视角', '以旁观视角看角色1', '从背后看', '站在角色背后视角看', '以第三人称视角看1']
+        transitions = ['把角色1从背对改成正面对镜头', '角色1从背对换成正面',
+                       '原来是背对换成正面', '原本背对转为正面', '原是背面切换到正面',
+                       '请把角色1由背对变为正面']
+        instructions = natural + third + transitions + ['从背后回头看镜头', '看镜头', '不要站在角色2视角看1']
+        intents = [parse(text) for text in instructions]
+        for text in natural:
+            self.assertTrue(parse(text)['wants']['pov'], text)
+        for text in third:
+            self.assertFalse(parse(text)['wants']['pov'], text)
+        for text in transitions:
+            intent = parse(text)
+            self.assertTrue(intent['wants']['front'], text)
+            self.assertTrue(intent['forbidden']['back'], text)
+            self.assertFalse(intent['wants']['back'], text)
+        self.assertTrue(parse('从背后回头看镜头')['wants']['back'])
+        self.assertFalse(parse('从背后回头看镜头')['forbidden']['back'])
+        self.assertFalse(parse('看镜头')['wants_looking_back'])
+        self.assertTrue(parse('不要站在角色2视角看1')['forbidden']['pov'])
+        rear = 'from behind, seen from behind, back view, back to viewer, rear view, facing away, back turned'
+        cases = []
+        for viewer in ('looking at viewer', 'eye contact', 'facing viewer'):
+            for inst in ['', *natural, '把角色1从背对改成正面对镜头']:
+                before = dict(owner('third-person view, camera behind, over-the-shoulder', 'pov'),
+                              characters=[owner(rear, viewer), owner('from behind', '')])
+                after = dict(owner('pov, third-person view, camera behind, over-the-shoulder', 'pov'),
+                             characters=[owner(viewer+', '+rear+', blue irises', viewer), owner('from behind', '')])
+                cases.append((after, before, inst, True))
+        for inst in ['回头看镜头', '从背后回头看镜头', 'over the shoulder', 'over-the-shoulder', '保持背对']:
+            after = dict(owner('', ''), characters=[owner('looking at viewer, facing viewer, from behind, blue irises', '')])
+            cases.append((after, None, inst, True))
+        for look in ['looking back', 'looking over the shoulder', 'looking back over-the-shoulder']:
+            after = dict(owner('', ''), characters=[owner('looking at viewer, facing viewer, from behind, '+look+', blue irises', '')])
+            cases.append((after, None, '', True))
+        locked = dict(owner('', ''), characters=[dict(owner('looking at viewer', ''),
+            core={'positive': 'from behind', 'negative': '', 'positive_locked': True, 'negative_locked': False},
+            prompt_chunks={'positive':[{'text':'rear view','enabled':True,'locked':True}], 'negative':[]})])
+        no_turn = dict(owner('', ''), characters=[owner('looking at viewer, from behind, looking back, blue irises', '')])
+        no_turn_result = reconcile(no_turn,None,'不要回头，looking at viewer')['draft']
+        self.assertEqual(no_turn_result['characters'][0]['positive'],'looking at viewer, blue irises')
+        cases.append((locked, None, 'looking at viewer', True))
+        results = [reconcile(d,b,inst,enabled=en) for d,b,inst,en in cases]
+        for result in results[:3*(len(natural)+2)]:
+            c = result['draft']['characters'][0]
+            for term in rear.split(', '):
+                self.assertNotIn(term, c['positive'])
+            self.assertIn('blue irises', c['positive'])
+            self.assertEqual(c['negative'], '')
+        for index,result in enumerate(results[3*(len(natural)+2):-1]):
+            self.assertIn('from behind', result['draft']['characters'][0]['positive'])
+            if index != 4:  # Explicit pure back is not an explicit looking-back request.
+                self.assertIn('facing viewer', result['draft']['characters'][0]['positive'])
+                self.assertIn('blue irises', result['draft']['characters'][0]['positive'])
+        for i in range(1,len(natural)+1):
+            self.assertEqual(results[i]['draft']['positive'], 'pov')
+            self.assertEqual(results[i]['draft']['characters'][1]['positive'], 'from behind')
+        self.assertEqual(results[-1]['draft']['characters'][0]['core'], locked['characters'][0]['core'])
+        self.assertEqual(results[-1]['draft']['characters'][0]['prompt_chunks'], locked['characters'][0]['prompt_chunks'])
+        self.assertTrue(results[-1]['skipped_locked'])
+        script=(SOURCE/'ui/prompt-core.js').read_text(encoding='utf-8')+"""
+const {instructions,cases}=JSON.parse(require('fs').readFileSync(0,'utf8'));
+console.log(JSON.stringify({intents:instructions.map(parseViewInstructionIntent),results:cases.map(([d,b,i,en])=>{
+ const r=reconcileViewConflictsForInstruction(d,b,i,{enabled:en});return {draft:r.draft,skipped_locked:r.skippedLocked,cleaned:r.cleaned};
+})}));
+"""
+        result=run_node(script,input=json.dumps({'instructions':instructions,'cases':cases}),capture_output=True,text=True,encoding='utf-8')
+        self.assertEqual(result.returncode,0,result.stderr)
+        actual=json.loads(result.stdout)
+        self.assertEqual(actual['intents'],intents)
+        for py,js in zip(results,actual['results']):
+            self.assertEqual(js['draft'],py['draft'])
+            self.assertEqual(js['skipped_locked'],py['skipped_locked'])
+            key=lambda x:(x['path'],x['term'],x['reason'])
+            self.assertEqual(sorted(js['cleaned'],key=key),sorted(py['cleaned'],key=key))
+
+    def test_role_scoped_view_instruction_and_negated_turn_parity(self):
+        from prompt_core import reconcile_view_conflicts_for_instruction as reconcile
+        before=dict(owner('', ''),characters=[owner('from behind',''),owner('from behind','')])
+        after=copy.deepcopy(before);after['characters'][0]['positive']='facing viewer, from behind'
+        remapped=dict(owner('', ''),characters=[dict(owner('from behind',''),source_index=1)])
+        retained=dict(owner('', ''),characters=[owner('facing viewer, from behind','')])
+        turned=dict(owner('', ''),characters=[owner('looking at viewer, from behind, looking back, blue irises','')])
+        cases=[(after,before,'把角色1从背对改成正面对镜头'),
+               (retained,remapped,'角色1保持背对，角色2面向我'),
+               (turned,None,'不要回头，looking at viewer')]
+        expected=[reconcile(d,b,i) for d,b,i in cases]
+        self.assertEqual(expected[0]['draft']['characters'][0]['positive'],'facing viewer')
+        self.assertEqual(expected[0]['draft']['characters'][1]['positive'],'from behind')
+        self.assertEqual(expected[1]['draft']['characters'][0]['positive'],'facing viewer')
+        self.assertEqual(expected[2]['draft']['characters'][0]['positive'],'looking at viewer, blue irises')
+        script=(SOURCE/'ui/prompt-core.js').read_text(encoding='utf-8')+"""
+console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(([d,b,i])=>{
+ const r=reconcileViewConflictsForInstruction(d,b,i,{enabled:true});return {draft:r.draft,cleaned:r.cleaned,skipped_locked:r.skippedLocked};
+})));
+"""
+        result=run_node(script,input=json.dumps(cases),capture_output=True,text=True,encoding='utf-8')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout),expected)
+
+    def test_chat_view_cleanup_routes_remapping_and_story_readonly(self):
+        # Execute real planner and callers; only persistence/DOM/network boundaries are stubbed.
+        chat=(SOURCE/'ui/chatgpt.js').read_text(encoding='utf-8')
+        app=(SOURCE/'ui/app.js').read_text(encoding='utf-8')
+        core=(SOURCE/'ui/prompt-core.js').read_text(encoding='utf-8')
+        chunks=(SOURCE/'ui/prompt-chunks.js').read_text(encoding='utf-8')
+        imports=(SOURCE/'ui/prompt-import.js').read_text(encoding='utf-8')
+        script="const clone=v=>JSON.parse(JSON.stringify(v));\n"
+        script+=(SOURCE/'ui/send-filter.js').read_text(encoding='utf-8')+'\n'
+        script+=app[app.index('function outboundFilterKeywords('):app.index('function renderSendFilter(')]+'\n'
+        script+=core+'\n'+chunks+'\n'
+        script+=(SOURCE/'ui/workflow.js').read_text(encoding='utf-8')+'\n'
+        start=imports.index('function promptWithoutBasis(')
+        script+=imports[start:imports.index('\nfunction ',start+1)]+'\n'
+        start=imports.index('function promptProtectedRanges(')
+        script+=imports[start:imports.index('\nfunction ',start+1)]+'\n'
+        script+=chat[chat.index('function applyChatCore('):chat.index('function showLeftPanel(')]+'\n'
+        script+=chat[chat.index('async function applyChatResult('):chat.index('async function sendChatPrompt(')]+'\n'
+        script+=chat[chat.index('async function applyPendingChatResult('):chat.index('async function openChatInstructions(')]+'\n'
+        script+=r"""
+const assert=require('assert'),rules={enabled:false},inst='站在角色2视角看角色1';
+const character=(name,p)=>({...newPromptCharacter(name),positive:p});
+const local=ensurePromptCores({model:'nai-diffusion-4-5-full',positive:'third-person view',negative:'pov',
+ characters:[character('A','low angle'),character('B','high angle')],advanced_prompts_enabled:false});
+const reply={positive:'pov, third-person view',negative:'pov',characters:[{id:2,name:'B',positive:'high angle, low angle',negative:''},
+ {id:3,name:'C',positive:'facing viewer, from behind',negative:''}]};
+const before=clone(local),plan=planChatReplacement(reply,local,null,rules,null,false,inst);
+assert.equal(plan.draft.characters[0].positive,'low angle'); // Compare B against B, not omitted A.
+assert.equal(plan.draft.characters[1].positive,'facing viewer');
+assert.deepEqual(local,before);assert.equal(plan.draft.positive,'pov');
+const scene={basis:ensurePromptCores({positive:'readonly landscape',negative:'readonly negative',characters:[character('A','fixed clothing')]}),
+ positive:'third-person view',negative:'pov',actions:[{positive:'from behind',negative:'looking at viewer'}],parameters:{model:local.model}};
+scene.basis.core={positive:'camera behind',negative:'pov',positive_locked:true,negative_locked:true};
+const sceneBefore=clone(scene),storyReply={positive:'pov, third-person view',negative:'pov',characters:[{id:1,name:'A',positive:'looking at viewer, from behind',negative:'looking at viewer'}]};
+const story=planChatReplacement(storyReply,{...local,characters:[local.characters[0]]},scene,rules,null,true,inst);
+assert.deepEqual(scene,sceneBefore);assert.deepEqual(story.scene.basis,sceneBefore.basis);
+assert.equal(story.scene.positive,'pov');assert.equal(story.scene.negative,'');assert.equal(story.scene.actions[0].positive,'looking at viewer');
+assert(story.draft.positive.includes('readonly landscape'));assert(story.viewCleanup.skippedLocked);
+assert.throws(()=>planChatReplacement({...storyReply,characters:[]},local,scene,rules,null,true,inst),/分镜/);
+let draft=clone(local),activeCharacter=0,workflowActive=false,sourceIds={},aiSelectedRequestId='task',saved;
+const advancedPromptsActive=()=>false,effectiveSendFilter=()=>rules,chatEditorStamp=()=> 'stamp',checkpoint=async()=>{},
+ renderDraft=()=>{},renderPresets=()=>{},persist=()=>{},flush=async()=>{},appendChatViewWarning=()=>{},
+ api={ai_validate_prompt_budget:async d=>{saved=clone(d);}},renderAIRequests=()=>{},chatStatus=()=>{};
+const task={id:'task',operation:'prompt',result:reply,target:{draft:clone(local),scene:null},filterSettings:rules,
+ instructionText:inst,message:'原任务已编辑，结果已保留'};
+const selectedAIRequest=()=>task,localChatTarget=()=>true,recordAIApply=async(t,a,m)=>{t.message=m;},
+ applyChatTargetPlan=async(t,p,r)=>{saved=p;assert.strictEqual(r,task);return true;};
+(async()=>{
+ assert(await applyChatResult(reply,'stamp',rules,null,inst));assert.equal(draft.positive,'pov');
+ for(let i=0;i<2;i++){await applyPendingChatResult();assert.equal(saved.draft.positive,'pov');assert.equal(task.instructionText,inst);}
+ console.log('planner + mapping + story + direct apply + repeated manual apply: OK');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+        result=run_node(script,capture_output=True,text=True,encoding='utf-8')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('repeated manual apply: OK',result.stdout)
+        # Automatic send and manual fill share the immutable original instruction snapshot.
+        self.assertIn('message,instructionText:message,reverseImages,skills',chat)
+        self.assertIn('applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource,request)',chat)
+        self.assertIn("request?.message||''",app)
 
 
 if __name__ == '__main__':

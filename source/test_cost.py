@@ -169,6 +169,19 @@ class CostTests(unittest.TestCase):
             self.assertEqual(self.api.generate(dict(self.draft,steps=50),2)['status'],'approval_required')
         request.assert_not_called()
 
+    def test_queue_retry_rechecks_original_ceiling_after_allowance_runs_out(self):
+        from generation_queue import GenerationLocked
+        draft = dict(self.draft, model='nai-diffusion-5-full')
+        exhausted = copy.deepcopy(self.account)
+        exhausted['usage']['isNegative'] = True
+        with patch.object(self.api, 'account', side_effect=[self.account, exhausted]) as account, \
+                patch.object(self.api, '_request', side_effect=GenerationLocked('busy', 0)) as request:
+            result = self.api.generate(draft, 0)
+        self.assertEqual(result['status'], 'approval_required')
+        self.assertGreater(result['quote']['per_image'], 0)
+        self.assertEqual(account.call_count, 2)
+        request.assert_called_once()
+
     def test_account_error_stops_before_generation(self):
         with patch.object(self.api,'account',side_effect=OSError('network fixture')),patch.object(self.api,'_request') as request:
             with self.assertRaisesRegex(OSError,'network fixture'): self.api.generate(self.draft)
@@ -181,7 +194,7 @@ class CostTests(unittest.TestCase):
         account.assert_not_called()
 
     def test_invalid_approval_rejected(self):
-        for amount in [-1,float('nan'),float('inf'),'yes']:
+        for amount in [-1,float('nan'),float('inf'),'yes',True,False]:
             with self.subTest(amount=amount),self.assertRaises(ValueError): self.api.generate(self.draft,amount)
 
     def test_model_character_limits_distinguish_v45_and_v5(self):

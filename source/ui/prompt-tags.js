@@ -1,6 +1,8 @@
 'use strict';
 let promptTagsReady=false, promptTagMode='text', promptTagActiveField='positive', promptTagDrag=null;
 const promptTagViews=new Map();
+const dirtyPromptTagFields=new Set();
+let promptTagFrame=0;
 
 function scanPromptTags(source) {
   const segments=[],stack=[],pairs={'}':'{',']':'[',')':'('};
@@ -63,12 +65,10 @@ function changePromptTags(source,operation) {
   throw new Error('未知标签操作');
 }
 function promptTagEntry(field) {return promptEntries().find(entry=>entry.field===field&&!entry.isChunk);}
-function promptTagBinding(view) {
-  const entry=promptTagEntry(view.field);
+function promptTagBinding(view,entry=promptTagEntry(view.field)) {
   return entry?{entryId:entry.id,owner:entry.owner,workspace:editorAIWorkspace(),source:view.area.value}:null;
 }
-function promptTagWritable(view) {
-  const entry=promptTagEntry(view.field);
+function promptTagWritable(view,entry=promptTagEntry(view.field)) {
   return !!entry&&!entry.readOnly&&!view.area.readOnly&&!view.area.disabled&&!switchingImage&&!imagePromptVersionBusy&&!view.composing;
 }
 function samePromptTagBinding(view,binding) {
@@ -91,20 +91,19 @@ function commitPromptTagChange(view,binding,next) {
     view.area.value=promptEntryText(entry);
     toast('标签修改未填入，原提示词已保留',true);
   }
-  refreshPromptTags();
   return accepted;
 }
-function promptTagOperation(view,operation,binding=promptTagBinding(view)) {
+function promptTagOperation(view,operation,binding=view.binding) {
   try {
     const next=changePromptTags(binding.source,operation);
-    if(commitPromptTagChange(view,binding,next)){view.selected.clear();view.editor.hidden=true;view.feedback.textContent='';refreshPromptTags();}
+    if(commitPromptTagChange(view,binding,next)){view.selected.clear();view.editor.hidden=true;view.feedback.textContent='';refreshPromptTags(view.field);}
   }catch(error){view.feedback.textContent=error.message||String(error);}
 }
 function promptTagSelected(view) {return view.parsed.tags.filter(tag=>view.selected.has(tag.index));}
 function promptTagQuery(view) {
   return view.field===promptTagActiveField?$('promptTagSearch').value.trim().toLocaleLowerCase():'';
 }
-function promptTagVisible(view,tag) {const query=promptTagQuery(view);return !query||tag.text.toLocaleLowerCase().includes(query);}
+function promptTagVisible(tag,query) {return !query||tag.text.toLocaleLowerCase().includes(query);}
 function copyPromptTagSelection(view) {
   const tags=promptTagSelected(view);
   if(tags.length)copyText(tags.map(tag=>tag.text).join(', '));
@@ -117,8 +116,8 @@ function locatePromptTagText(view) {
 }
 function openPromptTagEdit(view,index=null) {
   if(!view.parsed.safe||!promptTagWritable(view))return;
-  view.editBinding=promptTagBinding(view);view.editIndex=index;view.inlineComposing=false;
-  view.editText.value=index===null?'':view.parsed.tags.find(tag=>tag.index===index).text;
+  view.editBinding=view.binding;view.editIndex=index;view.inlineComposing=false;
+  view.editText.value=index===null?'':view.chips.get(index).tag.text;
   view.editText.placeholder=index===null?'添加标签；可使用逗号分隔多个标签':'修改标签内容';
   view.editor.hidden=false;view.feedback.textContent='';
   view.editText.focus();view.editText.select();
@@ -127,28 +126,29 @@ function applyPromptTagEdit(view) {
   if(view.inlineComposing)return;
   promptTagOperation(view,{type:view.editIndex===null?'add':'edit',index:view.editIndex,text:view.editText.value},view.editBinding);
 }
-function updatePromptTagControls(view) {
-  const selected=promptTagSelected(view),writable=promptTagWritable(view)&&view.parsed.safe;
+function updatePromptTagControls(view,entry) {
+  const selected=promptTagSelected(view),writable=promptTagWritable(view,entry)&&view.parsed.safe,query=promptTagQuery(view);
   view.add.disabled=!writable;view.edit.disabled=!writable||selected.length!==1;
   view.remove.disabled=!writable||!selected.length;
   view.copy.disabled=!selected.length;view.locate.disabled=!selected.length;
-  view.all.disabled=!view.parsed.tags.some(tag=>promptTagVisible(view,tag));
+  view.all.disabled=!view.parsed.tags.some(tag=>promptTagVisible(tag,query));
   view.count.textContent=selected.length?selected.length+' / '+view.parsed.tags.length:String(view.parsed.tags.length);
   for(const [index,node] of view.chips){
     node.button.setAttribute('aria-pressed',String(view.selected.has(index)));
     node.row.classList.toggle('selected',view.selected.has(index));
     node.row.draggable=writable;
-    node.row.hidden=!promptTagVisible(view,view.parsed.tags.find(tag=>tag.index===index));
+    node.row.hidden=!promptTagVisible(node.tag,query);
   }
 }
 function focusPromptTagField(field) {
   if(promptTagActiveField===field)return;
+  const previous=promptTagActiveField;
   promptTagActiveField=field;$('promptTagField').value=field;
   $('promptTagSearch').value='';
-  for(const view of promptTagViews.values()){
-    view.wrapper.classList.toggle('active-field',view.field===field);
-    if(view.parsed)updatePromptTagControls(view);
-  }
+  if(promptTagMode!=='tags')return;
+  const old=promptTagViews.get(previous);
+  if(old){old.wrapper.classList.remove('active-field');if(old.binding)updatePromptTagControls(old);}
+  promptTagViews.get(field).wrapper.classList.add('active-field');
 }
 function selectPromptTag(view,tag,event) {
   focusPromptTagField(view.field);
@@ -191,7 +191,7 @@ function renderPromptTagChips(view) {
     });
     row.addEventListener('dragstart',event=>{
       if(!promptTagWritable(view)||!view.parsed.safe){event.preventDefault();return;}
-      promptTagDrag={field:view.field,index:tag.index,binding:promptTagBinding(view)};
+      promptTagDrag={field:view.field,index:tag.index,binding:view.binding};
       event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-novelai-prompt-tag',String(tag.index));
       row.classList.add('dragging');event.stopPropagation();
     });
@@ -208,7 +208,7 @@ function renderPromptTagChips(view) {
       promptTagOperation(view,{type:'move',from:drag.index,to:tag.index,after:event.clientX>rect.left+rect.width/2},drag.binding);
     });
     row.addEventListener('dragend',()=>{promptTagDrag=null;row.classList.remove('dragging');view.list.querySelectorAll('.drop-target').forEach(node=>node.classList.remove('drop-target'));});
-    row.append(button);view.list.append(row);view.chips.set(tag.index,{row,button});
+    row.append(button);view.list.append(row);view.chips.set(tag.index,{row,button,tag});
   }
   if(!view.parsed.tags.length){
     const empty=document.createElement('span');empty.className='prompt-tags-empty';empty.textContent='暂无标签';view.list.append(empty);
@@ -238,7 +238,7 @@ function makePromptTagView(field) {
   view.edit.onclick=()=>openPromptTagEdit(view,promptTagSelected(view)[0].index);
   view.remove.onclick=()=>promptTagOperation(view,{type:'remove',indices:[...view.selected]});
   view.copy.onclick=()=>copyPromptTagSelection(view);view.locate.onclick=()=>locatePromptTagText(view);
-  view.all.onclick=()=>{view.selected=new Set(view.parsed.tags.filter(tag=>promptTagVisible(view,tag)).map(tag=>tag.index));updatePromptTagControls(view);};
+  view.all.onclick=()=>{const query=promptTagQuery(view);view.selected=new Set(view.parsed.tags.filter(tag=>promptTagVisible(tag,query)).map(tag=>tag.index));updatePromptTagControls(view);};
   apply.onclick=()=>applyPromptTagEdit(view);cancel.onclick=()=>{editor.hidden=true;feedback.textContent='';};
   editText.addEventListener('compositionstart',()=>{view.inlineComposing=true;});
   editText.addEventListener('compositionend',()=>{view.inlineComposing=false;});
@@ -249,26 +249,28 @@ function makePromptTagView(field) {
   });
   area.addEventListener('compositionstart',()=>{view.composing=true;});
   area.addEventListener('compositionend',()=>{view.composing=false;});
-  area.addEventListener('input',()=>refreshPromptTags());
+  area.addEventListener('input',()=>refreshPromptTags(field));
   area.addEventListener('focus',()=>focusPromptTagField(field));
   wrapper.addEventListener('focusin',()=>focusPromptTagField(field));
   return view;
 }
-function refreshPromptTags() {
+function refreshPromptTags(field) {
   if(!promptTagsReady)return;
-  const entries=promptEntries(),choices=[];
+  if(field)dirtyPromptTagFields.add(field);
+  else for(const key of promptTagViews.keys())dirtyPromptTagFields.add(key);
+  if(promptTagMode==='tags'&&!promptTagFrame)promptTagFrame=requestAnimationFrame(renderDirtyPromptTags);
+}
+function renderDirtyPromptTags() {
+  promptTagFrame=0;
+  const entries=new Map(),choices=[],updates=[];
+  for(const entry of promptEntries())if(entry.field&&!entry.isChunk)entries.set(entry.field,entry);
+  // Read every visible prompt and current binding before changing the layout.
   for(const [field,view] of promptTagViews){
-    const entry=entries.find(entry=>entry.field===field&&!entry.isChunk),active=promptTagMode==='tags'&&!!entry;
-    view.wrapper.hidden=!active;view.area.classList.toggle('prompt-tags-source-hidden',active);
-    if(!entry){view.editor.hidden=true;view.binding=null;continue;}
-    const binding=promptTagBinding(view),contextChanged=!view.binding||view.binding.owner!==binding.owner||view.binding.entryId!==binding.entryId||view.binding.workspace!==binding.workspace;
-    const sourceChanged=!view.binding||view.binding.source!==binding.source;
-    if(contextChanged||sourceChanged){
-      view.selected.clear();view.anchor=null;view.editor.hidden=true;view.binding=binding;
-      view.parsed=scanPromptTags(binding.source);renderPromptTagChips(view);
-    }
-    if(view.area.closest('.prompt').getClientRects().length)choices.push({field,title:entry.title});
+    const entry=entries.get(field);
+    if(entry&&view.area.closest('.prompt').getClientRects().length)choices.push({field,title:entry.title});
+    if(dirtyPromptTagFields.has(field))updates.push({view,entry,binding:entry?promptTagBinding(view,entry):null});
   }
+  dirtyPromptTagFields.clear();
   const select=$('promptTagField'),signature=JSON.stringify(choices);
   if(select.dataset.options!==signature){
     select.replaceChildren(...choices.map(choice=>new Option(choice.title,choice.field)));select.dataset.options=signature;
@@ -276,19 +278,32 @@ function refreshPromptTags() {
   if(!choices.some(choice=>choice.field===promptTagActiveField)){
     promptTagActiveField=choices.length?choices[0].field:'';$('promptTagSearch').value='';
   }
-  for(const view of promptTagViews.values()){
+  for(const {view,entry,binding} of updates){
+    view.wrapper.hidden=!entry;view.area.classList.toggle('prompt-tags-source-hidden',!!entry);
+    if(!entry){view.editor.hidden=true;view.binding=null;continue;}
+    const previous=view.binding;
+    if(!previous||previous.owner!==binding.owner||previous.entryId!==binding.entryId||previous.workspace!==binding.workspace||previous.source!==binding.source){
+      view.selected.clear();view.anchor=null;view.editor.hidden=true;view.binding=binding;
+      if(view.parsed?.source!==binding.source){view.parsed=scanPromptTags(binding.source);renderPromptTagChips(view);}
+      else if(view.parsed.safe)view.feedback.textContent='';
+    }
     view.wrapper.classList.toggle('active-field',view.field===promptTagActiveField);
-    if(view.binding)updatePromptTagControls(view);
+    updatePromptTagControls(view,entry);
   }
   select.value=promptTagActiveField;select.disabled=!choices.length;
-  $('promptTagSearch').disabled=!choices.length||promptTagMode!=='tags';
+  $('promptTagSearch').disabled=!choices.length;
 }
 function setPromptTagMode(mode) {
   promptTagMode=mode;
   $('promptTextMode').setAttribute('aria-pressed',String(mode==='text'));
   $('promptTagsMode').setAttribute('aria-pressed',String(mode==='tags'));
   $('promptTextMode').classList.toggle('active',mode==='text');$('promptTagsMode').classList.toggle('active',mode==='tags');
-  refreshPromptTags();
+  if(mode==='tags'){refreshPromptTags();return;}
+  if(promptTagFrame){cancelAnimationFrame(promptTagFrame);promptTagFrame=0;}
+  $('promptTagField').disabled=true;$('promptTagSearch').disabled=true;
+  for(const view of promptTagViews.values()){
+    view.wrapper.hidden=true;view.area.classList.remove('prompt-tags-source-hidden');
+  }
 }
 function bindPromptTags() {
   const tools=document.createElement('div');tools.className='prompt-tag-modebar';tools.id='promptTagModeBar';

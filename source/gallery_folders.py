@@ -5,7 +5,14 @@ import secrets
 import sqlite3
 import stat
 from contextlib import closing, contextmanager
+from os import scandir
 from pathlib import Path
+
+
+FOLDER_SQL = """CASE WHEN instr(filename,'/')=0 THEN ''
+    WHEN instr(substr(filename,instr(filename,'/')+1),'/')=0
+    THEN substr(filename,1,instr(filename,'/')-1)
+    ELSE substr(filename,1,instr(filename,'/')+instr(substr(filename,instr(filename,'/')+1),'/')-1) END"""
 
 
 def is_link(path):
@@ -76,9 +83,13 @@ def archive_destination(store, name):
     return '' if removed_category(store, name) else name
 
 
-def registered_contents(store, name, allow_children=False):
+def registered_contents(store, name, allow_children=False, grouped=None):
     folder = ordinary_folder(store, name)
-    rows = [r for r in store.run('SELECT * FROM images') if Path(r['filename']).parent.as_posix().casefold() == name.casefold()]
+    if grouped is None:
+        grouped = {}
+        for row in store.run('SELECT id,filename FROM images'):
+            grouped.setdefault(Path(row['filename']).parent.as_posix().casefold(), []).append(row)
+    rows = list(grouped.get(name.casefold(), ()))
     expected = set()
     for row in rows:
         paths = store.image_paths(row)
@@ -93,14 +104,13 @@ def registered_contents(store, name, allow_children=False):
     if children and not allow_children:
         raise ValueError('源文件夹包含子级文件夹，请先移动或重命名子级文件夹（未登记的深层目录不能处理）')
     for child in children:
-        _, child_rows = registered_contents(store, name + '/' + child.name)
+        _, child_rows = registered_contents(store, name + '/' + child.name, grouped=grouped)
         rows.extend(child_rows)
     files = [p for p in entries if p not in children]
     if any(is_link(p) or not p.is_file() for p in files) or {p.name.casefold() for p in files} != expected:
         raise ValueError('分类内有未登记文件或子文件夹，未修改；请先在系统文件夹中处理')
     if allow_children:
-        descendants = {r['id'] for r in store.run('SELECT id,filename FROM images')
-                       if Path(r['filename']).parent.as_posix().casefold().startswith(name.casefold() + '/')}
+        descendants = {r['id'] for key, items in grouped.items() if key.startswith(name.casefold() + '/') for r in items}
         if not descendants.issubset({r['id'] for r in rows}):
             raise FileNotFoundError('子级图片或参数文件缺失，未修改分类')
     return folder, rows
@@ -141,6 +151,7 @@ def sync_references(store, conn, old, new, subtree=False, renames=None):
                  if key not in revived}
     redirects.update({key.casefold(): value for key, value in renames.items()})
     put('gallery_folder_redirects_v1', redirects)
+    conn.execute('UPDATE gallery_versions SET gallery=gallery+1, folders=folders+1')
 
 
 def rename_folder(store, old_name, new_name):
@@ -196,6 +207,33 @@ def rename_folder(store, old_name, new_name):
         return {'ids': [r['id'] for r in rows], 'count': len(rows), 'folder': old_name, 'target': new_name, 'renames': renames}
 
 
+def reserved_filenames(store, targets, rows=None):
+    """Protect both on-disk names and missing files still registered in the DB."""
+    reserved = {name.casefold(): {path.name.casefold() for path in folder.iterdir()} if folder.exists() else set()
+                for name, folder in targets.items()}
+    if rows is None:
+        rows = store.run('SELECT filename FROM images')
+    for row in rows:
+        parent, _, name = row['filename'].rpartition('/')
+        key = parent.casefold()
+        if key in reserved:
+            reserved[key].add(name.casefold())
+            reserved[key].add(Path(name).with_suffix('.json').name.casefold())
+    return reserved
+
+
+def reserve_pair(source, reserved, number_conflicts=True):
+    filename, number = source.name, 1
+    while filename.casefold() in reserved or Path(filename).with_suffix('.json').name.casefold() in reserved:
+        if not number_conflicts:
+            raise FileExistsError('目标文件夹中已有同名图片或参数记录，未移动任何图片')
+        number += 1
+        tail = f'（{number}）'
+        filename = source.stem[:120-len(tail)].rstrip(' .') + tail + source.suffix
+    reserved.update((filename.casefold(), Path(filename).with_suffix('.json').name.casefold()))
+    return filename
+
+
 def merge_folders(store, source_name, target_name):
     with store.lock:
         folder, rows = registered_contents(store, source_name)
@@ -203,19 +241,12 @@ def merge_folders(store, source_name, target_name):
         if folder == target:
             raise ValueError('源文件夹与目标文件夹不能相同')
         root = (store.root / 'images').resolve()
-        reserved = {p.name.casefold() for p in target.iterdir()}
-        reserved.update(Path(r['filename']).name.casefold() for r in store.run('SELECT filename FROM images')
-                        if (root / r['filename']).parent == target)
+        reserved = reserved_filenames(store, {target_name: target})[target_name.casefold()]
         plans = []
         for row in rows:
             paths = store.image_paths(row)
             source, sidecar = paths['image.png'], paths['parameters.json']
-            filename, number = source.name, 2
-            while filename.casefold() in reserved or Path(filename).with_suffix('.json').name.casefold() in reserved:
-                tail = f'（{number}）'
-                filename = source.stem[:120-len(tail)].rstrip(' .') + tail + source.suffix
-                number += 1
-            reserved.update((filename.casefold(), Path(filename).with_suffix('.json').name.casefold()))
+            filename = reserve_pair(source, reserved)
             destination = target / filename
             plans.append((row['id'], destination.relative_to(root).as_posix(), source, destination, sidecar, destination.with_suffix('.json')))
         moved, removed = [], False
@@ -242,33 +273,55 @@ def remove_keep_images(store, name):
     return merge_folders(store, name, '')
 
 
-def folder_names(store):
-    """Only ordinary, valid first/second-level folders; never follow links."""
+def _folder_inventory(store, counts):
+    """Visit each ordinary directory at most once, including emptiness checks."""
     root = store.folder_path('')
-    names = []
+
     def legal_children(parent, prefix):
-        result = []
-        for path in parent.iterdir():
-            if is_link(path) or not path.is_dir():
-                continue
-            name = prefix + path.name
-            try:
-                store.folder_path(name)
-            except ValueError:
-                continue
-            result.append(name)
-        return sorted(result, key=lambda name: (name.casefold(), name))
-    for name in legal_children(root, ''):
-        names.append(name)
-        names.extend(legal_children(root / name, name + '/'))
-    return names
+        result, occupied = [], False
+        with scandir(parent) as entries:
+            for entry in entries:
+                occupied = True
+                if not entry.is_dir(follow_symlinks=False) or is_link(parent / entry.name):
+                    continue
+                name = prefix + entry.name
+                try:
+                    store.folder_path(name)
+                except ValueError:
+                    continue
+                result.append(name)
+        return sorted(result, key=lambda name: (name.casefold(), name)), occupied
+
+    first, _ = legal_children(root, '')
+    for name in first:
+        children, occupied = legal_children(root / name, name + '/')
+        yield name, counts is not None and not occupied and name.casefold() not in counts
+        for child in children:
+            empty = False
+            if counts is not None and child.casefold() not in counts:
+                with scandir(root / child) as entries:
+                    empty = next(entries, None) is None
+            yield child, empty
+
+
+def folder_names(store):
+    return [name for name, _ in _folder_inventory(store, None)]
+
+
+def folder_listing(store):
+    with store.lock:
+        counts = {}
+        for row in store.run(f'SELECT {FOLDER_SQL} AS folder,COUNT(*) AS count FROM images GROUP BY folder'):
+            key = row['folder'].casefold()
+            counts[key] = counts.get(key, 0) + row['count']
+        result = [{'name': '', 'count': counts.get('', 0), 'empty': False}]
+        result.extend({'name': name, 'count': counts.get(name.casefold(), 0), 'empty': empty}
+                      for name, empty in _folder_inventory(store, counts))
+        return result
 
 
 def empty_folders(store):
-    with store.lock:
-        occupied = {Path(row['filename']).parent.as_posix().casefold() for row in store.run('SELECT filename FROM images')}
-        return [name for name in folder_names(store)
-                if name.casefold() not in occupied and not any(store.folder_path(name).iterdir())]
+    return [row['name'] for row in folder_listing(store) if row['empty']]
 
 
 def cleanup_empty_folders(store, names=None):
@@ -334,8 +387,12 @@ def cleanup_empty_after_change(store, conn, candidates):
         validate_folder_name(name)
         names.add(name)
         names.add(name.split('/')[0])
-    occupied = [Path(row[0]).parent.as_posix().casefold()
-                for row in conn.execute('SELECT filename FROM images')]
+    if not names:
+        return []
+    occupied = set()
+    for (filename,) in conn.execute('SELECT filename FROM images'):
+        parent = filename.rpartition('/')[0].casefold()
+        occupied.update((parent, parent.partition('/')[0]))
     removed = []
     try:
         view = _TransactionView(conn)
@@ -343,8 +400,7 @@ def cleanup_empty_after_change(store, conn, candidates):
             # folder_path rejects links/reparse points at every level before resolving.
             path = store.folder_path(name)
             key = name.casefold()
-            if (not path.is_dir() or is_link(path) or any(path.iterdir())
-                    or any(value == key or value.startswith(key + '/') for value in occupied)):
+            if not path.is_dir() or is_link(path) or any(path.iterdir()) or key in occupied:
                 continue
             path.rmdir()
             removed.append(name)
@@ -358,13 +414,13 @@ def cleanup_empty_after_change(store, conn, candidates):
 
 def _reclassify_plan(store):
     existing = {name.casefold(): name for name in folder_names(store)}
-    rows = store.run('SELECT id, title, filename, snapshot FROM images ORDER BY created, id')
+    subfolder_mode = store.get('archive_subfolder_mode', False)
+    rows = store.run("SELECT id,title,filename,json_extract(snapshot,'$.characters') AS characters FROM images ORDER BY created,id")
     moves, unchanged, skipped = [], 0, 0
     for row in rows:
         parent = Path(row['filename']).parent.as_posix()
         current = '' if parent == '.' else parent
-        snapshot = json.loads(row['snapshot'])
-        target = store.character_folder(snapshot)
+        target = store.character_folder({'characters': json.loads(row['characters'])}, subfolder_mode)
         if not target:
             skipped += 1
             continue
@@ -373,16 +429,16 @@ def _reclassify_plan(store):
             unchanged += 1
             continue
         moves.append({'row': row, 'source': current, 'target': target})
-    return len(rows), moves, unchanged, skipped
+    return rows, moves, unchanged, skipped
 
 
 def preview_reclassify_by_first_character(store):
     with store.lock:
-        total, moves, unchanged, skipped = _reclassify_plan(store)
+        rows, moves, unchanged, skipped = _reclassify_plan(store)
         counts = {}
         for item in moves:
             counts[item['target']] = counts.get(item['target'], 0) + 1
-        return {'total': total, 'move_count': len(moves), 'unchanged': unchanged, 'skipped': skipped,
+        return {'total': len(rows), 'move_count': len(moves), 'unchanged': unchanged, 'skipped': skipped,
                 'targets': [{'folder': k, 'count': v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].casefold()))],
                 'sample': [{'id': item['row']['id'], 'title': item['row']['title'], 'source': item['source'], 'target': item['target']}
                            for item in moves[:12]]}
@@ -392,18 +448,12 @@ def reclassify_by_first_character(store, cleanup_empty=True):
     if type(cleanup_empty) is not bool:
         raise ValueError('自动清理选项须为布尔值')
     with store.lock:
-        total, moves, unchanged, skipped = _reclassify_plan(store)
+        rows, moves, unchanged, skipped = _reclassify_plan(store)
         if not moves:
-            return {'total': total, 'moved': 0, 'unchanged': unchanged, 'skipped': skipped, 'cleaned_folders': []}
+            return {'total': len(rows), 'moved': 0, 'ids': [], 'unchanged': unchanged, 'skipped': skipped, 'cleaned_folders': []}
         image_root = (store.root / 'images').resolve()
-        reserved_by_dir = {}
-        for folder in {item['target'] for item in moves}:
-            dest_dir = store.folder_path(folder)
-            reserved = {p.name.casefold() for p in dest_dir.iterdir()} if dest_dir.exists() else set()
-            if dest_dir.exists():
-                reserved.update(Path(r['filename']).name.casefold() for r in store.run('SELECT filename FROM images')
-                                if (image_root / r['filename']).parent == dest_dir)
-            reserved_by_dir[folder.casefold()] = reserved
+        targets = {name: store.folder_path(name) for name in {item['target'] for item in moves}}
+        reserved_by_dir = reserved_filenames(store, targets, rows)
         plans, created_dirs, moved_files, removed_dirs = [], [], [], []
         old_sources = []
         for item in moves:
@@ -412,20 +462,12 @@ def reclassify_by_first_character(store, cleanup_empty=True):
             source, sidecar = paths['image.png'], paths['parameters.json']
             if not source.is_file() or not sidecar.is_file() or is_link(source) or is_link(sidecar):
                 raise FileNotFoundError('图片或参数文件缺失或含链接，未重新整理任何图片')
-            dest_dir = store.folder_path(target)
-            reserved = reserved_by_dir[target.casefold()]
-            filename, number = source.name, 1
-            while filename.casefold() in reserved or Path(filename).with_suffix('.json').name.casefold() in reserved:
-                number += 1
-                tail = f'（{number}）'
-                filename = source.stem[:120 - len(tail)].rstrip(' .') + tail + source.suffix
-            reserved.update((filename.casefold(), Path(filename).with_suffix('.json').name.casefold()))
-            destination = dest_dir / filename
+            destination = targets[target] / reserve_pair(source, reserved_by_dir[target.casefold()])
             plans.append((row['id'], destination.relative_to(image_root).as_posix(), source, destination, sidecar, destination.with_suffix('.json'), target))
             old_sources.append(item['source'])
         try:
-            for target in sorted({p[6] for p in plans}, key=lambda n: (n.count('/'), n.casefold())):
-                dest_dir = store.folder_path(target)
+            for target in sorted(targets, key=lambda n: (n.count('/'), n.casefold())):
+                dest_dir = targets[target]
                 if not dest_dir.parent.exists():
                     dest_dir.parent.mkdir()
                     created_dirs.append(dest_dir.parent)
@@ -455,7 +497,8 @@ def reclassify_by_first_character(store, cleanup_empty=True):
                 if directory.exists() and not any(directory.iterdir()):
                     directory.rmdir()
             raise
-        return {'total': total, 'moved': len(plans), 'unchanged': unchanged, 'skipped': skipped, 'cleaned_folders': removed_dirs}
+        return {'total': len(rows), 'moved': len(plans), 'ids': [p[0] for p in plans],
+                'unchanged': unchanged, 'skipped': skipped, 'cleaned_folders': removed_dirs}
 
 
 def batch_rename_folder_character(store, folder, role_name=None):
@@ -470,12 +513,14 @@ def batch_rename_folder_character(store, folder, role_name=None):
         if not target or len(target) > 120 or re.search(r'[\x00-\x1f]', target):
             raise ValueError('角色名称限 1–120 字，不能含控制字符或换行')
         subtree = '/' not in folder
-        rows = [r for r in store.run('SELECT * FROM images ORDER BY created, id')
-                if Path(r['filename']).parent.as_posix().casefold() == folder.casefold()
-                or (subtree and Path(r['filename']).parent.as_posix().casefold().startswith(folder.casefold() + '/'))]
-        if not rows:
+        key = folder.casefold()
+        ids = [row['id'] for row in store.run(f'SELECT id,{FOLDER_SQL} AS folder FROM images')
+               if row['folder'].casefold() == key or (subtree and row['folder'].casefold().startswith(key + '/'))]
+        if not ids:
             return {'folder': folder, 'role': target, 'updated': 0, 'ids': []}
         from app import image_with_snapshot, dumps
+        rows = store.run("""SELECT id,filename,title,snapshot,metadata FROM images
+                            WHERE id IN (SELECT value FROM json_each(?)) ORDER BY created,id""", (dumps(ids),))
         plans = []
         for row in rows:
             paths = store.image_paths(row)

@@ -3,6 +3,7 @@ import json
 import hashlib
 import copy
 import os
+import re
 import secrets
 import threading
 import time
@@ -11,7 +12,9 @@ import urllib.parse
 import urllib.request
 from ai_attachments import content_blocks, public_history
 import chat_sessions
-from ai_model_options import DEFAULT, external_capabilities, saved_selection, validate_options, apply_external_options, efforts_by_mode, apply_openai_options, resolve_auto_profile
+from ai_model_options import (DEFAULT, external_capabilities, saved_selection, validate_options, apply_external_options,
+                              efforts_by_mode, apply_openai_options, resolve_auto_profile,
+                              CLAUDE_ALWAYS_THINKS, CLAUDE_ADAPTIVE_ONLY, _claude_family, _combination_error)
 from ai_paste import (FILTER_INSTRUCTIONS, PASTE_INSTRUCTIONS, filter_input,
                       filter_schema, paste_input, paste_schema, validate_filter,
                       validate_routes)
@@ -20,7 +23,8 @@ from assistant_settings import assistant_instructions, reference_free_history
 from send_filter_settings import filter_outbound_history, prepare_outbound_payload, filter_outbound_context
 from deepseek_profile import instructions_for_model
 from network_transport import open_response
-from ai_runtime import AIReplyError, RequestTrace, latest_status_key, ignore_progress, read_chat_stream, read_claude_stream
+from ai_runtime import (AIReplyError, RequestTrace, latest_status_key, ignore_progress, read_chat_stream,
+                        read_claude_stream, OUTPUT_LIMIT_REASONS, normalize_finish_reason)
 from image_naming import (NAMING_INSTRUCTIONS, title_schema, validate_title,
                           ORGANIZING_INSTRUCTIONS, organization_schema, validate_organization,
                           CHARACTER_SORT_INSTRUCTIONS, character_sort_schema, validate_character_sort)
@@ -42,6 +46,21 @@ def is_heju_auto(profile):
 model_request_profile = resolve_auto_profile
 
 
+def _protocol_hint(profile, models):
+    if profile['provider'] != 'responses':
+        return PRESETS[profile['provider']]['label']
+    labels = {'responses':'Responses', 'compatible':'Chat Completions', 'claude':'Claude'}
+    declared = set()
+    for model in models:
+        if not (model.get('supported_endpoint_types') or model.get('endpoint_types')):
+            continue
+        try:
+            declared.add(labels[resolve_auto_profile(profile, model)['provider']])
+        except ValueError:
+            declared.add('存在不支持的协议声明')
+    return '自动协议 · ' + (' / '.join(sorted(declared)) if declared else '未声明端点')
+
+
 def _output_limit(metadata, fields=('max_output_tokens', 'max_tokens')):
     for field in fields:
         value = metadata.get(field)
@@ -52,16 +71,123 @@ def _output_limit(metadata, fields=('max_output_tokens', 'max_tokens')):
     return None
 
 
+_RETRY_COMPACT_NOTE = (
+    '上一轮回复达到输出上限而被截断。请重新直接输出单个紧凑单行完整 JSON'
+    '（不要缩进换行、不要代码块、不要任何多余文字说明，尽量精简思考耗时），'
+    '完整保留所有必需字段、角色、核心、锁定项与用户要求的内容。'
+)
+
+
+def _append_retry_instruction(payload, protocol, note):
+    key = 'input' if protocol == 'responses' else 'messages'
+    items = payload[key]
+    if items and isinstance(items[-1], dict) and items[-1].get('role') == 'user':
+        content = items[-1].get('content')
+        if isinstance(content, list):
+            content.append({'type': 'input_text' if protocol == 'responses' else 'text', 'text': note})
+        else:
+            items[-1]['content'] = (str(content or '') + '\n\n' + note).lstrip('\n')
+    else:
+        items.append({'role': 'user', 'content': note})
+
+
+def _retry_output_limit(current):
+    if current is None:
+        return 32768
+    if type(current) is int and current < 65536:
+        return min(max(current * 2, 32768), 65536)
+    return current
+
+
+def _apply_low_reasoning_retry(payload, profile, model, provider, info):
+    caps = external_capabilities(profile, model, info or {})
+    if provider == 'claude':
+        if ('disabled' in caps['modes']
+                and not _claude_family(model, CLAUDE_ALWAYS_THINKS)
+                and not _claude_family(model, ('claude-sonnet-5-5',))):
+            payload['thinking'] = {'type': 'disabled'}
+            effort = (payload.get('output_config') or {}).get('effort', 'default')
+            if _combination_error(provider, model, {'mode': 'disabled', 'effort': effort, 'speed': 'default'}):
+                payload['output_config'].pop('effort', None)
+        else:
+            thinking = payload.get('thinking')
+            if isinstance(thinking, dict) and thinking.get('type') == 'enabled':
+                thinking['budget_tokens'] = min(int(thinking.get('budget_tokens') or 4096), 1024)
+            cur_effort = (payload.get('output_config') or {}).get('effort')
+            supports_effort = (
+                'low' in caps['efforts']
+                or _claude_family(model, CLAUDE_ALWAYS_THINKS)
+                or _claude_family(model, CLAUDE_ADAPTIVE_ONLY)
+                or cur_effort in ('medium', 'high', 'xhigh', 'max', 'ultra')
+            )
+            if supports_effort:
+                mode = (payload.get('thinking') or {}).get('type', 'default')
+                if _combination_error(provider, model, {'mode': mode, 'effort': 'low', 'speed': 'default'}) is None:
+                    payload.setdefault('output_config', {})['effort'] = 'low'
+        return
+    if provider == 'deepseek':
+        if 'disabled' in caps['modes'] or 'thinking' in payload:
+            payload['thinking'] = {'type': 'disabled'}
+            payload.pop('reasoning_effort', None)
+        elif 'low' in caps['efforts'] or 'reasoning_effort' in payload:
+            payload['reasoning_effort'] = 'low'
+        return
+    if provider in ('grok', 'compatible'):
+        picked = next((c for c in ('none', 'minimal', 'low') if c in caps['efforts']), None)
+        if picked is not None:
+            payload['reasoning_effort'] = picked
+        elif 'reasoning_effort' in payload:
+            payload['reasoning_effort'] = 'low'
+        return
+    if provider == 'responses':
+        picked = next((c for c in ('none', 'minimal', 'low') if c in caps['efforts']), None)
+        if picked is not None:
+            payload.setdefault('reasoning', {})['effort'] = picked
+        elif isinstance(payload.get('reasoning'), dict) and 'effort' in payload['reasoning']:
+            payload['reasoning']['effort'] = 'low'
+
+
+def _build_incomplete_retry_candidates(profile, model, provider, protocol, info, payload):
+    base_retry = copy.deepcopy(payload)
+    _append_retry_instruction(base_retry, protocol, _RETRY_COMPACT_NOTE)
+    limit_field = (
+        'max_output_tokens' if provider == 'responses'
+        else 'max_tokens' if provider == 'claude'
+        else ('max_completion_tokens' if provider == 'grok' else 'max_tokens')
+    )
+    limit_only = copy.deepcopy(base_retry)
+    bumped_limit = _retry_output_limit(limit_only.get(limit_field))
+    if bumped_limit is not None:
+        limit_only[limit_field] = bumped_limit
+    option_only = copy.deepcopy(base_retry)
+    _apply_low_reasoning_retry(option_only, profile, model, provider, info)
+    tuned = copy.deepcopy(limit_only)
+    _apply_low_reasoning_retry(tuned, profile, model, provider, info)
+    candidates = []
+    for item in (tuned, option_only, limit_only, base_retry):
+        if item not in candidates:
+            candidates.append(item)
+    return candidates
+
+
 def validate_url(value):
     value = value.strip().rstrip('/')
-    parts = urllib.parse.urlsplit(value)
-    if (parts.scheme != 'https' and not (parts.scheme == 'http' and parts.hostname in ('localhost','127.0.0.1','::1'))) or not parts.netloc or parts.username or parts.password or parts.query or parts.fragment:
-        raise ValueError('API 地址须为 HTTPS；本机服务可用 HTTP')
-    if parts.path.startswith('/console'):
+    try:
+        parts = urllib.parse.urlsplit(value)
+        port = parts.port
+    except ValueError:
+        raise ValueError('请检查 API 地址中的主机名和端口') from None
+    path = urllib.parse.unquote(parts.path).lower()
+    if (parts.hostname in ('console.anthropic.com', 'platform.openai.com')
+            or re.search(r'/(?:console|dashboard|playground|settings)(?:/|$)', path)):
         raise ValueError('这是控制台页面，不是 API 地址；请填写服务商提供的 /v1 接口基础地址（如 https://www.hejuapi.com/v1）')
-    if any(parts.path.endswith('/'+name) for name in ('messages','chat/completions','models','responses')):
-        raise ValueError('请填写基础地址，不要带 messages 或 chat/completions')
-    return value
+    local = parts.hostname in ('localhost', '127.0.0.1', '::1')
+    if (not parts.hostname or (parts.scheme != 'https' and not (parts.scheme == 'http' and local))
+            or parts.username is not None or port == 0 or '%' in parts.netloc
+            or re.search(r'[\s\x00-\x1f\\?#]', value)):
+        raise ValueError('API 地址须为 HTTPS；本机服务可用 HTTP。请勿包含账号、空格或查询参数')
+    base_path = re.sub(r'/(?:chat/completions|messages|responses|models)$', '', parts.path, flags=re.I)
+    return parts._replace(path=base_path.rstrip('/')).geturl()
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -157,11 +283,10 @@ class AIProviders:
         if workspace_id is None:
             raise ValueError('请选择工作区')
         chat_sessions.validate_workspace(workspace_id)
-        with self.lock:
+        # The same order applies when entering from Api.apply_ai_shortcut:
+        # provider -> ChatGPT -> Store. Never acquire an account lock in Store.
+        with self.lock, self.chatgpt.lock:
             pids = ['chatgpt'] + [profile['id'] for profile in self.config['profiles']]
-            if self.store.get('ai_workspace_migration_v1', None) is None:
-                with self.chatgpt.lock:
-                    profile_id = self.chatgpt.state['active']
             with self.store.lock:
                 migrated = chat_sessions.migrate_workspace(self.store, workspace_id, pids)
                 key = chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id)
@@ -169,6 +294,7 @@ class AIProviders:
                 if state is None:
                     state = {'active': self.store.get('ai_active', 'chatgpt'), 'profiles': {}}
                     if migrated:
+                        profile_id = self.chatgpt.state['active']
                         model = self.store.get('chatgpt_models_selected', {}).get(profile_id, '')
                         options = self.store.get('chatgpt_reasoning_selected', {}).get(profile_id, {}).get(model, {})
                         state['profiles']['chatgpt'] = {'model': model, 'options': options, 'profile_id': profile_id}
@@ -185,8 +311,7 @@ class AIProviders:
                             if pid != 'chatgpt':
                                 self._profile(pid)
                             else:
-                                with self.chatgpt.lock:
-                                    self.chatgpt._profile(selection['profile_id'])
+                                self.chatgpt._profile(selection['profile_id'])
                             state = {'active': pid, 'profiles': {pid: {k: copy.deepcopy(selection[k]) for k in ('model', 'options', 'profile_id')}}}
                             self.store.put('ai_workspace_instruction:' + workspace_id, shortcut['instruction'])
                     self.store.put(key, state)
@@ -201,8 +326,7 @@ class AIProviders:
                         if pid != 'chatgpt':
                             self._profile(pid)
                         else:
-                            with self.chatgpt.lock:
-                                self.chatgpt._profile(selection['profile_id'])
+                            self.chatgpt._profile(selection['profile_id'])
                         state['active'] = pid
                         state['profiles'][pid] = {name: copy.deepcopy(selection[name]) for name in ('model', 'options', 'profile_id')}
                         self.store.put(key, state)
@@ -210,6 +334,10 @@ class AIProviders:
                 return copy.deepcopy(state)
 
     def save_workspace(self, workspace_id, state):
+        with self.lock:
+            return self._save_workspace_locked(workspace_id, state)
+
+    def _save_workspace_locked(self, workspace_id, state):
         if workspace_id is None:
             raise ValueError('请选择工作区')
         chat_sessions.validate_workspace(workspace_id)
@@ -223,33 +351,39 @@ class AIProviders:
             options = selection['options']
             if not isinstance(options, dict) or (options and set(options) != {'mode', 'effort', 'speed'}) or any(not isinstance(value, str) for value in options.values()):
                 raise ValueError('工作区推理设置无效')
-        with self.lock:
-            if state['active'] != 'chatgpt':
-                self._profile(state['active'])
-            self.store.put(chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id), copy.deepcopy(state))
+        if state['active'] != 'chatgpt':
+            self._profile(state['active'])
+        self.store.put(chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id), copy.deepcopy(state))
         return copy.deepcopy(state)
 
-    def save_profile(self, value):
+    def _validated_profile(self, value):
         required = {'id','provider','name','base_url','key','model','workspace'}
         if not isinstance(value,dict) or set(value)!=required or any(not isinstance(v,str) for v in value.values()):
             raise ValueError('连接设置不完整')
         if value['provider'] not in PRESETS or not value['name'].strip():
             raise ValueError('请选择平台并填写连接名称')
         base = validate_url(value['base_url'])
-        with self.lock:
-            old = self._profile(value['id']) if value['id'] else None
-            key = value['key'].strip()
-            if old and not key and (base != old['base_url'] or value['provider'] != old['provider']):
+        key = value['key'].strip()
+        if value['id']:
+            old = self._profile(value['id'])
+            if not key and (base != old['base_url'] or value['provider'] != old['provider']):
                 raise ValueError('更换平台或 API 地址后请重新填写 Key')
-            if not key and old:
-                key = old['key']
-            if not key or any(c.isspace() for c in key):
-                raise ValueError('请填写有效 API Key')
-            profile = {**value, 'id':value['id'] or secrets.token_hex(12),
-                       'name':value['name'].strip(),'base_url':base,'key':key,
-                       'model':value['model'].strip(),'workspace':value['workspace'].strip()}
-            self.config['profiles'] = [profile if p['id']==profile['id'] else p for p in self.config['profiles']]
-            if old is None:
+            key = key or old['key']
+        if not key or not key.isascii() or not key.isprintable() or ' ' in key:
+            raise ValueError('请填写有效 API Key')
+        workspace = value['workspace'].strip()
+        if not workspace.isascii() or not workspace.isprintable():
+            raise ValueError('请检查 Workspace ID')
+        return {**value, 'name':value['name'].strip(), 'base_url':base, 'key':key,
+                'model':value['model'].strip(), 'workspace':workspace}
+
+    def save_profile(self, value):
+        with self.lock:
+            profile = self._validated_profile(value)
+            if profile['id']:
+                self.config['profiles'] = [profile if p['id']==profile['id'] else p for p in self.config['profiles']]
+            else:
+                profile['id'] = secrets.token_hex(12)
                 self.config['profiles'].append(profile)
             self.models.pop(profile['id'],None)
             self._save()
@@ -275,7 +409,7 @@ class AIProviders:
             self.store.put('ai_active',pid)
             return self.state()
 
-    def _request(self,profile,path,payload=None,emit=ignore_progress,*,send_filter=None):
+    def _request(self,profile,path,payload=None,emit=ignore_progress,*,send_filter=None,probe=None):
         headers = {'Authorization':'Bearer '+profile['key'],'Accept':'application/json',
                    'Content-Type':'application/json','User-Agent':'NovelAI-Desk/1.0.28'}
         if profile['provider']=='claude':
@@ -293,8 +427,14 @@ class AIProviders:
         if audit is not None:
             audit['payload_sha256'] = hashlib.sha256(request.data).hexdigest()
             emit('outbound', {**audit, 'stage': 'prepared'})
+        timeout = 240 if probe is None else probe['deadline'] - time.monotonic()
+        if timeout <= 0:
+            raise TimeoutError
         try:
-            with open_response(request,timeout=240,redirect_handler=NoRedirect()) as response:
+            with open_response(request,timeout=timeout,redirect_handler=NoRedirect()) as response:
+                if probe is not None:
+                    probe['http_status'] = getattr(response, 'status', None)
+                    return json.loads(response.read(8 * 1024 * 1024))
                 if audit is not None:
                     emit('outbound', {**audit, 'stage': 'response_received'})
                 if payload is not None and payload.get('stream'):
@@ -306,6 +446,8 @@ class AIProviders:
                     return read_claude_stream(response,emit) if profile['provider']=='claude' else read_chat_stream(response,emit)
                 return json.load(response)
         except urllib.error.HTTPError as error:
+            if probe is not None:
+                raise  # Probes report status only, never an upstream error body.
             body=error.read(16384).decode('utf-8','replace')
             try:
                 detail=json.loads(body)
@@ -317,10 +459,13 @@ class AIProviders:
                     detail=detail.get('message',json.dumps(detail,ensure_ascii=False))
             raise ValueError(profile['name']+' '+str(error.code)+': '+str(detail).replace(profile['key'],'[Key]')[:1400]) from error
 
-    def list_models(self,pid):
-        with self.lock:
-            profile=dict(self._profile(pid))
-        result=self._request(profile,'/models')
+    def _fetch_models(self,profile,*,probe=None):
+        def read(path):
+            if probe is None:
+                return self._request(profile,path)
+            return self._request(profile,path,probe=probe)
+
+        result=read('/models')
         if isinstance(result,list):
             items=list(result)
         elif isinstance(result,dict):
@@ -329,10 +474,14 @@ class AIProviders:
             raise ValueError('模型接口未返回 JSON 对象或列表，请检查 API 地址')
         if not isinstance(items,list):
             raise ValueError('模型列表格式不正确')
+        cursors=set()
         while profile['provider']=='claude' and isinstance(result,dict) and result.get('has_more'):
-            after=result['last_id']
-            result=self._request(profile,'/models?after_id='+urllib.parse.quote(after,safe=''))
-            page=result.get('data')
+            after=result.get('last_id')
+            if not isinstance(after,str) or not after or after in cursors or profile['key'] in after:
+                raise ValueError('模型列表分页无效')
+            cursors.add(after)
+            result=read('/models?after_id='+urllib.parse.quote(after,safe=''))
+            page=result.get('data') if isinstance(result,dict) else None
             if not isinstance(page,list) or not page:
                 raise ValueError('模型列表分页无效')
             items.extend(page)
@@ -363,8 +512,69 @@ class AIProviders:
                            **{key:item[key] for key in ('effort','capabilities','supported_reasoning_levels','supported_reasoning_modes','service_tiers','supported_endpoint_types','endpoint_types','architecture','supports_image_input') if key in item},
                            **({'vision':item['vision']} if type(item.get('vision')) is bool else {}),
                            **({'max_output_tokens':limit} if limit is not None else {})})
-        self.models[pid]=models
         return models
+
+    def list_models(self,pid):
+        with self.lock:
+            profile=dict(self._profile(pid))
+        models=self._fetch_models(profile)
+        if any(profile['key'] in m['id'] or profile['key'] in str(m['name']) for m in models):
+            raise ValueError('模型列表包含敏感信息，已停止展示，请检查中转站响应')
+        with self.lock:
+            current=self._profile(pid)
+            if any(current[k]!=profile[k] for k in ('provider','base_url','key','workspace')):
+                raise ValueError('AI 连接已变化，请重新获取模型')
+            self.models[pid]=models
+        return models
+
+    def ai_test_profile(self, value):
+        """Read only the model catalogue, without saving, activating or caching a profile."""
+        report = dict(ok=False, http_status=None, latency_ms=0, model_count=0,
+                      image_input=False, protocol_hint='', sample_models=[], message='')
+        try:
+            with self.lock:
+                profile = self._validated_profile(value)
+        except ValueError as error:
+            return {**report, 'message': str(error)}
+
+        start = time.monotonic()
+        probe = {'deadline': start + 8}
+        try:
+            models = self._fetch_models(profile, probe=probe)
+        except urllib.error.HTTPError as error:
+            error.close()
+            probe['http_status'] = error.code
+            report['message'] = {
+                401: '鉴权失败，请核对 Key 是否正确、过期或与平台不匹配。',
+                403: '访问被拒，请检查 Key 权限、Workspace ID、IP 白名单及代理的 CORS 策略。',
+                404: '找不到 /models，请核对 /v1 和中转站代理路径，勿填控制台网址。',
+                405: '当前路径不支持 GET /models，请检查代理路由与协议。',
+                407: '代理要求身份验证，请检查系统代理设置。',
+                429: '请求受限，请稍后重试或检查服务商的限流设置。'
+            }.get(error.code, '模型接口请求失败，请检查服务状态、代理路径或 CORS 限制。')
+        except (OSError, RuntimeError) as error:
+            if isinstance(error, TimeoutError) or '超时' in str(error):
+                report['message'] = '获取模型超时，请检查网络及系统代理。'
+            elif isinstance(error.__cause__, (json.JSONDecodeError, UnicodeDecodeError)):
+                report['message'] = '未返回有效模型 JSON，请检查 /v1 代理路径，勿填控制台网址。'
+            else:
+                report['message'] = '无法读取模型，请检查服务地址、端口、证书、系统代理及 CORS 限制。'
+        except (ValueError, RecursionError):
+            report['message'] = '模型列表格式无效或发生重定向，请填写最终 API 基础地址，检查代理路径及 CORS 限制。'
+        else:
+            # Do not expose arbitrary server metadata or a credential reflected in an ID.
+            ids = [m['id'] for m in models if profile['key'] not in m['id']]
+            image = any(m['image_input'] is True for m in models)
+            report.update(ok=True, model_count=len(models), image_input=image,
+                          protocol_hint=_protocol_hint(profile, models),
+                          sample_models=ids, message='有模型声明支持图片输入' if image else '未发现图片输入声明')
+            if not ids:
+                report['message'] = '没有可选模型，请检查模型权限或手填 ID'
+        report['latency_ms'] = round((time.monotonic() - start) * 1000)
+        report['http_status'] = probe.get('http_status')
+        if report['http_status']:
+            report['message'] = 'HTTP ' + str(report['http_status']) + ' · ' + report['message']
+        return report
 
     def set_model(self,pid,model):
         if not isinstance(model,str) or not model.strip() or len(model)>200:
@@ -528,31 +738,51 @@ class AIProviders:
         def progress(kind,value=None):
             nonlocal finish
             if kind == 'finish_reason':
-                finish=value
+                finish=normalize_finish_reason(value)
             emit(kind,value)
         for attempt in range(2):
             finish=None
-            output=self._request(profile,path,payload,progress,send_filter=send_filter)
+            candidates=[payload] if attempt==0 else _build_incomplete_retry_candidates(profile,model,provider,protocol,info,payload)
+            output=None
+            responses_incomplete=None
+            for idx, candidate in enumerate(candidates):
+                finish=None
+                responses_incomplete=None
+                try:
+                    output=self._request(profile,path,candidate,progress,send_filter=send_filter)
+                    break
+                except AIReplyError as error:
+                    if provider=='responses' and error.status=='incomplete' and finish in OUTPUT_LIMIT_REASONS:
+                        responses_incomplete=error
+                        break
+                    raise
+                except ValueError as error:
+                    # Only parameter rejection can be recovered by another candidate.
+                    # Never resend on auth/quota errors, invalid streams or send-filter failures.
+                    cause = error.__cause__
+                    if (idx == len(candidates) - 1 or not isinstance(cause, urllib.error.HTTPError)
+                            or cause.code not in (400, 422)):
+                        raise
             if isinstance(output,str):
                 emit('text_done',output)
             emit('validating')
-            limited=finish in ('length','max_tokens')
-            if not isinstance(output,str) or not output.strip():
-                if not limited:
-                    raise AIReplyError('empty','接口已结束回复，但正文为空；未填入')
-            else:
-                try:
-                    return decode_reply_json(output)
-                except json.JSONDecodeError as error:
+            limited=finish in OUTPUT_LIMIT_REASONS or responses_incomplete is not None
+            if responses_incomplete is None:
+                if not isinstance(output,str) or not output.strip():
                     if not limited:
-                        raise AIReplyError('error','AI 没有返回完整 JSON；未填入，原文可在返回详情中查看') from error
+                        raise AIReplyError('empty','接口已结束回复，但正文为空；未填入')
+                else:
+                    try:
+                        return decode_reply_json(output)
+                    except (json.JSONDecodeError, AIReplyError) as error:
+                        if isinstance(error, AIReplyError) and (error.status != 'error' or not limited):
+                            raise
+                        if not limited:
+                            raise AIReplyError('error','AI 没有返回完整 JSON；未填入，原文可在返回详情中查看') from error
             if not retry_incomplete:
                 raise AIReplyError('incomplete','连续出图回复不完整，已停止；未自动重发或生图')
             if attempt == 1:
                 raise AIReplyError('incomplete','回复达到输出上限，自动重试后仍未返回完整 JSON；原提示词未修改')
-            if provider=='responses':
-                raise AIReplyError('incomplete','Responses 回复不完整；未填入，未自动重发，请查看返回详情')
-            payload['messages'].append({'role':'user','content':'上一轮回复未完整结束。请重新返回完整 JSON，不要续接残缺片段。不要省略、压缩或缩短用户要求的内容；保留全部必需字段、已有角色、待处理项和锁定内容，不要添加代码块。'})
             emit('retrying')
 
     def ask(self,pid,message,model,context,reasoning,attachments,request_id,send_filter=None,allow_empty=False,conversation_id=None,chatgpt_profile_id=None,workspace_id=None,skills=None):

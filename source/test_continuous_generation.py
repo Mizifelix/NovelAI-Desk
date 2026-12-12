@@ -165,6 +165,117 @@ class ContinuousAndNovelGenerationTests(unittest.TestCase):
         self.assertNotIn('l-o-l-i', sent_text)
         self.assertIn('敏感测试词', runner.state(run['id'])['config']['novel_text'])
 
+    def test_core_off_preserves_filter_choice_for_plan_prompt_and_generation(self):
+        selection = {'workspace_id': 'draft', 'pid': 'api-1', 'model': 'fixture', 'reasoning': ''}
+        for story in ({'mode': 'novel', 'novel_text': 'privateword', 'guidance': ''},
+                      {'opening': 'privateword', 'ending': 'end', 'nodes': ''}):
+            for enabled in (True, False):
+                with self.subTest(story=story, enabled=enabled):
+                    runner, calls, _ = self._runner()
+                    cfg = dict(story, count=2, use_image=False, use_prompt=True)
+                    draft = dict(base_draft(), advanced_prompts_enabled=False, positive='privateword, forest')
+                    settings = dict(DEFAULT_SEND_FILTER, enabled=enabled, scene_positive='privateword')
+                    rid = runner.create(cfg, selection, draft, settings, None)['id']
+                    steps = runner.plan(rid)['steps']
+                    runner.start(rid, steps, 5)
+                    prepared = runner.prompt(rid)
+                    self.assertEqual(len(calls), 2)
+                    for call in calls:
+                        self.assertEqual(call['send_filter'], settings)
+                        content = call['history'][0]['content']
+                        self.assertIn('forest', content)
+                        self.assertEqual('privateword' in content, not enabled)
+                    self.assertEqual(prepared['filter'], settings)
+                    self.assertEqual(prepared['draft']['positive'], 'privateword, forest')
+                    with patch.object(runner.api, 'generate', wraps=runner.api.generate) as send:
+                        runner.generate(rid, prepared['draft'], 'frame')
+                    self.assertEqual(send.call_args.args[1:3], (5, settings))
+
+    def test_reading_older_series_does_not_write_or_change_latest_run(self):
+        runner, _, _ = self._runner()
+        cfg = dict(opening='a', ending='b', nodes='', count=2, use_image=False, use_prompt=True)
+        selection = {'workspace_id': 'image:root', 'pid': 'api-1', 'model': 'fixture', 'reasoning': ''}
+        first, latest = [runner.create(cfg, selection, base_draft(), DEFAULT_SEND_FILTER, 'root')['id']
+                         for _ in range(2)]
+        runner.apply_steps(first, ['old', 'end'])
+        runner.apply_steps(latest, ['new', 'end'])
+        store = runner.api._store
+        with patch.object(store, 'put', side_effect=AssertionError('read wrote to store')):
+            with patch.object(store, 'get', side_effect=AssertionError('state needs only the run lock')):
+                state = runner.state(first)
+            state['steps'].clear()
+            self.assertEqual(runner.state(first)['steps'], ['old', 'end'])
+            # A gallery operation can already hold Store.lock; taking the run lock
+            # here would invert _save's order.
+            with store.lock, patch.object(runner, 'lock') as run_lock:
+                run_lock.__enter__.side_effect = AssertionError('store -> run lock')
+                details = runner.run_details(first)
+                self.assertEqual(runner.image_series('root')[2]['run_id'], latest)
+            self.assertEqual(details['steps'], ['old', 'end'])
+            self.assertTrue(details['series']['has_steps'])
+            self.assertFalse({'token', 'profile', 'options'} & details.keys())
+            self.assertEqual(runner.last('image:root', 'api-1')['id'], latest)
+
+    def test_price_increase_stops_sequence_without_reauthorizing(self):
+        runner, _, _ = self._runner()
+        cfg = dict(opening='a', ending='b', nodes='', count=2, use_image=False, use_prompt=True)
+        selection = {'workspace_id': 'draft', 'pid': 'api-1', 'model': 'fixture', 'reasoning': ''}
+        rid = runner.create(cfg, selection, base_draft(), DEFAULT_SEND_FILTER, None)['id']
+        steps = runner.plan(rid)['steps']
+        runner.start(rid, steps, 0)
+        prepared = runner.prompt(rid)
+        with patch.object(runner.api, 'generate', return_value={'status': 'approval_required'}) as send:
+            with self.assertRaisesRegex(ValueError, '重新确认'):
+                runner.generate(rid, prepared['draft'], 'frame')
+            with self.assertRaisesRegex(ValueError, '停止'):
+                runner.prompt(rid)
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[1], 0)
+        self.assertEqual(runner.state(rid)['status'], 'error')
+
+    def test_apply_steps_rerun_and_series_metadata(self):
+        runner, calls, generated = self._runner()
+        selection = {'workspace_id': 'image:root-0', 'pid': 'api-1', 'model': 'fixture-model', 'reasoning': ''}
+        cfg = {'opening': '清晨街角', 'ending': '雨夜霓虹', 'nodes': '', 'count': 2, 'use_image': False, 'use_prompt': True}
+        run = runner.create(cfg, selection, base_draft(), DEFAULT_SEND_FILTER, 'root-0')
+        runner.plan(run['id'])
+        quote = runner.quote(run['id'])
+        runner.start(run['id'], ['镜一：晨光', '镜二：霓虹'], quote['per_image'])
+        for i in range(2):
+            prepared = runner.prompt(run['id'])
+            runner.generate(run['id'], prepared['draft'], f'r1-{i}')
+        calls_after_first_round = len(calls)
+
+        details = runner.run_details(run['id'])
+        self.assertEqual(details['initial_source_id'], 'root-0')
+        self.assertEqual(details['series']['count'], 2)
+        self.assertEqual([f['id'] for f in details['series']['frames']], ['img-1', 'img-2'])
+        self.assertEqual(generated[0]['snapshot']['continuous_generation']['initial_source_id'], 'root-0')
+
+        cg, root_info, root_series = runner.image_series('root-0', base_draft())
+        self.assertIsNone(cg)
+        self.assertEqual(root_info['run_id'], run['id'])
+        self.assertEqual(root_info['completed_count'], 2)
+        self.assertTrue(root_series['has_steps'])
+
+        # Rerun directly with edited steps without another AI plan call.
+        rerun = runner.create(cfg, selection, base_draft(), DEFAULT_SEND_FILTER, 'root-0')
+        applied = runner.apply_steps(rerun['id'], ['镜一：晨光重绘', '镜二：雨夜重绘'])
+        self.assertEqual(applied['status'], 'planned')
+        self.assertEqual(applied['steps'], ['镜一：晨光重绘', '镜二：雨夜重绘'])
+        self.assertEqual(len(calls), calls_after_first_round)
+        runner.start(rerun['id'], applied['steps'], runner.quote(rerun['id'])['per_image'])
+        for i in range(2):
+            prepared = runner.prompt(rerun['id'])
+            runner.generate(rerun['id'], prepared['draft'], f'r2-{i}')
+        self.assertEqual(runner.state(rerun['id'])['status'], 'completed')
+        self.assertEqual(runner.image_series('root-0', base_draft())[1]['run_id'], rerun['id'])
+
+        # Invalid step count rejected cleanly.
+        bad = runner.create(cfg, selection, base_draft(), DEFAULT_SEND_FILTER, 'root-0')
+        with self.assertRaisesRegex(ValueError, '分镜数量'):
+            runner.apply_steps(bad['id'], ['仅一条'])
+
 
 if __name__ == '__main__':
     unittest.main()

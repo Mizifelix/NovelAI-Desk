@@ -23,7 +23,8 @@ def fields(draft):
 
 
 def digest(draft):
-    return hashlib.sha256(json.dumps(fields(draft), sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()
+    values = {key: draft[key] for key in FIELDS}
+    return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()
 
 
 def content(draft):
@@ -88,7 +89,7 @@ def save(store, image_id, draft, enabled=None):
             raise ValueError('图片提示词已更新，请切换到最新版本后重新编辑')
         draft.update(fields(before))
     validate_core_change(before, draft, store.get('advanced_prompts_enabled', False) if enabled is None else enabled)
-    changed = fields(draft) != fields(before)
+    changed = any(draft[key] != before[key] for key in FIELDS)
     if changed:
         state['ai'] = fields(draft)
         state['revision'] += 1

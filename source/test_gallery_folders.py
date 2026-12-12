@@ -203,6 +203,26 @@ class FolderTests(unittest.TestCase):
         self.assertEqual({Path(row['path']).name for row in result}, {'相同.png','相同（2）.png'})
         self.assertTrue(all(Path(row['path']).with_suffix('.json').exists() for row in result))
 
+    def test_batch_move_bulk_reads_and_numbering_reserve_missing_records(self):
+        self.api.create_folder('另一个')
+        other = self.add('另一个', '#654321')
+        missing = self.add('目标', '#ffaabb')
+        for iid in (self.iid, other, missing):
+            self.api.rename_image(iid, '相同')
+        target = Path(self.api.image(missing)['path'])
+        target.unlink()
+        target.with_suffix('.json').unlink()
+        (target.parent / '相同（2）.json').write_bytes(b'keep')
+        with patch.object(self.store, 'run', wraps=self.store.run) as sql:
+            moved = self.api.move_images([other, self.iid], '目标', True, False)
+        queries = [call.args[0] for call in sql.call_args_list if 'FROM images' in call.args[0]]
+        self.assertEqual(len(queries), 2)
+        self.assertIn('WHERE id IN', queries[0])
+        self.assertNotIn('SELECT *', ' '.join(queries))
+        self.assertEqual([row['id'] for row in moved], [other, self.iid])
+        self.assertEqual([Path(row['path']).name for row in moved], ['相同（3）.png', '相同（4）.png'])
+        self.assertEqual((target.parent / '相同（2）.json').read_bytes(), b'keep')
+
     def test_move_transaction_failure(self):
         before=self.snapshot();rename=Path.rename
         def failing(source,target):
@@ -760,6 +780,7 @@ class FirstCharacterReclassifyTests(unittest.TestCase):
         self.assertEqual(preview['targets'], [{'folder': '殇', 'count': 3}])
         result = self.api.reclassify_by_first_character(True)
         self.assertEqual(result['moved'], 3)
+        self.assertCountEqual(result['ids'], [self.img1, self.img2, self.img3])
         self.assertEqual(result['skipped'], 1)
         self.assertEqual(set(result['cleaned_folders']), {'殇 + 另一角色', '另一角色'})
         for iid in (self.img1, self.img2, self.img3):
@@ -779,6 +800,15 @@ class FirstCharacterReclassifyTests(unittest.TestCase):
             self.assertEqual(self.api.image(iid)['path'], path)
             self.assertTrue(Path(path).is_file())
         self.assertFalse((self.store.root / 'images/殇').exists())
+
+    def test_reclassify_reads_folder_mode_and_conflicts_once_for_all_targets(self):
+        draft = dict(DEFAULT, characters=[{'name': '新的分类', 'positive': 'coat', 'negative': ''}])
+        extra = self.store.archive(fixture(color='#edef31')[0], 'other', draft, folder='')
+        with patch.object(self.store, 'run', wraps=self.store.run) as sql:
+            result = self.api.reclassify_by_first_character(False)
+        self.assertIn(extra, result['ids'])
+        self.assertEqual(sum('FROM images' in call.args[0] for call in sql.call_args_list), 1)
+        self.assertEqual(sum(call.args[1:] == (('archive_subfolder_mode',),) for call in sql.call_args_list), 1)
 
 
 class BatchRenameFolderCharacterTests(unittest.TestCase):

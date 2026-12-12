@@ -1,6 +1,10 @@
 # NovelAI Desk
 
-## Current release: 2.0.70-public.2
+## Current release: 2.0.71-public.1
+
+### December 12, 2026 · Larger previews and thumbnails
+
+Click the main image to enlarge it and click again to return. Double-click toggles fit and 100%; drag to pan. Gallery thumbnails start at **144px**. Drag the divider up (left in a wide split) or widen the image pane to enlarge them. Selected cards have a visible outline and check mark. The full gallery starts at **240px**. Click a preview to go back without loading it into the editor.
 
 ### December 9–11, 2026 updates
 
@@ -15,7 +19,7 @@
 
 - **Custom AI skills:** create, edit, rename in place (including IME input), and delete with two clicks in place; selected skills apply to external APIs, ChatGPT and continuous generation.
 - **Zero-credit multi-character recognition:** learn from existing folders and renamed images, fill all recognized character slots, and archive by the first character. Three primary AI naming/organizing actions, similar-image reference naming, batch unified titles and background naming during generation simplify the workflow.
-- **Searchable quick guide and linked gallery zoom:** a non-modal “?” guide, synchronized gallery height/64–220px thumbnails, two-level folders, character renaming, empty-folder cleanup and first-character reorganization.
+- **Searchable quick guide and linked gallery zoom:** a non-modal “?” guide, synchronized gallery height/64–280px thumbnails, two-level folders, character renaming, empty-folder cleanup and first-character reorganization.
 - **Novel-to-image generation:** split prose into 1–50 queued scenes; continuous generation supports 2–50 images. Drag artist cards/reference images into the gallery, with improved QuickTag/community imports.
 - **End-to-end outbound filtering:** scene and character prompts, cores, history, continuous generation and final HTTP checks; optional independent AI review and failure analysis preserve local originals and NovelAI drawing prompts.
 
@@ -23,7 +27,7 @@ See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the sep
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.70-public.2 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.71-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 

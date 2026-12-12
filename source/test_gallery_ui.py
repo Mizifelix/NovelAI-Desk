@@ -53,25 +53,35 @@ class GalleryUITests(unittest.TestCase):
             rendered=rendered.replace('</body>','<script>'+(SOURCE/'test_gallery_ui.js').read_text(encoding='utf-8')+'</script></body>')
             page=root/'gallery.html';page.write_text(rendered,encoding='utf-8')
             browser=Path(os.environ['PROGRAMFILES'])/'Google/Chrome/Application/chrome.exe'
+            flags=[str(browser),'--headless=new','--disable-gpu','--in-process-gpu','--no-sandbox','--disable-background-networking','--no-first-run','--no-default-browser-check',
+                   '--disable-component-update','--disable-sync','--disable-extensions','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND']
+            # Chrome sizes the outer window. Measure this machine's non-client frame once.
+            probe=subprocess.run([*flags,'--user-data-dir='+str(root/'probe'),'--window-size=1080,900','--dump-dom',
+                                  'data:text/html,<body><script>document.body.textContent=innerWidth</script>'],
+                                 capture_output=True,text=True,encoding='utf-8',timeout=30)
+            self.assertEqual(probe.returncode,0,probe.stderr)
+            match=re.search(r'<body>(\d+)</body>',probe.stdout)
+            self.assertIsNotNone(match,probe.stdout)
+            frame_width=1080-int(match[1])
             for theme, width in ((theme, width) for theme in ('light', 'dark') for width in (1080,1440)):
                 themed = rendered
                 if theme == 'dark':
                     for name in ('theme-light.css', 'light-tune.css'):
                         themed = themed.replace((SOURCE/'ui'/name).read_text(encoding='utf-8'), '')
                 page.write_text(themed, encoding='utf-8')
-                cmd=[str(browser),'--headless=new','--disable-gpu','--in-process-gpu','--no-sandbox','--disable-background-networking','--no-first-run','--no-default-browser-check',
-                     '--disable-component-update','--disable-sync','--disable-extensions','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND',
-                     '--user-data-dir='+str(root/('profile-'+theme+'-'+str(width))),f'--window-size={width},900','--virtual-time-budget=10000','--dump-dom',page.as_uri()]
+                cmd=[*flags,'--user-data-dir='+str(root/('profile-'+theme+'-'+str(width))),
+                     f'--window-size={width+frame_width},900','--virtual-time-budget=15000','--dump-dom',page.as_uri()]
                 result=subprocess.run(cmd,capture_output=True,text=True,encoding='utf-8',timeout=60)
                 self.assertEqual(result.returncode,0,result.stderr)
                 match=re.search(r'<pre id="gallery-test-result">(.*?)</pre>',result.stdout,re.S)
                 self.assertIsNotNone(match,'DOM test did not finish: '+result.stderr)
                 data=json.loads(html.unescape(match[1]))
-                print('DOM:',theme,width,json.dumps(data,ensure_ascii=False))
-                self.assertNotIn('error',data)
+                print('DOM:',theme,width,json.dumps({k:v for k,v in data.items() if k!='checks'},ensure_ascii=False))
+                self.assertIsNone(data.get('error'),data.get('error'))
+                self.assertEqual(data['viewport']['width'],width)
                 self.assertEqual(data['errors'],[])
-                self.assertGreaterEqual(data['passed'],207)
-                self.assertGreaterEqual(data['passed'],250)
+                self.assertEqual(data['overflow'],0)
+                self.assertGreaterEqual(data['passed'],2565)
 
 
 if __name__ == '__main__':

@@ -357,7 +357,7 @@ function planPromptImport(parsed,draft,scene=null,enabled=advancedPromptsActive(
   return {draft:protectedDraft,fields:[...['positive','negative'].filter(k=>Object.hasOwn(parsed,k)),...parsed.characters.map(c=>c.name)]};
 }
 
-let promptImportParsed=null;
+let promptImportParsed=null,promptImportTimer,promptImportRevision=0;
 function renderPromptImportPreview(parsed,status='') {
   planPromptImport(parsed,draft,workflowActive?workflowScene():null);promptImportParsed=parsed;
   const card=(label,value)=>`<section class="paste-result"><h3>${escapeHTML(label)}</h3><pre>${escapeHTML(value||'（清空此项）')}</pre></section>`;
@@ -369,9 +369,22 @@ function renderPromptImportPreview(parsed,status='') {
   $('promptPasteStatus').classList.remove('error');
   $('applyPromptPaste').disabled=false;$('runPromptLocalClean').disabled=false;$('addPromptPositiveTags').disabled=false;$('addPromptNegativeTags').disabled=false;
 }
+function invalidatePromptImport(){
+  clearTimeout(promptImportTimer);++promptImportRevision;
+  promptImportParsed=null;
+  for(const id of ['applyPromptPaste','runPromptLocalClean','addPromptPositiveTags','addPromptNegativeTags'])$(id).disabled=true;
+  $('promptPastePreview').replaceChildren();
+}
+function schedulePromptImport(){
+  invalidatePromptImport();
+  const revision=promptImportRevision;
+  $('promptPasteStatus').classList.remove('error');
+  $('promptPasteStatus').textContent='正在解析…';
+  promptImportTimer=setTimeout(()=>{
+    if(revision===promptImportRevision&&$('promptPasteDialog').open)previewPromptImport();
+  },100);
+}
 function previewPromptImport() {
-  promptImportParsed=null;$('applyPromptPaste').disabled=true;$('runPromptLocalClean').disabled=true;$('addPromptPositiveTags').disabled=true;$('addPromptNegativeTags').disabled=true;
-  $('promptPastePreview').innerHTML='';
   try {renderPromptImportPreview(parsePromptImport($('promptPasteInput').value));}
   catch(error) {
     $('promptPasteStatus').textContent=error.message;
@@ -410,27 +423,39 @@ function addPromptNegativeTags() {addPromptTags('negative','promptNegativeTagInp
 function openPromptPaste(text='') {
   $('promptPasteInput').value=text;
   $('promptPasteMode').textContent=workflowActive?'填入本镜场景与动作 · 锁定的角色基础和画风不变':advancedPromptsActive()?'只填入可变提示词 · 核心和生成参数保留':'填入普通正负面与角色提示词 · 生成参数及独立锁定的提示词块保留';
-  previewPromptImport();$('promptPasteDialog').showModal();$('promptPasteInput').focus();
+  $('promptPasteDialog').showModal();$('promptPasteInput').focus();schedulePromptImport();
 }
 async function applyPromptPaste() {
-  const parsed=promptImportParsed||parsePromptImport($('promptPasteInput').value);
+  if(!promptImportParsed)return;
+  const parsed=promptImportParsed,revision=promptImportRevision,workspace=editorAIWorkspace();
   const plan=planPromptImport(parsed,draft,workflowActive?workflowScene():null);
   $('applyPromptPaste').disabled=true;
   try {
     await checkpoint('整段粘贴前');
+    if(revision!==promptImportRevision||!$('promptPasteDialog').open||workspace!==editorAIWorkspace())return;
     if(workflowActive) {
       const index=workflow.scenes.findIndex(s=>s.id===workflow.active);
       workflow.scenes[index]=plan.scene;await renderWorkflow(false);
     } else {draft=plan.draft;activeCharacter=0;sourceIds={};renderDraft();renderPresets();}
-    await flush();$('promptPasteDialog').close();toast(`已统一填入 · ${parsed.characters.length} 个角色`);
-  } finally {$('applyPromptPaste').disabled=false;}
+    await flush();
+    if(revision===promptImportRevision){$('promptPasteDialog').close();toast(`已统一填入 · ${parsed.characters.length} 个角色`);}
+  } finally {if(revision===promptImportRevision)$('applyPromptPaste').disabled=false;}
 }
 function bindPromptImport() {
   $('promptPasteBtn').onclick=()=>openPromptPaste();
-  $('promptPasteInput').addEventListener('input',previewPromptImport);
+  $('promptPasteInput').addEventListener('input',schedulePromptImport);
+  $('promptPasteDialog').addEventListener('close',()=>{if(!$('promptPasteDialog').open)invalidatePromptImport();});
   $('readPromptClipboard').onclick=async()=>{
-    const value=await api.read_clipboard();
-    $('promptPasteInput').value=value;previewPromptImport();$('promptPasteInput').focus();
+    invalidatePromptImport();
+    const revision=promptImportRevision;
+    $('promptPasteStatus').textContent='正在读取剪贴板…';
+    try{
+      const value=await api.read_clipboard();
+      if(revision!==promptImportRevision||!$('promptPasteDialog').open)return;
+      $('promptPasteInput').value=value;schedulePromptImport();
+    }catch(error){
+      if(revision===promptImportRevision&&$('promptPasteDialog').open)$('promptPasteStatus').textContent=error.message;
+    }
   };
   $('runPromptLocalClean').onclick=runPromptLocalClean;
   $('addPromptPositiveTags').onclick=addPromptPositiveTags;

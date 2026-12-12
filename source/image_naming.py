@@ -1,5 +1,6 @@
 """Dedicated image-title inputs; never reuse assistant history or instructions."""
 import copy
+import hashlib
 import io
 import json
 import math
@@ -351,25 +352,77 @@ def _title_roles_hint(title):
     return roles
 
 
-def effective_image_snapshot(store, image_id, snapshot):
-    """Merge live user-edited draft character names onto stored image snapshot."""
-    merged = copy.deepcopy(snapshot)
-    if store is None or not image_id:
-        return merged
-    draft = store.get('image_draft:' + image_id, None)
-    if not isinstance(draft, dict):
-        return merged
-    draft_chars = draft.get('characters')
-    snap_chars = merged.get('characters')
-    if isinstance(draft_chars, list) and isinstance(snap_chars, list):
-        for idx, ch in enumerate(snap_chars):
-            if idx >= len(draft_chars) or not isinstance(draft_chars[idx], dict):
+def naming_rows(store, ids=None, *, for_index=False):
+    # One indexed state lookup per image inside SQLite, not one connection per draft.
+    columns = "i.id,i.title,i.filename,i.snapshot,d.value AS draft"
+    if not for_index:
+        columns += ",i.metadata"
+    sql = f"""SELECT {columns} FROM images i
+              LEFT JOIN state d ON d.key='image_draft:' || i.id"""
+    if ids is None:
+        return store.run(sql + ('' if for_index else ' ORDER BY i.created,i.id'))
+    return store.run(sql + ' WHERE i.id IN (SELECT value FROM json_each(?))', (json.dumps(ids),))
+
+
+def slot_id(image_id, index, character):
+    return character.get('core_id') or f'image:{image_id}:character:{index + 1}'
+
+
+def effective_image_snapshot(row):
+    """Join saved role names by identity, even if the edited slots were reordered."""
+    snapshot = json.loads(row['snapshot'])
+    if not row['draft']:
+        return snapshot
+    draft = json.loads(row['draft'])
+    names = {slot_id(row['id'], idx, ch): ch['name'].strip()
+             for idx, ch in enumerate(draft.get('characters', []))}
+    for idx, ch in enumerate(snapshot.get('characters', [])):
+        name = names.get(slot_id(row['id'], idx, ch))
+        if name and not is_placeholder_character_name(name) and (
+                not ch.get('name') or is_placeholder_character_name(ch['name'])):
+            ch['name'] = name
+    return snapshot
+
+
+class StaleNamingInput(ValueError):
+    """The target changed while computing a name or waiting for a remote reply."""
+
+
+def file_versions(paths):
+    def version(path):
+        info = path.stat()
+        return info.st_ino, info.st_size, info.st_mtime_ns
+    return version(paths['image.png']), version(paths['parameters.json'])
+
+
+def draft_role_edits(row, changes, updated):
+    """Prepare a guarded draft patch; commit it with the image and its sidecar."""
+    from image_prompt_versions import digest
+    iid = row['id']
+    draft = json.loads(row['draft']) if row['draft'] else None
+    positions = {slot_id(iid, i, ch): i for i, ch in enumerate(draft['characters'])} if draft else {}
+    changed = False
+    for change in changes:
+        index = change['index']
+        identity = slot_id(iid, index, updated['characters'][index])
+        change['core_id'] = identity
+        if not draft:
+            continue
+        change.update(prompt_revision=draft.get('prompt_revision'), prompt_version=draft.get('prompt_version'))
+        pos = positions.get(identity)
+        if pos is not None:
+            if draft['characters'][pos]['name'].strip() != change['before']:
                 continue
-            dname = str(draft_chars[idx].get('name', '')).strip()
-            sname = str(ch.get('name', '')).strip()
-            if dname and not is_placeholder_character_name(dname) and (not sname or is_placeholder_character_name(sname)):
-                ch['name'] = dname
-    return merged
+            draft['characters'][pos]['name'] = change['after']
+        elif not change['before'] and index == len(draft['characters']):
+            draft['characters'].append(dict(updated['characters'][index], core_id=identity))
+        else:
+            continue
+        changed = True
+    if changed:
+        if 'prompt_digest' in draft:
+            draft['prompt_digest'] = digest(draft)
+        return draft
 
 
 def _snapshot_tag_weights(snapshot, idf=None):
@@ -404,50 +457,45 @@ def _cosine_similarity(vec_a, vec_b):
     return dot / (norm_a * norm_b), distinct_shared
 
 
-def build_character_prompt_profiles(store, exclude_image_id=None):
-    rows = store.run('SELECT id, title, filename, snapshot FROM images')
-    role_counts = {}
-    display_names = {}
-    for row in rows:
-        if exclude_image_id and row['id'] == exclude_image_id:
-            continue
-        try:
-            snap = effective_image_snapshot(store, row['id'], json.loads(row['snapshot']))
-        except Exception:
-            continue
-        parent = Path(row['filename']).parent.as_posix()
-        folder_root = '' if parent == '.' else parent.split('/')[0].strip()
-        title_roles = _title_roles_hint(row['title'])
-        chars = snap.get('characters', []) or []
-        scene_tags = [k for k, _ in _extract_feature_tags(snap)]
-        if not chars:
-            inferred = folder_root if (folder_root and not is_placeholder_character_name(folder_root)) else (title_roles[0] if title_roles else '')
-            if inferred and scene_tags:
-                rkey = inferred.casefold()
-                display_names.setdefault(rkey, inferred)
-                bucket = role_counts.setdefault(rkey, {})
-                for tkey in scene_tags:
-                    bucket[tkey] = bucket.get(tkey, 0.0) + _tag_weight_multiplier(tkey)
-            continue
-        for idx, ch in enumerate(chars):
-            raw_name = str(ch.get('name', '')).strip()
-            role = ''
-            if raw_name and not is_placeholder_character_name(raw_name):
-                role = raw_name
-            elif idx == 0 and folder_root and not is_placeholder_character_name(folder_root):
-                role = folder_root
-            elif idx < len(title_roles):
-                role = title_roles[idx]
-            if not role:
-                continue
-            rkey = role.casefold()
-            display_names.setdefault(rkey, role)
+def _role_contributions(row, snap):
+    role_counts, display_names = {}, {}
+    parent = Path(row['filename']).parent.as_posix()
+    folder_root = '' if parent == '.' else parent.split('/')[0].strip()
+    title_roles = _title_roles_hint(row['title'])
+    chars = snap.get('characters', []) or []
+    scene_tags = [k for k, _ in _extract_feature_tags(snap)]
+    if not chars:
+        inferred = folder_root if (folder_root and not is_placeholder_character_name(folder_root)) else (title_roles[0] if title_roles else '')
+        if inferred and scene_tags:
+            rkey = inferred.casefold()
+            display_names.setdefault(rkey, inferred)
             bucket = role_counts.setdefault(rkey, {})
-            slot_tags = [k for k, _ in _extract_feature_tags(ch)]
-            if idx == 0 and len(chars) <= 1 and len(slot_tags) < 3:
-                slot_tags = list(dict.fromkeys([*slot_tags, *scene_tags]))
-            for tkey in slot_tags:
+            for tkey in scene_tags:
                 bucket[tkey] = bucket.get(tkey, 0.0) + _tag_weight_multiplier(tkey)
+        return role_counts, display_names
+    for idx, ch in enumerate(chars):
+        raw_name = str(ch.get('name', '')).strip()
+        role = ''
+        if raw_name and not is_placeholder_character_name(raw_name):
+            role = raw_name
+        elif idx == 0 and folder_root and not is_placeholder_character_name(folder_root):
+            role = folder_root
+        elif idx < len(title_roles):
+            role = title_roles[idx]
+        if not role:
+            continue
+        rkey = role.casefold()
+        display_names.setdefault(rkey, role)
+        bucket = role_counts.setdefault(rkey, {})
+        slot_tags = [k for k, _ in _extract_feature_tags(ch)]
+        if idx == 0 and len(chars) <= 1 and len(slot_tags) < 3:
+            slot_tags = list(dict.fromkeys([*slot_tags, *scene_tags]))
+        for tkey in slot_tags:
+            bucket[tkey] = bucket.get(tkey, 0.0) + _tag_weight_multiplier(tkey)
+    return role_counts, display_names
+
+
+def _make_profiles(role_counts, display_names):
     total_roles = len(role_counts)
     if not total_roles:
         return {'roles': {}, 'idf': {}}
@@ -474,9 +522,90 @@ def build_character_prompt_profiles(store, exclude_image_id=None):
     return {'roles': roles, 'idf': idf}
 
 
+class NamingIndex:
+    """Keep features, not decoded snapshots, user drafts or image payloads."""
+    def __init__(self, version, rows, previous):
+        self.version = version
+        self.features = {}
+        self.named_roles = {}
+        self.counts = {}
+        self.names = {}
+        for row in rows:
+            iid = row['id']
+            signature = hash((row['title'], row['filename'], row['snapshot'], row['draft']))
+            entry = previous.features.get(iid) if previous else None
+            if not entry or entry[0] != signature:
+                snap = effective_image_snapshot(row)
+                counts, display = _role_contributions(row, snap)
+                parent = Path(row['filename']).parent.as_posix()
+                folder = '' if parent == '.' else parent
+                names = _row_named_characters(row, snap)
+                self.named_roles[iid] = names
+                root = folder.partition('/')[0].strip()
+                if not names and root and not is_placeholder_character_name(root):
+                    names = [root]
+                reference = {'id': iid, 'title': row['title'].strip(), 'folder': folder, 'characters': names}
+                entry = signature, counts, display, reference, _snapshot_tag_weights(snap)
+            else:
+                self.named_roles[iid] = previous.named_roles[iid]
+            self.features[iid] = entry
+            for key, counts in entry[1].items():
+                self.names.setdefault(key, {})[iid] = entry[2][key]
+                bucket = self.counts.setdefault(key, {})
+                for tag, freq in counts.items():
+                    bucket[tag] = bucket.get(tag, 0.0) + freq
+        self.display = {k: next(iter(names.values())) for k, names in self.names.items()}
+        self.all_profiles = _make_profiles(self.counts, self.display)
+        self.last_profiles = None, self.all_profiles
+
+    def profiles(self, exclude):
+        if exclude not in self.features or not self.features[exclude][1]:
+            return self.all_profiles
+        last_id, profiles = self.last_profiles
+        if last_id == exclude:
+            return profiles
+        # Exclude the target's own contribution before recomputing document
+        # frequency. Dropping only its nearest-neighbour hit would leak its name.
+        counts, display = self.counts.copy(), self.display.copy()
+        for key, contribution in self.features[exclude][1].items():
+            if len(self.names[key]) == 1:
+                del counts[key]
+                continue
+            display[key] = next(name for iid, name in self.names[key].items() if iid != exclude)
+            bucket = counts[key] = counts[key].copy()
+            for tag, freq in contribution.items():
+                bucket[tag] -= freq
+                if bucket[tag] < 1e-9:
+                    del bucket[tag]
+        profiles = _make_profiles(counts, display)
+        self.last_profiles = exclude, profiles
+        return profiles
+
+
+def naming_index(store):
+    # Concurrent workers share one build; never take this mutex under Store.lock.
+    with store._naming_lock:
+        with store.lock:
+            version = store.naming_version()
+            cached = store._naming_index
+            if cached and cached.version == version:
+                return cached
+            rows = naming_rows(store, for_index=True)
+        store._naming_index = NamingIndex(version, rows, cached)
+        return store._naming_index
+
+
+def build_character_prompt_profiles(store, exclude_image_id=None):
+    return naming_index(store).profiles(exclude_image_id)
+
+
 def match_prompt_role(slot_tags, profiles):
     roles = profiles.get('roles', {})
     idf = profiles.get('idf', {})
+    if 'aliases' in profiles:
+        for key, _ in slot_tags:
+            if key in profiles['aliases']:
+                return profiles['aliases'][key]
     if not roles or not slot_tags:
         return None
     keys = list(dict.fromkeys(k for k, _ in slot_tags))
@@ -504,14 +633,16 @@ def match_prompt_role(slot_tags, profiles):
     top_sim, _, top_name = scored[0]
     if top_sim < 0.25:
         return None
-    if len(scored) > 1 and scored[1][2].casefold() != top_name.casefold() and top_sim < scored[1][0] * 1.12:
+    # The organizer folds "Alice_May" and "alice may" into one name, so
+    # compare against the strongest *different* candidate, not a spelling variant.
+    key = _role_key if 'aliases' in profiles else str.casefold
+    runner_up = next((score for score, _, name in scored[1:] if key(name) != key(top_name)), None)
+    if runner_up is not None and top_sim < runner_up * 1.12:
         return None
     return top_name
 
 
 def _row_named_characters(row, snap):
-    parent = Path(row['filename']).parent.as_posix()
-    folder_root = '' if parent == '.' else parent.split('/')[0].strip()
     title_roles = _title_roles_hint(row['title'])
     names, seen = [], set()
     for ch in snap.get('characters', []) or []:
@@ -524,45 +655,28 @@ def _row_named_characters(row, snap):
             if nm.casefold() not in seen:
                 seen.add(nm.casefold())
                 names.append(nm)
-    if not names and folder_root and not is_placeholder_character_name(folder_root):
-        names.append(folder_root)
     return names
 
 
-def find_similar_named_references(store, snapshot, exclude_image_id=None, profiles=None, limit=3):
+def find_similar_named_references(store, snapshot, exclude_image_id=None, profiles=None, limit=3, *, index=None):
     if store is None:
         return []
+    index = index or naming_index(store)
     idf = (profiles or {}).get('idf', {})
     target_vec = _snapshot_tag_weights(snapshot, idf)
     if not target_vec:
         return []
-    rows = store.run('SELECT id, title, filename, snapshot FROM images')
     scored = []
-    for row in rows:
-        if exclude_image_id and row['id'] == exclude_image_id:
+    for iid, (_, _, _, reference, vector) in index.features.items():
+        if iid == exclude_image_id or not (reference['characters'] or reference['folder']):
             continue
-        try:
-            snap = effective_image_snapshot(store, row['id'], json.loads(row['snapshot']))
-        except Exception:
+        if vector.keys().isdisjoint(target_vec):
             continue
-        parent = Path(row['filename']).parent.as_posix()
-        folder = '' if parent == '.' else parent
-        named_chars = _row_named_characters(row, snap)
-        title = str(row['title']).strip()
-        is_named_ref = bool(named_chars or folder or _title_roles_hint(title))
-        if not is_named_ref:
-            continue
-        cand_vec = _snapshot_tag_weights(snap, idf)
+        cand_vec = {tag: weight * idf.get(tag, 1.0) for tag, weight in vector.items()}
         sim, distinct_shared = _cosine_similarity(target_vec, cand_vec)
         if sim < 0.28 or (len(distinct_shared) < 2 and len(target_vec) > 1):
             continue
-        scored.append((sim, len(distinct_shared), {
-            'id': row['id'],
-            'title': title,
-            'folder': folder,
-            'characters': named_chars,
-            'similarity': round(sim, 3),
-        }))
+        scored.append((sim, len(distinct_shared), dict(reference, similarity=round(sim, 3))))
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return [item[2] for item in scored[:limit]]
 
@@ -602,10 +716,11 @@ def resolve_prompt_characters_and_title(snapshot, profiles, folder=''):
 
 
 def library_naming_context(store, image_id, snapshot):
-    profiles = build_character_prompt_profiles(store, exclude_image_id=image_id)
-    effective_target = effective_image_snapshot(store, image_id, snapshot)
+    index = naming_index(store)
+    profiles = index.profiles(image_id)
+    effective_target = snapshot
     _, local_roles, _, slot_matches = resolve_prompt_characters(effective_target, profiles)
-    similar_refs = find_similar_named_references(store, effective_target, exclude_image_id=image_id, profiles=profiles, limit=3)
+    similar_refs = find_similar_named_references(store, effective_target, exclude_image_id=image_id, profiles=profiles, index=index)
     candidates = character_identity_candidates(effective_target)
     primary_hint = (candidates[0]['name'] if candidates
                     else (local_roles[0] if local_roles
@@ -749,3 +864,170 @@ def prompt_auto_title(snapshot, folder='', roles=None):
     if not title:
         raise ValueError('本图未保存可用的提示词或角色信息，无法按提示词命名')
     return title
+
+
+def _role_key(name):
+    return ' '.join(name.replace('_', ' ').casefold().split())
+
+
+def _validate_group_role(name):
+    if not isinstance(name, str) or not _role_key(name) or '/' in name or is_placeholder_character_name(name):
+        raise ValueError('请填写有效的单个角色名，不能使用占位名或路径')
+    return validate_folder_name(name)
+
+
+def sort_aliases(index, folders):
+    # Folder spelling can disambiguate an established name, but a folder alone
+    # (e.g. "night" or "待整理") is not evidence of a character's identity.
+    aliases = {_role_key(name): name for names in index.named_roles.values() for name in names}
+    for folder in folders:
+        name = folder.split('/')[-1]
+        if _role_key(name) in aliases:
+            aliases[_role_key(name)] = name
+    return aliases
+
+
+def _local_roles(row, index, aliases):
+    """Use the batch prompt matcher, but don't replace a named slot by similarity."""
+    snapshot = effective_image_snapshot(row)
+    chars = snapshot.get('characters', [])
+    explicit = character_identity_candidates(snapshot)
+    if not chars or len(explicit) < len(chars):
+        base = index.profiles(row['id'])
+        profiles = dict(base, aliases=aliases, roles={k: role for k, role in base['roles'].items()
+                                                      if _role_key(role['name']) in aliases})
+        matched, roles, _, _ = resolve_prompt_characters(snapshot, profiles)
+        if not chars and roles:
+            return snapshot, 0, roles[0], '历史特征匹配'
+        for candidate in explicit:
+            pos = candidate['index'] - 1
+            matched['characters'][pos] = chars[pos]
+        snapshot = matched
+    candidates = character_identity_candidates(snapshot)
+    if not candidates:
+        return snapshot, 0, '', ''
+    primary = candidates[0]
+    source = '提示词已含角色' if explicit and explicit[0] == primary else '历史特征匹配'
+    return snapshot, primary['index'] - 1, primary['name'], source
+
+
+def _sort_identity(match):
+    snapshot, primary, name, _ = match
+    return primary, name, [c['name'] for c in snapshot.get('characters', [])]
+
+
+def _preview_token(rows, ids, identities):
+    # Other groups can change the inferred slot without changing this row.
+    digest = hashlib.sha256()
+    for iid in ids:
+        row = rows[iid]
+        fields = [iid, row['filename'], row['title'], row['snapshot'], row['draft'], identities[iid]]
+        digest.update(json.dumps(fields, ensure_ascii=False).encode())
+    return digest.hexdigest()
+
+
+def preview_character_sort_groups(store, scope, ids, states, folders):
+    if scope not in ('all', 'selected', 'unclassified'):
+        raise ValueError('请选择有效的分组范围')
+    if scope == 'selected':
+        if not isinstance(ids, list) or any(not isinstance(iid, str) or not iid for iid in ids):
+            raise ValueError('请选择要预览的图片')
+        ids = list(dict.fromkeys(ids))
+    else:
+        ids = None
+    rows = {r['id']: r for r in naming_rows(store, ids, for_index=True)}
+    if ids is not None and len(rows) != len(ids):
+        raise ValueError('部分图片已删除，请刷新图库')
+    index = naming_index(store)
+    aliases = sort_aliases(index, folders)
+    subfolder_mode = store.get('archive_subfolder_mode', False)
+    existing = {name.casefold(): name for name in folders}
+    by_leaf = {}
+    for folder in folders:
+        by_leaf.setdefault(_role_key(folder.split('/')[-1]), []).append(folder)
+    groups, identities, unknown = {}, {}, {'image_ids': []}
+    for iid in (rows if ids is None else ids):
+        row, state = rows[iid], states.get(iid, {})
+        if scope == 'unclassified' and Path(row['filename']).parent != Path('.') and state.get('status') != 'unrecognized':
+            continue
+        match = _local_roles(row, index, aliases)
+        identities[iid] = _sort_identity(match)
+        _, _, name, source = match
+        if not name and state.get('status') == 'classified':
+            name, source = state.get('character', ''), '已有角色归档'
+        try:
+            validate_folder_name(name)
+            _validate_group_role(name.partition('/')[0])
+        except ValueError:
+            unknown['image_ids'].append(iid)
+            continue
+        key = _role_key(name)
+        if key not in groups:
+            role = name.partition('/')[0] if '/' in name else aliases.get(key, name)
+            original = name if '/' in name else role
+            preferred = store.character_folder({'characters': [{'name': original}]}, subfolder_mode)
+            target = existing.get(preferred.casefold())
+            if not target and '/' not in name:
+                target = existing.get(role.casefold())
+            if not target:
+                matches = by_leaf.get(key, [])
+                target = matches[0] if len(matches) == 1 else preferred
+            groups[key] = {'group_key': key, 'role_name': role, 'target_folder': target,
+                           'folder_exists': target.casefold() in existing, 'image_ids': [], 'sources': set()}
+        groups[key]['image_ids'].append(iid)
+        groups[key]['sources'].add(source)
+    for group in [*groups.values(), unknown]:
+        image_ids = group['image_ids']
+        group.update(count=len(image_ids), sample_ids=image_ids[:4], preview_token=_preview_token(rows, image_ids, identities))
+        if group is not unknown:
+            group['source_summary'] = ' / '.join(sorted(group.pop('sources')))
+    ordered = sorted(groups.values(), key=lambda g: (-g['count'], g['group_key']))
+    return {'groups': ordered, 'unrecognized': unknown,
+            'total': sum(g['count'] for g in ordered) + unknown['count']}
+
+
+def validate_character_sort_groups(groups):
+    if not isinstance(groups, list) or not groups:
+        raise ValueError('请至少选择一个角色分组')
+    seen = set()
+    for group in groups:
+        if not isinstance(group, dict):
+            raise ValueError('角色分组格式无效')
+        _validate_group_role(group.get('role_name'))
+        validate_folder_name(group.get('target_folder'))
+        if type(group.get('create_folder', False)) is not bool or type(group.get('rename_titles', True)) is not bool:
+            raise ValueError('新建文件夹和同步规范命名选项须为布尔值')
+        ids = group.get('image_ids')
+        if not isinstance(ids, list) or not ids or any(not isinstance(iid, str) or not iid for iid in ids):
+            raise ValueError('请为每个分组选择有效的图片')
+        if len(set(ids)) != len(ids) or seen.intersection(ids):
+            raise ValueError('图片选择重复，一张图片只能归入一组')
+        seen.update(ids)
+    return list(seen)
+
+
+def group_naming_plans(groups, rows, index, aliases):
+    for group in groups:
+        matches = {iid: _local_roles(rows[iid], index, aliases) for iid in group['image_ids']}
+        if 'preview_token' in group:
+            identities = {iid: _sort_identity(match) for iid, match in matches.items()}
+            if group['preview_token'] != _preview_token(rows, group['image_ids'], identities):
+                raise StaleNamingInput('分组预览后图片、角色匹配、位置或草稿已变化，请刷新后再整理')
+        for iid in group['image_ids']:
+            row = rows[iid]
+            snapshot, primary, name, _ = matches.pop(iid)
+            if not snapshot.get('characters'):
+                snapshot['characters'] = [{'name': '', 'positive': '', 'negative': '', 'centers': [{'x': 0.5, 'y': 0.5}]}]
+            slot = snapshot['characters'][primary]
+            if not ('/' in name and slot['name'].strip() == name and name.partition('/')[0] == group['role_name']):
+                slot['name'] = group['role_name']
+            original = json.loads(row['snapshot']).get('characters', [])
+            changes = []
+            for pos, ch in enumerate(snapshot['characters']):
+                before = original[pos]['name'].strip() if pos < len(original) else ''
+                if ch['name'].strip() != before:
+                    changes.append({'index': pos, 'before': before, 'after': ch['name']})
+            rename = group.get('rename_titles', True)
+            title = prompt_auto_title(snapshot) if rename else row['title']
+            yield {'row': row, 'folder': group['target_folder'], 'role': group['role_name'],
+                   'rename': rename, 'title': title, 'snapshot': snapshot, 'changes': changes}

@@ -21,7 +21,8 @@
     "artist-styles.css",
     "ui-tidy.css",
     "continuous-generation.css",
-    "app-guide.css"
+    "app-guide.css",
+    "gallery-organizer.css"
   ],
   "scripts": [
     [
@@ -123,6 +124,10 @@
     [
       "GALLERY_LAYOUT_JS",
       "gallery-layout.js"
+    ],
+    [
+      "GALLERY_ORGANIZER_JS",
+      "gallery-organizer.js"
     ],
     [
       "IMAGE_LINEAGE_JS",

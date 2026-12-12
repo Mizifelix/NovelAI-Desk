@@ -116,9 +116,13 @@ function refreshV2WorkspaceTabs(deletedIds=[]) {
 async function bindV2Workspace() {
   const stored=await api.workspace_tabs();
   for(const image of stored.images)rememberV2WorkspaceImage(image.id,image.title);
-  if(draftImageId){
-    const image=await api.image(draftImageId);v2WorkspaceCurrentImage={id:image.id,title:image.title};
-    if(!workflowActive&&stored.active!==draftImageId)rememberV2WorkspaceImage(image.id,image.title);
+  const id=draftImageId;
+  if(id){
+    const title=v2WorkspaceImages.get(id)?.title??(await api.image_titles([id]))[id];
+    if(title!==undefined&&id===draftImageId){
+      v2WorkspaceCurrentImage={id,title};
+      if(!workflowActive&&stored.active!==id)rememberV2WorkspaceImage(id,title);
+    }
   }
   const bar=document.createElement('nav');bar.id='v2WorkspaceBar';bar.tabIndex=-1;bar.className='v2-workspace-bar';bar.setAttribute('aria-label','图片与分镜工作区');
   const list=document.createElement('div');list.id='v2WorkspaceTabs';list.className='v2-workspace-tabs';list.setAttribute('role','tablist');list.setAttribute('aria-label','正在执行任务的图片');

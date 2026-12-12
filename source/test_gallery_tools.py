@@ -250,7 +250,7 @@ class GalleryToolsTests(unittest.TestCase):
 
     def test_character_automatic_rename_io_and_db_failure_is_atomic(self):
         iid,snapshot=self.named_fixture('角色 1');self.api.create_folder('殇/殇 + 变种')
-        before=self.api.image(iid);path=Path(before['path']);png=path.read_bytes();sidecar=path.with_suffix('.json');data=sidecar.read_bytes();unlink=Path.unlink
+        before=self.api.image(iid);path=Path(before['path']);png=path.read_bytes();sidecar=path.with_suffix('.json').resolve();data=sidecar.read_bytes();unlink=Path.unlink
         def fail(p,*args,**kwargs):
             if p==sidecar:raise PermissionError('original sidecar failure')
             return unlink(p,*args,**kwargs)
@@ -356,6 +356,128 @@ class GalleryToolsTests(unittest.TestCase):
         self.assertTrue(job['future'].result()['organized'])
         org_mock.assert_called_once()
         sort_mock.assert_not_called()
+
+    def test_naming_index_joins_drafts_once_reuses_vectors_and_excludes_current(self):
+        import image_naming as naming
+        iid, snapshot = self.named_fixture('角色 1')
+        store = self.api._store
+        edited = copy.deepcopy(snapshot)
+        edited['characters'][0]['name'] = '自定义甲'
+        self.api.save_draft(edited, iid, True)
+        original_extract = naming._role_contributions
+        def extract(*args):
+            self.assertFalse(store.lock._is_owned())
+            return original_extract(*args)
+        with patch.object(store, 'run', wraps=store.run) as queries, \
+             patch.object(naming, '_role_contributions', side_effect=extract) as extracted:
+            full = naming.build_character_prompt_profiles(store)
+            self.assertIn('自定义甲', full['roles'])
+            excluded = naming.build_character_prompt_profiles(store, iid)
+            self.assertNotIn('自定义甲', excluded['roles'])
+            self.assertIs(naming.build_character_prompt_profiles(store, iid), excluded)
+            self.assertEqual(naming.find_similar_named_references(store, snapshot, iid, excluded), [])
+            self.assertIn('自定义甲', naming.library_naming_context(store, self.ids[0], snapshot)['hint_text'])
+            self.assertEqual(extracted.call_count, len(self.ids) + 1)
+            self.assertEqual(sum('LEFT JOIN state' in call.args[0] for call in queries.call_args_list), 1)
+            self.assertFalse(any('SELECT value FROM state WHERE key=?' in call.args[0] for call in queries.call_args_list))
+            edited['characters'][0]['name'] = '自定义乙'
+            self.api.save_draft(edited, iid, True)
+            updated = naming.build_character_prompt_profiles(store)
+            self.assertIn('自定义乙', updated['roles'])
+            self.assertNotIn('自定义甲', updated['roles'])
+            self.assertEqual(extracted.call_count, len(self.ids) + 2)
+
+    def test_generated_naming_retains_only_a_receipt_and_reuses_folder_view(self):
+        import gallery_folders
+        from concurrent.futures import Future
+        with patch.object(gallery_folders, 'folder_listing', wraps=gallery_folders.folder_listing) as listing:
+            self.assertEqual(self.api._naming_folders(), self.api._naming_folders())
+            self.assertEqual(listing.call_count, 1)
+            self.api.create_folder('角色夹')
+            self.assertIn('角色夹', self.api._naming_folders())
+            self.assertEqual(listing.call_count, 2)
+        options = {'autoOrganize': True, 'mode': 'prompt', 'profileId': None,
+                   'selection': {'pid': 'offline', 'model': 'offline', 'reasoning': None}}
+        job = {'image_id': self.ids[0], 'request_id': 'generated', 'options': options, 'future': Future()}
+        with patch.object(self.api._ai, 'name_image', return_value={'title': '命名', 'folder': '角色夹'}), \
+             patch.object(self.api._ai, 'applied'):
+            self.api._run_generated_character_sort(job)
+        self.assertNotIn('data:image/', json.dumps(job['future'].result()))
+        self.assertEqual(set(job['future'].result()['image']), {'id', 'title', 'folder', 'path'})
+        job['future'] = Future()
+        with patch.object(self.api, 'ai_organize_image', side_effect=ValueError('offline error')):
+            self.api._run_generated_character_sort(job)
+        self.assertIsNone(job['future'].exception().__traceback__)
+
+    def test_batch_naming_no_original_readback_or_per_target_draft_queries(self):
+        import app
+        store = self.api._store
+        original_encode = app.image_with_snapshot
+        def encode(*args):
+            self.assertFalse(store.lock._is_owned())
+            return original_encode(*args)
+        with patch.object(self.api, 'image', side_effect=AssertionError('No Base64 result readback')), \
+             patch.object(app, 'image_with_snapshot', side_effect=encode), \
+             patch.object(store, 'run', wraps=store.run) as queries:
+            rows = self.api.batch_unify_name_images(self.ids, '批次', role_names='甲')['items']
+            self.assertEqual(sum('LEFT JOIN state' in call.args[0] for call in queries.call_args_list), 1)
+            self.assertFalse(any(any(str(arg).startswith('image_draft:') for arg in call.args[1])
+                                 for call in queries.call_args_list if len(call.args) > 1))
+            more = self.api.batch_auto_name_from_prompt(self.ids)['items']
+            self.assertEqual(len(more), len(rows))
+            for item in rows + more:
+                self.assertEqual(set(item), {'id', 'title', 'folder', 'path', 'renamed_roles', 'auto_archived_to', 'cleaned_folders'})
+            self.assertEqual([item['id'] for item in rows], self.ids)
+            for action in ('organize', 'name', 'character'):
+                result, _ = self.run_ai(action, self.ids[0], '目标')
+                self.assertEqual(set(result['image']), {'id', 'title', 'folder', 'path'})
+
+    def test_pending_naming_preserves_concurrent_draft_character_edit(self):
+        iid, snapshot = self.named_fixture('角色 1')
+        self.api.activate_image_draft(iid)
+        def suggestion(*args, **kwargs):
+            live = self.api.image_prompt_version_state(iid)
+            live['characters'][0]['name'] = '用户新名字'
+            self.api.save_draft(live, iid, True)
+            return {'title': '建议', 'folder': '新夹', 'characters': ['旧建议']}
+        result, _ = self.run_ai('organize', iid, '新夹', effect=suggestion)
+        self.assertFalse(result['organized'])
+        self.assertEqual(self.api.image_prompt_version_state(iid)['characters'][0]['name'], '用户新名字')
+        self.assertEqual(self.api.image(iid)['snapshot'], snapshot)
+        self.assertFalse((self.root / 'images' / '新夹').exists())
+
+    def test_pending_naming_rechecks_file_after_unlocked_encoding(self):
+        import app
+        iid = self.ids[0]
+        sidecar = self.paths[iid]['parameters.json']
+        original = app.image_with_snapshot
+        def encode(*args):
+            self.assertFalse(self.api._store.lock._is_owned())
+            sidecar.write_bytes(b'concurrent edit')
+            return original(*args)
+        with patch.object(app, 'image_with_snapshot', side_effect=encode):
+            result, _ = self.run_ai('name', iid, '')
+        self.assertFalse(result['renamed'])
+        self.assertEqual(sidecar.read_bytes(), b'concurrent edit')
+        self.assertEqual(self.api.image(iid)['title'], '图0')
+
+    def test_naming_updates_only_matching_draft_identity_and_original_name(self):
+        snapshot = dict(copy.deepcopy(self.draft), characters=[
+            {'name': '角色 1', 'core_id': 'A', 'positive': '', 'negative': ''},
+            {'name': '角色 2', 'core_id': 'B', 'positive': '', 'negative': ''}])
+        iid = self.api._store.archive(fixture(color='#001122')[0], '双人', snapshot, folder='')
+        live = self.api.activate_image_draft(iid)
+        live['characters'].reverse()
+        live['characters'][0]['name'] = '用户已改'
+        self.api.save_draft(live, iid, True)
+        result, _ = self.run_ai('organize', iid, '目标', effect=lambda *args, **kwargs: {
+            'title': '双人新名', 'folder': '目标', 'characters': ['甲', '乙']})
+        self.assertTrue(result['organized'])
+        self.assertEqual([change['core_id'] for change in result['role_changes']], ['A', 'B'])
+        self.assertEqual([change['prompt_revision'] for change in result['role_changes']], [1, 1])
+        roles = self.api.image_prompt_version_state(iid)['characters']
+        self.assertEqual([c['core_id'] for c in roles], ['B', 'A'])
+        self.assertEqual([c['name'] for c in roles], ['用户已改', '甲'])
 
     def test_prompt_matching_names_all_characters_titles_and_archives_existing_first_folder(self):
         self.api.create_folder('殇')
@@ -542,6 +664,264 @@ class GalleryToolsTests(unittest.TestCase):
         auto=self.api.auto_name_image_from_prompt(follow,cleanup_empty=True)
         self.assertEqual(auto['snapshot']['characters'][0]['name'],'星见')
         self.assertEqual(auto['folder'],'星见')
+
+
+    def test_smart_sort_preview_scopes_profiles_aliases_and_no_writes(self):
+        store = self.api._store
+        self.api.create_folder('作品/Alice May')
+        ref = dict(copy.deepcopy(DEFAULT), characters=[{
+            'name': 'Alice May', 'positive': 'pearl braid, crimson eyes, ivory dress', 'negative': ''}])
+        reference = store.archive(fixture(color='#182103')[0], '参考', ref, folder='作品/Alice May')
+        ids = []
+        for i, name in enumerate(['ALICE_MAY', 'Alice May', 'alice may', '角色 1', '人物 1']):
+            draft = copy.deepcopy(ref)
+            draft['characters'][0]['name'] = name
+            if i == 3:
+                draft['characters'][0]['positive'] = '1.4::alice_may::'
+            draft['characters'].append({'name': '次角', 'positive': '', 'negative': ''})
+            ids.append(store.archive(fixture(color=f'#34341{i}')[0], '双人', draft, folder=''))
+        labeled = store.archive(fixture(color='#845236')[0], '未识别',
+                                dict(copy.deepcopy(DEFAULT), characters=[{'name': '清姬', 'positive': 'tea room',
+                                                                         'negative': ''}]), folder='作品')
+        self.api._record_character_sort(labeled, {'status': 'unrecognized', 'message': '待识别'})
+        versions = store.gallery_versions()
+        with patch.object(self.api._ai, 'name_image', side_effect=AssertionError('must stay offline')), \
+             patch.object(Path, 'read_bytes', side_effect=AssertionError('no original or thumbnail reads')):
+            preview = self.api.preview_character_sort_groups()
+            selected = self.api.preview_character_sort_groups('selected', [ids[4], ids[3], ids[4]])
+            everything = self.api.preview_character_sort_groups('all')
+        self.assertEqual(store.gallery_versions(), versions)
+        self.assertEqual(preview['total'], 9)
+        self.assertEqual([g['count'] for g in preview['groups']], [5, 1])
+        alice, other = preview['groups']
+        self.assertEqual((alice['role_name'], alice['target_folder'], alice['folder_exists']),
+                         ('Alice May', '作品/Alice May', True))
+        self.assertEqual(set(alice['image_ids']), set(ids))
+        self.assertEqual(alice['sample_ids'], alice['image_ids'][:4])
+        self.assertIn('提示词已含角色', alice['source_summary'])
+        self.assertIn('历史特征匹配', alice['source_summary'])
+        self.assertEqual(other['image_ids'], [labeled])
+        self.assertFalse(other['folder_exists'])
+        self.assertEqual(other['target_folder'], '清姬')
+        self.assertEqual(set(preview['unrecognized']['image_ids']), set(self.ids))
+        self.assertEqual(preview['unrecognized']['count'], 3)
+        self.assertIn(reference, everything['groups'][0]['image_ids'])
+        self.assertEqual(selected['groups'][0]['image_ids'], [ids[4], ids[3]])
+        self.assertEqual(self.api.preview_character_sort_groups('selected', [])['total'], 0)
+        self.assertFalse((self.root / 'images/清姬').exists())
+
+    def test_smart_sort_preserves_existing_two_level_role_and_respects_subfolder_mode(self):
+        iid, original = self.named_fixture('殇/变种', '#682183')
+        self.api.create_folder('殇/变种')
+        self.api.set_archive_subfolder_mode(False)
+        flat, = self.api.preview_character_sort_groups('selected', [iid])['groups']
+        self.assertEqual((flat['role_name'], flat['target_folder'], flat['folder_exists']), ('殇', '殇_变种', False))
+        self.api.set_archive_subfolder_mode(True)
+        layered, = self.api.preview_character_sort_groups('selected', [iid])['groups']
+        self.assertEqual((layered['role_name'], layered['target_folder'], layered['folder_exists']), ('殇', '殇/变种', True))
+        result = self.api.apply_character_sort_groups([layered])
+        self.assertEqual(result['role_updated'], 0)
+        self.assertEqual(self.api.image(iid)['snapshot'], original)
+        self.assertEqual(self.api.image(iid)['folder'], '殇/变种')
+        with self.assertRaises(ValueError):
+            self.api.apply_character_sort_groups([dict(layered, role_name='其他/任意')])
+
+    def test_smart_sort_ignores_plain_folders_and_rechecks_first_matching_slot(self):
+        store = self.api._store
+        store.archive(fixture(color='#849662')[0], '风景', self.draft, folder='待整理')
+        self.api.create_folder('night')
+        scene = store.archive(fixture(color='#686811')[0], '夜景', dict(self.draft, positive='night'), folder='')
+        unknown = self.api.preview_character_sort_groups('selected', [scene, *self.ids])
+        self.assertEqual(unknown['unrecognized']['count'], 4)
+        draft = dict(self.draft, characters=[
+            {'name': '角色 1', 'positive': '蓝', 'negative': ''},
+            {'name': '甲', 'positive': '', 'negative': ''}])
+        iid = store.archive(fixture(color='#224468')[0], '双人', draft, folder='')
+        before, = self.api.preview_character_sort_groups('selected', [iid])['groups']
+        self.assertEqual(before['role_name'], '甲')
+        self.api.apply_character_sort_groups([dict(image_ids=[scene], role_name='蓝', target_folder='蓝', create_folder=True)])
+        after, = self.api.preview_character_sort_groups('selected', [iid])['groups']
+        self.assertEqual(after['role_name'], '蓝')
+        self.assertNotEqual(before['preview_token'], after['preview_token'])
+        with self.assertRaisesRegex(ValueError, '角色匹配'):
+            self.api.apply_character_sort_groups([dict(before, create_folder=True)])
+        self.assertEqual(self.api.image(iid)['snapshot'], draft)
+        self.assertFalse(store.folder_path('甲').exists())
+
+    def test_smart_sort_apply_multiple_groups_metadata_cleanup_and_safe_numbering(self):
+        store = self.api._store
+        self.api.create_folder('旧夹/子夹')
+        store.move_images(self.ids, '旧夹/子夹')
+        self.api.create_folder('甲')
+        store.put('removed_gallery_folders_v1', ['作品', '作品/乙', '别处'])
+        store.put('gallery_folder_redirects_v1', {'作品': '', '作品/乙': '', '别处': '甲'})
+        self.api._record_character_sort(self.ids[2], {'status': 'unrecognized', 'message': '待识别'})
+        folder = self.root / 'images/甲'
+        occupied = folder / '甲 · gallery batch fixture.json'
+        occupied.write_bytes(b'keep')
+        groups = [dict(role_name='甲', image_ids=self.ids[:2], target_folder='甲', create_folder=False, rename_titles=True),
+                  dict(role_name='乙', image_ids=self.ids[2:], target_folder='作品/乙', create_folder=True, rename_titles=False)]
+        self.api.activate_image_draft(self.ids[0])
+        with patch.object(self.api._ai, 'name_image', side_effect=AssertionError('must stay offline')), \
+             patch('os.link', side_effect=OSError('exFAT')):
+            result = self.api.apply_character_sort_groups(groups, True)
+        self.assertEqual([result[k] for k in ('updated', 'archived', 'role_updated')], [3, 3, 3])
+        self.assertEqual(result['cleaned_folders'], ['旧夹/子夹', '旧夹'])
+        self.assertEqual([item['title'] for item in result['items']],
+                         ['甲 · gallery batch fixture（2）', '甲 · gallery batch fixture（3）', '图2'])
+        self.assertEqual(occupied.read_bytes(), b'keep')
+        self.assertEqual(store.get('removed_gallery_folders_v1', []), ['别处', '旧夹/子夹', '旧夹'])
+        self.assertNotIn('作品/乙', store.get('gallery_folder_redirects_v1', {}))
+        self.assertEqual(self.api.ai_unrecognized_image_targets(), [])
+        self.assertEqual(store.get('draft', {})['characters'][0]['name'], '甲')
+        self.assertIsNone(store.get('image_draft:' + self.ids[1], None))
+        self.assertEqual(store.get('draft_image_id', None), self.ids[0])
+        for pos, item in enumerate(result['items']):
+            iid = self.ids[pos]
+            image = self.api.image(iid)
+            self.assertEqual(image['folder'], '甲' if pos < 2 else '作品/乙')
+            self.assertEqual(image['snapshot']['characters'][0]['name'], '甲' if pos < 2 else '乙')
+            self.assertEqual(image['snapshot']['positive'], self.draft['positive'])
+            self.assertEqual(item['character_sort']['status'], 'classified')
+            self.assertFalse(item['character_sort']['request_sent'])
+            self.assertNotIn('snapshot', item)
+            path = Path(item['path'])
+            with Image.open(path) as png:
+                meta = json.loads(png.info['NovelAI Desk'])
+            sidecar = json.loads(path.with_suffix('.json').read_text('utf-8'))
+            self.assertEqual(sidecar['sha256'], iid)
+            for key in ('snapshot', 'title'):
+                self.assertEqual(image[key], sidecar[key])
+                self.assertEqual(image[key], meta[key])
+        repeated = self.api.apply_character_sort_groups(groups)
+        self.assertEqual([item['path'] for item in repeated['items']], [item['path'] for item in result['items']])
+        self.assertEqual([repeated['archived'], repeated['role_updated']], [0, 0])
+        self.assertFalse(list(self.root.glob('.organize-*')))
+
+    def test_smart_sort_first_effective_role_and_draft_identity_protection(self):
+        snapshot = dict(copy.deepcopy(DEFAULT), characters=[
+            {'name': '角色 1', 'core_id': 'X', 'positive': '', 'negative': ''},
+            {'name': '甲', 'core_id': 'A', 'positive': 'silver hair', 'negative': '帽子'},
+            {'name': '乙', 'core_id': 'B', 'positive': '', 'negative': ''}])
+        iid = self.api._store.archive(fixture(color='#123abc')[0], '原图', snapshot, folder='')
+        live = self.api.activate_image_draft(iid)
+        live['characters'].reverse()
+        live['characters'][1]['name'] = '手动新名'
+        self.api.save_draft(live, iid, True)
+        group, = self.api.preview_character_sort_groups('selected', [iid])['groups']
+        self.assertEqual(group['role_name'], '甲')
+        changed = dict(group, role_name='甲改', target_folder='作品/甲改', create_folder=True)
+        result = self.api.apply_character_sort_groups([changed])
+        self.assertTrue(result['items'][0]['title'].startswith('甲改、乙 · '))
+        self.assertEqual(result['items'][0]['renamed_roles'][0]['core_id'], 'A')
+        snapshot['characters'][1]['name'] = '甲改'
+        self.assertEqual(self.api.image(iid)['snapshot'], snapshot)
+        self.assertEqual([c['name'] for c in self.api.image_prompt_version_state(iid)['characters']],
+                         ['乙', '手动新名', '角色 1'])
+
+    def test_smart_sort_boundaries_and_stale_preview_are_non_destructive(self):
+        store = self.api._store
+        group = dict(role_name='甲', image_ids=self.ids[:1], target_folder='甲', create_folder=True)
+        for scope, ids in [('bad', None), ('selected', None), ('selected', ['missing']), ('selected', [1])]:
+            with self.subTest(scope=scope, ids=ids), self.assertRaises(ValueError):
+                self.api.preview_character_sort_groups(scope, ids)
+        for data in [[], None, [None], [{}], [group, group], [dict(group, image_ids=[*self.ids, 'missing'])],
+                     [dict(group, image_ids=[])], [dict(group, image_ids=[1])], [dict(group, rename_titles=1)],
+                     [dict(group, create_folder='yes')], [dict(group, target_folder='a/b/c')],
+                     [dict(group, target_folder='../目标')], [dict(group, target_folder='a/CON')]]:
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                self.api.apply_character_sort_groups(data)
+        for role in ['', None, '角色 1', '未知', 'x' * 65, 'NUL', 'a/b', 'a\\b', 'hi?', 'a.', 'a\n']:
+            with self.subTest(role=role), self.assertRaises(ValueError):
+                self.api.apply_character_sort_groups([dict(group, role_name=role)])
+        with self.assertRaises(FileNotFoundError):
+            self.api.apply_character_sort_groups([dict(group, create_folder=False)])
+        with self.assertRaises(ValueError):
+            self.api.apply_character_sort_groups([group], 1)
+        preview = self.api.preview_character_sort_groups('selected', self.ids[:1])['unrecognized']
+        self.api.rename_image(self.ids[0], '手工修改')
+        with self.assertRaisesRegex(ValueError, '预览后'):
+            self.api.apply_character_sort_groups([dict(group, preview_token=preview['preview_token'])])
+        self.assertEqual(self.api.image(self.ids[0])['title'], '手工修改')
+        self.assertFalse(store.folder_path('甲').exists())
+        self.assertEqual(self.api._image_actions, set())
+
+    def test_smart_sort_rollback_restores_all_groups_without_in_place_writes(self):
+        store = self.api._store
+        groups = [dict(role_name=name, target_folder='系列/' + name, create_folder=True, image_ids=[iid])
+                  for iid, name in zip(self.ids, ('甲', '乙', '丙'))]
+        before = {path: path.read_bytes() for pair in self.paths.values() for path in pair.values()}
+        write_bytes = Path.write_bytes
+        def check_write(path, data):
+            self.assertNotIn(path, before, 'a shared hard link must never be overwritten')
+            return write_bytes(path, data)
+        store.put('removed_gallery_folders_v1', ['系列'])
+        versions = store.gallery_versions()
+        rename = Path.rename
+        def fail(source, dest):
+            if dest.parent.name == '乙' and dest.suffix == '.json':
+                raise PermissionError('offline sidecar denied')
+            return rename(source, dest)
+        with patch.object(Path, 'rename', fail), patch.object(Path, 'write_bytes', check_write), \
+             patch('os.link', side_effect=OSError('exFAT')), \
+             self.assertRaisesRegex(PermissionError, 'sidecar denied'):
+            self.api.apply_character_sort_groups(groups, True)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        store.run("""CREATE TRIGGER fail_second BEFORE UPDATE OF title ON images WHEN OLD.title='图1'
+                     BEGIN SELECT RAISE(ABORT,'second group denied'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'second group denied'):
+            self.api.apply_character_sort_groups(groups, True)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertEqual(store.gallery_versions(), versions)
+        self.assertEqual(store.get('removed_gallery_folders_v1', []), ['系列'])
+        self.assertEqual(self.api.character_sort_statuses(), {})
+        self.assertEqual(self.api._image_actions, set())
+        self.assertFalse((self.root / 'images/系列').exists())
+        self.assertFalse(list(self.root.glob('.organize-*')))
+
+    def test_smart_sort_rechecks_sidecar_after_unlocked_encoding(self):
+        import app
+        original = app.image_with_snapshot
+        target = self.paths[self.ids[-1]]['parameters.json']
+        def encode(*args):
+            self.assertFalse(self.api._store.lock._is_owned())
+            result = original(*args)
+            if args[-1].endswith('（3）'):
+                target.write_bytes(b'manual change')
+            return result
+        group = dict(role_name='甲', target_folder='甲', image_ids=self.ids, create_folder=True)
+        with patch.object(app, 'image_with_snapshot', side_effect=encode), self.assertRaisesRegex(ValueError, '已变化'):
+            self.api.apply_character_sort_groups([group])
+        self.assertEqual(target.read_bytes(), b'manual change')
+        self.assertTrue(all(path.exists() for pair in self.paths.values() for path in pair.values()))
+        self.assertFalse((self.root / 'images/甲').exists())
+        self.assertFalse(list(self.root.glob('.organize-*')))
+
+    def test_smart_sort_busy_image_and_cleanup_failure_preserve_entire_batch(self):
+        from image_processing import claim_image_action, ImageActionBusy
+        store = self.api._store
+        self.api.create_folder('来源/一')
+        store.move_images(self.ids, '来源/一')
+        self.api.set_archive_folder('来源/一')
+        self.api.set_gallery_folder('来源/一')
+        self.api.set_auto_cleanup_empty_folders(True)
+        group = dict(role_name='甲', target_folder='新夹/甲', image_ids=self.ids, create_folder=True)
+        with claim_image_action(self.api, self.ids[1]):
+            with self.assertRaises(ImageActionBusy):
+                self.api.apply_character_sort_groups([group])
+            self.assertEqual(self.api._image_actions, {self.ids[1]})
+        source = self.root / 'images/来源/一'
+        before = {path: path.read_bytes() for path in source.iterdir()}
+        store.run("""CREATE TRIGGER fail_cleanup BEFORE INSERT ON state
+                     WHEN NEW.key='gallery_pinned_folders_v1' BEGIN SELECT RAISE(ABORT,'cleanup denied'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'cleanup denied'):
+            self.api.apply_character_sort_groups([group])
+        self.assertEqual({path: path.read_bytes() for path in source.iterdir()}, before)
+        self.assertEqual(store.get('archive_folder', None), '来源/一')
+        self.assertEqual(store.get('gallery_folder', None), '来源/一')
+        self.assertEqual(self.api._image_actions, set())
+        self.assertFalse((self.root / 'images/新夹').exists())
+        self.assertFalse(list(self.root.glob('.organize-*')))
 
 
 if __name__ == '__main__':
