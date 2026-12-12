@@ -754,9 +754,11 @@ class AppTests(unittest.TestCase):
         self.api.create_folder('分类/空')
         draft = dict(DEFAULT, characters=[{'name': ' Alice '}, {'name': 'Alice'}])
         iid = store.archive(self.data, '测试', draft, '分类')
+        # The Windows runner may expose TEMP through a short (8.3) path.
+        image_root = (self.root / 'images').resolve()
         visits = []
         def visit(path):
-            visits.append(path.relative_to(self.root / 'images').as_posix())
+            visits.append(path.relative_to(image_root).as_posix())
             return scandir(path)
         with patch('gallery_folders.scandir', visit), patch.object(Path, 'read_bytes', side_effect=AssertionError('metadata only')), \
                 patch.object(store, 'run', wraps=store.run) as sql:
