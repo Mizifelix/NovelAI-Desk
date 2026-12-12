@@ -95,6 +95,10 @@
         return {images:(full?rows:rows.slice(0,150)).map(({thumb,image,snapshot,...row})=>full?{lineage:{generation:0},...row}:row),hasMore:!full&&rows.length>150,
           folders:folderRows(),lineages:fixtureLineages(),characters:[{name:'角色甲',count:2}]};
       },
+      gallery_previews:async (ids,edge)=>{
+        if(ids.length>4||![384,512,768,1024,1280].includes(edge))throw new Error('invalid preview batch');
+        return Object.fromEntries(ids.map(id=>[id,thumb]));
+      },
       image_lineage_thumbnails:async ids=>{
         calls.push(['thumbs',ids]);
         return Object.fromEntries(ids.map(id=>[id,thumb]));
@@ -1101,8 +1105,13 @@
     $('starterStepBack').click();
     ok(!document.querySelector('.starter-highlight')&&JSON.stringify(draft)===guideDraft76&&document.body.className===guideLayout76,'guide leaves workspace and draft intact');
     $('appGuideStart').click();
+    $('studyContinuous').click();
+    ok($('studyRounds').disabled&&$('studyBudget').disabled&&$('studyPatience').disabled&&!$('studyBatch').disabled&&$('studyPlanSummary').textContent.includes('无累计点数上限'),'continuous mode is explicit and still limits each round');
+    $('studyContinuous').click();
+    ok(!$('studyRounds').disabled&&!$('studyBudget').disabled&&!$('studyPatience').disabled,'finite controls restored');
     $('studyRounds').value='20';$('studyBatch').value='4';$('studyBatch').dispatchEvent(new Event('input',{bubbles:true}));
-    ok($('studyPlanSummary').textContent.includes('80 张')&&$('studyPlanSummary').classList.contains('error')&&$('studyRounds').value==='20','live plan explains limit without clamping');
+    ok($('studyPlanSummary').textContent.includes('80 张')&&!$('studyPlanSummary').classList.contains('error')&&$('studyRounds').value==='20','multi-round plans can exceed 50 total images');
+    ok(!$('studyAutoStart').closest('details')&&$('studyAutoStart').classList.contains('primary'),'auto start is exposed before manual analysis');
     $('studyRounds').value='4';$('studyBatch').value='1';$('studyBatch').dispatchEvent(new Event('input',{bubbles:true}));
     ok($('studyPlanSummary').textContent.includes('12 次')&&$('studyBudget').value==='100'&&$('studyPatience').value==='2','study estimate matches original defaults');
     $('appGuideSearch').value='并发';$('appGuideSearch').oninput();
@@ -2123,7 +2132,10 @@
       within($('chatPanel'),'chat panel '+mode);within(quickBar,'quick bar '+mode);
       if(mode==='normal'){
         setChatConversationListOpen(false);
-        ok(!shown($('chatNew'))&&!shown($('chatNewReplaceOldToggle')),'new chat actions start folded with the list');
+        ok(shown($('chatNew'))&&!shown($('chatNewReplaceOldToggle')),'new chat is directly accessible; replacement stays folded');
+        const left=$('chatConversationToggle').getBoundingClientRect(),right=$('chatNew').getBoundingClientRect();
+        const divider=document.querySelector('.chat-conversation-divider').getBoundingClientRect();
+        ok(left.right<divider.left&&divider.right<right.left&&Math.abs(left.top-right.top)<1,'new chat is right of the separated picker');
         $('chatConversationToggle').click();
         ok(shown($('chatConversationList'))&&$('chatConversationToggle').getAttribute('aria-expanded')==='true','conversation menu opens actions and history');
       }
@@ -2132,7 +2144,8 @@
       for(const [i,node] of controls.entries()){
         hitVisible(node,'new window control '+mode+' '+node.id);
         if(node.tagName!=='SELECT')ok(node.scrollWidth<=node.clientWidth+1,'new window label unclipped '+node.id+' '+mode);
-        if(i)ok(boxes[i].left>=boxes[i-1].right&&Math.abs(boxes[i].top-boxes[i-1].top)<1,'window controls on one non-overlapping line '+mode+' '+node.id);
+        if(i&&mode!=='normal')ok(boxes[i].left>=boxes[i-1].right&&Math.abs(boxes[i].top-boxes[i-1].top)<1,'window controls on one non-overlapping line '+mode+' '+node.id);
+        if(i&&mode==='normal')ok(boxes[i].top>=boxes[i-1].bottom,'replacement setting below the direct action');
       }
       const newToggle=controls.find(node=>node.classList.contains('chat-new-replace-toggle'));
       for(const state of [true,false]){
@@ -2492,6 +2505,19 @@
       const after=previewPosition();
       ok(selected.id==='nav-52'&&$('previewImage').dataset.galleryId==='nav-52'&&!$('previewDelete').disabled&&previewScale===1.4&&Math.abs(position.px-after.px)<.003&&Math.abs(position.py-after.py)<.003,'consecutive decoded swaps keep zoom and normalized viewport center');
       $('previewFit').click();ok(previewFit&&previewScale<1,'explicit fit restores full image');
+      HTMLImageElement.prototype.decode=function(){
+        return new Promise(resolve=>{unlockDecode=resolve;});
+      };
+      const returning=stepImagePreview(-1);await settle();
+      HTMLImageElement.prototype.decode=decode;
+      ok(switchingImage&&$('previewDelete').disabled,'previous frame still decoding before click');
+      $('previewImage').click();
+      ok(!$('imagePreviewDialog').open,'click closes preview synchronously during navigation');
+      await settle();
+      ok(!switchingImage&&!document.querySelector('.editor').inert&&draftImageId==='nav-51','return releases decode wait without losing the selected draft');
+      openImagePreview();const reopened=$('previewImage');
+      unlockDecode();await returning;await settle();
+      ok($('imagePreviewDialog').open&&$('previewImage')===reopened&&reopened.dataset.galleryId==='nav-51','late decode cannot replace a reopened preview');
       await closeDeleteDialog($('imagePreviewDialog'));
       for(const im of previewFixtures)im.image=thumb;
       invalidateGalleryImages(previewFixtures.map(im=>im.id));

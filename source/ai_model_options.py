@@ -39,13 +39,18 @@ def resolve_auto_profile(profile, metadata):
     return profile
 
 
+def _declared(items, key, allowed):
+    # Some relays return a string list rather than the upstream object list.
+    if not isinstance(items, list):
+        raise ValueError('模型档位声明须为列表')
+    values = [item.get(key) if isinstance(item, dict) else item for item in items]
+    return [value for value in values if value in allowed]
+
+
 def openai_capabilities(model):
-    efforts = [item['effort'] for item in model['supported_reasoning_levels']
-               if item['effort'] in EFFORTS]
-    modes = [value for value in model.get('supported_reasoning_modes', [])
-             if value in ('standard', 'pro')]
-    speeds = [item['id'] for item in model.get('service_tiers', [])
-              if item['id'] in ('priority', 'fast', 'ultrafast', 'flex')]
+    efforts = _declared(model['supported_reasoning_levels'], 'effort', EFFORTS)
+    modes = _declared(model.get('supported_reasoning_modes', []), 'id', ('standard', 'pro'))
+    speeds = _declared(model.get('service_tiers', []), 'id', ('priority', 'fast', 'ultrafast', 'flex'))
     return {'modes': ['default', *dict.fromkeys(modes)],
             'efforts': ['default', *dict.fromkeys(efforts)],
             'speeds': ['default', *dict.fromkeys(speeds)]}
@@ -109,6 +114,10 @@ def external_capabilities(profile, model, metadata):
         if urlsplit(profile['base_url']).hostname == 'api.anthropic.com' and _claude_family(
                 model, ('claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-2')):
             result['speeds'].append('fast')
+    if provider in ('grok', 'claude') and metadata.get('service_tiers'):
+        tier = 'priority' if provider == 'grok' else 'fast'
+        if tier not in result['speeds'] and _declared(metadata['service_tiers'], 'id', (tier,)):
+            result['speeds'].append(tier)
     if provider == 'grok' and metadata.get('effort'):
         result['efforts'] = ['default', *[level for level in metadata['effort']['supported_levels'] if level in EFFORTS]]
         if model in known:

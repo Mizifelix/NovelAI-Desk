@@ -39,6 +39,35 @@ def _get(url, limit, timeout=60):
     return data
 
 
+_V45 = re.compile(r'(?:novelai|nai|version|v)[\s_-]*(?:diffusion[\s_-]*)?4[._\s-]*5(?!\d)|(?<![\d.])4[._-]5(?!\d)', re.I)
+
+
+def is_v45(*values):
+    return any(_V45.search(str(value)) for value in values if value)
+
+
+def fit_study_thumbnail(sample, budget):
+    """Fit a copy of a website preview into this round's share. Never modify the cached original."""
+    if sample['size'] <= budget:
+        return sample
+    import base64
+    import io
+    from PIL import Image
+    from ai_attachments import decode_attachment
+    with Image.open(io.BytesIO(base64.b64decode(sample['data'], validate=True))) as source:
+        preview = source.convert('RGB')
+        while True:
+            out = io.BytesIO()
+            preview.save(out, format='JPEG', quality=88, optimize=True)
+            size = out.tell()
+            edge = max(preview.size)
+            if size <= budget or edge <= 128:
+                break
+            side = max(128, int(edge * (budget / size) ** .5 * .96))
+            preview.thumbnail((side, side), Image.Resampling.LANCZOS)
+    return decode_attachment('style.jpg', out.getvalue()) if size < sample['size'] else sample
+
+
 def parse_image_url(url):
     if isinstance(url, str) and EXTERNAL_RE.fullmatch(url):
         return 'external', url.split('?', 1)[0]
@@ -58,6 +87,7 @@ class QuickTagCatalog:
         self.pointer = None
         self.pointer_time = 0
         self.indexes = {}
+        self.study_thumbnails = {}
         self.community_index = None
         self.community_time = 0
         self.external_index = None
@@ -127,9 +157,19 @@ class QuickTagCatalog:
                     raise ValueError('法典图鉴目录编号格式不正确')
                 aliases.update({value: codex['id'] for value in ids})
             self.indexes.clear()
-            self.pointer = {'release': pointer['release'], 'root': root, 'aliases': aliases}
+            self.study_thumbnails.clear()
+            self.pointer = {'release': pointer['release'], 'root': root, 'aliases': aliases, 'catalogs': codexes}
             self.pointer_time = time.time()
         return self.pointer
+
+    def study_catalogs(self):
+        # The release contains canonical IDs and aliases for moved packs. Load each real index once.
+        with self.lock:
+            rows = self._release()['catalogs']
+            ids = dict.fromkeys(c['id'] for c in rows if not is_v45(
+                c['id'], c.get('name'), c.get('label'), c.get('title'), c.get('model'), c.get('version')))
+            ids['community'] = None
+            return tuple(ids)
 
     def _index(self, codex):
         if codex == 'community':
@@ -270,6 +310,31 @@ class QuickTagCatalog:
             else:
                 result[item['id']] = {'category': 'legacy' if source.startswith(legacy_prefixes) else 'pending', 'mode': 'auto'}
         return result
+
+    def study_thumbnail(self, url):
+        import io
+        from PIL import Image, ImageOps
+        from ai_attachments import decode_attachment
+
+        with self.lock:
+            if url in self.study_thumbnails:
+                return self.study_thumbnails[url]
+        data = self.fetch_image(url)
+        with Image.open(io.BytesIO(data)) as source:
+            if source.width * source.height > 40_000_000:
+                raise ValueError('法典例图超过 4000 万像素')
+            source.thumbnail((448, 448), Image.Resampling.LANCZOS)
+            rgba = ImageOps.exif_transpose(source).convert('RGBA')
+            clean = Image.new('RGB', rgba.size, 'white')
+            clean.paste(rgba, mask=rgba.getchannel('A'))
+            output = io.BytesIO()
+            clean.save(output, format='PNG')
+        sample = decode_attachment('style.png', output.getvalue())
+        with self.lock:
+            self.study_thumbnails[url] = sample
+            if len(self.study_thumbnails) > 16:
+                self.study_thumbnails.pop(next(iter(self.study_thumbnails)))
+        return sample
 
     def fetch_image(self, url):
         found = self._find(url)

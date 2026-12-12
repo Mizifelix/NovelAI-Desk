@@ -76,6 +76,10 @@ def _transient(error):
             or isinstance(cause, ssl.SSLError) and getattr(cause, 'reason', None) == 'UNEXPECTED_EOF_WHILE_READING')
 
 
+class UnsentConnectionError(RuntimeError):
+    """Transient failure before the origin request could be sent."""
+
+
 def _network_error(error, request, reading):
     cause = _cause(error)
     host = urllib.parse.urlsplit(request.full_url).hostname
@@ -102,6 +106,8 @@ def _network_error(error, request, reading):
     setup_attempts = getattr(cause, '_connection_setup_attempts', 0)
     if setup_attempts:
         detail += '已尝试建立连接 ' + str(setup_attempts) + ' 次；请求尚未发送。'
+        if not reading and _transient(cause):
+            return UnsentConnectionError(detail)
     elif request.get_method() not in ('GET', 'HEAD'):
         detail += '请求可能已送达，未自动重复提交，避免重复计费。'
     return RuntimeError(detail)

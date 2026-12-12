@@ -199,24 +199,85 @@ def _research_codex_exe():
         raise ValueError('本机 Codex 接入需要 Windows 版客户端')
     desktop = Path(os.environ['LOCALAPPDATA']) / 'OpenAI/Codex/bin'
     npm = Path(os.environ['APPDATA']) / 'npm/node_modules/@openai/codex'
+    binaries = []
     for root, pattern in ((desktop, '*/codex.exe'),
                           (npm, 'node_modules/@openai/codex-win32-*/vendor/*-pc-windows-msvc/*/codex.exe')):
-        binaries = [p for p in root.glob(pattern) if p.is_file() and p.resolve() == p]
-        if binaries:
-            return max(binaries, key=lambda p: p.stat().st_mtime_ns)
-    raise ValueError('未找到本机 Codex，请安装或更新 Windows 版 Codex 或官方 npm 版 CLI 并先登录')
+        binaries.extend(p for p in root.glob(pattern) if p.is_file() and p.resolve() == p)
+    if not binaries:
+        raise ValueError('未找到本机 Codex，请安装或更新 Windows 版 Codex 或官方 npm 版 CLI 并先登录')
+
+    def version(exe):
+        try:
+            raw = subprocess.check_output([str(exe), '--version'], cwd=exe.parent, env=_research_codex_env(),
+                                          stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW, timeout=5)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValueError('无法检查 Codex 版本：' + str(exe)) from error
+        match = re.match(rb'codex-cli ([0-9]+)[.]([0-9]+)[.]([0-9]+)', raw)
+        if not match:
+            raise ValueError('无法识别 Codex 版本：' + str(exe))
+        return tuple(map(int, match.groups()))
+
+    # Compare actual versions across desktop and npm; on a tie prefer desktop.
+    return max(binaries, key=version)
 
 
-def _research_codex(exe, instructions, message, schema):
+# Common options across visible image models in the bundled Codex CLI catalog.
+_RESEARCH_CODEX_OPTIONS = {'modes': ['default'], 'efforts': ['default', 'low', 'medium', 'high', 'xhigh'],
+                           'speeds': ['default', 'fast']}
+
+
+def _research_codex_env():
     # Only the CLI handles its login. Do not inherit API keys, endpoint overrides or parent thread IDs.
     env = {k: os.environ[k] for k in ('SYSTEMROOT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE',
                                       'PROGRAMDATA', 'TEMP', 'TMP', 'CODEX_HOME') if k in os.environ}
     env['PATH'] = str(Path(env['SYSTEMROOT']) / 'System32')
+    return env
+
+
+def research_codex_models(exe=None):
+    from ai_model_options import openai_capabilities
+    exe = exe or _research_codex_exe()
+    try:
+        result = subprocess.run([str(exe), '--no-daemon', 'debug', 'models', '--bundled'],
+                                cwd=exe.parent, env=_research_codex_env(), capture_output=True,
+                                creationflags=subprocess.CREATE_NO_WINDOW, timeout=10, check=True)
+        catalog = json.loads(result.stdout)['models']
+        choices = []
+        for row in catalog:
+            if row['visibility'] != 'list' or 'image' not in row['input_modalities']:
+                continue
+            model = row['slug']
+            if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}', model):
+                raise ValueError('本机 Codex 模型 ID 无效')
+            declared = openai_capabilities(row)
+            if any(level['effort'] == 'persistent' for level in row['supported_reasoning_levels'] if isinstance(level, dict)):
+                declared['efforts'].append('persistent')
+            speeds = ['fast' if v == 'priority' else v for v in declared['speeds']]
+            if 'fast' in row.get('additional_speed_tiers', []):
+                speeds.append('fast')
+            choices.append({'id': model, 'name': row['display_name'], 'modes': ['default'],
+                            'efforts': declared['efforts'], 'efforts_by_mode': {'default': declared['efforts']},
+                            'speeds': list(dict.fromkeys(speeds)), 'selected': dict(DEFAULT),
+                            'default_effort': row['default_reasoning_level']})
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError('无法读取本机 Codex 内置模型，请更新 CLI 后刷新') from error
+    if not choices:
+        raise ValueError('本机 Codex 未列出可看图的模型')
+    return choices
+
+
+def _research_codex(exe, model, instructions, message, schema, options):
+    env = _research_codex_env()
     args = [str(exe), '--no-daemon', '--ask-for-approval', 'never', 'exec', '--ephemeral',
             '--ignore-user-config', '--skip-git-repo-check', '--sandbox', 'read-only',
             '--enable', 'skip_host_skill_discovery', '-c', 'project_doc_max_bytes=0',
             '-c', 'include_environment_context=false', '-c', 'web_search="disabled"',
             '-c', 'mcp_servers={}', '-c', 'tools.update_plan.enabled=false', '-c', 'history.persistence="none"']
+    if model != 'Codex CLI':
+        args.extend(['--model', model])
+    for field, key in (('effort', 'model_reasoning_effort'), ('speed', 'service_tier')):
+        if options[field] != 'default':
+            args.extend(['-c', key + '=' + json.dumps(options[field])])
     for feature in ('shell_tool', 'unified_exec', 'shell_snapshot', 'code_mode', 'code_mode_host', 'js_repl',
                     'plugins', 'hooks', 'apps', 'enable_mcp_apps', 'multi_agent', 'multi_agent_v2', 'goals',
                     'browser_use', 'browser_use_external', 'in_app_browser', 'computer_use', 'image_generation',
@@ -238,7 +299,7 @@ def _research_codex(exe, instructions, message, schema):
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  creationflags=subprocess.CREATE_NO_WINDOW, timeout=180)
             if run.returncode:
-                raise ValueError(f'本机 Codex 调用失败（退出码 {run.returncode}），请检查 CLI 版本、登录、网络与额度')
+                raise ValueError(f'本机 Codex 调用失败（退出码 {run.returncode}），请检查 CLI 版本、登录、网络与额度；自选强度或速度时可改回默认')
             answer = json.loads((folder / 'answer.json').read_text(encoding='utf-8'))
     except subprocess.TimeoutExpired:
         raise ValueError('本机 Codex 单次分析超过 180 秒，已停止') from None
@@ -658,7 +719,7 @@ class AIProviders:
         except ValueError:
             pass  # Keep options available until the send-time protocol check.
         saved=self.store.get('ai_model_options:'+pid,{}).get(model,{})
-        return {**capabilities,'image_input':metadata.get('image_input'),'selected':saved_selection(capabilities,saved,profile['provider'],model),
+        return {**capabilities,'protocol':profile['provider'],'image_input':metadata.get('image_input'),'selected':saved_selection(capabilities,saved,profile['provider'],model),
                 'efforts_by_mode':efforts_by_mode(capabilities,profile['provider'],model)}
 
     def image_input_support(self,pid,model,profile_id=None):
@@ -772,6 +833,8 @@ class AIProviders:
                 output_limit=metadata.get('max_tokens')
                 if type(output_limit) is not int or output_limit <= 0:
                     raise ValueError('接口未提供该模型必需的输出上限，请刷新模型列表或检查服务商模型接口')
+        if schema['name'].startswith('reverse_') and provider == 'compatible' and options['mode'] != 'default':
+            raise ValueError('当前 Chat 兼容协议无法传递思考模式，请选择接口默认')
         images=any(a['kind']=='image' for m in messages for a in m.get('attachments',[]))
         if images and info and (info.get('image_input') is False or info.get('input_modalities') is not None and 'image' not in info['input_modalities']):
             raise ValueError('当前模型不支持图片，请换视觉模型或移除图片')
@@ -898,8 +961,14 @@ class AIProviders:
         settings = copy.deepcopy(settings)
         if pid == 'local_codex':
             exe = _research_codex_exe()
+            allowed = _RESEARCH_CODEX_OPTIONS
+            if model != 'Codex CLI':
+                allowed = next((m for m in research_codex_models(exe) if m['id'] == model), None)
+                if allowed is None:
+                    raise ValueError('本机 Codex 未列出此看图模型，请刷新并重新选择')
+            options = validate_options(allowed, DEFAULT if reasoning == {} else reasoning, pid, model)
         else:
-            if not model or (pid == 'chatgpt' and not account):
+            if not isinstance(model, str) or not model.strip() or len(model) > 200 or (pid == 'chatgpt' and not account):
                 raise ValueError('请先选择看图模型与账号')
             if self.image_input_support(pid, model, account) is False:
                 raise ValueError('当前模型不支持图片，请换用看图模型')
@@ -907,12 +976,14 @@ class AIProviders:
                 with self.lock:
                     profile = copy.deepcopy(self._profile(pid))
                     options = self._selected_options(pid, model, reasoning)
+                    if reasoning and options['mode'] != 'default' and self.model_options(pid, model)['protocol'] == 'compatible':
+                        raise ValueError('当前 Chat 兼容协议无法传递思考模式，请选择接口默认')
 
         def complete(instructions, data, schema, images):
             history = filter_outbound_history([{'role': 'user', 'content': json.dumps(data, ensure_ascii=False),
                                                 'attachments': images}], settings)
             if pid == 'local_codex':
-                return _research_codex(exe, instructions, history[0], schema)
+                return _research_codex(exe, model, instructions, history[0], schema, options)
             if pid == 'chatgpt':
                 blocks = content_blocks(history[0]['content'], images, 'responses')
                 return self.chatgpt.review_text(blocks, model, reasoning, instructions, schema, profile_id=account)

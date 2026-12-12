@@ -1,6 +1,10 @@
 # NovelAI Desk
 
-## Current release: 2.0.76-public.1
+## Current release: 2.0.84-public.1
+
+### December 12, 2026 · Research tabs and sharper gallery previews
+
+Run separate studies in one view. Each task has its own model, output folder and pause/stop controls. Analysis and scoring can run in parallel; generation is queued per NovelAI account. Both galleries now load previews sized for the display. Clicking an enlarged image returns to the workspace more quickly.
 
 ### December 12, 2026 · A guided first session
 
@@ -10,9 +14,9 @@ Separate tips explain your NovelAI generation account and the assistant API. Ima
 
 ### December 12, 2026 · Image-to-prompt research and automatic iteration
 
-In standard mode, open **反推研究** (Image-to-prompt research) to study the current image or import an example. Match artist tags from local favorites and, optionally, the public QuickTag V5 index. Compare prompts and trial images across versions.
+Open **反推研究** and select an image. By default, the model selects style examples from favorites and accessible non-V4.5 QuickTag catalogs and community entries, including restricted categories. Disable restricted categories separately or turn off online search to use favorites only. Selected site examples go to the chosen model alongside the study images and prompts.
 
-For **自动迭代** (Automatic iteration), set the number of rounds, images per round, NovelAI point cap and how long to continue without a better score. After confirmation, the app generates one image at a time. The model scores the results against your example, keeps the highest-scoring result and adjusts artist weights, prompts and Guidance for the next round. You can pause, resume or stop.
+For **自动迭代**, set 1–50 images per round and a budget, or explicitly confirm continuous mode without cumulative round, image or cost limits. Each result records the actual prompt and is scored against the target. Preview the best version before applying it. Closing the research panel or minimizing the app does not stop billing. Stop the task or exit the app to prevent further submissions. Only transient connection failures known to have occurred before sending are retried.
 
 Use the assistant’s current vision API or a separately installed and signed-in Codex CLI. The CLI does not reuse this chat. Images and related material go to the selected model. AI or Codex usage is separate from the NovelAI point cap.
 
@@ -20,7 +24,7 @@ Continuous generation and novel illustration still default to manual counts. Sel
 
 ### December 12, 2026 · A more compact assistant
 
-In standard mode, click the conversation name to start a new chat or change the option to remove the previous one. Expand the model summary for connection, preset and skill controls. Completed tasks take one line; expand the status to inspect or copy the result. Compact mode keeps its separate chat controls.
+In standard mode, click **＋ 新建对话** to the right of the conversation name to start a chat. Click the name to switch chats or change the option to remove the previous one. Expand the model summary for connection, preset and skill controls. Completed tasks take one line; expand the status to inspect or copy the result. Compact mode keeps its separate chat controls.
 
 ### December 12, 2026 · Larger previews and thumbnails
 
@@ -49,7 +53,7 @@ See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the sep
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.76-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.84-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 

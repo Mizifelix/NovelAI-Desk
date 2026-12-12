@@ -59,7 +59,7 @@ function bindCharacterStrip(){
 }
 
 // Dialog thumbnails share a bounded bridge queue. Detached or scrolled-out
-// images are not filled by late batches; no PNG is opened until explicit zoom.
+// images are not filled by late batches. Only theater cards request extra detail.
 function dialogThumbnails(root,status){
   const waiting=new Set(),nearby=new Set();
   let reading=false;
@@ -90,8 +90,14 @@ function dialogThumbnails(root,status){
     finally{reading=false;}
   }
   return {
-    observe(node,id){node.dataset.thumb=id;observer.observe(node);},
-    clear(){observer.disconnect();nearby.clear();waiting.clear();root.replaceChildren();}
+    observe(node,id){
+      node.dataset.thumb=id;observer.observe(node);
+      if(root.id==='theaterGrid')galleryDetail.watch(node,id);
+    },
+    clear(){
+      if(root.id==='theaterGrid')for(const node of root.querySelectorAll('img[data-thumb]'))galleryDetail.remove(node);
+      observer.disconnect();nearby.clear();waiting.clear();root.replaceChildren();
+    }
   };
 }
 

@@ -43,6 +43,45 @@ class AppTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_reverse_two_tasks_duplicate_output_and_trial(self):
+        from unittest.mock import Mock
+        api = self.api
+        source = api._store.archive(self.data, '原稿', folder='普通')
+        before = api._store.run('SELECT filename FROM images WHERE id=?', (source,))[0]['filename']
+        spec = dict(image_id=source, example_id=source, result_id=None, version=None, goal='', online=False,
+                    rounds=1, batch=1, patience=1, budget=100, folder='普通', settings=None)
+        frame = dict(DEFAULT, count=1, positive='garden', seed=77)
+        packet = io.BytesIO()
+        with zipfile.ZipFile(packet, 'w') as z:
+            z.writestr('image.png', self.data)
+        api._request = Mock(return_value=packet.getvalue())
+        api._token = Mock(return_value='offline')
+        api.account = Mock(return_value=dict(tier=3, active=True, anlas=100, usage=None))
+        def ask(rules, data, schema, images):
+            if schema['name'] == 'reverse_observe':
+                return dict(analysis='构图', keywords=['水彩'])
+            return dict(choice=0, rationale='水彩', next_test='色彩', materials=[], blend=[], artist_percent=100,
+                        guidance_delta=0, prompt=dict(positive='garden', negative='', characters=[]))
+        api._ai.research_session = Mock(return_value=ask)
+        jobs = [api.reverse_auto_prepare(dict(spec, selection=dict(pid='local_codex', model='Codex CLI',
+                workspace_id='image:'+source, window_id=key)), DEFAULT) for key in ('a', 'b')]
+        self.assertFalse((self.root / 'images' / '推理').exists())
+        self.assertNotEqual(jobs[0]['folder'], jobs[1]['folder'])
+        ids = [source]
+        for key, job in zip(('a', 'b'), jobs):
+            version = api.reverse_auto_step(job['id'], 'plan')['version']
+            self.assertEqual((version['window_id'], version['folder']), (key, job['folder']))
+            ids.extend(api.reverse_auto_generate(job['id'], frame, 'gen-' + key)['ids'])
+            ids.extend(api.reverse_trial_generate(source, source, version['number'], frame, 100, None, 'try-'+key)['ids'])
+            for iid in ids[-2:]:
+                row = api._store.run('SELECT filename FROM images WHERE id=?', (iid,))[0]
+                self.assertEqual(Path(row['filename']).parent.as_posix(), job['folder'])
+                self.assertTrue((self.root / 'images' / row['filename']).is_file())
+            api.reverse_auto_close(job['id'])
+        self.assertEqual(len(set(ids)), 5)
+        self.assertEqual(api._store.run('SELECT filename FROM images WHERE id=?', (source,))[0]['filename'], before)
+        self.assertEqual([v['trials'] for v in api.reverse_research_state(source)['versions']], [ids[1:3], ids[3:]])
+
     def test_reverse_auto_budget_scores_and_best_branch(self):
         from unittest.mock import Mock
         api = self.api
@@ -55,11 +94,20 @@ class AppTests(unittest.TestCase):
         scores = iter([20, 23, 22, 20, 18, 17])
         def ask(rules, data, schema, images):
             if schema['name'] == 'reverse_observe':
+                if data['round'] > 1:
+                    self.assertEqual(data['best_review']['image_id'], ids[1])
+                    self.assertEqual(data['last_review']['image_id'], ids[-1])
+                    self.assertEqual(data['actual_generation']['seed'], 43)
+                    self.assertEqual(data['recent_trials'][0]['version'], data['round'] - 1)
+                    self.assertEqual(data['recent_trials'][0]['guidance'], 5.2)
                 return {'analysis': '分层', 'keywords': ['水彩']}
             if schema['name'] == 'reverse_version':
-                return {'choice': 1, 'rationale': '低饱和', 'next_test': '光线', 'artist_percent': 110,
+                return {'choice': 1, 'rationale': '低饱和', 'next_test': '光线', 'materials': [], 'blend': [], 'artist_percent': 110,
                         'guidance_delta': 2, 'prompt': {'positive': 'garden', 'negative': '', 'characters': []}}
             self.assertEqual(schema['name'], 'reverse_score')
+            self.assertEqual(data['actual_generation']['prompt']['positive'], 'garden')
+            self.assertIn('丝袜', rules)
+            self.assertIn('皮肤', rules)
             self.assertEqual(len(images), 2)
             value = next(scores)
             return dict(composition=value, subject=value, style=value, lighting=value, evidence='构图近似', fix='调整光线')
@@ -103,6 +151,135 @@ class AppTests(unittest.TestCase):
         self.assertEqual(saved[0]['auto']['reviews'][1]['seed'], 43)
         self.assertNotIn('offline', json.dumps(saved))
 
+    def test_reverse_continuous_crosses_limits_and_preserves_trial_prompts(self):
+        from unittest.mock import Mock
+        api = self.api
+        source = api._store.archive(self.data, '样例')
+        api._artist_styles().save({'name':'水彩', 'text':'artist:alpha, artist:beta, artist:gamma, 1.2::artist:leaf::'})
+        spec = dict(image_id=source, example_id=source, result_id=None, version=None, goal='', online=False,
+                    unlimited=True, batch=2, folder=None, settings=None,
+                    selection={'pid':'local_codex', 'model':'Codex CLI', 'workspace_id':'image:'+source})
+        def reply(rules, data, schema, images):
+            if schema['name'] == 'reverse_observe':
+                return dict(analysis='构图', keywords=['水彩'])
+            if schema['name'] == 'reverse_version':
+                return dict(choice=1, rationale='水彩', next_test='色彩', materials=[], blend=[dict(index=1,percent=25)], artist_percent=100, guidance_delta=0,
+                            prompt=dict(positive='garden', negative='', characters=[]))
+            self.assertEqual(len(images),2)
+            self.assertNotEqual(images[0]['data'],images[1]['data'])
+            return dict(composition=12, subject=20, style=12, lighting=12, evidence='构图', fix='调整')
+        api._ai.research_session = Mock(return_value=Mock(side_effect=reply))
+        api._token = Mock(return_value='offline')
+        api.account = Mock(return_value=dict(tier=1, active=True, anlas=20000, usage=None))
+        packet = io.BytesIO()
+        with zipfile.ZipFile(packet, 'w') as z:
+            z.writestr('image.png', fixture(color='#123456')[0])
+        api._request = Mock(return_value=packet.getvalue())
+        for bad in [dict(batch=0), dict(batch=51), dict(unlimited=1)]:
+            with self.assertRaises(ValueError):
+                api.reverse_auto_prepare({**spec, **bad}, DEFAULT)
+        prepared = api.reverse_auto_prepare(spec, DEFAULT)
+        rid = prepared['id']
+        self.assertEqual((prepared['quote']['count'], prepared['ai_calls']), (2,4))
+        self.assertFalse(api._request.called)
+        self.assertFalse(api._ai.research_session.return_value.called)
+        job = api._research_jobs[rid]
+        job.round, job.generated, job.flat = 25, 50, 24
+        from network_transport import UnsentConnectionError
+        with patch.object(api, 'account', side_effect=UnsentConnectionError('offline')):
+            self.assertEqual(api.reverse_auto_step(rid, 'plan')['status'], 'retry_connection')
+        self.assertEqual((job.phase, job.round, job.generated), ('plan', 25, 50))
+        self.assertFalse(api._ai.research_session.return_value.called)
+        self.assertEqual(prepared['quote']['after'], 20000 - prepared['quote']['total'])
+        for n in range(2):
+            state = api.reverse_auto_step(rid, 'plan')
+            self.assertTrue(state['version']['prompt']['positive'].startswith('garden, artist:alpha'))
+            for i in range(2):
+                frame = dict(DEFAULT, positive='real request', negative='extra', seed=100+n*2+i, count=1)
+                if n == i == 0:
+                    with patch.object(api, '_request', side_effect=UnsentConnectionError('offline')):
+                        self.assertEqual(api.reverse_auto_generate(rid, frame, 'lost')['status'], 'retry_connection')
+                    self.assertEqual((job.phase, job.generated), ('generate', 50))
+                    self.assertFalse(api._generation_queue.tasks)
+                    self.assertEqual(api._ai.research_session.return_value.call_count, 2)
+                result = api.reverse_auto_generate(rid, frame, 'continuous-'+str(frame['seed']))
+                if n == i == 0:
+                    self.assertEqual(len(api.revisions()), 1)
+                state = api.reverse_auto_step(rid, 'score')
+                self.assertEqual(state['version']['auto']['reviews'][-1]['image_id'],result['ids'][0])
+            self.assertEqual(state['phase'], 'plan')
+        self.assertEqual((state['generated'], state['round']), (54,27))
+        sent = api.reverse_trial_prompt(source, source, result['ids'][0])
+        self.assertEqual((sent['prompt']['positive'], sent['prompt']['negative']), ('real request','extra'))
+        api.account.return_value['anlas'] = 0
+        before = api._ai.research_session.return_value.call_count
+        with self.assertRaisesRegex(ValueError, '余额不足'):
+            api.reverse_auto_step(rid, 'plan')
+        self.assertEqual(api._ai.research_session.return_value.call_count, before)
+        api.reverse_auto_close(rid)
+        api.account.return_value['anlas'] = 20000
+        finite = dict(spec,unlimited=False,batch=8,rounds=35,patience=0,budget=99999)
+        large = api.reverse_auto_prepare(finite, DEFAULT)
+        quote = large['quote']
+        self.assertEqual((quote['count'],large['ai_calls']), (280,350))
+        self.assertEqual(quote['total'], quote['per_image'] * 280)
+        self.assertEqual(quote['after'],20000-quote['total'])
+        api.reverse_auto_close(large['id'])
+        with self.assertRaisesRegex(ValueError, '超过上限'):
+            api.reverse_auto_prepare(dict(finite,budget=quote['total']-1), DEFAULT)
+        api.account.return_value['anlas'] = quote['total']-1
+        with self.assertRaisesRegex(ValueError, '余额不足'):
+            api.reverse_auto_prepare(finite, DEFAULT)
+        api.account.return_value['anlas'] = 20000
+        rid = api.reverse_auto_prepare(dict(finite,rounds=2,batch=1), DEFAULT)['id']
+        for i in range(2):
+            api.reverse_auto_step(rid,'plan')
+            api.reverse_auto_generate(rid,frame,'fixed-'+str(i))
+            state = api.reverse_auto_step(rid,'score')
+            self.assertEqual(state['phase'],'plan' if i==0 else 'done')
+        api.reverse_auto_close(rid)
+        rid = api.reverse_auto_prepare(spec, DEFAULT)['id']
+        api._research_closing = True
+        with self.assertRaisesRegex(ValueError, '已停止'):
+            api.reverse_auto_step(rid, 'plan')
+        api.reverse_auto_close(rid)
+
+    def test_reverse_materials_scope_blend_and_candidate_rotation(self):
+        from image_prompt_reverse import _apply_materials, _mix_artists
+        prompt = dict(positive='two people', negative='blur', characters=[
+            dict(name='甲', positive='1.1::sheer_tights::', negative='metal'),
+            dict(name='乙', positive='jacket', negative='')])
+        rows = [dict(part='袜面', owner=1, evidence='柔光', tags=['sheer tights','subtle hosiery sheen']),
+                dict(part='外套', owner=2, evidence='绒面', tags=['velvet jacket'])]
+        _apply_materials(prompt, rows)
+        self.assertEqual(prompt['positive'], 'two people')
+        self.assertEqual(prompt['characters'][0]['positive'], '1.1::sheer_tights::, subtle hosiery sheen')
+        self.assertEqual(prompt['characters'][1]['positive'], 'jacket, velvet jacket')
+        for bad in [dict(owner=3), dict(tags=['metal']), dict(tags=['artist:wrong']), dict(tags=['a,b'])]:
+            with self.assertRaises(ValueError):
+                _apply_materials(prompt, [{**rows[0], **bad}])
+        matches = [{'text':s} for s in ['1.2::artist:leaf::', 'artist:leaf, 0.8::artist:blue::', 'artist:oak']]
+        mix, tags = _mix_artists(matches, 1, 110, [dict(index=2,percent=50),dict(index=3,percent=40)])
+        self.assertEqual([m['percent'] for m in mix], [110,50,40])
+        self.assertEqual(tags, '1.32::artist:leaf::, 0.4::artist:blue::, 0.4::artist:oak::')
+        for invalid in [1, 4]:
+            mix, tags = _mix_artists(matches, 1, 100, [dict(index=invalid,percent=50),dict(index=2,percent=40)])
+            self.assertEqual([m['index'] for m in mix], [1,2,3])
+            self.assertTrue(mix[-1]['substitute'])
+            self.assertEqual(mix[-1]['percent'], 50)
+            self.assertEqual(tags.count('artist:leaf'), 1)
+        self.assertEqual(len(_mix_artists(matches[:1],1,100,[dict(index=1,percent=50)])[0]),1)
+        with self.assertRaises(ValueError):
+            _mix_artists(matches, 1, 100, [dict(index=2,percent=81)])
+        styles = self.api._artist_styles()
+        for i in range(9):
+            styles.save(dict(name='水彩 '+str(i), text='artist:sample'+str(i)))
+        first = styles.research_candidates(['水彩'])
+        used = {item['text'] for item in first}
+        more = styles.research_candidates(['水彩'], seen=used, keep={first[0]['text']})
+        self.assertEqual(more[0], first[0])
+        self.assertEqual(len({r['text'] for r in more} - used), 3)
+
     def test_reverse_auto_limits_stop_and_price_change(self):
         from unittest.mock import Mock
         api = self.api
@@ -114,10 +291,10 @@ class AppTests(unittest.TestCase):
         api._request = Mock(side_effect=AssertionError('must not generate'))
         api.account = Mock(return_value=dict(tier=1, active=True, anlas=2000, usage=None))
         session = Mock(side_effect=[{'analysis': '景深', 'keywords': ['远景']},
-                                    {'choice': 0, 'rationale': '自然', 'next_test': '景深', 'artist_percent': 100,
+                                    {'choice': 0, 'rationale': '自然', 'next_test': '景深', 'materials': [], 'blend': [], 'artist_percent': 100,
                                      'guidance_delta': 0, 'prompt': {'positive': 'garden', 'negative': '', 'characters': []}}])
         api._ai.research_session = Mock(return_value=session)
-        for bad in [dict(batch=0), dict(rounds=21), dict(rounds=20, batch=4), dict(patience=False), {}]:
+        for bad in [dict(batch=0), dict(rounds=0), dict(rounds=2**53), dict(patience=False), dict(patience=-1), {}]:
             with self.assertRaises(ValueError):
                 api.reverse_auto_prepare({**spec, **bad}, DEFAULT)
         api.account.return_value['tier'] = 3
@@ -145,7 +322,7 @@ class AppTests(unittest.TestCase):
                      'chatgpt_profile_id': None, 'reasoning': {}}
         before = api._store.get('image_draft:' + image, None)
         replies = [{'analysis': '斜构图', 'keywords': ['水彩']},
-                   {'choice': 1, 'rationale': '低饱和', 'next_test': '调整光线',
+                   {'choice': 1, 'rationale': '低饱和', 'next_test': '调整光线', 'materials': [], 'blend': [],
                     'prompt': {'positive': 'garden', 'negative': 'noise', 'characters': []}}]
         def study(result=None, base=None):
             return api.reverse_research_run(image, image, result, base, '加强对比', False, selection, None)
@@ -173,10 +350,63 @@ class AppTests(unittest.TestCase):
         self.assertEqual(api._store.get('image_draft:' + image, None), before)
         self.assertIsNone(api.image_reverse_state(image))
 
+    def test_reverse_study_website_visual_comparison(self):
+        from quicktag import QuickTagCatalog
+        from unittest.mock import Mock
+        api = self.api
+        iid = api._store.archive(self.data, '示例')
+        trial = api._store.archive(fixture(color='#112222')[0], '试图', parent_id=iid)
+        site = api._quicktag = QuickTagCatalog(self.root)
+        site._release = Mock(return_value={'catalogs': [{'id': 'artist_nai5_personal'}, {'id': 'other'},
+                                                       {'id': 'nai45_collection'}, {'id': 'legacy', 'label': 'V4.5'}]})
+        self.assertEqual(site.study_catalogs(), ('artist_nai5_personal', 'other', 'community'))
+        entries = {str(i): ({'title': '水彩'}, {'path': str(i)+'.png', 'rawTag': f'1.2::artist:leaf{i}, city::',
+                                                    'nsfw': i == 0}) for i in range(5)}
+        selection = {'workspace_id': 'image:' + iid, 'pid': 'test', 'model': 'vision'}
+        observe = {'analysis': '水彩', 'keywords': ['水彩'], 'reference_count': 5, 'candidate_count': 5, 'reference_reason': '按笔触和配色对照'}
+        answer = {'choice': 1, 'rationale': '明亮', 'next_test': '光线', 'materials': [], 'blend': [], 'site_comparison': '候选 1 笔触近似',
+                  'prompt': {'positive': 'garden', 'negative': 'noise', 'characters': []}}
+        session = Mock(side_effect=[observe, answer, observe])
+        with patch.object(site, '_index', side_effect=lambda code: entries if code == 'artist_nai5_personal' else {}), \
+                patch.object(site, 'fetch_image', return_value=self.data) as fetch, \
+                patch.object(api._ai, 'research_session', return_value=session), \
+                patch('quicktag._get', side_effect=AssertionError('offline')):
+            version = api.reverse_research_run(iid, iid, trial, None, '', True, selection, None)
+            self.assertEqual(session.call_count, 2)
+            first, second = [call.args for call in session.call_args_list]
+            self.assertEqual(len(first[3]), 2)
+            self.assertEqual(len(second[3]), 7)
+            self.assertEqual(first[3], second[3][:2])
+            self.assertEqual([c.get('reference_image') for c in second[1]['candidates']], [3, 4, 5, 6, 7])
+            self.assertIn('site_comparison', second[2]['schema']['required'])
+            self.assertEqual(version['site_comparison'], answer['site_comparison'])
+            self.assertEqual(version['candidates'][0]['matched_terms'], ['水彩'])
+            self.assertEqual(version['candidates'][0]['text'], '1.2::artist:leaf0::')
+            self.assertTrue(version['candidates'][0]['restricted'])
+            self.assertEqual(version['reference_plan']['used'], 5)
+            urls = ['https://assets.quicktagcloud.com/images/artist_nai5_personal/' + str(i) + '.png' for i in range(5)]
+            self.assertEqual([call.args for call in fetch.call_args_list], [(url,) for url in urls])
+            self.assertEqual([m['source_url'] for m in version['candidates']], urls)
+            pool = api._artist_styles().research_candidates(['无文字匹配'], site, reference_count=9,
+                                                          include_restricted=False)
+            self.assertEqual(len(pool), 4)
+            self.assertTrue(all(c['explore'] and not c['restricted'] for c in pool))
+            self.assertNotIn(second[3][2]['data'], json.dumps(api.reverse_research_state(iid)))
+            site.study_thumbnails.clear()
+            fetch.side_effect = ValueError('法典图鉴返回无效例图')
+            session.side_effect = [observe, answer]
+            fallback = api.reverse_research_run(iid, iid, trial, None, '', True, selection, None)
+            self.assertEqual(session.call_count, 4)
+            self.assertEqual(fallback['reference_plan']['used'], 0)
+            self.assertEqual(len(fallback['reference_plan']['unavailable']), 5)
+            self.assertTrue(all('无效例图' in s for s in fallback['reference_plan']['unavailable']))
+            self.assertEqual(len(api.reverse_research_state(iid)['versions']), 2)
+
     def test_reverse_study_site_candidates_and_invalid_choice(self):
         from types import SimpleNamespace
         import threading
-        site = SimpleNamespace(lock=threading.Lock(), _index=lambda codex: {
+        site = SimpleNamespace(lock=threading.Lock(), study_catalogs=lambda: ('artist_nai5_personal',),
+                               _index=lambda codex: {
             'a': ({'title': '水彩', 'tags': 'artist:old'}, {'path': 'one', 'rawTag': 'artist:leaf, river'}),
             'b': ({'title': '水彩', 'tags': 'artist:other'}, {'path': 'two', 'rawTag': ''}),
         })
@@ -979,6 +1209,24 @@ class AppTests(unittest.TestCase):
         self.assertFalse(tail['hasMore'])
         requested = [json.loads(call.args[1][0]) for call in sql.call_args_list if ' AS series' in call.args[0]]
         self.assertEqual(requested, [['149', '150', '151']])
+
+    def test_gallery_previews_resize_existing_photos_without_modifying_files(self):
+        buf = io.BytesIO()
+        Image.new('RGB', (960, 1280), '#235759').save(buf, 'PNG')
+        store = self.api._store
+        iid = store.archive(buf.getvalue(), 'existing')
+        paths = store.image_paths(store.run('SELECT id,filename FROM images WHERE id=?', (iid,))[0])
+        before = {p: p.read_bytes() for p in paths.values()}
+        values = self.api.gallery_previews([iid, iid, 'absent'], 768)
+        self.assertIsNone(values['absent'])
+        with Image.open(io.BytesIO(base64.b64decode(values[iid].split(',')[1]))) as im:
+            self.assertEqual(im.size, (576, 768))
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('cache missed')):
+            self.assertEqual(self.api.gallery_previews([iid], 768)[iid], values[iid])
+        self.assertEqual(before, {p: p.read_bytes() for p in paths.values()})
+        for ids, edge in [([iid]*5, 512), ([iid], 99999), ([None], 512)]:
+            with self.assertRaises(ValueError):
+                self.api.gallery_previews(ids, edge)
 
     def test_gallery_titles_and_thumbnails_are_id_limited_and_never_read_png(self):
         store = self.api._store

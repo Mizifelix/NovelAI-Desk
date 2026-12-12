@@ -36,7 +36,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.76-public.1'
+VERSION = '2.0.84-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -1160,6 +1160,7 @@ class Api:
     def __init__(self, root):
         self._store = Store(root)
         self._folder_cache = None
+        self._gallery_preview_cache = {}
         self._character_cache = None
         self._sort_cache = None
         self._workflows = Workflows(self._store)
@@ -1178,6 +1179,7 @@ class Api:
         from continuous_generation import ContinuousGeneration
         self._continuous = ContinuousGeneration(self)
         self._research_jobs = {}
+        self._research_closing = False
 
     def bootstrap(self):
         with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
@@ -1596,6 +1598,10 @@ class Api:
         from image_prompt_reverse import state
         return state(self._store, image_id)
 
+    def reverse_codex_models(self):
+        from ai_providers import research_codex_models
+        return research_codex_models()
+
     def reverse_research_state(self, image_id):
         from image_prompt_reverse import research_state
         return research_state(self._store, image_id)
@@ -1604,11 +1610,28 @@ class Api:
         from image_prompt_reverse import run_research
         return run_research(self, image_id, example_id, result_id, version, goal, online, selection, settings)
 
+    def reverse_trial_generate(self, image_id, example_id, version, frame, max_cost, settings, request_id):
+        from image_prompt_reverse import _study_source, _save_study, research_folder, link_trial
+        if version is None or frame['count'] != 1 or 'workflow' in frame:
+            raise ValueError('请选择一个反推版本试生成一张普通图片')
+        with self._store.lock:
+            versions = _study_source(self._store, image_id, example_id, None, version)
+            item = versions[version - 1]
+            if 'folder' not in item:
+                item['folder'] = research_folder(self._store)
+                _save_study(self._store, image_id, example_id, versions)
+        result = self._generate(frame, max_cost, settings, {'folder': item['folder']}, request_id,
+                                image_id, None, research=True)
+        if result['status'] == 'generated':
+            for iid in result['ids']:
+                link_trial(self._store, image_id, example_id, version, iid, result['folder'])
+        return result
+
     def reverse_auto_prepare(self, spec, draft):
         from image_prompt_reverse import ResearchJob
         job = ResearchJob(self, spec, draft)
         self._research_jobs[job.id] = job
-        return {'id': job.id, 'quote': job.quote, 'ai_calls': job.calls}
+        return {'id': job.id, 'quote': job.quote, 'ai_calls': job.calls, 'folder': job.folder}
 
     def reverse_auto_step(self, job_id, phase):
         return self._research_jobs[job_id].step(phase)
@@ -1623,6 +1646,13 @@ class Api:
 
     def reverse_auto_close(self, job_id):
         self._research_jobs.pop(job_id)
+
+    def reverse_trial_prompt(self, image_id, example_id, result_id):
+        from image_prompt_reverse import _study_source
+        with self._store.lock:
+            _study_source(self._store, image_id, example_id, result_id, None)
+            from image_prompt_reverse import trial_prompt
+            return trial_prompt(self._store, result_id)
 
     def reverse_research_link(self, image_id, example_id, version, result_id):
         from image_prompt_reverse import link_trial
@@ -2814,6 +2844,40 @@ class Api:
                     previews[row['id']] = path.read_bytes()
         return {iid: data_url(previews[iid], 'image/jpeg') if iid in previews else None for iid in dict.fromkeys(ids)}
 
+    def gallery_previews(self, ids, edge):
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 4 or
+                any(not isinstance(iid, str) or not iid for iid in ids) or
+                type(edge) is not int or edge not in (384, 512, 768, 1024, 1280)):
+            raise ValueError('无效的图库预览尺寸或图片列表')
+        store, cache = self._store, self._gallery_preview_cache
+        result = dict.fromkeys(ids)
+        for iid in result:
+            with store.lock:
+                rows = store.run('SELECT id,filename FROM images WHERE id=?', (iid,))
+                if not rows:
+                    continue
+                path = store.image_paths(rows[0])['image.png']
+                if not path.is_file():
+                    continue
+                stat = path.stat()
+                key = (iid, stat.st_mtime_ns, stat.st_size, edge)
+                if key in cache:
+                    result[iid] = cache[key] = cache.pop(key)
+                    continue
+                raw = path.read_bytes()
+            # Release the gallery lock before doing CPU-intensive work.
+            with Image.open(io.BytesIO(raw)) as original:
+                preview = original.convert('RGB')
+                preview.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+                output = io.BytesIO()
+                preview.save(output, 'JPEG', quality=93, subsampling=0)
+            result[iid] = data_url(output.getvalue(), 'image/jpeg')
+            with store.lock:
+                cache[key] = result[iid]
+                if len(cache) > 32:
+                    del cache[next(iter(cache))]
+        return result
+
     def promote_images(self, ids):
         if not isinstance(ids, list) or any(not isinstance(iid, str) or not iid for iid in ids):
             raise ValueError('任务图片标识无效')
@@ -3431,7 +3495,7 @@ class Api:
     def generate(self, draft, max_cost=0, send_filter=None, destination=None, request_id=None, source_image_id=None, character_sort=None):
         return self._generate(draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort)
 
-    def _generate(self, draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort, expected_token=None):
+    def _generate(self, draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort, expected_token=None, *, research=False, before_send=None):
         from image_lineage import capture_parent
         parent_id = capture_parent(self._store, source_image_id)
         character_sort = copy.deepcopy(character_sort)
@@ -3445,6 +3509,8 @@ class Api:
                   destination['folder'] if destination is not None else self._store.get('archive_folder', None))
         if folder is not None:
             self._store.folder_path(folder)
+        if research and self._research_closing:
+            raise ValueError('软件正在退出，未提交生图')
         request = build_request(draft, send_filter, reference_root=self._store.root)
         if type(max_cost) not in (int, float) or not 0 <= max_cost < math.inf:
             raise ValueError('确认点数须为非负数')
@@ -3464,9 +3530,12 @@ class Api:
                 return {'status': 'insufficient', 'quote': quote}
             if quote['per_image'] > max_cost:
                 return {'status': 'approval_required', 'quote': quote}
-            if self._generation_queue.cancel_requested(request_id):
+            if (research and self._research_closing) or self._generation_queue.cancel_requested(request_id):
                 return {'status': 'cancelled'}
-            self.checkpoint(draft, '生成前')
+            if before_send is None:
+                self.checkpoint(draft, '生成前')
+            else:
+                before_send(draft)
             raw = self._request('https://image.novelai.net/ai/generate-image', request, token)
             snapshot = copy.deepcopy(draft)
             snapshot['core_layout_version'] = 1
@@ -3477,17 +3546,30 @@ class Api:
                 snapshot['workflow']['scene']['parameters'] = {key: copy.deepcopy(snapshot[key]) for key in WORKFLOW_PARAMETERS}
             ids = []
             with self._store.lock:
+                # Resolve again at commit, not before waiting for the account queue or network.
+                # An in-flight image is archived exactly once, even if its category changed.
+                destination_folder = folder
+                if research:
+                    from image_prompt_reverse import research_folder
+                    destination_folder = research_folder(self._store, folder)
                 with zipfile.ZipFile(io.BytesIO(raw)) as archive:
                     for name in archive.namelist():
                         if Path(name).suffix.lower() in ('.png', '.webp'):
                             title = draft['title'].strip() or ' · '.join(c['name'] for c in draft['characters']) or time.strftime('%m-%d %H:%M')
-                            ids.append(self._store.archive(archive.read(name), title, snapshot, folder=folder, parent_id=parent_id))
+                            data = archive.read(name)
+                            if research and self._store.run('SELECT id FROM images WHERE id=?', (hashlib.sha256(data).hexdigest(),)):
+                                # A fixed seed can reproduce an existing file. Do not let normal import dedup move it.
+                                unique = dict(snapshot, research_trial_id=secrets.token_hex(16))
+                                data = image_with_snapshot(data, unique, read_metadata(data)[0], title)
+                            ids.append(self._store.archive(data, title, snapshot, folder=destination_folder, parent_id=parent_id))
                 if not ids:
                     raise ValueError('返回结果中没有图片')
                 if source_image_id:
                     inherit_workspace_send_filters(self._store, 'image:' + source_image_id, ids)
                 if 'workflow' in draft:
                     self._workflows.attach(draft['workflow']['project_id'], draft['workflow']['scene_id'], ids)
+            if research:
+                return {'status': 'generated', 'ids': ids, 'folder': destination_folder, 'character_sorts': []}
             try:
                 sorts = self._queue_generated_character_sort(ids, character_sort)
             except Exception as error:
@@ -3549,6 +3631,9 @@ def main():
                                         background_color='#f3f1ec', text_select=True)
     closing = False
     def finish_close():
+        api._research_closing = True
+        for job in tuple(api._research_jobs.values()):
+            job.stopped = True
         api._generation_queue.close()
         api._window.evaluate_js("typeof draft === 'undefined' ? null : flush()")
         api._generation_queue.wait_idle()

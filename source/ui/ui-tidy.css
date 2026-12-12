@@ -66,8 +66,10 @@
 .chat-conversation-toolbar .chat-conversation-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1;min-width:0;height:32px;text-align:left;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 10px;font-size:12px}
 #chatCurrentConversationLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #chatConversationActions[hidden]{display:none}
-#chatConversationActions{margin-top:4px}
-#chatConversationActions #chatNew{flex:1;min-width:0;justify-content:center;font-size:12px;padding:0 4px}
+#chatConversationActions{justify-content:flex-end}
+#chatPanel .chat-conversation-divider{flex:0 0 1px;height:18px;background:var(--line);margin-inline:3px}
+#chatPanel .chat-conversation-toolbar>#chatNew{flex:none;justify-content:center;white-space:nowrap;font-size:12px;padding:0 9px}
+#chatPanel .chat-conversation-toolbar>#chatNew.is-replacing{background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold)}
 .chat-conversation-list[hidden]{display:none!important}
 .chat-panel .chat-conversation-list{max-height:160px;margin-top:6px;overflow:auto}
 .chat-conversation-row .chat-conversation-rename,.chat-conversation-row .chat-conversation-delete{opacity:0}

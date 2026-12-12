@@ -52,7 +52,7 @@ function galleryCacheAPI(bridge){
   const firstIDs=new Set(['move_images','delete_images','batch_auto_name_from_prompt','batch_unify_name_images','save_image_lineage_settings','set_image_parent']);
   const secondID=new Set(['ai_name_image','ai_organize_image','ai_sort_image_by_character','save_draft']);
   const folderChanges=new Set(['rename_folder','merge_folders','delete_folder','batch_rename_folder_character']);
-  const resultChanges=new Set(['generate','continuous_generate','import_images','import_bytes','image_reverse_import','artist_style_import_to_gallery','restore_image','unify_naming_from_reference','reclassify_by_first_character','apply_character_sort_groups']);
+  const resultChanges=new Set(['generate','reverse_auto_generate','reverse_trial_generate','continuous_generate','import_images','import_bytes','image_reverse_import','artist_style_import_to_gallery','restore_image','unify_naming_from_reference','reclassify_by_first_character','apply_character_sort_groups']);
   const originalLoad=bridge.load_image_draft,originalSwitch=bridge.switch_image_prompt_version;
   return new Proxy(bridge,{get(target,name){
     if(name==='activate_image_draft'&&(target.load_image_draft!==originalLoad||target.switch_image_prompt_version!==originalSwitch))return undefined;
@@ -731,6 +731,61 @@ function continuousOrderBadge(im) {
   return '';
 }
 
+// The JPEG remains in src. Only visible pictures get a higher-resolution srcset.
+const galleryDetail=(()=>{
+  const visible=new Map(),ids=new WeakMap();
+  let timer,reading=false;
+  function schedule(){
+    clearTimeout(timer);timer=setTimeout(read,120);
+  }
+  const resize=new ResizeObserver(schedule);
+  function release(node){
+    resize.unobserve(node);visible.delete(node);node.removeAttribute('srcset');
+  }
+  const observer=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(!isIntersecting||!target.isConnected||!ids.has(target)){release(target);continue;}
+      visible.set(target,{id:ids.get(target),edge:0});
+      resize.observe(target);
+    }
+    schedule();
+  });
+  window.addEventListener('resize',schedule);
+  function desired(node){
+    const box=node.getBoundingClientRect();
+    const pixels=Math.max(box.width,box.height)*devicePixelRatio;
+    if(pixels<112)return 0;
+    return [384,512,768,1024].find(size=>size>=pixels*1.25)??1280;
+  }
+  async function read(){
+    if(reading)return;
+    reading=true;
+    try{
+      while(true){
+        const batch=[];
+        let edge=0;
+        for(const [node,item] of visible){
+          const size=desired(node);
+          if(item.edge>=size||edge&&size!==edge)continue;
+          edge=size;batch.push([node,item]);item.edge=edge;
+          if(batch.length===4)break;
+        }
+        if(!batch.length)break;
+        const urls=await api.gallery_previews(batch.map(([,item])=>item.id),edge);
+        for(const [node,item] of batch){
+          const url=urls[item.id];
+          if(url&&visible.get(node)===item&&node.isConnected)node.srcset=url+' 1x';
+        }
+      }
+    }catch(error){toast('高清预览读取失败：'+error.message,true);}
+    finally{reading=false;}
+  }
+  return {
+    watch(node,id){ids.set(node,id);observer.observe(node);},
+    remove(node){ids.delete(node);observer.unobserve(node);release(node);}
+  };
+})();
+
 // Only mounted, near-viewport cards own thumbnail data. Keep a single bridge
 // request in flight; scrolling out while queued cancels the read.
 const galleryThumbQueue=new Set();
@@ -781,6 +836,7 @@ function createGalleryCard(id){
   check.className='thumb-check';check.setAttribute('aria-hidden','true');
   const card={item,button,trash,check,picture:button.firstElementChild,caption:button.lastElementChild};
   galleryCards.set(id,card);
+  galleryDetail.watch(card.picture,id);
   return card;
 }
 function dropGalleryCard(id){
@@ -788,6 +844,7 @@ function dropGalleryCard(id){
   if(!card)return;
   galleryThumbQueue.delete(card);
   galleryThumbObserver?.unobserve(card.button);
+  galleryDetail.remove(card.picture);
   galleryCards.delete(id);
   card.item.remove();
 }
@@ -1464,7 +1521,7 @@ function deleteSelectedImages() {
   if (!chosen.length) return;
   requestPermanentDelete('batch', chosen.map(im => im.id), chosen.map(im => im.title).join('、'), $('deleteBatchBtn'));
 }
-let previewRequest=null;
+let previewRequest=null, cancelPreviewDecode=null, finishPreviewClick=null;
 function syncPreviewNavigation(id) {
   const index = galleryDisplayImages().findIndex(im => im.id === id);
   $('previewPrevious').disabled = index <= 0;
@@ -1482,13 +1539,21 @@ async function updateImagePreview() {
     // Keep the last decoded frame visible; a later navigation owns the swap.
     const next=image.cloneNode(false);
     next.src=selected.image;
-    try{await next.decode();}
+    // Closing the viewer releases only the decode wait, not the draft activation.
+    cancelPreviewDecode?.();
+    let cancelled=false;
+    const closed=new Promise(resolve=>{
+      cancelPreviewDecode=()=>{cancelled=true;cancelPreviewDecode=null;resolve();};
+    });
+    try{await Promise.race([next.decode(),closed]);}
     catch(error){
-      if(revision===gallerySelectionRevision&&previewMode==='gallery'&&image.isConnected&&$('imagePreviewDialog').open)
+      if(!cancelled&&revision===gallerySelectionRevision&&previewMode==='gallery'&&image.isConnected&&$('imagePreviewDialog').open)
         toast('预览解码失败：'+error.message,true);
       return;
+    }finally{
+      if(!cancelled)cancelPreviewDecode=null;
     }
-    if(revision!==gallerySelectionRevision||selected?.id!==id||previewMode!=='gallery'||!$('imagePreviewDialog').open||!image.isConnected)return;
+    if(cancelled||revision!==gallerySelectionRevision||selected?.id!==id||previewMode!=='gallery'||!$('imagePreviewDialog').open||!image.isConnected)return;
     const position=previewPosition();
     image.replaceWith(next);image=next;bindPreviewImage(image);
     if(previewFit)fitImagePreview();else applyPreviewScale(previewScale,position);
@@ -1503,6 +1568,7 @@ async function updateImagePreview() {
 }
 function openImagePreview() {
   if (!selected || selected.missing) return;
+  finishPreviewClick?.();cancelPreviewDecode?.();
   delete $('previewImage').dataset.galleryId;
   previewRequest=null;$('previewDelete').disabled=false;
   previewMode='gallery';previewArtist=null;$('previewDelete').hidden=false;
@@ -1512,6 +1578,7 @@ function openImagePreview() {
   $('previewClose').focus();
 }
 function openArtistImagePreview(item, stepList, fetchFull) {
+  finishPreviewClick?.();cancelPreviewDecode?.();
   clearArmedDelete('gallery');
   previewRequest=null;delete $('previewImage').dataset.galleryId;
   previewMode='artist';
@@ -1530,7 +1597,7 @@ function openArtistImagePreview(item, stepList, fetchFull) {
   $('previewNext').disabled=index<0||index>=stepList.length-1;
   $('previewClose').focus();
   if(item.has_example)void fetchFull(item.id).then(src=>{
-    if($('imagePreviewDialog').open&&previewMode==='artist'&&previewArtist===current)image.src=src;
+    if(previewArtist===current&&($('imagePreviewDialog').open||finishPreviewClick))image.src=src;
   }).catch(error=>{
     if($('imagePreviewDialog').open&&previewArtist===current)toast('例图加载失败：'+error.message,true);
   });
@@ -1605,13 +1672,11 @@ function bindImagePreview() {
   $('previewNext').onclick = () => stepImagePreview(1);
   $('previewDelete').onclick = deletePreviewImage;
   const stage = $('previewViewport'),dialog = $('imagePreviewDialog');
-  let returnTimer, panned=false;
-  const cancelReturn=()=>clearTimeout(returnTimer);
-  dialog.addEventListener('pointerdown',cancelReturn,true);
-  stage.addEventListener('wheel', e => {cancelReturn();e.preventDefault();const r=stage.getBoundingClientRect();zoomImagePreview(previewScale * (e.deltaY < 0 ? 1.15 : 1/1.15),e.clientX-r.left,e.clientY-r.top);}, {passive:false});
+  let panned=false,resumed=false;
+  stage.addEventListener('wheel', e => {e.preventDefault();const r=stage.getBoundingClientRect();zoomImagePreview(previewScale * (e.deltaY < 0 ? 1.15 : 1/1.15),e.clientX-r.left,e.clientY-r.top);}, {passive:false});
   stage.onpointerdown=e=>{
     if(e.button!==0||previewDrag)return;
-    panned=false;
+    panned=resumed=false;
     previewDrag={id:e.pointerId,x:e.clientX,y:e.clientY,left:stage.scrollLeft,top:stage.scrollTop};
     e.target.setPointerCapture(e.pointerId);
     stage.classList.add('dragging');e.preventDefault();
@@ -1627,31 +1692,58 @@ function bindImagePreview() {
     if(e.type!=='pointerup'||Math.hypot(previewDrag.x-e.clientX,previewDrag.y-e.clientY)>5)panned=true;
     previewDrag=null;stage.classList.remove('dragging');
   };
-  // A second press cancels the pending single click before the browser sends dblclick.
+  const resetPreview=()=>{
+    panned=resumed=false;previewRequest=null;delete $('previewImage').dataset.galleryId;$('previewDelete').disabled=false;
+    previewMode='gallery';previewArtist=null;$('previewDelete').hidden=false;
+    previewDrag=null;stage.classList.remove('dragging');$('previewImage').removeAttribute('src');
+  };
+  const toggleZoom=()=>previewFit ? zoomImagePreview(1) : fitImagePreview();
   stage.onclick=e=>{
-    if(e.target!==$('previewImage')||panned||e.detail>1)return;
-    const frame=e.target,artist=previewArtist;
-    returnTimer=setTimeout(()=>{
-      if(frame.isConnected&&artist===previewArtist&&!previewRequest)dialog.close();
-    },280);
+    if(e.target!==$('previewImage')||panned||resumed)return;
+    dialog.close();
+    cancelPreviewDecode?.();
+    if(!e.isTrusted||!e.detail)return;
+
+    // Keep the decoded frame, not the modal, for a second press at the same spot.
+    const doublePressMs=280;
+    const events=new AbortController(),options={capture:true,signal:events.signal};
+    const finish=finishPreviewClick=()=>{
+      events.abort();clearTimeout(timer);finishPreviewClick=null;
+      if(!dialog.open)resetPreview();
+    };
+    const timer=setTimeout(finish,doublePressMs);
+    window.addEventListener('blur',finish,{signal:events.signal});
+    for(const type of ['keydown','wheel'])window.addEventListener(type,finish,options);
+    window.addEventListener('pointerdown',next=>{
+      if(next.button!==0||!next.isPrimary||next.pointerType!==e.pointerType||
+         next.timeStamp-e.timeStamp>doublePressMs||Math.hypot(next.clientX-e.clientX,next.clientY-e.clientY)>5){
+        finish();return;
+      }
+      // Capture the release too: the second click must not hit the editor underneath.
+      next.preventDefault();next.stopImmediatePropagation();
+      if(previewMode==='gallery'&&(!selected||selected.missing)){finish();return;}
+      resumed=true;dialog.showModal();finish();
+      stage.setPointerCapture(next.pointerId);
+      if(previewMode==='gallery'&&$('previewImage').dataset.galleryId!==selected.id){
+        updateImagePreview().then(()=>{
+          if(dialog.open&&!previewRequest&&$('previewImage').dataset.galleryId===selected?.id)$('previewDelete').disabled=false;
+        });
+      }
+      toggleZoom();
+    },options);
   };
-  stage.ondblclick=()=>{
-    cancelReturn();
-    if(!panned)previewFit ? zoomImagePreview(1) : fitImagePreview();
-  };
+  // Chromium can also deliver a native dblclick after the captured second press.
+  stage.ondblclick=()=>{if(dialog.open&&!panned&&!resumed)toggleZoom();};
   dialog.addEventListener('keydown', e => {
-    cancelReturn();
     e.stopPropagation();
     if (e.key==='Delete' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing) {e.preventDefault();deletePreviewImage();return;}
     const actions={ArrowLeft:()=>stepImagePreview(-1),ArrowRight:()=>stepImagePreview(1),'+':()=>zoomImagePreview(previewScale*1.25),'=':()=>zoomImagePreview(previewScale*1.25),'-':()=>zoomImagePreview(previewScale/1.25),'0':fitImagePreview,'1':()=>zoomImagePreview(1)};
     if(actions[e.key]){e.preventDefault();actions[e.key]();}
   });
   dialog.addEventListener('close',()=>{
-    cancelReturn();panned=false;
     if(dialog.open)return;
-    previewRequest=null;delete $('previewImage').dataset.galleryId;$('previewDelete').disabled=false;
-    previewMode='gallery';previewArtist=null;$('previewDelete').hidden=false;
-    previewDrag=null;$('previewViewport').classList.remove('dragging');$('previewImage').removeAttribute('src');
+    cancelPreviewDecode?.();
+    if(!finishPreviewClick)resetPreview();
   });
   window.addEventListener('resize',()=>{if($('imagePreviewDialog').open&&previewFit)fitImagePreview();});
 }
@@ -1893,7 +1985,7 @@ async function confirmGenerationRetry() {
   generationRetryTarget=null;$('generationRetryDialog').close();
   before.inFlight=true;renderFailedGenerationJobs();
   const task={id:++generationJobSerial,imageId:before.imageId,sourceWorkspace:before.sourceWorkspace,sourceLocalFilter:clone(before.sourceLocalFilter),job:clone(before.job),filter:clone(before.filter),folder:before.folder,
-    frames:before.frames.map(clone),count:before.frames.length,started:0,completed:0,cancelled:false,pending:new Set(),states:{},failed:[],maxCost};
+    ...(before.generateFrame?{generateFrame:before.generateFrame,characterSortOptions:null}:{}),frames:before.frames.map(clone),count:before.frames.length,started:0,completed:0,cancelled:false,pending:new Set(),states:{},failed:[],maxCost};
   try{return await runGenerationTask(task,false);}
   finally{
     if(task.started)failedGenerationJobs.delete(before.id);else before.inFlight=false;
@@ -2032,7 +2124,7 @@ async function runGenerationTask(task,saveDraft) {
     throw new Error(message, {cause:error});
   } finally {
     generationJobs.delete(task.id);
-    if(task.failed.length&&!task.continuous)failedGenerationJobs.set(task.id,{id:task.id,imageId:task.imageId,sourceWorkspace:task.sourceWorkspace,sourceLocalFilter:clone(task.sourceLocalFilter),job:clone(job),filter:clone(task.filter),folder:task.folder,frames:task.failed,inFlight:false});
+    if(task.failed.length&&!task.continuous)failedGenerationJobs.set(task.id,{id:task.id,imageId:task.imageId,sourceWorkspace:task.sourceWorkspace,sourceLocalFilter:clone(task.sourceLocalFilter),job:clone(job),filter:clone(task.filter),folder:task.folder,generateFrame:task.generateFrame,frames:task.failed,inFlight:false});
     if(![...generationJobs.values()].some(task=>task.pending.size)){clearTimeout(generationStatusTimer);generationStatusTimer=null;generationStatusError='';}
     renderGenerationJobs(message);
     scheduleCost();

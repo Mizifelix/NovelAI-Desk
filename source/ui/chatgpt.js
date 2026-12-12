@@ -124,6 +124,11 @@ function showLeftPanel(tab) {
 }
 function bindChatNewReplaceOld(enabled=false) {
   aiNewChatReplaceOldEnabled=enabled;
+  const create=$('chatNew');
+  create.textContent=enabled?'＋ 新建并删旧':'＋ 新建对话';
+  create.title=enabled?'新建成功后删除上一段对话，运行中的任务保留':'新建对话，保留旧记录';
+  create.setAttribute('aria-label',enabled?'新建对话并删除上一段对话':'新建对话');
+  create.classList.toggle('is-replacing',enabled);
   for(const id of ['chatNewReplaceOldToggle','conciseChatNewReplaceOldToggle']){
     $(id).setAttribute('aria-checked',String(enabled));$(id).classList.toggle('is-on',enabled);
   }
@@ -326,7 +331,7 @@ function renderChatConversations(state,replaceHistory=true,preserveScroll=false)
   const currentTitle=state.items.find(item=>item.id===state.active).title;
   $('chatConversationTitle').textContent=currentTitle;
   $('chatCurrentConversationLabel').textContent=currentTitle;
-  $('chatConversationToggle').title='新建或切换对话 · '+state.items.length+' 段';
+  $('chatConversationToggle').title='切换对话或设置开新删旧 · '+state.items.length+' 段';
   list.scrollTop=editing||preserveScroll||!changed?scrollTop:list.querySelector('[aria-current="true"]').offsetTop;
   if(replaceHistory){chatHistory=state.history;renderChatHistory();}
   renderChatSessionControls();renderChatTaskCounts();

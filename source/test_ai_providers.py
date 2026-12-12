@@ -72,6 +72,109 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(result, self.api.models['relay'])
         return result
 
+    def test_research_codex_options(self):
+        selection = dict(pid='local_codex', model='Codex CLI', chatgpt_profile_id=None, reasoning={})
+        schema = {'schema': {'properties': {'answer': {}}}}
+        with (patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+              patch('ai_providers.tempfile.TemporaryDirectory') as temp,
+              patch.object(Path, 'write_text'), patch.object(Path, 'read_text', return_value='{"answer":1}'),
+              patch('ai_providers.subprocess.run', return_value=SimpleNamespace(returncode=0)) as run):
+            temp.return_value.__enter__.return_value = 'offline'
+            for options in ({}, DEFAULT, dict(DEFAULT, effort='high'), dict(DEFAULT, speed='fast'),
+                            dict(DEFAULT, effort='xhigh', speed='fast')):
+                selection['reasoning'] = dict(options)
+                complete = self.api.research_session(selection, DEFAULT_SEND_FILTER)
+                selection['reasoning'].clear()
+                self.assertEqual(complete('inspect', {}, schema, []), {'answer': 1})
+                args = run.call_args.args[0]
+                self.assertIn('--ignore-user-config', args)
+                flags = [args[i+1] for i, token in enumerate(args) if token == '-c']
+                actual = [s for s in flags if s.startswith(('model_reasoning_effort=', 'service_tier='))]
+                expected = []
+                if options.get('effort', 'default') != 'default':
+                    expected.append('model_reasoning_effort="' + options['effort'] + '"')
+                if options.get('speed') == 'fast':
+                    expected.append('service_tier="fast"')
+                self.assertEqual(actual, expected)
+            for invalid in (dict(DEFAULT, mode='pro'), dict(DEFAULT, effort='bad'), dict(DEFAULT, speed='priority'),
+                            dict(DEFAULT, extra='x'), None):
+                selection['reasoning'] = invalid
+                with self.assertRaises(ValueError):
+                    self.api.research_session(selection, DEFAULT_SEND_FILTER)
+            self.assertEqual(run.call_count, 5)
+
+    def test_research_codex_declared_model_and_efforts(self):
+        from ai_providers import research_codex_models
+        vision = dict(slug='vision', display_name='Vision', visibility='list', input_modalities=['image'],
+                      supported_reasoning_levels=[{'effort': 'low'}, 'max', 'ultra'], default_reasoning_level='low',
+                      service_tiers=[{'id': 'priority'}], additional_speed_tiers=['fast'])
+        catalog = dict(models=[vision, dict(vision, slug='text', input_modalities=['text']),
+                               dict(vision, slug='private', visibility='hide')])
+        select = dict(pid='local_codex', model='vision', chatgpt_profile_id=None,
+                      reasoning=dict(DEFAULT, effort='ultra', speed='fast'))
+        with (patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+              patch('ai_providers.subprocess.run', return_value=SimpleNamespace(
+                  stdout=json.dumps(catalog).encode(), returncode=0)) as run,
+              patch.object(Path, 'read_text', return_value='{"answer":1}')):
+            choices = research_codex_models()
+            self.assertEqual([item['id'] for item in choices], ['vision'])
+            self.assertEqual(choices[0]['efforts'], ['default', 'low', 'max', 'ultra'])
+            self.assertEqual(choices[0]['speeds'], ['default', 'fast'])
+            complete = self.api.research_session(select, DEFAULT_SEND_FILTER)
+            select['model'] = 'private'
+            complete('inspect', {}, {'schema': {'properties': {'answer': {}}}}, [])
+            args = run.call_args.args[0]
+            self.assertEqual(args[args.index('--model') + 1], 'vision')
+            self.assertIn('model_reasoning_effort="ultra"', args)
+            self.assertIn('service_tier="fast"', args)
+            with self.assertRaisesRegex(ValueError, '未列出'):
+                self.api.research_session(select, DEFAULT_SEND_FILTER)
+            select.update(model='vision', reasoning=dict(DEFAULT, effort='high'))
+            with self.assertRaisesRegex(ValueError, '强度'):
+                self.api.research_session(select, DEFAULT_SEND_FILTER)
+
+    def test_research_relay_request_fields(self):
+        schema = {'name': 'reverse_observe', 'schema': {'properties': {'answer': {}}}}
+        for protocol in ['responses', 'openai', 'claude']:
+            self.api.models['relay'] = [dict(id='visual', image_input=True, endpoint_types=[protocol],
+                supported_reasoning_levels=['low', 'max'], supported_reasoning_modes=['pro'],
+                service_tiers=['priority', 'flex', 'fast'], capabilities=CLAUDE, max_output_tokens=2048)]
+            mode, effort, speed = {'responses': ('pro', 'max', 'flex'), 'openai': ('default', 'low', 'priority'),
+                                   'claude': ('adaptive', 'high', 'fast')}[protocol]
+            select = dict(pid='relay', model='visual', chatgpt_profile_id=None,
+                          reasoning=dict(mode=mode, effort=effort, speed=speed))
+            with patch.object(self.api, '_request', side_effect=RuntimeError('captured')) as send:
+                call = self.api.research_session(select, DEFAULT_SEND_FILTER)
+                with self.assertRaisesRegex(RuntimeError, 'captured'):
+                    call('inspect', {}, schema, [])
+                payload = send.call_args.args[2]
+                self.assertEqual(payload['model'], 'visual')
+                if protocol == 'claude':
+                    self.assertEqual((payload['thinking']['type'], payload['output_config']['effort'], payload['speed']),
+                                     (mode, effort, speed))
+                elif protocol == 'responses':
+                    self.assertEqual(payload['reasoning'], dict(mode=mode, effort=effort))
+                    self.assertEqual(payload['service_tier'], speed)
+                else:
+                    self.assertEqual((payload['reasoning_effort'], payload['service_tier']), (effort, speed))
+                    select['reasoning']['mode'] = 'pro'
+                    with self.assertRaisesRegex(ValueError, '兼容协议'):
+                        self.api.research_session(select, DEFAULT_SEND_FILTER)
+
+    def test_research_assistant_options(self):
+        self.api.models['relay'] = [dict(OPENAI, id='opaque', image_input=True)]
+        options = dict(DEFAULT, mode='standard', effort='high', speed='priority')
+        selection = dict(pid='relay', model='opaque', chatgpt_profile_id=None, reasoning=dict(options))
+        before = self.api.model_options('relay', 'opaque')['selected']
+        with patch.object(self.api, '_complete') as request:
+            complete = self.api.research_session(selection, DEFAULT_SEND_FILTER)
+            selection['reasoning']['speed'] = 'fast'
+            complete('inspect', {}, {}, [])
+            self.assertEqual(request.call_args.args[5], options)
+            with self.assertRaisesRegex(ValueError, '速度'):
+                self.api.research_session(selection, DEFAULT_SEND_FILTER)
+            self.assertEqual(self.api.model_options('relay', 'opaque')['selected'], before)
+
     def test_workspace_migration_shortcuts_and_account_lock_order(self):
         from app import Api
         api = Api(self.api.store.root)

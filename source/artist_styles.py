@@ -59,30 +59,45 @@ class ArtistStyles:
             bundles = self.store.get(BUNDLES_KEY, {})
             return [self._public(item, sections, bundles) for item in self._items()]
 
-    def research_candidates(self, keywords, catalog=None):
-        """按画风词检索；标题和描述仅参与本地排序，text 只包含带原权重的画师标签。"""
+    def research_candidates(self, keywords, catalog=None, *, seen=(), keep=(), groups=None,
+                            reference_count=0, candidate_count=None, include_restricted=True,
+                            stats=None, check=None, take_reference=None):
+        """Scan each index once. Only parsed artist tags can become generation prompts."""
+        from itertools import islice
         from send_filter import _leaves, _render
+        from quicktag import ASSET_BASE, COMMUNITY_RE, IMAGE_RE, is_v45
 
         def normalize(text):
             return re.sub(r'[\W_]+', ' ', text.casefold()).strip()
 
-        terms = {normalize(re.sub(r'^artist\s*[:：]', '', word.strip(), flags=re.I)) for word in keywords}
-        terms -= {'', 'artist', 'style', '画师', '画师串', '风格', '画风', 'v5'}
-        if not terms:
-            return []
-        patterns = [re.compile(re.escape(term) if re.search(r'[\u3040-\u9fff]', term)
-                               else r'\b' + re.escape(term) + r'\b') for term in terms]
-        artist = re.compile(r"artist[ \t]*[:：][ \t]*([\w.!~'+-]+(?: [\w.!~'+-]+){0,2}(?: ?\([\w.+-]+\))?)", re.I)
-        ranked = {}
+        def terms_for(words):
+            terms = {normalize(re.sub(r'^artist\s*[:：]', '', word.strip(), flags=re.I)) for word in words}
+            return terms - {'', 'artist', 'style', '画师', '画师串', '风格', '画风', 'v5'}
 
-        def consider(title, description, raw, source):
+        queries = {domain: terms_for(words) for domain, words in (groups or {'style': keywords}).items()}
+        terms = set().union(*queries.values())
+        parts = {w for t in terms for w in t.split() if len(w) >= 4 and w not in ('with', 'style', 'artist')}
+        patterns = {t: re.compile(re.escape(t) if re.search(r'[\u3040-\u9fff]', t)
+                                  else r'\b' + re.escape(t) + r'\b') for t in terms | parts}
+        artist = re.compile(r"artist[ \t]*[:：][ \t]*([\w.!~'+-]+(?: [\w.!~'+-]+){0,2}(?: ?\([\w.+-]+\))?)", re.I)
+        ranked = {domain: {} for domain in queries}
+        explore = {}
+        scanned, eligible, matched = set(), set(), set()
+
+        def consider(title, description, raw, source, asset=None, restricted=False):
+            if restricted and not include_restricted:
+                return
             if not isinstance(raw, str) or 'artist' not in raw.casefold():
                 return
             heading, tags = normalize(title + ' ' + description), normalize(raw)
-            hits = sum(2 if p.search(heading) else 1 if p.search(tags) else 0 for p in patterns)
-            if not hits:
+            hits = {}
+            for term, pattern in patterns.items():
+                if pattern.search(heading):
+                    hits[term] = 2
+                elif pattern.search(tags):
+                    hits[term] = 1
+            if not hits and not asset:
                 return
-            # Reuse the prompt parser so mixed groups keep their weights, not their other tags.
             leaves = [leaf for leaf in _leaves(raw) if artist.fullmatch(leaf['raw'])]
             if not leaves:
                 return
@@ -90,9 +105,32 @@ class ArtistStyles:
             if len(text) > MAX_TEXT:
                 return
             names = tuple(normalize(artist.fullmatch(leaf['raw'])[1]) for leaf in leaves)
-            score = (len(terms.intersection(names)), hits, source == '收藏')
-            if names not in ranked or ranked[names][0] < score:
-                ranked[names] = (score, {'name': (title.strip() or text)[:MAX_NAME], 'text': text, 'source': source})
+            key = (source, names)
+            domains = {}
+            item = {'name': (title.strip() or text)[:MAX_NAME], 'text': text, 'source': source, 'domains': domains, 'restricted': restricted}
+            if asset:
+                item['source_url'] = asset[1] if asset[0] == 'community' else ASSET_BASE + '/images/' + '/'.join(asset)
+                item['catalog'] = asset[0]
+                if reference_count and not (IMAGE_RE.fullmatch(item['source_url']) or COMMUNITY_RE.fullmatch(item['source_url'])):
+                    return
+                eligible.add(names)
+            for domain, words in queries.items():
+                full = words.intersection(hits)
+                partial = {w for term in words for w in term.split() if w in parts and w in hits}
+                if not full and not partial:
+                    continue
+                domains[domain] = sorted(full or partial)
+                score = (len(words.intersection(names)), sum(hits[t] for t in full), len(partial), not asset)
+                pool = ranked[domain]
+                if key not in pool or pool[key][0] < score:
+                    pool[key] = (score, item)
+            item['matched_terms'] = sorted({term for row in domains.values() for term in row})
+            if asset:
+                if domains:
+                    matched.add(names)
+                elif reference_count:
+                    # Sample varied artist sets only when the indexed descriptions are insufficient.
+                    explore.setdefault(names, item)
 
         with self.lock:
             items = self._items()
@@ -100,32 +138,107 @@ class ArtistStyles:
             bundles = self.store.get(BUNDLES_KEY, {})
         for item in items:
             section = sections.get(item['id'], {})
-            if section.get('category') in ('v5_adult', 'v5_r18g') or section.get('source_codex') == 'suozhang_nai5_r18':
+            if is_v45(section.get('source_codex'), section.get('source_path'), item.get('source'), item.get('name')):
                 continue
+            restricted = section.get('category') in ('v5_adult', 'v5_r18g') or section.get('source_codex') == 'suozhang_nai5_r18'
             raw = bundles.get(item['id'], {}).get('positive') or item['text']
-            consider(item.get('name', ''), section.get('source_path', ''), raw, '收藏')
+            consider(item.get('name', ''), section.get('source_path', ''), raw, '收藏', restricted=restricted)
 
+        unavailable, catalogs = [], []
         if catalog is not None:
-            for codex in ('artist_nai5_personal', 'suozhang_nai5'):
-                with catalog.lock:
-                    index = catalog._index(codex)
-                seen = set()
+            from urllib.error import HTTPError
+            for codex in catalog.study_catalogs():
+                if check:
+                    check()
+                try:
+                    with catalog.lock:
+                        index = catalog._index(codex)
+                except HTTPError as error:
+                    if error.code not in (401, 403, 404, 410, 451):
+                        raise
+                    unavailable.append(f'{codex}: HTTP {error.code}')
+                    continue
+                catalogs.append(codex)
                 for entry, image in index.values():
-                    key = (entry.get('assetCodexId') or codex, image['path'])
-                    if key in seen:
+                    key = ('community' if codex == 'community' else entry.get('assetCodexId') or codex, image['path'])
+                    if key in scanned:
                         continue
-                    seen.add(key)
+                    scanned.add(key)
                     section = classify_entry(codex, entry)
-                    if section['category'] not in ('v5_artist', 'v5_style'):
+                    if is_v45(key[0], section['source_path'], entry.get('title'), entry.get('styleArtistTitle'),
+                              *(record.get(field) for record in (entry, image)
+                                for field in ('model', 'modelName', 'modelVersion', 'version'))):
                         continue
-                    if entry.get('nsfw') or str(entry.get('rating')).casefold() in ('r18', 'r18g', 'nsfw', 'restricted'):
-                        continue
+                    restricted = (section['category'] in ('v5_adult', 'v5_r18g') or 'r18' in key[0].lower()
+                                  or any(record.get('nsfw') or any(str(record.get(k, '')).casefold() in
+                                         ('r18', 'r18g', 'nsfw', 'restricted', 'adult') for k in ('rating', 'level'))
+                                         for record in (entry, image)))
                     raw = image['rawTag'] if isinstance(image.get('rawTag'), str) else entry.get('tags')
                     title = entry.get('styleArtistTitle') or entry.get('title') or ''
-                    description = ' '.join((section['source_path'], entry.get('styleGroupName') or '', str(entry.get('note') or '')[:4000]))
-                    consider(title, description, raw, '法典 V5')
+                    roles = image.get('characterPrompts', entry.get('characterPrompts')) or []
+                    details = ' '.join(str(c.get('prompt', '')) for c in roles if isinstance(c, dict))
+                    description = ' '.join((section['source_path'], entry.get('styleGroupName') or '',
+                                            str(entry.get('note') or '')[:4000], details[:4000]))
+                    consider(title, description, raw, '法典', key, restricted)
 
-        return [item for _, item in sorted(ranked.values(), key=lambda pair: pair[0], reverse=True)[:6]]
+        # Give each visible material a turn. A weak area gets first choice next round.
+        def order(pair):
+            score, item = pair
+            return item['text'] in keep, item['text'] not in seen, score
+
+        lists = [sorted(pool.items(), key=lambda pair: order(pair[1]), reverse=True) for pool in ranked.values()]
+
+        def interleave(site_only):
+            streams = [iter(row) for row in lists]
+            while streams:
+                for stream in streams[:]:
+                    for (source, names), (_, item) in stream:
+                        if names not in selected and (not site_only or source == '法典'):
+                            yield names, item
+                            break
+                    else:
+                        streams.remove(stream)
+
+        selected = {}
+
+        def visual_pool():
+            yield from interleave(True)
+            if len(selected) >= reference_count:
+                return
+            # Sparse metadata: sample across the catalog, then keep alternate URLs in reserve.
+            pool = [(names, row) for names, row in explore.items() if names not in matched]
+            pool.sort(key=lambda pair: pair[1]['text'] in seen)
+            count = min(reference_count - len(selected), len(pool))
+            picks = {i * len(pool) // count for i in range(count)}
+            for primary in (True, False):
+                for i, (names, item) in enumerate(pool):
+                    if (i in picks) == primary:
+                        item['explore'] = True
+                        yield names, item
+
+        if reference_count:
+            attempted = set()
+            for names, item in visual_pool():
+                if item['source_url'] in attempted:
+                    continue
+                attempted.add(item['source_url'])
+                if take_reference is not None:
+                    accepted = take_reference(item, min(reference_count, len(eligible)) - len(selected))
+                    if accepted is None:
+                        break
+                    if not accepted:
+                        continue
+                selected[names] = item
+                if len(selected) == reference_count:
+                    break
+        # Only the local, non-network picker retains its existing shortlist size.
+        total = candidate_count if candidate_count is not None else max(6, len(selected) + (len(queries) if groups else 0))
+        slots = min(max(total - len(selected), 0), sum(map(len, lists)))
+        for names, item in islice(interleave(False), slots):
+            selected[names] = item
+        if stats is not None:
+            stats.update(scanned=len(scanned), eligible=len(eligible), matched=len(matched), unavailable=unavailable, catalogs=catalogs)
+        return list(selected.values())
 
     def example(self, sid):
         example, _ = self._paths(sid)

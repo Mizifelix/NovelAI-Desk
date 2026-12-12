@@ -501,9 +501,11 @@ async function syncAfterSequenceRun(run){
 }
 
 async function confirmSequenceQuote(actionName,count,model,quote,studyNote){
-  const title=`开始${actionName} ${count} 张？`,total=`NovelAI 预计 ${quote.total} 点`;
+  const unlimited=quote.per_round===true;
+  const title=unlimited?'开始持续反推？':`开始${actionName} ${count} 张？`;
+  const total=unlimited?`每轮预计 ${quote.total} 点 · 累计费用无上限`:`NovelAI 预计 ${quote.total} 点`;
   const balance=quote.balance??quote.account.anlas;
-  const details=[`每张 ${quote.per_image} 点 × ${count} 张`,`余额 ${balance} 点，预计剩余 ${balance-quote.total} 点`,quote.reason].filter(Boolean).join('\n');
+  const details=[`每张 ${quote.per_image} 点 × ${count} 张`,unlimited?`当前余额 ${balance} 点，这是每轮报价，不是总价。`:`余额 ${balance} 点，预计剩余 ${balance-quote.total} 点`,quote.reason].filter(Boolean).join('\n');
   const note=studyNote??(model===null?'按预览填入规则合并研究版和画稿锁定内容，沿用当前参数。不改画稿、不另调用 AI。':`每张另调用 ${model} 编写提示词，AI API 费用另计。\n本任务不调用角色识别或自动角色归档。`);
   // Offline clients can inject a synchronous approval stub; the app uses a native <dialog>.
   if(!Function.prototype.toString.call(window.confirm).includes('[native code]')){
@@ -516,6 +518,7 @@ async function confirmSequenceQuote(actionName,count,model,quote,studyNote){
     '<section id="sequenceQuoteCost"><strong></strong><p></p></section><p id="sequenceQuoteNote"></p>'+
     '<div class="dialog-actions"><button type="button" id="sequenceQuoteCancel" class="quiet" autofocus>取消</button>'+
     '<button type="button" id="sequenceQuoteApprove" class="primary">确认并开始</button></div>';
+  if(unlimited)dialog.querySelector('#sequenceQuoteApprove').textContent='确认持续计费并开始';
   dialog.querySelector('h2').textContent=title;
   dialog.querySelector('strong').textContent=total;
   dialog.querySelector('p').textContent=details;
