@@ -85,6 +85,237 @@ def run_node(script, **kwargs):
 
 
 class SendFilterTests(unittest.TestCase):
+    def test_image_information_preview_matches_wire_and_history_is_display_only(self):
+        import base64
+        from PIL import Image
+        from app import Api, DEFAULT, image_with_snapshot
+        from chat_sessions import read_history
+        from continuous_generation import frame_context
+        snapshot = dict(positive='1.5::paint, petals::, 14yo, Bluebell', negative='noise, paint',
+                        characters=[dict(name='First', **owner('hat, coat', 'fog, glove')),
+                                    dict(name='Bluebell', **owner('cape, hat, 12yo, wave', 'glove, fog, plain'))],
+                        seed=100010001, sampler='k_euler', private_path='private-location', image_id='gallery-key')
+        stream = io.BytesIO()
+        Image.new('RGBA', (128, 128), 'navy').save(stream, 'PNG')
+        data = image_with_snapshot(stream.getvalue(), snapshot, {}, 'private-title')
+        rules = settings(scene_positive='paint', scene_negative='noise', character_positive='hat',
+                         character_negative='fog', character_rules={'2':dict(positive='cape',negative='glove')})
+        current = dict(DEFAULT, positive='sky', seed=17, count=3)
+        context = dict(frame_context(current, True), story=None)
+        for mode in ('info', 'info_image', 'original'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as root:
+                api = Api(Path(root))
+                cid = api.ai_conversations('chatgpt','draft')['active']
+                scope = ('draft','chatgpt',cid)
+                item = api._attachments.add('local.png', data, *scope)
+                aid = item['id']
+                original = copy.deepcopy(item)
+                preview = api.ai_preview_image_info(aid, mode, *scope, rules, context)
+                with (patch.object(api,'ai_prompt_budget',return_value={}),
+                      patch.object(api._ai,'image_input_support',return_value=mode != 'info'),
+                      patch.object(api._chatgpt,'_token',return_value='offline'),
+                      patch.object(api._chatgpt,'_reasoning',return_value=dict(mode='default',effort='default',speed='default')),
+                      patch('chatgpt_client.open_response',side_effect=lambda *a,**k:io.BytesIO()) as wire,
+                      patch('chatgpt_client.read_completed_response',return_value=json.dumps(dict(positive='sky',negative='',characters=[])))):
+                    def submit(n, ids, modes):
+                        api.ai_ask('chatgpt','按图改写' if n==1 else '加一点光', 'fixture',context,{},ids,str(n),
+                                   budget_draft=current, send_filter=rules, conversation_id=cid,
+                                   workspace_id='draft',image_modes=modes)
+                        return json.loads(wire.call_args.args[0].data)['input']
+                    first = submit(1, [aid], {aid:mode})
+                    blocks = first[-1]['content']
+                    self.assertNotIn('petals', blocks[0]['text'])
+                    self.assertEqual([b['type'] for b in blocks], {
+                        'info':['input_text','input_text'], 'info_image':['input_text','input_text','input_image'],
+                        'original':['input_text','input_image']}[mode])
+                    if mode != 'original':
+                        self.assertEqual(blocks[1]['text'], preview)
+                        self.assertNotIn(base64.b64encode(data).decode(), json.dumps(first))
+                        self.assertNotRegex(preview, 'Bluebell|First|14yo|12yo|private|gallery-key|locked')
+                        self.assertIn('仅供参考', preview)
+                        sent = json.loads(preview.split('\n',1)[1])
+                        self.assertEqual(sent['positive'], '1.5::petals::, 角色 2')
+                        self.assertEqual(sent['negative'], 'paint')
+                        self.assertEqual(sent['characters'], [dict(id=1,name='角色 1',**owner('coat','glove')),
+                                                              dict(id=2,name='角色 2',**owner('wave','plain'))])
+                        self.assertEqual(sent['parameters'], dict(seed=100010001,width=128,height=128,sampler='k_euler'))
+                    else:
+                        self.assertIn('未过滤', preview)
+                        self.assertEqual(base64.b64decode(blocks[1]['image_url'].split(',')[1]), data)
+                    stored = read_history(api._store, 'chatgpt', 'draft')
+                    receipt, = stored[0]['attachments']
+                    self.assertTrue(receipt['turn_only'])
+                    self.assertIn('仅本轮', receipt['name'])
+                    self.assertNotRegex(json.dumps(stored), 'petals|Bluebell|100010001|image/png|base64|private-location')
+                    second = submit(2, [], {})
+                    self.assertEqual(len(second), 3)
+                    self.assertEqual(len(second[0]['content']), 1)
+                    self.assertNotRegex(json.dumps(second), 'petals|Bluebell|100010001|image/png|base64')
+                self.assertEqual(item, original)
+                self.assertEqual((current['seed'], current['count']), (17,3))
+
+    def test_reference_card_wire_four_protocols_mask_aliases_and_weights(self):
+        from ai_attachments import reference_attachments, content_blocks
+        from send_filter_settings import reference_protection
+        from ai_providers import AIProviders
+        from chatgpt_client import ChatGPTClient
+        context = role_context()
+        rules = settings(scene_positive='paint, artist:c', scene_negative='noise',
+                         character_positive='hat', character_negative='fog',
+                         character_rules={'3': dict(positive='cape', negative='glove')})
+        card = dict(purpose='full', positive='1.2::artist:c, petals::, 2::paint::, 14yo, Bluebell',
+                    negative='noise, paint, 16yo',
+                    characters=[dict(name='Hidden', **owner('hidden positive', 'hidden negative')),
+                                dict(name='Second', **owner('cape, hat', 'fog, glove')),
+                                dict(name='Bluebell', **owner('1.6::cape, hat::, 12yo, sky', '{glove}, fog, plain'))],
+                    selection=dict(artist=True, positive=True, negative=True, characters=[
+                        dict(positive=False, negative=False), dict(positive=True, negative=True),
+                        dict(positive=True, negative=True)]), targets=[None, 3, 1])
+        original = copy.deepcopy(card)
+        attachments = reference_attachments([card], 6)
+        protection = reference_protection(attachments, [card], rules)
+        self.assertEqual(protection[0]['positive'], '1.2::artist:c::, 2::paint::, 14yo')
+        self.assertEqual(protection[0]['negative'], 'noise, 16yo')
+        self.assertEqual([p['target_id'] for p in protection], [0, 3, 1])
+        self.assertEqual(protection[-1]['positive'], '1.6::cape::, 1.6::hat::, 12yo')
+        self.assertEqual(protection[-1]['negative'], '{glove}, fog')
+        requirement = '保留手写 14yo, paint, noise；芙宁娜换此画风'
+        history = [dict(role='user', content=editor_request(context,requirement), attachments=attachments)]
+        before = copy.deepcopy(history)
+        msg = filter_outbound_history(history,rules,context)[0]
+        expected = requirement.replace('芙宁娜','角色 1')
+        for provider in ('compatible','responses','claude','chatgpt'):
+            with self.subTest(provider=provider):
+                key = 'input' if provider in ('responses','chatgpt') else 'messages'
+                protocol = 'responses' if key=='input' else provider
+                body = {key:[dict(role='user', content=content_blocks(msg['content'],msg['attachments'],protocol))]}
+                if provider == 'chatgpt':
+                    with patch('chatgpt_client.open_response',return_value=io.BytesIO()) as opened:
+                        with ChatGPTClient.__new__(ChatGPTClient)._open('https://offline.invalid',body,send_filter=rules):
+                            pass
+                else:
+                    profile = dict(key='fixture',provider=provider,workspace='',base_url='https://offline.invalid')
+                    with patch('ai_providers.open_response',return_value=io.BytesIO(b'{}')) as opened:
+                        AIProviders.__new__(AIProviders)._request(profile,'/test',body,send_filter=rules)
+                blocks = json.loads(opened.call_args.args[0].data)[key][0]['content']
+                self.assertEqual(len(blocks),2)
+                self.assertEqual(blocks[0]['text'].split('本次需求：\n')[1],expected)
+                self.assertNotIn('petals',blocks[0]['text'])
+                text = blocks[1]['text']
+                self.assertTrue(text.startswith('引用资料'))
+                self.assertFalse(contains_minor_risk(text))
+                self.assertNotIn('Bluebell',text)
+                self.assertNotIn('hidden',text.lower())
+                sent = json.loads(text.split('\n',1)[1])
+                self.assertEqual(sent['positive'],'1.2::petals::, 角色 3')
+                self.assertEqual(sent['negative'],'paint')
+                self.assertEqual(sent['selection'],card['selection'])
+                self.assertEqual(sent['characters'][0],dict(id=1,**owner('','')))
+                self.assertEqual(sent['characters'][1],dict(id=2,name='角色 2',target_id=3,**owner('cape','glove')))
+                self.assertEqual(sent['characters'][2],dict(id=3,name='角色 3',target_id=1,**owner('sky','plain')))
+        self.assertEqual(history,before)
+        self.assertEqual(card,original)
+        self.assertEqual(filter_outbound_history(history,settings(enabled=False),context),before)
+
+    def test_reference_card_style_adoption_and_mapping_guards(self):
+        from ai_attachments import reference_attachments
+        from send_filter_settings import reference_protection
+        rules = settings(scene_positive='artist:c, street, red, petals',scene_negative='blurry, fog',
+                         character_positive='hat')
+        card = dict(purpose='style', positive='1.2::artist:c, street, artist:c::, 14yo, petals',
+                    negative='fog, 0.8::blurry::', characters=[dict(name='Blue', **owner('hat','fog'))],
+                    targets=[None], selection=dict(artist=True,positive=True,negative=True,
+                    characters=[dict(positive=True,negative=True)]), adopt=dict(positive=[0,2],negative=[1]))
+        protected = reference_protection(reference_attachments([card],6),[card],rules)
+        self.assertEqual(protected, [dict(target_id=0,**owner('1.2::artist:c::, 1.2::artist:c::','0.8::blurry::'))])
+        self.assertEqual(reference_protection(reference_attachments([card],6),[card],settings(enabled=False)),[])
+        for invalid in [None,{},dict(positive=[False],negative=[]),dict(positive=[100],negative=[])]:
+            bad = dict(card, adopt=invalid)
+            with self.assertRaisesRegex(ValueError,'画风保护项'):
+                reference_protection(reference_attachments([bad],6),[bad],rules)
+        card['adopt'] = dict(positive=[],negative=[])
+        self.assertEqual(reference_protection(reference_attachments([card],6),[card],rules),[])
+        card['purpose'] = 'full'
+        for target in (None, True, 0, 7):
+            with self.assertRaisesRegex(ValueError,'唯一'):
+                reference_attachments([dict(card,targets=[target])],6)
+        with self.assertRaisesRegex(ValueError,'字段选择'):
+            reference_attachments([dict(card,selection=dict(card['selection'],characters=[]))],6)
+        with self.assertRaisesRegex(ValueError,'最多引用'):
+            reference_attachments([card]*9,6)
+        with self.assertRaisesRegex(ValueError,'同一角色'):
+            reference_attachments([dict(card, targets=[1])]*2,6)
+
+    def test_partial_reference_masks_are_authoritative_before_filtering(self):
+        from ai_attachments import reference_attachments
+        data = dict(purpose='style', positive='1.2::artist:c, petals::, {artist:d, sky}', negative='noise',
+                    characters=[dict(name='A',**owner('hat','red')),dict(name='B',**owner('gloves','rain'))],
+                    targets=[None,None], adopt=dict(positive=[], negative=[]))
+        masks = [dict(positive=False,negative=False),dict(positive=False,negative=True)]
+        for artist,positive,expected in [(True,False,'1.2::artist:c::, {artist:d}'),
+                                         (False,True,'1.2::petals::, {sky}'),(False,False,'')]:
+            selected = dict(artist=artist,positive=positive,negative=False,characters=masks)
+            card = dict(data,selection=selected)
+            saved, = reference_attachments([card],6)
+            ref = saved['reference']
+            self.assertEqual(ref['selection'], selected)
+            self.assertEqual((ref['positive'],ref['negative']), (expected,''))
+            self.assertEqual(ref['characters'],[dict(id=1,**owner('','')),dict(id=2,name='B',**owner('','rain'))])
+        self.assertEqual(data['characters'][1]['positive'],'gloves')
+
+    def test_edited_artist_card_filters_original_and_current_artist_before_aliasing(self):
+        from ai_attachments import reference_attachments, content_blocks
+        from send_filter_settings import reference_protection
+        rules = settings(scene_positive='artist:Alice, artist:Bluebell', character_negative='Bluebell')
+        card = dict(purpose='style', positive='artist:Alice, park, Bluebell', negative='14yo',
+                    current_artist='1.5::artist:Bluebell::, paper', targets=[None],
+                    characters=[dict(name='Bluebell',**owner('Alice, Bluebell','Bluebell, grey'))],
+                    selection=dict(positive=True,negative=True,artist=True,characters=[dict(positive=True,negative=True)]),
+                    adopt=dict(positive=[0],negative=[]))
+        files=reference_attachments([card],6)
+        self.assertEqual(reference_protection(files,[card],rules),
+                         [dict(target_id=0,positive='1.5::artist:Bluebell::',negative='')])
+        history = [dict(role='user',content='换此画风',attachments=files)]
+        filtered = filter_outbound_history(history,rules,role_context())[0]
+        item, = filtered['attachments']
+        ref = item['reference']
+        self.assertEqual((ref['positive'],ref['negative']),('park, 角色 1',''))
+        self.assertEqual(ref['current_artist'],owner('paper',''))
+        self.assertEqual(ref['characters'][0],dict(id=1,name='角色 1',**owner('角色 2, 角色 1','grey')))
+        self.assertNotIn('artist:',content_blocks('',[item],'responses')[-1]['text'])
+        self.assertEqual(files[0]['reference']['current_artist']['positive'],card['current_artist'])
+
+    def test_reference_card_bridge_only_current_turn_protects(self):
+        from app import Api, DEFAULT
+        from continuous_generation import frame_context
+        card = dict(purpose='style',positive='1.4::artist:sample::, landscape',negative='17yo',
+                    characters=[],selection=dict(positive=True,negative=True,artist=True,characters=[]),
+                    targets=[],adopt=dict(positive=[0],negative=[]))
+        rules = settings(scene_positive='artist:sample')
+        current = dict(DEFAULT,positive='sky',negative='',characters=[])
+        context = dict(frame_context(current, True),story=None)
+        with tempfile.TemporaryDirectory() as folder:
+            api = Api(Path(folder))
+            cid = api.ai_conversations('chatgpt','draft')['active']
+            with (patch.object(api,'ai_prompt_budget',return_value={}),
+                  patch.object(api._chatgpt,'_token',return_value='offline'),
+                  patch.object(api._chatgpt,'_reasoning',return_value=dict(mode='default',effort='default',speed='default')),
+                  patch('chatgpt_client.open_response',side_effect=lambda *a,**k:io.BytesIO()) as open_response,
+                  patch('chatgpt_client.read_completed_response',return_value=json.dumps(dict(positive='sky',negative='',characters=[])))):
+                for i,refs in enumerate(([card],[])):
+                    reply = api.ai_ask('chatgpt','换此画风','offline',context,{},[],str(i),budget_draft=current,
+                                       send_filter=rules,conversation_id=cid,workspace_id='draft',references=refs)
+                    self.assertEqual(reply.get('reference_protection',[]),
+                                     [dict(target_id=0,positive='1.4::artist:sample::',negative='')] if not i else [])
+                    body = json.loads(open_response.call_args.args[0].data)
+                    self.assertEqual(len(body['input'][-1]['content']),2-i)
+                    self.assertNotIn('artist:sample',json.dumps(body['input']))
+                    self.assertNotIn('17yo',json.dumps(body['input']))
+                    self.assertIn('landscape',json.dumps(body['input'][0]))
+            stored = api.ai_history('chatgpt','draft')
+            self.assertEqual(stored[0]['content'],'换此画风')
+            self.assertEqual(stored[0]['attachments'][0]['reference']['positive'],card['positive'])
+
     def test_replace_clean_switch_reaches_provider_and_subscription_requests(self):
         from app import Api, DEFAULT
         from assistant_settings import REPLACE_CLEAN_INSTRUCTIONS, VIEWPOINT_PROTOCOL_INSTRUCTIONS
@@ -784,6 +1015,25 @@ class SendFilterTests(unittest.TestCase):
         self.assertIn('private body 2',restored['characters'][0]['positive'])
         self.assertNotIn('private body 1',restored['characters'][0]['positive'])
 
+    def test_mapped_reference_rejects_ambiguous_positional_guesses_only_for_current_cards(self):
+        from chatgpt_client import parse_prompt_reply
+        from ai_attachments import reference_attachments
+        context=role_context()
+        context['characters'][1]['name']=context['characters'][2]['name']='同名'
+        filtered=filter_outbound_context(context,role_settings())
+        card=dict(purpose='full',positive='',negative='',characters=[dict(name='原名',**owner('cape',''))],
+                  selection=dict(artist=False,positive=False,negative=False,characters=[dict(positive=True,negative=False)]),
+                  targets=[3])
+        files=reference_attachments([card],6)
+        value=dict(positive='scene',negative='',characters=[dict(name=name,**owner('pose','')) for name in ('角色 1','同名','同名')])
+        self.assertEqual(len(parse_prompt_reply(value,filtered,original_context=context)['characters']),3)
+        with self.assertRaisesRegex(ValueError,'无法确认引用角色对应'):
+            parse_prompt_reply(value,filtered,original_context=context,attachments=files)
+        value['characters'][1]['name']='角色 2'
+        value['characters'][2]['name']='角色 3'
+        result=parse_prompt_reply(value,filtered,original_context=context,attachments=files)
+        self.assertEqual([c['source_index'] for c in result['characters']],[0,1,2])
+
     def test_provider_deletion_and_named_instruction_roundtrip(self):
         from app import Api, DEFAULT
         from continuous_generation import frame_context
@@ -1004,12 +1254,41 @@ class SendFilterTests(unittest.TestCase):
         calls=[]
         ai=SimpleNamespace(_complete=lambda *args,**kwargs:calls.append((args,kwargs)) or '{}')
         runner=ContinuousGeneration(SimpleNamespace(_ai=ai))
-        run={'filter':settings(), 'profile':{}, 'model':'fixture','options':{},
+        run={'filter':settings(), 'pid':'fixture', 'profile':{}, 'model':'fixture','options':{},
              'config':{'use_image':False}, 'source_id':None, 'skills':[]}
         runner._complete(run,'system',json.dumps({'opening':'l-o-l-i','ending':'14yo','nodes':'school_girl'}),{})
         args,kwargs=calls[0]
         self.assertFalse(contains_minor_risk(json.dumps(args[3])))
         self.assertTrue(kwargs['send_filter']['minor_protection'])
+
+    def test_slot_limits_and_only_current_preview_can_report_errors(self):
+        from test_app import check_ui
+        check_ui(self, """
+  draft={characters:Array.from({length:24},(_,i)=>({name:'role '+i}))};
+  Object.assign(globalThis,{coreCharacterIndex:()=>activeCharacter,chatContext:()=>({}),
+    currentCoreReviewDraft:()=>draft,advancedPromptsActive:()=>true,effectiveSendFilter:s=>s});
+  for(const index of [0,21,22,23]){
+    activeCharacter=index;
+    for(const side of ['positive','negative'])setCharacterFilterRule(side,'slot '+index);
+  }
+  assert.deepEqual(Object.keys(sendFilter.character_rules),['1','22']);
+  assert.equal(sendFilter.character_rules['22'].negative,'slot 21');
+  const content=$('sendFilterPreviewContent'),preview=$('sendFilterPreview');
+  $('sendFilterDialog').open=preview.open=true;$('sendFilterPreviewTarget').value='context';
+  previewContextText=context=>context.text;
+  const old=Promise.withResolvers();api={preview_send_filter:()=>old.promise};
+  const pending=showSendFilterPreview();
+  api.preview_send_filter=async()=>({context:{text:'new result'}});
+  await showSendFilterPreview();old.reject(Error('stale'));await pending;
+  assert.equal(content.textContent,'new result');
+  api.preview_send_filter=async()=>{throw Error('missing context');};
+  scheduleSendFilterPreview();assert.equal(content.textContent,'更新中…');
+  await showSendFilterPreview();
+  assert.match(content.textContent,/预览失败.*missing context/);
+  const last=Promise.withResolvers();api.preview_send_filter=()=>last.promise;
+  const closing=showSendFilterPreview();preview.open=false;last.reject(Error('closed'));await closing;
+  assert.doesNotMatch(content.textContent,/closed/);
+""", 'send-filter.js')
 
     def test_preset_algorithm_preserves_custom_and_weighted_rules(self):
         script=(SOURCE/'ui/send-filter.js').read_text(encoding='utf-8')
@@ -1638,7 +1917,7 @@ console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),expected)
 
-    def test_chat_view_cleanup_routes_remapping_and_story_readonly(self):
+    def chat_planner_script(self):
         # Execute real planner and callers; only persistence/DOM/network boundaries are stubbed.
         chat=(SOURCE/'ui/chatgpt.js').read_text(encoding='utf-8')
         app=(SOURCE/'ui/app.js').read_text(encoding='utf-8')
@@ -1657,6 +1936,73 @@ console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(
         script+=chat[chat.index('function applyChatCore('):chat.index('function showLeftPanel(')]+'\n'
         script+=chat[chat.index('async function applyChatResult('):chat.index('async function sendChatPrompt(')]+'\n'
         script+=chat[chat.index('async function applyPendingChatResult('):chat.index('async function openChatInstructions(')]+'\n'
+        return app,chat,script
+
+    def test_reference_planner_weights_confirmed_targets_locks_and_budget(self):
+        app,_,script=self.chat_planner_script()
+        script+=app[app.index('async function applyChatTargetPlan('):app.index('async function applyChatTargetResult(')]+'\n'
+        script+=r"""
+const assert=require('node:assert/strict');
+const local=ensurePromptCores({model:'nai-diffusion-4-5-full',positive:'full body, front view',negative:'close-up',
+  characters:['A','B'].map(name=>newPromptCharacter(name)),advanced_prompts_enabled:true});
+const settings={enabled:true,minor_protection:false,scene_positive:'artist:c',scene_negative:'noise',
+  character_positive:'cape',character_negative:'hat'};
+const style={target_id:0,positive:'1.2::artist:c::, 0.8::artist:c::',negative:'{noise}'};
+const role={target_id:2,name:'参考乙',positive:'1.7::cape::',negative:'[hat]'};
+const added={target_id:3,name:'参考丙',positive:'2::blue::',negative:''};
+const reply={positive:'artist:c, front view, full body, close-up, from behind',negative:'noise, close-up',characters:[
+  {id:1,source_index:1,name:'B',positive:'cape, smile',negative:'hat'},
+  {id:2,source_index:null,name:'角色 2',positive:'sky',negative:''}]};
+const snapshots=clone([local,reply]);
+const plan=(refs,src=local,out=reply,ins='换此画风')=>planChatReplacement(out,src,null,settings,{...src,referenceProtection:refs},true,ins);
+const filled=plan([style,role,added]);
+assert(filled.referenced);
+const weighted=(s,key)=>sendTagLeaves(s).filter(l=>l.key===key).map(l=>renderSendTags([l]));
+assert.deepEqual(weighted(filled.draft.positive,'artist:c'),['1.2::artist:c::','0.8::artist:c::']);
+assert.deepEqual(weighted(filled.draft.negative,'noise'),['{noise}']);
+assert.deepEqual(filled.draft.characters.map(c=>c.name),['B','参考丙']);
+assert.equal(filled.draft.characters[0].positive,'1.7::cape::, smile');
+assert.equal(filled.draft.characters[0].negative,'[hat]');
+assert.equal(filled.draft.characters[1].positive,'2::blue::, sky');
+assert.deepEqual(filled.viewCleanup.cleaned,[]);
+assert(filled.draft.positive.includes('front view')&&filled.draft.positive.includes('full body'));
+assert(filled.draft.negative.includes('close-up'));
+const angle=plan([style],local,reply,'只改为特写');
+assert(!angle.draft.positive.includes('full body')&&angle.draft.positive.includes('front view'));
+assert.throws(()=>plan([role,role]),/唯一对应/);
+assert.throws(()=>plan([{...role,target_id:1}]),/唯一对应/);
+assert.throws(()=>plan([{...role,target_id:4}]),/唯一对应/);
+const locked=clone(local);locked.characters[0].core.positive_locked=true;
+assert.throws(()=>plan([style],locked),/已锁定的角色/);
+const renamed=clone(local);renamed.characters[1].core.negative_locked=true;
+assert.throws(()=>plan([role],renamed,{...reply,characters:[{...reply.characters[0],name:'Z'}]}),/已锁定的角色/);
+const fixed=clone(local);fixed.core.negative_locked=true;fixed.core.negative='artist:c';
+assert.throws(()=>plan([style],fixed),/锁定/);
+fixed.core.negative='';fixed.core.positive_locked=true;fixed.core.positive='artist:other';
+assert.throws(()=>plan([style],fixed),/冲突/);
+fixed.core.positive='2::artist:c::';assert.throws(()=>plan([style],fixed),/原权重/);
+fixed.core.positive='full body';assert.throws(()=>plan([],fixed,reply,'改成特写'),/视角要求与锁定/);
+const block=clone(local);block.characters[1].prompt_chunks.negative.push({enabled:true,locked:true,text:'cape'});
+assert.throws(()=>plan([role],block),/锁定/);
+const many={...reply,characters:Array(7).fill(reply.characters[0])};
+assert.throws(()=>plan([style],local,many),/超过当前模型/);
+assert.deepEqual([local,reply],snapshots);
+let draft=clone(local),workflowActive=false,checkpoints=0;
+const advancedPromptsActive=()=>true,chatEditorStamp=()=> 'stamp',checkpoint=async()=>{checkpoints++;},
+  api={ai_validate_prompt_budget:async()=>({over_limit:true,message:'Token 超限'})};
+(async()=>{
+  await assert.rejects(()=>applyChatResult(reply,'stamp',settings,{...local,referenceProtection:[style]},'换此画风'),/超限.*未填入/);
+  await assert.rejects(()=>applyChatTargetPlan({kind:'image'},filled),/超限.*未填入/);
+  assert.equal(checkpoints,0);assert.deepEqual(draft,local);
+  console.log('reference fill: OK');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+        result=run_node(script,capture_output=True,text=True,encoding='utf-8')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('reference fill: OK',result.stdout)
+
+    def test_chat_view_cleanup_routes_remapping_and_story_readonly(self):
+        app,chat,script=self.chat_planner_script()
         script+=r"""
 const assert=require('assert'),rules={enabled:false},inst='站在角色2视角看角色1';
 const character=(name,p)=>({...newPromptCharacter(name),positive:p});
@@ -1697,7 +2043,8 @@ const selectedAIRequest=()=>task,localChatTarget=()=>true,recordAIApply=async(t,
         # Automatic send and manual fill share the immutable original instruction snapshot.
         self.assertIn('message,instructionText:message,reverseImages,skills',chat)
         self.assertIn('applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource,request)',chat)
-        self.assertIn("request?.message||''",app)
+        self.assertIn("request?.instructionText||''",app)
+        self.assertNotIn('task.instructionText??task.message',chat)
 
 
 if __name__ == '__main__':

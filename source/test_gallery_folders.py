@@ -9,11 +9,11 @@ import unittest
 from unittest.mock import patch
 
 from app import Api, DEFAULT
-from test_app import fixture
+from test_app import OfflinePromptTests, fixture
 from gallery_folders import archive_destination
 
 
-class FolderTests(unittest.TestCase):
+class FolderTests(OfflinePromptTests):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -377,6 +377,17 @@ class FolderTests(unittest.TestCase):
             with self.subTest(name=name,parent=parent), self.assertRaises(ValueError):
                 self.api.create_folder(name, parent)
         self.api.create_folder('a'*64+'/'+ 'b'*64)
+
+    def test_move_to_full_length_child_keeps_view_and_file_pair(self):
+        self.api.set_gallery_folder('源')
+        path = '父'*64 + '/' + '子'*64
+        self.api.create_folder(path)
+        moved = self.api.move_images([self.iid], path, True)
+        self.assertEqual(moved[0]['folder'], path)
+        self.assertEqual(self.store.get('gallery_folder', None), '源')
+        image = Path(self.image()['path'])
+        self.assertEqual(image.parent, self.root/'images'/path)
+        self.assertTrue(image.is_file() and image.with_suffix('.json').is_file())
 
     def test_two_level_precise_counts_and_filter_and_image_folder(self):
         self.api.create_folder('殇/变种');self.api.create_folder('殇/泳装')

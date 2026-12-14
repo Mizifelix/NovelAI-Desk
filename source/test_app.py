@@ -6,13 +6,38 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 from PIL import Image, PngImagePlugin, ExifTags
 from app import Api, DEFAULT, Store, build_request, crypt, draft_from_metadata, read_metadata
+
+
+def check_ui(case, check, *scripts):
+    """Run actual UI functions with an offline bridge; no files or network."""
+    ui = Path(__file__).resolve().parent / 'ui'
+    source = '\n'.join((ui / name).read_text(encoding='utf-8') for name in ('app.js', *scripts))
+    script = r"""
+'use strict';
+const assert=require('node:assert/strict'),fields={};
+const window={addEventListener(){}},ResizeObserver=class {},IntersectionObserver=class {};
+const document={getElementById:id=>fields[id]??={id,value:'',open:false,close(){this.open=false;}}};
+""" + source + """
+(async()=>{
+  const messages=[];
+  toast=message=>messages.push(message);
+""" + check + """
+  console.log('completed');
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+    for command in (['node', '--check', '-'], ['node', '-']):
+        result = subprocess.run(command, input=script, text=True, encoding='utf-8',
+                                capture_output=True, timeout=15)
+        case.assertEqual(result.returncode, 0, result.stderr)
+    case.assertEqual(result.stdout.strip(), 'completed')
 
 
 def fixture(metadata=True, color='#334966'):
@@ -33,7 +58,91 @@ def fixture(metadata=True, color='#334966'):
     return output.getvalue(),comment
 
 
-class AppTests(unittest.TestCase):
+class EditorInteractionTests(unittest.TestCase):
+    def test_advanced_quote_only_commits_three_fields_to_unchanged_draft(self):
+        check_ui(self, """
+  Object.assign(globalThis,{advancedPromptsActive:()=>true,chatEditorRevision:0});
+  let writes=0;
+  renderSize=scheduleCost=()=>{};persist=()=>++writes;
+  const original={width:640,height:960,cfg_rescale:0,positive:'first',characters:[],seed:11};
+  for(const change of [
+    ()=>{draftImageId='second';},()=>{draft=clone(draft);},()=>{++gallerySelectionRevision;},
+    ()=>{++draftDirtyRevision;draft.seed=33;},()=>{++chatEditorRevision;},
+    ()=>{$('cfg_rescale').value='0.1';},()=>{$('advancedDialog').close();},null
+  ]){
+    draftImageId='first';draft=clone(original);$('advancedDialog').open=true;
+    $('width').value='832';$('height').value='1216';$('cfg_rescale').value='0.5';
+    const quote=Promise.withResolvers();
+    api={quote_cost:(candidate,paid)=>{
+      assert.equal(paid,false);assert.notEqual(candidate,draft);assert.equal(candidate.width,832);
+      return quote.promise;
+    }};
+    const pending=applyAdvanced();
+    if(change)change();
+    draft.prompt_revision=7;
+    const live=draft,roles=live.characters,before=clone(live);
+    quote.resolve({});await pending;
+    assert.equal(draft,live);assert.equal(draft.characters,roles);
+    assert.deepEqual(draft,change?before:{...before,width:832,height:1216,cfg_rescale:0.5});
+    assert.equal(writes,change?0:1);
+  }
+  assert.equal($('advancedDialog').open,false);
+""")
+
+    def test_remove_character_rechecks_id_workspace_and_locks(self):
+        check_ui(self, """
+  let advanced=true,writes=0;
+  globalThis.advancedPromptsActive=()=>advanced;
+  renderCharacters=syncRemoveCharacter;persist=()=>++writes;
+  const reset=()=>{
+    draft={characters:['角色 1','角色 2','小林','角色 4'].map(newPromptCharacter)};
+    activeCharacter=1;draftImageId='a';
+  };
+  for(const change of [()=>{draftImageId='b';},()=>{draft=clone(draft);},()=>{++gallerySelectionRevision;},
+    c=>{c.core.negative_locked=true;},c=>{c.prompt_chunks.positive.push({locked:true});},
+    ()=>{draft.characters.splice(1,1);}]){
+    reset();const gate=Promise.withResolvers();checkpoint=()=>gate.promise;
+    const pending=removeActiveCharacter();change(draft.characters[1]);
+    const before=clone(draft);gate.resolve();await pending;
+    assert.deepEqual(draft,before);assert.equal(writes,0);
+  }
+  reset();const target=draft.characters[1],current=draft.characters[2];
+  checkpoint=async()=>{draft.characters.reverse();activeCharacter=1;};
+  await removeActiveCharacter();
+  assert.ok(!draft.characters.includes(target));assert.equal(draft.characters[activeCharacter],current);
+  assert.deepEqual(draft.characters.map(c=>c.name),['角色 1','小林','角色 3']);
+  assert.equal(writes,1);
+  advanced=false;current.core.positive_locked=true;syncRemoveCharacter();
+  assert.equal($('removeCharacter').disabled,false);
+  current.prompt_chunks.negative.push({locked:true});syncRemoveCharacter();
+  assert.equal($('removeCharacter').disabled,true);
+  draft.characters=[];await removeActiveCharacter();assert.equal(draft.characters.length,0);
+""", 'prompt-chunks.js', 'prompt-core.js')
+
+
+class OfflinePromptTests(unittest.TestCase):
+    """Exercise prompt budgets without downloading or shipping model vocabularies."""
+
+    @classmethod
+    def setUpClass(cls):
+        import zlib
+        from prompt_tokens import PromptTokenizer
+
+        # Minimal test alphabets, not production token counts. Use the real encoders.
+        configs = {
+            't5': {'model': {'unk_id': 0, 'vocab': [['<unk>', 0], ['</s>', 0], ['▁', -1]]}},
+            'qwen35': {'vocab': {chr(i): i for i in range(324)} | {'<test>': 324}, 'merges': [],
+                       'config': {'splitRegex': '(?s).+'}, 'specialTokens': ['<test>']},
+        }
+        def vocabulary(kind):
+            return zlib.compress(json.dumps(configs[kind]).encode(), wbits=-15)
+
+        with patch('prompt_tokens._tokenizer_bytes', vocabulary):
+            encoders = {kind: PromptTokenizer(kind) for kind in configs}
+        cls.enterClassContext(patch('prompt_tokens._load', encoders.__getitem__))
+
+
+class AppTests(OfflinePromptTests):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.root=Path(self.temp.name)
@@ -42,6 +151,255 @@ class AppTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_picker_import_reports_partial_success_and_stops_on_first_error(self):
+        from unittest.mock import Mock
+        paths = [self.root/name for name in ('第一张.png', '损坏.png', '未处理.png')]
+        paths[0].write_bytes(self.data)
+        paths[1].write_bytes(b'not an image')
+        paths[2].write_bytes(fixture(color='#112233')[0])
+        window = self.api._window = Mock()
+        window.create_file_dialog.return_value = list(map(str, paths))
+        with patch.dict('sys.modules', webview=Mock()), self.assertRaisesRegex(
+                ValueError, '已导入 1 张.*损坏.png.*导入失败：.+未处理 1 张'):
+            self.api.import_images()
+        self.assertEqual([call.args[0] for call in window.evaluate_js.call_args_list],
+                         ['showImageImportProgress(1, 3)', 'showImageImportProgress(2, 3)'])
+        self.assertEqual([row['title'] for row in self.api.images('', False)], ['第一张'])
+
+    def test_picker_cancel_and_success_keep_order_and_destination(self):
+        from unittest.mock import Mock
+        paths = [self.root/'一.png', self.root/'二.png']
+        for path, color in zip(paths, ['#111111', '#222222']):
+            path.write_bytes(fixture(color=color)[0])
+        self.api.create_folder('原目录')
+        self.api.set_archive_folder('原目录')
+        window = self.api._window = Mock()
+        window.create_file_dialog.side_effect = [None, list(map(str, paths))]
+        window.evaluate_js.side_effect = lambda script: self.api.set_archive_folder('')
+        with patch.dict('sys.modules', webview=Mock()):
+            self.assertEqual(self.api.import_images(), [])
+            window.evaluate_js.assert_not_called()
+            ids = self.api.import_images()
+        self.assertEqual([self.api.image(i)['title'] for i in ids], ['一', '二'])
+        self.assertEqual([self.api.image(i)['folder'] for i in ids], ['原目录', '原目录'])
+
+    def direct_study(self):
+        from unittest.mock import Mock
+        api = self.api
+        source = api._store.archive(self.data, '目标')
+        api._token = Mock(return_value='offline-A')
+        api.account = Mock(return_value=dict(tier=3, active=True, anlas=100, usage=None))
+        packet = io.BytesIO()
+        with zipfile.ZipFile(packet, 'w') as z:
+            z.writestr('image.png', fixture(color='#112233')[0])
+        api._request = Mock(return_value=packet.getvalue())
+        prompt = dict(positive_prompt='garden', negative_prompt='', characters=[])
+        api._ai.research_session = Mock(return_value=Mock(return_value=prompt))
+        selection = dict(pid='local_codex', model='Codex CLI', direct=True, direct_command='看图写词',
+                         workspace_id='image:'+source, window_id='tab', include_restricted=False)
+        return dict(image_id=source, example_id=source, result_id=None, version=None, goal='初始', online=False,
+                    rounds=2, batch=1, patience=0, budget=100, settings=None, selection=selection)
+
+    def test_reverse_dequeue_rechecks_pinned_account_stop_and_manual_trial(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from time import monotonic
+        api, spec = self.api, self.direct_study()
+        source = spec['image_id']
+        other = api.reverse_auto_prepare(spec, DEFAULT)['id']
+        frame = dict(DEFAULT, count=1, positive='garden', seed=42)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for action in ('换号', '停止', '试生成换号'):
+                with self.subTest(action=action):
+                    api._token.return_value = 'offline-A'
+                    rid = api.reverse_auto_prepare(spec, DEFAULT)['id']
+                    version = api.reverse_auto_step(rid, 'plan')['version']['number']
+                    entered, release = Event(), Event()
+                    def hold():
+                        entered.set()
+                        self.assertTrue(release.wait(10))
+                    first = pool.submit(api._generation_queue.run, 'offline-A', 'first', hold)
+                    try:
+                        self.assertTrue(entered.wait(5))
+                        if action == '试生成换号':
+                            waiting = pool.submit(api.reverse_trial_generate, source, source, version, frame, 100, None, 'waiting')
+                        else:
+                            waiting = pool.submit(api.reverse_auto_generate, rid, frame, 'waiting')
+                        deadline = monotonic() + 5
+                        while not api.generation_status(['waiting']) and monotonic() < deadline:
+                            release.wait(.005)
+                        self.assertEqual(api.generation_status(['waiting'])['waiting']['position'], 2)
+                        if action == '停止':
+                            api.reverse_auto_stop(rid)
+                        else:
+                            api._token.return_value = 'offline-B'
+                        api.account.reset_mock()
+                    finally:
+                        release.set()
+                    first.result(timeout=5)
+                    with self.assertRaisesRegex(ValueError, '已停止.*重新确认' if action == '停止' else '账号已改变.*重新确认'):
+                        waiting.result(timeout=5)
+                    api.account.assert_not_called()
+                    api._request.assert_not_called()
+                    self.assertFalse(api._generation_queue.tasks)
+                    self.assertFalse(api._research_jobs[other].stopped)
+                    api.reverse_auto_close(rid)
+        api._token.return_value = 'offline-A'
+        api.reverse_auto_step(other, 'plan')
+        self.assertEqual(api.reverse_auto_generate(other, frame, 'independent')['status'], 'generated')
+        api._request.assert_called_once()
+        api.reverse_auto_close(other)
+
+    def test_reverse_final_send_guard_after_checkpoint(self):
+        api, spec = self.api, self.direct_study()
+        rid = api.reverse_auto_prepare(spec, DEFAULT)['id']
+        api.reverse_auto_step(rid, 'plan')
+        def switch_during_quote(token):
+            api._token.return_value = 'offline-B'
+            return api.account.return_value
+        with patch.object(api, 'checkpoint') as checkpoint:
+            api.account.side_effect = switch_during_quote
+            with self.assertRaisesRegex(ValueError, '账号已改变.*重新确认'):
+                api.reverse_auto_generate(rid, dict(DEFAULT, count=1, positive='garden', seed=42), 'quote')
+            checkpoint.assert_not_called()
+        api.account.side_effect = None
+        api.reverse_auto_close(rid)
+        for action in ('换号', '停止', '取消'):
+            with self.subTest(action=action):
+                api._token.return_value = 'offline-A'
+                rid = api.reverse_auto_prepare(dict(spec, single=True, rounds=1), DEFAULT)['id']
+                api.reverse_auto_step(rid, 'plan')
+                def change(*args):
+                    if action == '换号':
+                        api._token.return_value = 'offline-B'
+                    elif action == '停止':
+                        api.reverse_auto_stop(rid)
+                    else:
+                        api.cancel_generation(['pending'])
+                frame = dict(DEFAULT, count=1, positive='garden', seed=42)
+                with patch.object(api, 'checkpoint', side_effect=change):
+                    if action == '取消':
+                        self.assertEqual(api.reverse_auto_generate(rid, frame, 'pending')['status'], 'cancelled')
+                    else:
+                        with self.assertRaisesRegex(ValueError, '重新确认'):
+                            api.reverse_auto_generate(rid, frame, 'pending')
+                api._request.assert_not_called()
+                api.reverse_auto_close(rid)
+
+    def test_reverse_scoring_failure_keeps_trial_and_never_repeats(self):
+        from ai_runtime import AIReplyError
+        api, spec = self.api, self.direct_study()
+        for number, (answer, reason) in enumerate((
+                ({'evidence': ' '}, 'evidence'), ({'evidence': '光线', 'fix': ''}, 'fix'),
+                (AIReplyError('refused', 'refusal'), '模型拒绝'),
+                (AIReplyError('incomplete', '回复不完整'), '不完整')), 1):
+            with self.subTest(reason=reason):
+                rid = api.reverse_auto_prepare(spec, DEFAULT)['id']
+                api.reverse_auto_step(rid, 'plan')
+                frame = dict(DEFAULT, count=1, positive='garden', seed=number)
+                trial, = api.reverse_auto_generate(rid, frame, str(number))['ids']
+                with patch.object(api._research_jobs[rid], 'session', side_effect=[answer]) as score:
+                    with self.assertRaisesRegex(ValueError, f'已保存 1 张，V{number} 评分失败，未重复提交.*{reason}') as caught:
+                        api.reverse_auto_step(rid, 'score')
+                    self.assertNotRegex(str(caught.exception), '未保存版本|未自动重发或生图')
+                    for phase in ('score', 'generate'):
+                        with self.assertRaisesRegex(ValueError, '未重复提交'):
+                            api.reverse_auto_step(rid, phase)
+                    score.assert_called_once()
+                api.reverse_auto_close(rid)
+                source = spec['image_id']
+                version = api.reverse_research_state(source)['versions'][-1]
+                self.assertEqual((version['trials'], version['auto']['reviews']), ([trial], []))
+                self.assertEqual(api.reverse_trial_prompt(source, source, trial)['seed'], number)
+                self.assertEqual(api._request.call_count, number)
+
+    def test_reverse_local_image_preflight_before_any_quote(self):
+        from image_naming import image_input
+        api, spec = self.api, self.direct_study()
+        source = spec['image_id']
+        trial = api._store.archive(fixture(color='#111111')[0], '样张', parent_id=source)
+        def original(iid):
+            row = api._store.run('SELECT id,filename FROM images WHERE id=?', (iid,))[0]
+            return api._store.image_paths(row)['image.png']
+        data = original(source).read_bytes()
+        cap = image_input(data)[1][0]['size']
+        with patch('ai_attachments.MAX_TOTAL', cap), self.assertRaisesRegex(ValueError, '示例图与对比图.*合计超过 32 MB'):
+            api.reverse_auto_prepare(dict(spec, result_id=trial), DEFAULT)
+        original(trial).unlink()
+        with self.assertRaisesRegex(ValueError, '对比图.*样张.*文件缺失'):
+            api.reverse_auto_prepare(dict(spec, result_id=trial), DEFAULT)
+        path = original(source)
+        with path.open('ab') as f:
+            f.truncate(20 * 1024 * 1024 + 1)
+        with self.assertRaisesRegex(ValueError, '示例图.*目标.*20 MB'):
+            api.reverse_auto_prepare(dict(spec, single=True, rounds=1), DEFAULT)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, '示例图.*目标.*文件缺失'):
+            api.reverse_auto_prepare(spec, DEFAULT)
+        api.account.assert_not_called()
+        api._ai.research_session.assert_not_called()
+        self.assertFalse(api._research_jobs)
+
+    def test_reverse_favorite_preflight_steering_and_isolation(self):
+        from image_naming import image_input
+        api, spec = self.api, self.direct_study()
+        styles = api._artist_styles()
+        text = styles.save(dict(name='蓝色', text='artist:blue'))['id']
+        restricted = styles.save(dict(name='受限样本', text='artist:red', category='v5_adult'))['id']
+        example = styles.save(dict(name='带图', text='artist:green', image='replace'), self.data)['id']
+        def chosen(*ids):
+            return dict(spec, selection=dict(spec['selection'], saved_styles=list(ids)))
+        for sid, message in (('missing', '已删除'), (restricted, '受限样本.*受限分类')):
+            with self.assertRaisesRegex(ValueError, '参考 2.*' + message):
+                api.reverse_auto_prepare(chosen(text, sid), DEFAULT)
+        with patch('ai_attachments.MAX_TOTAL', 1), self.assertRaisesRegex(ValueError, '参考 1.*带图.*32 MB'):
+            api.reverse_auto_prepare(chosen(example), DEFAULT)
+        cap = image_input(self.data)[1][0]['size']
+        with patch('ai_attachments.MAX_TOTAL', cap), self.assertRaisesRegex(ValueError, '参考 2.*带图.*研究图合计超过 32 MB'):
+            api.reverse_auto_prepare(chosen(text, example), DEFAULT)
+        styles._paths(example)[0].unlink()
+        with self.assertRaisesRegex(ValueError, '参考 2.*带图.*缺失'):
+            api.reverse_auto_prepare(chosen(text, example), DEFAULT)
+        api.account.assert_not_called()
+        api._ai.research_session.assert_not_called()
+        rid = api.reverse_auto_prepare(chosen(text), DEFAULT)['id']
+        job = api._research_jobs[rid]
+        self.assertEqual(job.styles[0]['name'], '蓝色')
+        self.assertIsNone(job.styles[0]['image'])
+        self.assertEqual(api.reverse_auto_steer(rid, '先提交', []), {'round': 1})
+        with self.assertRaisesRegex(ValueError, '受限样本.*移除该参考或结束后调整范围'):
+            api.reverse_auto_steer(rid, '不应生效', [restricted])
+        self.assertEqual(job.pending_direction, ('先提交', []))
+        api.reverse_auto_steer(rid, '最后提交', [text])
+        self.assertEqual(job.spec['goal'], '初始')
+        self.assertEqual(api.reverse_auto_step(rid, 'plan')['version']['goal'], '最后提交')
+        def stop_during_validation(*args, **kwargs):
+            api.reverse_auto_stop(rid)
+            return []
+        with patch.object(styles, 'study_references', side_effect=stop_during_validation):
+            with self.assertRaisesRegex(ValueError, '已停止'):
+                api.reverse_auto_steer(rid, '迟到方向', [text])
+        self.assertIsNone(job.pending_direction)
+        api.reverse_auto_close(rid)
+
+    def test_reverse_single_budget_and_numeric_fields(self):
+        api, spec = self.api, self.direct_study()
+        for key, value, label in (('batch', 51, '每轮张数'), ('rounds', 1.5, '最多轮数'),
+                                  ('patience', False, '无提升停轮'), ('budget', 100000, '点数上限')):
+            with self.subTest(field=key), self.assertRaisesRegex(ValueError, label):
+                api.reverse_auto_prepare({**spec, key: value}, DEFAULT)
+        api.account.assert_not_called()
+        api.account.return_value['tier'] = 1
+        one = dict(spec, single=True, rounds=1, budget=0)
+        with self.assertRaisesRegex(ValueError, '超过上限 0 点.*请切回有限轮数调整点数上限，或降低生成成本'):
+            api.reverse_auto_prepare(one, DEFAULT)
+        for config, calls in ((dict(one, budget=100), 1), (dict(spec, unlimited=True, budget=0), 2)):
+            ready = api.reverse_auto_prepare(config, DEFAULT)
+            self.assertEqual((ready['quote']['count'], ready['ai_calls']), (1, calls))
+            api.reverse_auto_close(ready['id'])
+        api._ai.research_session.return_value.assert_not_called()
+        api._request.assert_not_called()
 
     def test_reverse_two_tasks_duplicate_output_and_trial(self):
         from unittest.mock import Mock
@@ -280,6 +638,94 @@ class AppTests(unittest.TestCase):
         self.assertEqual(more[0], first[0])
         self.assertEqual(len({r['text'] for r in more} - used), 3)
 
+    def test_reverse_codex_stop_during_plan_and_exit_during_score(self):
+        from unittest.mock import Mock, call
+        api = self.api
+        source = api._store.archive(self.data, '示例')
+        api._token = Mock(return_value='offline')
+        api.account = Mock(return_value=dict(tier=3, active=True, anlas=100, usage=None))
+        selection = dict(pid='local_codex', model='Codex CLI', workspace_id='image:' + source,
+                         chatgpt_profile_id=None, reasoning={}, direct=True)
+        spec = dict(image_id=source, example_id=source, result_id=None, version=None, goal='', online=False,
+                    unlimited=True, batch=1, settings=None, selection=selection)
+        with (patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+              patch('ai_providers.subprocess.run', side_effect=AssertionError('must poll')),
+              patch('ai_providers.subprocess.Popen') as start):
+            first, second = [api.reverse_auto_prepare(spec, DEFAULT)['id'] for _ in range(2)]
+
+            def interrupt(job_id, phase, stop):
+                proc = start.return_value = Mock()
+
+                def wait(timeout):
+                    if proc.wait.call_count == 1:
+                        stop()
+                        raise subprocess.TimeoutExpired('codex.exe', timeout)
+                    return -1
+
+                proc.wait.side_effect = wait
+                with self.assertRaisesRegex(ValueError, '自动研究已停止'):
+                    api.reverse_auto_step(job_id, phase)
+                self.assertEqual(proc.method_calls, [call.wait(timeout=0.25), call.terminate(), call.wait(timeout=1)])
+
+            interrupt(first, 'plan', lambda: api.reverse_auto_stop(first))
+            self.assertFalse(api.reverse_research_state(source)['versions'])
+            self.assertFalse(api._research_jobs[second].stopped)
+
+            draft = dict(positive_prompt='garden', negative_prompt='', characters=[])
+            with patch.object(api._research_jobs[second], 'session', return_value=draft):
+                api.reverse_auto_step(second, 'plan')
+            trial = api._store.archive(fixture(color='#112222')[0], '试图', parent_id=source)
+            with patch.object(api, '_generate', return_value=dict(status='generated', ids=[trial], folder='推理')):
+                api.reverse_auto_generate(second, dict(DEFAULT, seed=42), 'offline')
+            interrupt(second, 'score', lambda: setattr(api, '_research_closing', True))
+            self.assertEqual(start.call_count, 2)
+        version, = api.reverse_research_state(source)['versions']
+        self.assertEqual(version['trials'], [trial])
+        self.assertFalse(version['auto']['reviews'])
+
+    def test_close_waits_for_codex_first_draft_cleanup_before_destroy(self):
+        from threading import Event
+        from unittest.mock import MagicMock
+        from app import main
+
+        webview = MagicMock()
+        window = webview.create_window.return_value
+        closing = window.events.closing
+        flushed, destroyed = Event(), Event()
+        window.evaluate_js.side_effect = lambda script: flushed.set()
+        at_destroy = []
+        with (patch.dict('sys.modules', webview=webview),
+              patch('sys.argv', ['app.py', '--data-dir', str(self.root)]),
+              patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+              patch('ai_providers.subprocess.run', side_effect=AssertionError('must poll')),
+              patch('ai_providers.subprocess.Popen') as start):
+            main()
+            api = webview.create_window.call_args.kwargs['js_api']
+            source = api._store.archive(self.data, '示例')
+            selection = dict(pid='local_codex', model='Codex CLI', workspace_id='image:' + source,
+                             chatgpt_profile_id=None, reasoning={}, ai_first=True)
+            close = closing.__iadd__.call_args.args[0]
+            proc = start.return_value
+
+            def wait(timeout):
+                if proc.wait.call_count == 1:
+                    self.assertFalse(close())
+                    self.assertTrue(flushed.wait(3))
+                    raise subprocess.TimeoutExpired('codex.exe', timeout)
+                return -1
+
+            def destroy():
+                at_destroy.append((proc.terminate.call_count, proc.wait.call_count, start.call_args.kwargs['cwd'].exists()))
+                destroyed.set()
+
+            proc.wait.side_effect = wait
+            window.destroy.side_effect = destroy
+            with self.assertRaisesRegex(ValueError, '自动研究已停止'):
+                api.reverse_research_run(source, source, None, None, '', False, selection, None)
+            self.assertTrue(destroyed.wait(3))
+            self.assertEqual(at_destroy, [(1, 2, False)])
+            self.assertFalse(api.reverse_research_state(source)['versions'])
+
     def test_reverse_auto_limits_stop_and_price_change(self):
         from unittest.mock import Mock
         api = self.api
@@ -401,6 +847,25 @@ class AppTests(unittest.TestCase):
             self.assertEqual(len(fallback['reference_plan']['unavailable']), 5)
             self.assertTrue(all('无效例图' in s for s in fallback['reference_plan']['unavailable']))
             self.assertEqual(len(api.reverse_research_state(iid)['versions']), 2)
+            fetch.side_effect = None
+            initial = dict(observe, prompt=answer['prompt'])
+            polished = dict(positive_prompt='2.2::new texture, fabric::, garden', negative_prompt='noise',
+                            characters=[], rationale='纹理', next_test='灯光', visual_analysis='水彩',
+                            style_prompt='wash', lighting_prompt='rim', material_prompt='fabric',
+                            key_tags=[dict(tag='fabric', effect='织物')], recommended_settings='不变',
+                            site_comparison='笔触近似')
+            session.side_effect = [initial, polished]
+            deep = api.reverse_research_run(iid, iid, trial, None, '纹理', True,
+                                            dict(selection, ai_first=True, material_research=True), None)
+            direct, check = [c.args for c in session.call_args_list[-2:]]
+            self.assertEqual((len(direct[3]), len(check[3])), (1, 7))
+            self.assertEqual(direct[1], {'goal': '纹理'})
+            self.assertEqual(check[2]['name'], 'reverse_polish')
+            self.assertEqual(check[1]['draft_prompt'], deep['draft_prompt'])
+            self.assertEqual(deep['reference_plan']['used'], 5)
+            self.assertEqual(deep['prompt']['positive'], polished['positive_prompt'])
+            self.assertEqual(deep['modules']['material_prompt'], 'fabric')
+            self.assertEqual(len(api.reverse_research_state(iid)['versions']), 3)
 
     def test_reverse_study_site_candidates_and_invalid_choice(self):
         from types import SimpleNamespace
@@ -534,6 +999,24 @@ class AppTests(unittest.TestCase):
         custom='自定义：'+REPLACE_CLEAN_INSTRUCTIONS
         self.api._store.put(INSTRUCTIONS_KEY, custom)
         self.assertEqual(instruction_state(self.api._store)['prompt'], custom)
+
+    def test_replacement_scope_weight_and_saved_default_fingerprints(self):
+        from assistant_settings import (REPLACE_CLEAN_INSTRUCTIONS, DEFAULT_INSTRUCTIONS, INSTRUCTIONS_KEY,
+                                        _PRECOMPACT_DEFAULT_HASHES, instruction_state)
+        for phrase in ('仅在本轮要求变更的范围内', '本轮决定修改目标，当前稿提供未修改基线', '关联示例仅作核对参考',
+                       '经验风险提示', 'token_budget.limit', '1471 仅为 V5 Full 示例',
+                       '完全替换可修改区域的旧画师和旧画风', '主体必要权重', '只对冲突或多余的渲染修饰'):
+            self.assertIn(phrase, REPLACE_CLEAN_INSTRUCTIONS)
+        self.assertTrue({
+            '643f4d3d6ea6b3b22de834f8764e3e47f41914f887fbac281dc817566d39f0ba',
+            'a59d4818893bef4adca092f072340ece083a22e3b27a2883e6b80d4c7ed7defc',
+            '3e5c4e356f50d51fa06bcee1514a3851d33b20a131f55a58f02667471b848593',
+        } <= _PRECOMPACT_DEFAULT_HASHES)
+        self.assertTrue(all(len(digest) == 64 for digest in _PRECOMPACT_DEFAULT_HASHES))
+        custom = DEFAULT_INSTRUCTIONS + '\n' + REPLACE_CLEAN_INSTRUCTIONS + '\n保留我的自定义偏好。'
+        self.api._store.put(INSTRUCTIONS_KEY, custom)
+        self.assertEqual(instruction_state(self.api._store)['prompt'], custom)
+        self.assertEqual(self.api._store.get(INSTRUCTIONS_KEY, None), custom)
 
     def test_compact_instructions_lengths_and_precompact_defaults(self):
         from assistant_settings import (DEFAULT_INSTRUCTIONS, PROTOCOL_INSTRUCTIONS, CORE_DISABLED_PROTOCOL,
@@ -1087,6 +1570,241 @@ class AppTests(unittest.TestCase):
         self.assertEqual([c['negative'] for c in d['characters']],['hat','glasses'])
         self.assertEqual(d['seed'],42)
 
+    def test_image_card_formats_pair_negative_only_slots_and_clean_pixels(self):
+        from ai_attachments import content_blocks
+        from app import image_with_snapshot
+        from prompt_core import compose_prompt_cores
+        owner = ('draft', 'chatgpt', 'first')
+        comment = dict(self.comment, seed=0, cfg_rescale=0, noise_schedule='native')
+        comment['v4_prompt']['caption']['char_captions'] = [{'char_caption': 'coat'}]
+        comment['v4_negative_prompt']['caption']['char_captions'] = [
+            {'char_caption': 'hat'}, {}, {'char_caption': 'gloves', 'centers': [{'x': .2, 'y': .3}]}]
+        negative_only = draft_from_metadata({'Comment': {'v4_negative_prompt': comment['v4_negative_prompt']}}, (64, 64))
+        self.assertEqual([(c['positive'], c['negative']) for c in negative_only['characters']],
+                         [('', 'hat'), ('', ''), ('', 'gloves')])
+        self.assertEqual(negative_only['characters'][2]['centers'], [{'x': .2, 'y': .3}])
+
+        base = Image.new('RGBA', (256, 320), '#446688')
+        png = PngImagePlugin.PngInfo()
+        png.add_text('Comment', json.dumps(comment))
+        png.add_text('Title', 'private-gallery-id')
+        stream = io.BytesIO()
+        base.save(stream, 'PNG', pnginfo=png)
+        samples = [('comment.png', stream.getvalue())]
+        exif = Image.Exif()
+        exif[ExifTags.IFD.Exif] = {37510: b'UNICODE\x00' + json.dumps(comment).encode('utf-16')}
+        stream = io.BytesIO()
+        base.save(stream, 'WEBP', exif=exif, lossless=True)
+        samples.append(('comment.webp', stream.getvalue()))
+        for encoding in ('utf-16-be', 'utf-16-le', 'ascii'):
+            exif = Image.Exif()
+            header = b'ASCII\x00\x00\x00' if encoding == 'ascii' else b'UNICODE\x00'
+            exif[37510] = header + (json.dumps(comment) + '\x00').encode(encoding)
+            stream = io.BytesIO()
+            base.save(stream, 'WEBP', exif=exif, lossless=True)
+            samples.append((encoding + '.webp', stream.getvalue()))
+        compressed = gzip.compress(json.dumps({'Comment': json.dumps(comment)}).encode())
+        payload = b'stealth_pngcomp' + (len(compressed) * 8).to_bytes(4, 'big') + compressed
+        alpha = bytearray([255] * (base.width * base.height))
+        for i, byte in enumerate(payload):
+            for bit in range(8):
+                alpha[8*i + bit] = 254 | (byte >> (7-bit) & 1)
+        base.putalpha(Image.frombytes('L', base.size[::-1], bytes(alpha)).transpose(Image.Transpose.TRANSPOSE))
+        stream = io.BytesIO()
+        base.save(stream, 'PNG')
+        samples.append(('stealth.png', stream.getvalue()))
+        chunk = dict(id='private-block', source_id='private-source', text='gold', enabled=True,
+                     name='private-block-name', locked=True)
+        role = dict(name='Ruby', positive='shirt', negative='hat', core_id='private-core',
+                    core=dict(positive='red hair', negative='haze', positive_locked=True),
+                    prompt_chunks=dict(positive=[chunk], negative=[]))
+        snapshot = dict(positive='garden', negative='blur', model='V5 Full', seed=0,
+                        core=dict(positive='watercolor', positive_locked=True, negative=''),
+                        prompt_chunks=dict(positive=[chunk, dict(chunk, enabled=False, locked=False, text='disabled')],
+                                           negative=[dict(chunk, text='noise')]),
+                        characters=[role], image_id='private-gallery-id', path='private/example.png',
+                        precise_references=[dict(path='private-folder')])
+        samples.append(('desk.png', image_with_snapshot(self.data, snapshot, {}, 'private-title')))
+        for name, data in samples:
+            with self.subTest(name=name):
+                file = self.api.ai_import_attachment_bytes(name, base64.b64encode(data).decode(), *owner)
+                self.assertEqual(file['mode'], 'info')
+                self.assertNotIn('data', file)
+                info = file['image_info']
+                self.assertNotRegex(json.dumps(info), 'private|locked|prompt_chunks|disabled|centers|precise_references')
+                if name == 'desk.png':
+                    full = compose_prompt_cores(snapshot)
+                    for side in ('positive', 'negative'):
+                        self.assertEqual(info[side], full[side])
+                        self.assertEqual(info['characters'][0][side], full['characters'][0][side])
+                    self.assertEqual(info['parameters'], dict(model='nai-diffusion-5-full', width=256, height=320, seed=0))
+                else:
+                    self.assertEqual([(c['id'], c['positive'], c['negative']) for c in info['characters']],
+                                     [(1, 'coat', 'hat'), (2, '', ''), (3, '', 'gloves')])
+                    self.assertEqual(info['parameters'], dict(model=comment['model'], width=256, height=320,
+                                     steps=28, scale=5, seed=0, sampler=comment['sampler'], cfg_rescale=0, noise_schedule='native'))
+                aid = file['id']
+                text, = self.api._attachments.resolve([aid], *owner)
+                self.assertNotIn('data', text)
+                self.assertEqual(text['preview'], '')
+                self.assertEqual(text['reference'], dict(info, purpose='image_info'))
+                card, clean = self.api._attachments.resolve([aid], *owner, {aid: 'info_image'})
+                self.assertTrue(card['with_image'] and clean['turn_only'])
+                self.assertEqual([b['type'] for b in content_blocks('edit', [card, clean], 'responses')],
+                                 ['input_text', 'input_text', 'input_image'])
+                visual = base64.b64decode(clean['data'])
+                self.assertNotEqual(visual, data)
+                with Image.open(io.BytesIO(visual)) as copy_image, Image.open(io.BytesIO(data)) as original:
+                    self.assertEqual((copy_image.mode, copy_image.size), ('RGB', original.size))
+                    self.assertFalse(copy_image.info or copy_image.getexif())
+                    self.assertEqual(copy_image.tobytes(), original.convert('RGB').tobytes())
+                self.assertEqual(read_metadata(visual)[0], {'Comment': {}})
+                visual_only, = self.api._attachments.resolve([aid], *owner, {aid: 'original'})
+                self.assertEqual(base64.b64decode(visual_only['data']), data)
+                self.assertNotIn('reference', visual_only)
+                self.assertNotIn('image_info', visual_only)
+                self.api.ai_remove_attachment(aid, *owner)
+
+    def test_image_card_partial_fields_plain_and_corrupt_metadata(self):
+        from ai_attachments import image_information
+        owner = ('draft', 'chatgpt', 'active')
+        def picture(entries):
+            info = PngImagePlugin.PngInfo()
+            for key, value in entries.items():
+                info.add_text(key, value)
+            buf = io.BytesIO()
+            Image.new('RGB', (128, 192), 'navy').save(buf, 'PNG', pnginfo=info)
+            return buf.getvalue()
+        partial = image_information(picture({'Comment': '{"prompt":"clouds","scale":0}'}))
+        self.assertEqual(partial['parameters'], {'width': 128, 'height': 192, 'scale': 0})
+        self.assertEqual(partial['positive'], 'clouds')
+        self.assertEqual(image_information(picture({'Comment': '{"seed":0,"steps":23}'}))['parameters'],
+                         dict(width=128, height=192, steps=23, seed=0))
+        self.assertEqual(image_information(picture({'Source': 'NovelAI Diffusion V5 Curated',
+                          'Description': 'morning'}))['parameters']['model'], 'nai-diffusion-5-curated')
+        for entries, broken in [({}, False), ({'Description':'ordinary photo','Comment':'holiday'}, False),
+                                ({'Comment':'{"prompt":'}, True), ({'NovelAI Desk':'{broken'}, True),
+                                ({'Comment':'{"v4_prompt":{}}'}, True),
+                                ({'Comment':'{"v4_negative_prompt":{"caption":{"char_captions":{}}}}'}, True),
+                                ({'Comment':'{"prompt":"sky","seed":1.5}'}, True),
+                                ({'Comment':'{"v4_prompt":{"caption":false}}'}, True)]:
+            with self.subTest(entries=entries):
+                data = picture(entries)
+                item = self.api._attachments.add('plain.png', data, *owner)
+                self.assertNotIn('image_info', item)
+                self.assertEqual('解析失败' in item.get('info_error', ''), broken)
+                image, = self.api._attachments.resolve([item['id']], *owner)
+                self.assertEqual(image['kind'], 'image')
+                self.assertEqual(base64.b64decode(image['data']), data)
+                with self.assertRaisesRegex(ValueError, '模式'):
+                    self.api._attachments.resolve([item['id']], *owner, {item['id']: 'info'})
+                self.api.ai_remove_attachment(item['id'], *owner)
+
+    def test_image_card_independent_modes_and_original_data_authority(self):
+        from ai_attachments import history_attachments
+        store = self.api._attachments
+        owner = ('draft', 'chatgpt', 'first')
+        files = [store.add(f'{n}.png', self.data, *owner) for n in range(3)]
+        ids = [f['id'] for f in files]
+        files[0]['image_info']['positive'] = 'client-side replacement'
+        files[0]['image_info']['parameters']['seed'] = 12345
+        modes = {ids[1]:'info_image', ids[2]:'original'}
+        sent = store.resolve(ids, *owner, modes)
+        self.assertEqual([a['kind'] for a in sent], ['reference', 'reference', 'image', 'image'])
+        self.assertEqual(sent[0]['reference']['positive'], 'watercolor, garden')
+        self.assertEqual(sent[0]['reference']['parameters']['seed'], 42)
+        self.assertEqual(sent[2]['id'], ids[1])
+        self.assertNotEqual(base64.b64decode(sent[2]['data']), self.data)
+        self.assertEqual(base64.b64decode(sent[3]['data']), self.data)
+        self.assertEqual([a['name'] for a in history_attachments(sent)],
+                         ['仅图片信息 · 仅本轮', '信息＋净图 · 仅本轮', '普通附件 · 仅本轮'])
+        self.assertEqual([a['mode'] for a in store.resolve(ids, *owner)], ['info'] * 3)
+        other = ('draft', 'chatgpt', 'second')
+        different = store.add('same.png', self.data, *other)
+        with self.assertRaisesRegex(ValueError, '不属于当前'):
+            store.resolve([ids[0], different['id']], *owner)
+        self.assertEqual(store.available(*owner), ids)
+        self.assertEqual(store.available(*other), [different['id']])
+
+    def test_image_card_scoped_picker_send_failure_retry_and_consumption(self):
+        from continuous_generation import frame_context
+        from send_filter_settings import DEFAULT_SEND_FILTER
+        owner = ('image:local', 'chatgpt', 'one')
+        current = dict(DEFAULT, positive='keep', count=4, seed=123, steps=17, scale=3)
+        before = copy.deepcopy(current)
+        context = dict(frame_context(current, True), story=None)
+        path = self.root / 'picked.png'
+        path.write_bytes(self.data)
+        self.api._window = Mock()
+        self.api._window.create_file_dialog.return_value = [str(path)]
+        with patch.dict('sys.modules', webview=Mock()):
+            item, = self.api.ai_import_attachments(*owner)
+        aid = item['id']
+        note = self.api._attachments.add('local.txt', b'editor', *owner)['id']
+        def submit(wid, pid, cid, mode='info'):
+            return self.api.ai_ask(pid, 'edit', 'offline', context, {}, [aid, note], 'image-test',
+                budget_draft=current, send_filter=DEFAULT_SEND_FILTER, workspace_id=wid,
+                conversation_id=cid, image_modes={aid:mode})
+        with patch.object(self.api, 'ai_prompt_budget', return_value={}), \
+             patch.object(self.api._ai, 'image_input_support', return_value=False) as support, \
+             patch.object(self.api._ai, 'ask') as ask:
+            for other in [('draft', owner[1], owner[2]), (owner[0], 'other', owner[2]),
+                          (owner[0], owner[1], 'two'), (owner[0], owner[1], None)]:
+                with self.subTest(other=other):
+                    with self.assertRaisesRegex(ValueError, '工作区'):
+                        submit(*other)
+                    with self.assertRaisesRegex(ValueError, '工作区'):
+                        self.api.ai_preview_image_info(aid, 'info', *other, DEFAULT_SEND_FILTER, context)
+                    with self.assertRaisesRegex(ValueError, '工作区'):
+                        self.api.ai_remove_attachment(note, *other)
+            for invalid in [{aid:'unknown'}, {'unrelated':'info'}, {note:'info_image'}]:
+                with self.assertRaisesRegex(ValueError, '模式'):
+                    self.api._attachments.resolve([aid,note], *owner, invalid)
+            self.assertEqual(self.api.ai_pending_attachment_ids(*owner), [aid, note])
+            support.assert_not_called()
+            for mode in ('info_image', 'original'):
+                with self.assertRaisesRegex(ValueError, '不支持图片'):
+                    submit(*owner, mode)
+            ask.assert_not_called()
+            def fail(*args, **kwargs):
+                self.assertFalse(self.api.ai_pending_attachment_ids(*owner))
+                with self.assertRaisesRegex(ValueError, '已失效'):
+                    self.api._attachments.resolve([aid], *owner)
+                raise RuntimeError('offline error')
+            ask.side_effect = fail
+            with self.assertRaisesRegex(RuntimeError, 'offline error'):
+                submit(*owner)
+            self.assertEqual(self.api.ai_pending_attachment_ids(*owner), [aid, note])
+            ask.side_effect = None
+            ask.return_value = {}
+            submit(*owner)
+            self.assertEqual([p['kind'] for p in ask.call_args.args[5]], ['reference', 'text'])
+            self.assertNotIn('data', ask.call_args.args[5][0])
+            self.assertEqual(support.call_count, 2)
+            self.assertFalse(self.api.ai_pending_attachment_ids(*owner))
+            with self.assertRaisesRegex(ValueError, '已失效'):
+                submit(*owner)
+        self.assertEqual(current, before)
+
+    def test_image_info_fill_honors_branch_revision_and_current_generation_parameters(self):
+        iid = self.api._store.archive(self.data, 'branch')
+        source = self.api.activate_image_draft(iid)
+        source.update(advanced_prompts_enabled=False, scale=4, count=3, steps=18, seed=7)
+        self.api.save_draft(source, iid, False)
+        self.api.save_ai_auto_generate(True)
+        target = dict(kind='image', image_id=iid, draft=source)
+        plan = dict(image_information=True, draft=dict(source, positive='morning', seed=999, count=8, steps=50))
+        self.api.switch_image_prompt_version(iid, 'ai')
+        self.assertFalse(self.api.ai_apply_target(target, plan))
+        self.api.switch_image_prompt_version(iid, 'original')
+        self.assertTrue(self.api.ai_apply_target(target, plan))
+        latest = self.api.ai_auto_generation_snapshot(target, plan)['draft']
+        self.assertEqual((latest['positive'],latest['seed'],latest['count'],latest['steps']), ('morning',7,3,18))
+        self.assertFalse(self.api.ai_apply_target(target, plan))
+        self.api.switch_image_prompt_version(iid, 'original')
+        self.assertIsNone(self.api.ai_auto_generation_snapshot(target, plan))
+        self.assertFalse(self.api.ai_apply_target(dict(target, draft=latest), plan))
+
     def test_stealth_metadata(self):
         payload=gzip.compress(json.dumps({'Comment':json.dumps(self.comment)}).encode())
         stream=b'stealth_pngcomp'+(len(payload)*8).to_bytes(4,'big')+payload
@@ -1373,6 +2091,26 @@ class AppTests(unittest.TestCase):
         from app import DEFAULT_DATA_DIR
         self.assertEqual(DEFAULT_DATA_DIR,Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public')
 
+    def test_public_tokenizer_checks_download_and_cache_offline(self):
+        from prompt_tokens import _tokenizer_bytes
+        data = b'fixture'
+        asset = dict(url='https://example.org/t5_tokenizer.def', bytes=len(data),
+                     sha256=hashlib.sha256(data).hexdigest())
+        cache = self.root / 'NovelAI Desk Public' / 'cache' / 'tokenizers' / 't5_tokenizer.def'
+        with (patch.dict(os.environ, LOCALAPPDATA=str(self.root)),
+              patch.object(Path, 'read_text', return_value=json.dumps({'assets': [asset]})),
+              patch('prompt_tokens.open_response', side_effect=[io.BytesIO(b'invalid'), io.BytesIO(data)]) as fetch):
+            with self.assertRaisesRegex(RuntimeError, '下载校验失败'):
+                _tokenizer_bytes('t5')
+            self.assertFalse(cache.exists())
+            self.assertEqual(_tokenizer_bytes('t5'), data)
+            self.assertEqual(cache.read_bytes(), data)
+            self.assertEqual(_tokenizer_bytes('t5'), data)
+            cache.write_bytes(b'invalid')
+            with self.assertRaisesRegex(RuntimeError, '缓存校验失败'):
+                _tokenizer_bytes('t5')
+            self.assertEqual(fetch.call_count, 2)
+
     def test_subscription_uses_image_api(self):
         response={'tier':3,'active':True,'trainingStepsLeft':{'fixedTrainingStepsLeft':100,'purchasedTrainingSteps':20}}
         with patch.object(self.api,'_request',return_value=json.dumps(response).encode()) as request:
@@ -1515,6 +2253,313 @@ class AppTests(unittest.TestCase):
         restored=target.import_bytes('copy.png',base64.b64encode(Path(moved['path']).read_bytes()).decode())
         self.assertEqual(target.image(restored)['snapshot'],draft)
         self.assertEqual(target.image(restored)['metadata'],moved['metadata'])
+
+    def test_artist_site_shortcut_keeps_full_ai_reference(self):
+        bundle = {'positive': 'artist:star, sky, sky', 'negative': 'noise', 'characters': [
+            {'name':'A', 'positive':'blue', 'negative':'red'},
+            {'name':'B', 'positive':'', 'negative':''},
+            {'name':'C', 'positive':'sun', 'negative':'rain'}]}
+        record = self.api.artist_style_save(dict(name='sky', text='artist:star', image='keep',
+                                                 source='sky.png', ai_reference=bundle))
+        saved = next(item for item in self.api.artist_styles() if item['id'] == record['id'])
+        self.assertIsNone(saved['prompt_data'])
+        self.assertEqual(saved['text'], 'artist:star')
+        self.assertEqual(saved['ai_reference'], bundle)
+
+    def test_quicktag_same_filename_isolated_by_asset_and_kind(self):
+        from quicktag import QuickTagCatalog, ASSET_BASE, artist_tags
+        catalog = self.api._quicktag = QuickTagCatalog(self.root)
+        self.api._window = Mock()
+        images = [{'path': 'same.png', 'original': 'large.png', 'rawTag': '1.2::artist:c, petals::, petals',
+                   'negative': 'noise', 'characterPrompts': [
+                       dict(label='甲', prompt='cat', negative='red'),
+                       dict(label='留空', prompt='', negative=''),
+                       dict(label='乙', prompt='2::blue, blue::', negative='grey')]}]
+        entries = [dict(id=pack, title=pack, assetCodexId=pack, images=images) for pack in ('pack_a', 'pack_b')]
+        release = dict(release='v-test', aliases={pack:'merged' for pack in ('pack_a', 'pack_b', 'merged')},
+                       root='https://offline.invalid/v-test', catalogs=[{'id':'merged'}])
+        a = ASSET_BASE + '/images/pack_a/same.png'
+        b = ASSET_BASE + '/cards/pack_b/same.webp'
+        original = ASSET_BASE + '/originals/pack_a/large.png'
+        store = self.api._artist_styles()
+        with (patch.object(catalog, '_release', return_value=release),
+              patch('quicktag._get', return_value=json.dumps(dict(entries=entries)).encode()),
+              patch.object(catalog, '_external_index', return_value={}),
+              patch.object(catalog, '_community_index', return_value={}),
+              patch.object(catalog, 'fetch_image', return_value=self.data) as fetch):
+            self.assertEqual(catalog.entry(a+'?v=1')['source_key'], catalog.entry(original)['source_key'])
+            self.assertEqual(artist_tags('1.2::artist:c, petals::, {artist:d, sky}'), '1.2::artist:c::, {artist:d}')
+            legacy = store.save(dict(name='旧手动名', text='artist:c', source='same.png'))
+            self.assertEqual(store.sync_site_prompts(catalog)['ambiguous'], 1)
+            self.assertEqual(store.sources(), [])
+            tag = self.api.artist_save_quicktag(a, True)
+            self.assertEqual(store.sources(), [])
+            self.assertEqual(store.find_source(tag['source_key'], full=False)['text'], '1.2::artist:c::')
+            first = self.api._quicktag_save(a)
+            second = self.api._quicktag_save(b)
+            self.assertEqual(store.sync_site_prompts(catalog)['checked'], 0)
+            self.assertNotEqual(first['source_key'], second['source_key'])
+            self.assertEqual(len({tag['id'], first['id'], second['id'], legacy['id']}), 4)
+            self.assertCountEqual(store.sources(), [first['source_key'], second['source_key']])
+            data = store.find_source(first['source_key'])['prompt_data']
+            self.assertEqual(data['negative'], 'noise')
+            self.assertEqual([c['name'] for c in data['characters']], ['甲', '留空', '乙'])
+            self.assertEqual(data['characters'][2]['negative'], 'grey')
+            self.assertEqual(data['characters'][2]['positive'], '2::blue, blue::')
+            data['negative'] = 'local edit'
+            store.save(dict(id=first['id'], text=data['positive'], name='本地名', prompt_data=data, category='v5_scene'))
+            prior = store.list()
+            again = self.api._quicktag_save(original)
+            self.assertEqual((again['status'], again['id'], again['category_id']), ('exists', first['id'], 'v5_scene'))
+            self.assertEqual([c['id'] for c in store.list()], [c['id'] for c in prior])
+            matched = store.find_source(first['source_key'])
+            self.assertEqual((matched['name'], matched['prompt_data']), ('本地名', data))
+            self.assertEqual(self.api._quicktag_save(a, True)['id'], tag['id'])
+            self.assertEqual(fetch.call_count, 3)
+            self.assertFalse(self.api._window.show.called)
+            self.assertEqual(store.sync_site_prompts(catalog, True)['ambiguous'], 1)
+            self.assertEqual(store.list()[-1]['site_match'], 'ambiguous')
+            data['negative'] = ''
+            data['characters'].pop()
+            store.save(dict(id=first['id'], text=data['positive'], name='本地名', prompt_data=data))
+            store.sync_site_prompts(catalog, True)
+            matched = store.find_source(first['source_key'])
+            self.assertEqual((matched['site_match'], matched['site_prompt'], matched['prompt_data']),
+                             ('conflict', None, data))
+            self.assertEqual(self.api._quicktag_save(a)['name'], 'pack_a')
+            self.assertEqual(store.find_source(first['source_key'])['name'], '本地名')
+
+    def test_quicktag_community_external_and_per_image_precedence(self):
+        from quicktag import QuickTagCatalog, EXTERNAL_BASE
+        catalog = QuickTagCatalog(self.root)
+        preview = 'https://novelai-strings.quicktagcloud.com/community/img/album/one.preview-q80.webp'
+        original = 'https://novelai.quicktagcloud.com/r2/community/protected-img/album/one.orig.png'
+        external = EXTERNAL_BASE + '/images/one.png'
+        source = dict(title='社区', prompt='cover', negative='fallback', category=['group'], rating='restricted',
+                      characterPrompts=[dict(label='old', prompt='fallback')],
+                      images=[dict(file=preview, original=original, prompt='artist:one', negative='', characterPrompts=[])])
+        with patch('quicktag._get', side_effect=[json.dumps(dict(entries=[source])).encode(),
+                                                  json.dumps(dict(entries=[dict(image='images/one.png', tags='sky')])).encode()]):
+            a, b, ext = catalog.entry(preview+'?v=1'), catalog.entry(original), catalog.entry(external)
+            alias = catalog.entry('https://novelai.quicktagcloud.com/r2/community/img/album/one.webp')
+        self.assertEqual(a['source_key'], b['source_key'])
+        self.assertEqual(a['source_key'], alias['source_key'])
+        self.assertEqual((a['positive'], a['negative'], a['characters']), ('artist:one', '', []))
+        self.assertTrue(a['source_restricted'])
+        self.assertEqual(a['source_key'], 'community:album/one')
+        self.assertTrue(ext['source_key'].startswith('external:'))
+        self.assertNotEqual(ext['source_key'], a['source_key'])
+        override = catalog._entry_data(source, dict(path=preview, rawTag=None, negative=None,
+                                                    characterPrompts=None), 'community', preview)
+        self.assertEqual((override['positive'], override['negative'], override['characters']), ('', '', []))
+        inherited = catalog._entry_data(source, dict(path=preview), 'community', preview)
+        self.assertEqual((inherited['positive'], inherited['negative'], inherited['characters'][0]['name']),
+                         ('cover', 'fallback', 'old'))
+        with patch.object(catalog, '_release', return_value=dict(root='offline',catalogs=[])):
+            result = catalog.match_saved_prompts([dict(id='ext', source_key=ext['source_key']),
+                                                  dict(id='community', source=original)])
+        self.assertEqual(result['ext'][1]['positive'], 'sky')
+        self.assertEqual(result['community'][1]['positive'], 'artist:one')
+
+    def test_quicktag_unique_legacy_and_invalidated_supplements(self):
+        from quicktag import QuickTagCatalog
+        from artist_styles import SITE_KEY, KEY
+        store = self.api._artist_styles()
+        catalog = self.api._quicktag = QuickTagCatalog(self.root)
+        old = store.save(dict(name='旧收藏', source='one.png', text='1.2::artist:c::', category='v5_scene',
+                              image='replace'), self.data)
+        plain = store.save(dict(name='纯文本', text='1.2::artist:c::'))
+        entry = dict(tags='1.2::artist:c, petals::', negative='blue', assetCodexId='pack')
+        example = entry, dict(path='one.png'), 'artist_nai5_personal'
+        raw = self.api._store.get(KEY, [])
+        with patch.object(catalog, '_prompt_examples', return_value=[example]):
+            self.assertEqual(store.sync_site_prompts(catalog)['added'], 2)
+        self.assertEqual(store.list()[0]['site_match'], 'artist')
+        linked = store.find_source('codex:pack/one.png', full=False)
+        self.assertEqual(linked['id'], old['id'])
+        self.assertEqual(linked['site_prompt']['negative'], 'blue')
+        for ambiguous in (True, False):
+            cases = [example, (dict(entry, assetCodexId='another', negative='grey'), example[1], example[2])] if ambiguous else []
+            with patch.object(catalog, '_prompt_examples', return_value=cases):
+                counts = store.sync_site_prompts(catalog, True)
+                self.assertEqual(counts['ambiguous' if ambiguous else 'missing'], 2)
+                self.assertEqual(store.sync_site_prompts(catalog)['checked'], 0)
+            records = self.api._store.get(SITE_KEY, {})
+            self.assertEqual(records[old['id']]['source_key'],'codex:pack/one.png')
+            self.assertEqual(records[old['id']]['previous_match'],'source')
+            for row in store.list():
+                self.assertIsNone(row['site_prompt'])
+                self.assertIsNone(row['source_key'])
+                self.assertFalse(records[row['id']]['valid'])
+                self.assertEqual(records[row['id']]['prompt']['negative'], 'blue')
+            self.assertIsNone(store.find_source('codex:pack/one.png', full=False))
+            refs = store.study_references([old['id'], plain['id']], False)
+            self.assertEqual([r['prompt']['negative'] for r in refs], ['', ''])
+        self.assertEqual(self.api._store.get(KEY, []), raw)
+        self.assertTrue(store.list()[-1]['has_example'])
+
+    def test_quicktag_edit_keep_detach_and_restricted_identity(self):
+        from quicktag import QuickTagCatalog
+        from artist_styles import KEY
+        site = self.api._quicktag = QuickTagCatalog(self.root)
+        store = self.api._artist_styles()
+        entry = dict(title='画师', tags='artist:c, sky', negative='blue', assetCodexId='suozhang_nai5_r18')
+        example = entry, dict(path='one.png'), 'suozhang_nai5_r18'
+        with patch.object(site, '_find', return_value=example), patch.object(site, 'fetch_image', return_value=self.data):
+            saved = self.api._quicktag_save('offline', True)
+        edit = dict(id=saved['id'], text='artist:new', name='手动', category='v5_artist')
+        before = self.api._store.get(KEY, [])
+        with self.assertRaisesRegex(ValueError, '保留原参考'):
+            store.save(edit)
+        self.assertEqual(before, self.api._store.get(KEY, []))
+        for changes in [dict(source_key='codex:other/one.png'), dict(source='two.png'), dict(image='remove')]:
+            with self.assertRaisesRegex(ValueError, '保留原参考'):
+                store.save(dict(id=saved['id'], text='artist:c', **changes))
+        self.assertEqual(before, self.api._store.get(KEY, []))
+        kept = store.save(dict(edit, reference_action='keep'))
+        self.assertEqual(kept['ai_reference']['negative'], 'blue')
+        self.assertTrue(kept['source_restricted'])
+        self.assertEqual(kept['category'], 'v5_artist')
+        with self.assertRaisesRegex(ValueError, '受限分类'):
+            store.study_references([saved['id']], False)
+        self.assertEqual(store.research_candidates(['new'], include_restricted=False), [])
+        detached = store.save(dict(edit, text='artist:other', reference_action='detach'))
+        self.assertNotIn('ai_reference', detached)
+        self.assertIsNone(detached['source_key'])
+        self.assertEqual(store.sync_site_prompts(site, True)['checked'], 0)
+        self.assertEqual(store.study_references([saved['id']], True)[0]['prompt']['positive'], 'artist:other')
+        self.assertTrue(detached['has_example'])
+
+    def test_quicktag_ai_copy_metadata_size_limit_and_receipts(self):
+        from quicktag import QuickTagCatalog, ai_example_copy
+        from ai_attachments import MAX_BYTES
+        from urllib.error import HTTPError
+        output = io.BytesIO()
+        meta = PngImagePlugin.PngInfo()
+        meta.add_text('Description', 'private metadata')
+        Image.new('RGB', (3000, 2400), 'navy').save(output, 'PNG', pnginfo=meta, compress_level=0)
+        large = output.getvalue()
+        self.assertGreater(len(large), MAX_BYTES)
+        site = self.api._quicktag = QuickTagCatalog(self.root)
+        example = dict(title='法典', tags='artist:one', negative='fog'), dict(path='one.png'), 'pack'
+        window = self.api._window = Mock()
+        scope = json.dumps(['image:local', 'relay', 'chat'])
+        with patch.object(site, '_find', return_value=example), patch.object(site, 'fetch_image', return_value=large) as fetch:
+            window.evaluate_js.side_effect = [None]
+            self.assertEqual(self.api._quicktag_send('offline', True)['status'], 'switched')
+            fetch.assert_not_called()
+            window.evaluate_js.side_effect = [scope, True]
+            receipt = self.api._quicktag_send('offline', True)
+            self.assertEqual(receipt['status'], 'with_image')
+            self.assertNotIn(scope, json.dumps(receipt))
+            attached, = self.api._attachments.pending.values()
+            self.assertLess(attached['size'], MAX_BYTES)
+            self.assertEqual(attached['workspace_id'], 'image:local')
+            with Image.open(io.BytesIO(base64.b64decode(attached['data']))) as preview:
+                self.assertEqual(preview.format, 'JPEG')
+                self.assertLessEqual(max(preview.size), 2048)
+                self.assertNotIn('Description', preview.info)
+                self.assertFalse(preview.getexif())
+            self.assertNotIn(attached['data'], window.evaluate_js.call_args.args[0])
+            self.api.ai_remove_attachment(attached['id'], *json.loads(scope))
+            window.evaluate_js.side_effect = [scope, False]
+            fetch.return_value = self.data
+            self.assertEqual(self.api._quicktag_send('offline', True)['status'], 'switched')
+            self.assertEqual(self.api._attachments.pending, {})
+            for failed in [b'not an image', HTTPError('offline', 404, 'gone', {}, None)]:
+                window.evaluate_js.side_effect = [scope, True]
+                fetch.side_effect = [failed]
+                receipt = self.api._quicktag_send('offline', True)
+                self.assertEqual(receipt['status'], 'text_only')
+                self.assertTrue(receipt['image_notice'])
+                self.assertIn('artist:one', window.evaluate_js.call_args.args[0])
+                self.assertNotIn('private metadata', window.evaluate_js.call_args.args[0])
+                self.assertEqual(self.api._attachments.pending, {})
+            window.evaluate_js.side_effect = [scope, True]
+            fetch.side_effect = [self.data]
+            with patch.object(self.api._attachments, 'add', side_effect=ValueError('附件已满')):
+                self.assertEqual(self.api._quicktag_send('offline', True)['status'], 'text_only')
+        with patch('PIL.Image.open') as opened:
+            img = opened.return_value.__enter__.return_value
+            img.width, img.height = 8000, 5001
+            with self.assertRaisesRegex(ValueError, '4000 万像素'):
+                ai_example_copy(b'large')
+            img.thumbnail.assert_not_called()
+
+    def test_quicktag_v5_all_22_roles_and_paired_images_in_request_order(self):
+        from ai_attachments import content_blocks
+        from quicktag import QuickTagCatalog
+        from continuous_generation import frame_context
+        from send_filter_settings import DEFAULT_SEND_FILTER
+        catalog = self.api._quicktag = QuickTagCatalog(self.root)
+        roles = [dict(name=f'姓名{i}', positive=f'pose {i}', negative=f'avoid {i}') for i in range(1,23)]
+        roles[9] = dict(name='留空', positive='', negative='')
+        entry = dict(title='全员', tags='1.2::artist:c, sky::', negative='fog', characterPrompts=roles)
+        self.api._window = Mock()
+        with (patch.object(catalog, '_find', return_value=(entry, dict(path='cast.png'), 'pack')),
+              patch.object(catalog, 'fetch_image', return_value=self.data)):
+            receipt = self.api._quicktag_save('offline')
+        saved = self.api._artist_styles().find_source(receipt['source_key'])
+        self.assertEqual(saved['prompt_data'], dict(positive=entry['tags'], negative='fog', characters=roles))
+        self.assertTrue(saved['has_example'])
+        owner = ('draft', 'chatgpt', self.api.ai_conversations('chatgpt', 'draft')['active'])
+        pics = [self.api._attachments.add(name, fixture(False)[0], *owner)['id'] for name in ('a.png','b.png')]
+        refs = [dict(saved['prompt_data'], purpose='style', image_id=aid, targets=[None]*22,
+                     selection=dict(artist=True, positive=True, negative=True,
+                                    characters=[dict(positive=True,negative=True)]*22),
+                     adopt=dict(positive=[],negative=[])) for aid in pics]
+        current = dict(DEFAULT, model='nai-diffusion-5-full', positive='painting', characters=[])
+        context = dict(frame_context(current, True),story=None)
+        def submit(cards):
+            return self.api.ai_ask('chatgpt','换此画风','offline',context,{},pics[::-1],'pair',
+                                    budget_draft=current,send_filter=DEFAULT_SEND_FILTER,
+                                    workspace_id='draft',conversation_id=owner[2],references=cards)
+        with (patch.object(self.api,'ai_prompt_budget',return_value={}),
+              patch.object(self.api._ai,'image_input_support',return_value=True),
+              patch.object(self.api._ai,'ask',return_value={}) as send):
+            for bad in [[refs[0],refs[0]], [dict(refs[0],image_id='missing')]]:
+                with self.assertRaisesRegex(ValueError, '例图缺失或重复'):
+                    submit(bad)
+                send.assert_not_called()
+                self.assertCountEqual(self.api._attachments.pending,pics)
+            submit(refs)
+            items = send.call_args.args[5]
+            self.assertEqual([item['kind'] for item in items],['reference','image']*2)
+            self.assertEqual([item['id'] for item in items if item['kind']=='image'],pics)
+            blocks = content_blocks('换此画风',items,'responses')
+            for index in (1,3):
+                self.assertIn('紧随本卡',blocks[index]['text'])
+                self.assertNotIn(pics[(index-1)//2],blocks[index]['text'])
+                self.assertEqual(json.loads(blocks[index]['text'].split('\n',1)[1])['characters'][-1]['id'],22)
+                self.assertEqual(blocks[index+1]['type'],'input_image')
+        self.assertEqual(self.api._attachments.pending,{})
+
+    def test_quicktag_save_retries_missing_example_but_preserves_explicit_removal(self):
+        from quicktag import QuickTagCatalog
+        from urllib.error import HTTPError
+        site = self.api._quicktag = QuickTagCatalog(self.root)
+        self.api._window = Mock()
+        store = self.api._artist_styles()
+        example = dict(tags='artist:c', negative='noise'), dict(path='one.png'), 'pack'
+        missing = HTTPError('offline', 410, 'gone', {}, None)
+        with (patch.object(site, '_find', return_value=example),
+              patch.object(site, 'fetch_image', side_effect=[missing, self.data]) as fetch):
+            first = self.api._quicktag_save('offline')
+            self.assertIn('410', first['text'])
+            original = store.find_source(first['source_key'])
+            self.assertFalse(original['has_example'])
+            self.assertEqual(original['prompt_data']['negative'],'noise')
+            added = self.api._quicktag_save('offline')
+            self.assertEqual((added['status'],added['id']),('updated',first['id']))
+            self.assertTrue(store.has_example(first['id']))
+            store.save(dict(id=first['id'],name='无图',text='artist:c',image='remove',prompt_data=original['prompt_data']))
+            self.assertEqual(self.api._quicktag_save('offline')['status'],'exists')
+            self.assertFalse(store.has_example(first['id']))
+            self.assertEqual(fetch.call_count,2)
+        with patch.object(site, '_find', side_effect=HTTPError('offline',404,'catalog missing',{},None)):
+            with self.assertRaises(HTTPError):
+                self.api._quicktag_save('offline')
+        self.assertEqual(len(store.list()),1)
 
     def test_artist_style_drag_import_to_gallery(self):
         encoded='data:image/png;base64,'+base64.b64encode(self.data).decode()

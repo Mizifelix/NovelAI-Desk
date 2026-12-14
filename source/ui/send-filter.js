@@ -377,17 +377,25 @@ function filterSendTextTags(text,keywords,minorProtection=false){
 }
 
 // Role rules are explicit one-based editor slots; names may change freely.
+const CHARACTER_RULE_LIMIT=22;
+const CHARACTER_RULE_HINT='专属过滤仅支持 1–'+CHARACTER_RULE_LIMIT+' 号槽位，仍可编辑角色或使用全局角色过滤。';
+function characterRuleAvailable(index){
+  return index>=0&&index<CHARACTER_RULE_LIMIT&&!!draft.characters[index];
+}
 function setCharacterFilterRule(side,text){
-  const key=String(coreCharacterIndex()+1),rules=sendFilter.character_rules||{};
+  const index=coreCharacterIndex();
+  if(!characterRuleAvailable(index))return false;
+  const key=String(index+1),rules=sendFilter.character_rules||{};
   rules[key]={positive:'',negative:'',...rules[key],[side]:text};
   if(!rules[key].positive&&!rules[key].negative)delete rules[key];
   if(Object.keys(rules).length)sendFilter.character_rules=rules;else delete sendFilter.character_rules;
+  return true;
 }
 function renderCharacterSendFilterSummary(){
   if(!draft)return;
-  const current=draft.characters[coreCharacterIndex()];
+  const index=coreCharacterIndex(),current=draft.characters[index];
   const localCount=Object.values(sendFilter.character_rules||{}).reduce((sum,r)=>sum+splitSendFilterKeywords(r.positive||'').length+splitSendFilterKeywords(r.negative||'').length,0);
-  $('characterSendFilterSummary').textContent='角色过滤（全局按当前槽位 · '+draft.characters.length+' 位'+(current?' · 当前「'+current.name+'」':'')+(localCount?' · 专属'+localCount+'条':'')+' · '+(topSendFilterEnabled()?'已开启':'未启用')+'）';
+  $('characterSendFilterSummary').textContent='角色过滤（全局按当前槽位 · '+draft.characters.length+' 位'+(current?' · 当前「'+current.name+'」':'')+(localCount?' · 专属'+localCount+'条':'')+' · '+(topSendFilterEnabled()?'已开启':'未启用')+'）'+(index>=CHARACTER_RULE_LIMIT?CHARACTER_RULE_HINT:'');
 }
 function characterSendFilterVisible(){
   return $('sendFilterDialog').open&&$('characterSendFilterBox').open;
@@ -396,12 +404,16 @@ function renderCharacterSendFilter(){
   if(!$('sendFilterDialog').open)return;
   renderCharacterSendFilterSummary();
   if(!characterSendFilterVisible())return;
-  const index=coreCharacterIndex(),current=draft.characters[index],local=sendFilter.character_rules?.[String(index+1)]||{};
+  const index=coreCharacterIndex(),available=characterRuleAvailable(index),local=sendFilter.character_rules?.[String(index+1)]||{};
+  const hint=index>=CHARACTER_RULE_LIMIT?CHARACTER_RULE_HINT:'';
   $('characterSendFilterEnabled').checked=topSendFilterEnabled();
   $('characterSendFilterMinorProtection').checked=sendFilter.minor_protection!==false;
   for(const [id,value] of [['characterFilterPositive',sendFilter.character_positive],['characterFilterNegative',sendFilter.character_negative],['characterRulePositive',local.positive||''],['characterRuleNegative',local.negative||'']]){
     if($(id).value!==value)$(id).value=value;
-    if(id.startsWith('characterRule')){$(id).disabled=!current;$(id).title='全局槽位规则：删除重排后仍按当前序号生效，不随角色迁移；请核对当前槽位规则。';}
+    if(id.startsWith('characterRule')){
+      $(id).disabled=!available;$(id).placeholder=hint;
+      $(id).title=hint||'全局槽位规则：删除重排后仍按当前序号生效，不随角色迁移；请核对当前槽位规则。';
+    }
   }
   const roles=$('characterSendFilterList'),labels=draft.characters.map((c,i)=>c.name||'角色 '+(i+1));
   const signature=JSON.stringify([index,labels]);
@@ -409,7 +421,12 @@ function renderCharacterSendFilter(){
     roles.innerHTML=labels.map((name,i)=>'<button type="button" data-filter-character="'+i+'" class="quiet'+(i===index?' active':'')+'">'+escapeHTML(name)+'</button>').join('');
     roles.dataset.signature=signature;
   }
-  renderCharacterFilterPresets(current,local);
+  const target=$('characterFilterPresetTarget');
+  target.title=hint;
+  for(const option of target.options)if(!option.value.startsWith('character_')){
+    option.disabled=!available;option.title=hint;
+  }
+  renderCharacterFilterPresets(available,local);
   scheduleCharacterSendFilterPreview();
 }
 let characterFilterPreviewTimer;
@@ -431,7 +448,7 @@ function renderCharacterSendFilterPreview(){
     })].join('\n');
   }).join('\n\n');
 }
-function renderCharacterFilterPresets(current,local){
+function renderCharacterFilterPresets(available,local){
   const list=$('characterFilterPresets');
   if(!list.childElementCount){
     for(const term of SEND_FILTER_PRESETS.flatMap(group=>group[1])){
@@ -440,7 +457,9 @@ function renderCharacterFilterPresets(current,local){
       input.onchange=()=>{
         const field=$('characterFilterPresetTarget').value;
         if(field.startsWith('character_'))sendFilter[field]=updateSendPresetRules(sendFilter[field],[term],input.checked);
-        else setCharacterFilterRule(field,updateSendPresetRules(sendFilter.character_rules?.[String(coreCharacterIndex()+1)]?.[field]||'',[term],input.checked));
+        else if(!setCharacterFilterRule(field,updateSendPresetRules(sendFilter.character_rules?.[String(coreCharacterIndex()+1)]?.[field]||'',[term],input.checked))){
+          renderCharacterSendFilter();return;
+        }
         renderSendFilter();persistSendFilter();
       };
       label.append(input,span);list.append(label);
@@ -448,7 +467,7 @@ function renderCharacterFilterPresets(current,local){
   }
   const field=$('characterFilterPresetTarget').value,text=field.startsWith('character_')?sendFilter[field]:local[field]||'';
   const keys=new Set(sendTagLeaves(text).map(leaf=>sendPresetKey(leaf.raw)));
-  for(const input of list.querySelectorAll('input')){input.checked=keys.has(sendPresetKey(input.dataset.preset));input.disabled=!current&&!field.startsWith('character_');}
+  for(const input of list.querySelectorAll('input')){input.checked=keys.has(sendPresetKey(input.dataset.preset));input.disabled=!available&&!field.startsWith('character_');}
 }
 let characterSendFilterBound=false;
 function bindCharacterSendFilter(){
@@ -466,7 +485,11 @@ function bindCharacterSendFilter(){
   $('characterSendFilterEnabled').onchange=()=>setTopSendFilter($('characterSendFilterEnabled').checked);
   $('characterSendFilterMinorProtection').onchange=()=>{sendFilter.minor_protection=$('characterSendFilterMinorProtection').checked;renderSendFilter();persistSendFilter();};
   for(const [id,field] of [['characterFilterPositive','character_positive'],['characterFilterNegative','character_negative']])$(id).oninput=()=>{sendFilter[field]=$(id).value;renderSendFilter(false);persistSendFilter(true);};
-  for(const [id,side] of [['characterRulePositive','positive'],['characterRuleNegative','negative']])$(id).oninput=()=>{setCharacterFilterRule(side,$(id).value);renderCharacterSendFilter();renderSendFilterBadges(false);persistSendFilter(true);};
+  for(const [id,side] of [['characterRulePositive','positive'],['characterRuleNegative','negative']])$(id).oninput=()=>{
+    const changed=setCharacterFilterRule(side,$(id).value);
+    renderCharacterSendFilter();
+    if(changed){renderSendFilterBadges(false);persistSendFilter(true);}
+  };
   $('characterSendFilterList').onclick=event=>{
     const button=event.target.closest('[data-filter-character]');if(!button)return;
     const index=Number(button.dataset.filterCharacter);

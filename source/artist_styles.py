@@ -1,5 +1,7 @@
 """画师串库：保存画师串文本及其例图，供生图时快速查看、复制和插入。"""
 import base64
+import hashlib
+import json
 import io
 import os
 import re
@@ -13,8 +15,10 @@ from artist_sections import CATEGORY_IDS, SECTIONS_KEY, classify_entry
 from prompt_bundle import BUNDLES_KEY, MAX_BUNDLE, prompt_bundle
 
 KEY = 'artist_styles_v1'
+SITE_KEY = 'artist_site_supplements_v1'
 MAX_TEXT = 4000
 MAX_NAME = 80
+STUDY_ARTIST = re.compile(r"artist[ \t]*[:：][ \t]*([\w.!~'+-]+(?: [\w.!~'+-]+){0,2}(?: ?\([\w.+-]+\))?)", re.I)
 EXAMPLE_SIZE = 1024
 THUMB_SIZE = 360
 MAX_UPLOAD = 40 * 1024 * 1024
@@ -22,6 +26,47 @@ MAX_UPLOAD = 40 * 1024 * 1024
 
 def _data_url(data, mime):
     return 'data:' + mime + ';base64,' + base64.b64encode(data).decode('ascii')
+
+
+def _site_stamp(item, bundle):
+    payload = [item['text'], item.get('source'), bundle or item.get('ai_reference')]
+    if item.get('source_key'):
+        payload.append(item['source_key'])
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _site_record(item, bundle, records):
+    record = records.get(item['id'])
+    if (not item.get('reference_detached') and record and 'valid' in record
+            and record['stamp'] == _site_stamp(item, bundle)):
+        return record
+    return {}
+
+
+def _restricted(item, section, site):
+    return bool(item.get('source_restricted') or site.get('source_restricted')
+                or section.get('category') in ('v5_adult', 'v5_r18g')
+                or 'r18' in section.get('source_codex', '').lower())
+
+
+def _supplement(local, web):
+    """Only fill gaps in the corresponding fields. Never splice different example images."""
+    if not local:
+        return web
+    if local['positive'].strip() and local['positive'].strip() != web['positive'].strip():
+        return None
+    def fill(old, new):
+        return {k: old[k] if old[k].strip() else new[k] for k in ('positive', 'negative')}
+    chars = list(local['characters'])
+    for index, role in enumerate(web['characters']):
+        if index == len(chars):
+            chars.append(role)
+        elif chars[index]['name'] == role['name']:
+            chars[index] = {**chars[index], **fill(chars[index], role)}
+        else:
+            return None
+    merged = {**fill(local, web), 'characters': chars}
+    return None if merged == local else prompt_bundle(merged)
 
 
 class ArtistStyles:
@@ -41,7 +86,55 @@ class ArtistStyles:
             raise ValueError('画师串编号无效')
         return self.root / (sid + '.webp'), self.root / (sid + '-thumb.jpg')
 
-    def _public(self, item, sections=None, bundles=None):
+    def sync_site_prompts(self, catalog, refresh=False, *, legacy_source=None):
+        with self.lock, self.store.lock:
+            previous = self.store.get(SITE_KEY, {})
+            bundles = self.store.get(BUNDLES_KEY, {})
+            pending = {i['id']: i for i in self._items()
+                       if not i.get('reference_detached')
+                       and (legacy_source is None or (not i.get('source_key') and i.get('source') == legacy_source))
+                       and (refresh or not _site_record(i, bundles.get(i['id']), previous))}
+        identities = {}
+        found = catalog.match_saved_prompts(pending.values(), identities=identities) if pending else {}
+        counts = dict(checked=0, matched=0, added=0, ambiguous=0, missing=0, conflict=0)
+        with self.lock, self.store.lock:
+            latest = self.store.get(SITE_KEY, {})
+            current = self.store.get(BUNDLES_KEY, {})
+            for item in self._items():
+                sid = item['id']
+                if (pending.get(sid) != item or bundles.get(sid) != current.get(sid)
+                        or previous.get(sid) != latest.get(sid)):
+                    continue
+                counts['checked'] += 1
+                status, web = found.get(sid, ('missing', None))
+                local = current.get(sid) or item.get('ai_reference')
+                record = {'stamp': _site_stamp(item, current.get(sid)), 'match': status,
+                          'valid': web is not None, **identities.get(sid, {})}
+                if web is None:
+                    counts[status] += 1
+                    # Keep the old evidence, never its authority to fill a card or research request.
+                    old = latest.get(sid, {})
+                    if old:
+                        record = {**old, **record}
+                        record['previous_stamp'] = old.get('previous_stamp', old['stamp'])
+                        record['previous_match'] = old.get('previous_match', old['match'])
+                else:
+                    # A deliberate deletion in a locally edited bundle is not a website gap.
+                    supplement = None if item.get('prompt_edited') else _supplement(local, web)
+                    if supplement:
+                        record['prompt'] = supplement
+                        counts['added'] += 1
+                    if local and local != web and supplement != web:
+                        record['match'] = 'conflict'
+                        counts['conflict'] += 1
+                    else:
+                        counts['matched'] += 1
+                latest[sid] = record
+            if latest != previous and counts['checked']:
+                self.store.put(SITE_KEY, latest)
+        return counts
+
+    def _public(self, item, sections=None, bundles=None, records=None):
         example, thumb = self._paths(item['id'])
         if sections is None:
             sections = self.store.get(SECTIONS_KEY, {})
@@ -49,7 +142,14 @@ class ArtistStyles:
         if bundles is None:
             bundles = self.store.get(BUNDLES_KEY, {})
         bundle = bundles.get(item['id'])
-        return {**item, **section, 'prompt_data': bundle, 'category': section.get('category', 'pending'),
+        if records is None:
+            records = self.store.get(SITE_KEY, {})
+        site = _site_record(item, bundle, records)
+        return {**item, **section, 'site_match': site.get('match'),
+                'site_prompt': site.get('prompt') if site.get('valid') else None,
+                'source_key': item.get('source_key') or (site.get('source_key') if site.get('valid') else None),
+                'source_restricted': _restricted(item, section, site),
+                'prompt_data': bundle, 'category': section.get('category', 'pending'),
                 'section_known': bool(section), 'thumb': _data_url(thumb.read_bytes(), 'image/jpeg') if thumb.is_file() else None,
                 'has_example': example.is_file()}
 
@@ -57,7 +157,53 @@ class ArtistStyles:
         with self.lock:
             sections = self.store.get(SECTIONS_KEY, {})
             bundles = self.store.get(BUNDLES_KEY, {})
-            return [self._public(item, sections, bundles) for item in self._items()]
+            records = self.store.get(SITE_KEY, {})
+            return [self._public(item, sections, bundles, records) for item in self._items()]
+
+    def study_references(self, ids, include_restricted, *, running=False):
+        """Snapshot only the explicitly picked examples and their saved prompt fields."""
+        from ai_attachments import decode_attachment, MAX_BYTES, MAX_TOTAL
+        from send_filter import _leaves, _render
+        if not isinstance(ids, list) or any(not isinstance(s, str) for s in ids):
+            raise ValueError('请选择收藏中的画师串')
+        result = []
+        size = 0
+        with self.lock:
+            items = {item['id']: item for item in self._items()}
+            sections = self.store.get(SECTIONS_KEY, {})
+            bundles = self.store.get(BUNDLES_KEY, {})
+            records = self.store.get(SITE_KEY, {})
+            for number, sid in enumerate(dict.fromkeys(ids), 1):
+                if sid not in items:
+                    raise ValueError(f'参考 {number} 的收藏已删除，请移除失效项再提交')
+                item, section = items[sid], sections.get(sid, {})
+                name = item['name'] or item['text'][:60]
+                label = f'参考 {number}「{name}」'
+                site = _site_record(item, bundles.get(sid), records)
+                restricted = _restricted(item, section, site)
+                if restricted and not include_restricted:
+                    action = '运行中范围已锁定，请移除该参考或结束后调整范围' if running else '请移除该参考或开启受限分类画风'
+                    raise ValueError(label + '属于受限分类，' + action)
+                prompt = ((site.get('prompt') if site.get('valid') else None) or bundles.get(sid) or item.get('ai_reference')
+                          or {'positive': item['text'], 'negative': '', 'characters': []})
+                tags = _render([leaf for leaf in _leaves(prompt['positive']) if STUDY_ARTIST.fullmatch(leaf['raw'])])
+                example, thumb = self._paths(sid)
+                image = None
+                if example.is_file():
+                    if example.stat().st_size > MAX_BYTES:
+                        raise ValueError(label + '例图超过单图 20 MB 上限，请更换或移除该参考')
+                    try:
+                        image = decode_attachment('favorite.webp', example.read_bytes())
+                    except (ValueError, OSError) as error:
+                        raise ValueError(f'{label}例图无法读取：{error}') from error
+                    size += image['size']
+                    if size > MAX_TOTAL:
+                        raise ValueError(label + '加入后收藏例图合计超过 32 MB，请减少所选项')
+                elif thumb.is_file():
+                    raise ValueError(label + '例图文件缺失，请重新保存例图或移除该参考')
+                result.append({'id': sid, 'name': name, 'tags': tags,
+                               'prompt': prompt, 'image': image, 'restricted': restricted})
+        return result
 
     def research_candidates(self, keywords, catalog=None, *, seen=(), keep=(), groups=None,
                             reference_count=0, candidate_count=None, include_restricted=True,
@@ -65,7 +211,7 @@ class ArtistStyles:
         """Scan each index once. Only parsed artist tags can become generation prompts."""
         from itertools import islice
         from send_filter import _leaves, _render
-        from quicktag import ASSET_BASE, COMMUNITY_RE, IMAGE_RE, is_v45
+        from quicktag import ASSET_BASE, COMMUNITY_RE, IMAGE_RE, is_v45, _source_restricted, _image_positive
 
         def normalize(text):
             return re.sub(r'[\W_]+', ' ', text.casefold()).strip()
@@ -79,7 +225,7 @@ class ArtistStyles:
         parts = {w for t in terms for w in t.split() if len(w) >= 4 and w not in ('with', 'style', 'artist')}
         patterns = {t: re.compile(re.escape(t) if re.search(r'[\u3040-\u9fff]', t)
                                   else r'\b' + re.escape(t) + r'\b') for t in terms | parts}
-        artist = re.compile(r"artist[ \t]*[:：][ \t]*([\w.!~'+-]+(?: [\w.!~'+-]+){0,2}(?: ?\([\w.+-]+\))?)", re.I)
+        artist = STUDY_ARTIST
         ranked = {domain: {} for domain in queries}
         explore = {}
         scanned, eligible, matched = set(), set(), set()
@@ -136,11 +282,12 @@ class ArtistStyles:
             items = self._items()
             sections = self.store.get(SECTIONS_KEY, {})
             bundles = self.store.get(BUNDLES_KEY, {})
+            records = self.store.get(SITE_KEY, {})
         for item in items:
             section = sections.get(item['id'], {})
             if is_v45(section.get('source_codex'), section.get('source_path'), item.get('source'), item.get('name')):
                 continue
-            restricted = section.get('category') in ('v5_adult', 'v5_r18g') or section.get('source_codex') == 'suozhang_nai5_r18'
+            restricted = _restricted(item, section, _site_record(item, bundles.get(item['id']), records))
             raw = bundles.get(item['id'], {}).get('positive') or item['text']
             consider(item.get('name', ''), section.get('source_path', ''), raw, '收藏', restricted=restricted)
 
@@ -169,11 +316,8 @@ class ArtistStyles:
                               *(record.get(field) for record in (entry, image)
                                 for field in ('model', 'modelName', 'modelVersion', 'version'))):
                         continue
-                    restricted = (section['category'] in ('v5_adult', 'v5_r18g') or 'r18' in key[0].lower()
-                                  or any(record.get('nsfw') or any(str(record.get(k, '')).casefold() in
-                                         ('r18', 'r18g', 'nsfw', 'restricted', 'adult') for k in ('rating', 'level'))
-                                         for record in (entry, image)))
-                    raw = image['rawTag'] if isinstance(image.get('rawTag'), str) else entry.get('tags')
+                    restricted = _source_restricted(entry, image, key[0], section)
+                    raw = _image_positive(entry, image)
                     title = entry.get('styleArtistTitle') or entry.get('title') or ''
                     roles = image.get('characterPrompts', entry.get('characterPrompts')) or []
                     details = ' '.join(str(c.get('prompt', '')) for c in roles if isinstance(c, dict))
@@ -282,6 +426,7 @@ class ArtistStyles:
         if not isinstance(value, dict):
             raise ValueError('画师串设置不完整')
         bundle = prompt_bundle(value['prompt_data']) if 'prompt_data' in value else None
+        reference = prompt_bundle(value['ai_reference']) if 'ai_reference' in value else None
         text = value.get('text')
         name = value.get('name', '')
         if not isinstance(text, str) or not text.strip():
@@ -297,42 +442,101 @@ class ArtistStyles:
         image_action = value.get('image', 'keep')
         if image_action not in ('keep', 'replace', 'remove'):
             raise ValueError('例图操作无效')
+        source_key = value.get('source_key')
+        source = value.get('source')
+        if source_key is not None and (not isinstance(source_key, str) or len(source_key) > 500
+                                       or not re.fullmatch(r'(?:codex|community|external):[^\s?#]+', source_key)):
+            raise ValueError('画师串来源标识无效')
         with self.lock, self.store.lock:
             items = self._items()
             sid = value.get('id') or ''
             now = time.time()
+            sections = self.store.get(SECTIONS_KEY, {})
+            if source_key and not sid:
+                existing = self.find_source(source_key, full=bundle is not None)
+                if existing:
+                    item = next(i for i in items if i['id'] == existing['id'])
+                    if image_action == 'replace' and not existing['has_example'] and not existing.get('image_removed'):
+                        self._write_images(existing['id'], image_bytes)
+                    if value.get('source_restricted') and not item.get('source_restricted'):
+                        item['source_restricted'] = True
+                        self.store.put(KEY, items)
+                    return self._public(item)
             if sid:
                 item = next((entry for entry in items if entry['id'] == sid), None)
                 if item is None:
                     raise ValueError('这个画师串已删除')
+                old = self._public(item)
+                if bundle is not None and bundle != old['prompt_data']:
+                    item['prompt_edited'] = True
+                if category is not None and old['source_restricted'] and old.get('mode') != 'manual':
+                    item['source_restricted'] = True
+                if bundle is None and (text != item['text'] or image_action != 'keep'
+                                       or 'source' in value and source != item.get('source')
+                                       or 'source_key' in value and source_key != old['source_key']
+                                       or reference is not None and reference != old.get('ai_reference')):
+                    if old.get('source') or old['source_key'] or old.get('ai_reference') or old['site_prompt']:
+                        action = value.get('reference_action')
+                        if action not in ('keep', 'detach'):
+                            raise ValueError('画师串或例图已改变，请选择保留原参考或解除关联')
+                        if action == 'keep':
+                            reference = old['site_prompt'] or old.get('ai_reference')
+                            source = item.get('source')
+                            source_key = old['source_key']
+                        else:
+                            reference = source_key = None
+                            for key in ('source', 'source_key', 'ai_reference'):
+                                item.pop(key, None)
+                            item['reference_detached'] = True
+                            if sid in sections:
+                                sections[sid] = {k: v for k, v in sections[sid].items() if k in ('category', 'mode')}
+                        if old['source_restricted']:
+                            item['source_restricted'] = True
             else:
                 sid = secrets.token_hex(12)
                 item = {'id': sid, 'created': now}
                 items.insert(0, item)
             if image_action == 'replace':
                 self._write_images(sid, image_bytes)
+                item.pop('image_removed', None)
             elif image_action == 'remove':
                 for path in self._paths(sid):
                     path.unlink(missing_ok=True)
+                item['image_removed'] = True
+            # A tags-only card stays tags-only for copy/insert. AI can still use its original website fields.
+            if reference is not None:
+                item['ai_reference'] = reference
             item.update({'name': name, 'text': text, 'updated': now})
-            source = value.get('source')
-            if isinstance(source, str) and source and len(source) <= 500:
+            if source_key:
+                item['source_key'] = source_key
+            if value.get('source_restricted'):
+                item['source_restricted'] = True
+            if not item.get('reference_detached') and isinstance(source, str) and source and len(source) <= 500:
                 item['source'] = source
             self.store.put(KEY, items)
             if bundle is not None:
                 bundles = self.store.get(BUNDLES_KEY, {})
                 bundles[sid] = bundle
                 self.store.put(BUNDLES_KEY, bundles)
+            if not value.get('id') and source_key and (bundle or reference):
+                # The website just supplied the exact image bundle. No second, catalog-wide scan.
+                records = self.store.get(SITE_KEY, {})
+                records[sid] = {'stamp': _site_stamp(item, bundle), 'match': 'source', 'valid': True,
+                                'source_key': source_key, 'source_restricted': bool(item.get('source_restricted'))}
+                self.store.put(SITE_KEY, records)
             if category is not None:
-                sections = self.store.get(SECTIONS_KEY, {})
                 sections[sid] = {**sections.get(sid, {}), 'category': category, 'mode': 'manual'}
+            if category is not None or item.get('reference_detached'):
                 self.store.put(SECTIONS_KEY, sections)
             return self._public(item)
 
     def set_section(self, sid, section):
         with self.lock, self.store.lock:
             sections = self.store.get(SECTIONS_KEY, {})
-            if sections.get(sid, {}).get('mode') != 'manual':
+            old = sections.get(sid, {})
+            if old and (old.get('mode') == 'manual' or old['category'] != 'pending'):
+                return old
+            if old != section:
                 sections[sid] = section
                 self.store.put(SECTIONS_KEY, sections)
             return sections[sid]
@@ -341,8 +545,8 @@ class ArtistStyles:
         with self.lock, self.store.lock:
             sections = self.store.get(SECTIONS_KEY, {})
             snapshot = {item['id']: item for item in self._items()
-                        if item['id'] not in sections or
-                        (sections[item['id']]['category'] == 'pending' and sections[item['id']].get('mode') != 'manual')}
+                        if not item.get('reference_detached') and (item['id'] not in sections or
+                        (sections[item['id']]['category'] == 'pending' and sections[item['id']].get('mode') != 'manual'))}
         resolved = catalog.classify_saved(list(snapshot.values())) if snapshot else {}
         changed = 0
         with self.lock, self.store.lock:
@@ -364,16 +568,27 @@ class ArtistStyles:
                          (category is None or (source and item.get('source') == source) or
                           sections.get(item['id'], {}).get('category', 'pending') in (category, 'pending'))), None)
 
-    def find_source(self, source):
+    def _linked_sources(self, full):
+        bundles = self.store.get(BUNDLES_KEY, {})
+        records = self.store.get(SITE_KEY, {})
+        for item in self._items():
+            if (item['id'] in bundles) != full:
+                continue
+            site = _site_record(item, bundles.get(item['id']), records)
+            key = item.get('source_key') or (site.get('source_key') if site.get('valid') else None)
+            if key:
+                yield key, item
+
+    def find_source(self, source_key, *, full=True):
         with self.lock:
-            return next((self._public(item) for item in self._items() if item.get('source') == source), None)
+            return next((self._public(item) for key, item in self._linked_sources(full) if key == source_key), None)
 
     def has_example(self, sid):
         return self._paths(sid)[0].is_file()
 
     def sources(self):
         with self.lock:
-            return [item['source'] for item in self._items() if item.get('source')]
+            return [key for key, item in self._linked_sources(True)]
 
     def delete(self, sid):
         with self.lock, self.store.lock:
@@ -382,6 +597,10 @@ class ArtistStyles:
             if len(remaining) == len(items):
                 raise ValueError('这个画师串已删除')
             self.store.put(KEY, remaining)
+            records = self.store.get(SITE_KEY, {})
+            if sid in records:
+                del records[sid]
+                self.store.put(SITE_KEY, records)
             bundles = self.store.get(BUNDLES_KEY, {})
             if sid in bundles:
                 del bundles[sid]

@@ -77,6 +77,14 @@ function folderInputPath(input,parent){
   const name=$(input).value;
   return name.includes('/')||!$(parent).value?name:$(parent).value+'/'+name;
 }
+function validFolderPath(path){
+  const parts=path.split('/');
+  if(parts.length>2||parts.some(part=>!part||[...part].length>64||part.trim()!==part)){
+    toast('文件夹最多两级，每段限 1–64 字，不能有空段或首尾空格',true);
+    return false;
+  }
+  return true;
+}
 function updateFolderPreview(){
   const path=folderInputPath('folderName','folderParent');
   $('folderParent').disabled=$('folderName').value.includes('/');
@@ -103,7 +111,21 @@ function bindArchiveFolders(){
     updateFolderPreview();$('folderDialog').showModal();$('folderName').focus();$('folderName').select();
   };
   $('folderParent').onchange=$('folderName').oninput=updateFolderPreview;
-  const create=()=>createFolder().catch(error=>toast(error.message||String(error),true));
+  // 超长粘贴不能让 maxlength 截成另一个合法目录；保留原文交给逐段校验。
+  for(const input of [$('folderName'),$('moveFolderSearch')]){
+    input.addEventListener('beforeinput',event=>{
+      if(!event.data||!event.cancelable||event.isComposing)return;
+      const {selectionStart:start,selectionEnd:end}=input;
+      if(input.value.length-(end-start)+event.data.length<=input.maxLength)return;
+      event.preventDefault();
+      input.setRangeText(event.data,start,end,'end');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+  }
+  const create=()=>{
+    if(validFolderPath(folderInputPath('folderName','folderParent')))
+      return createFolder().catch(error=>toast(error.message||String(error),true));
+  };
   $('confirmFolder').onclick=create;
   $('folderDialog').querySelector('form').onsubmit=event=>{event.preventDefault();return create();};
 }
@@ -222,7 +244,8 @@ function renderMoveTargets(){
 }
 function submitMoveTarget(){
   if(movingImages)return;
-  const text=$('moveFolderSearch').value.trim();
+  const text=$('moveFolderSearch').value;
+  if(text&&!validFolderPath(text))return;
   if(!$('moveCreateTarget').hidden)return moveImage(text,true);
   const exact=[...$('moveFolderMatches').querySelectorAll('button')].find(button=>(JSON.parse(button.dataset.moveFolder)||'未分类').toLocaleLowerCase()===text.toLocaleLowerCase());
   (exact||$('moveFolderMatches').querySelector('button'))?.click();
@@ -386,7 +409,7 @@ function bindFolderManagement(){
   $('moveDialog').addEventListener('cancel',event=>{if(movingImages)event.preventDefault();});
   $('moveDialog').addEventListener('close',()=>{if(!$('moveDialog').open)moveTargetIds=[];});
   $('moveFolderSearch').oninput=renderMoveTargets;
-  $('moveCreateTarget').onclick=()=>moveImage($('moveFolderSearch').value.trim(),true);
+  $('moveCreateTarget').onclick=submitMoveTarget;
   bindFolderDropTarget($('galleryFolderBrowse'),()=>null);
   $('moveFolderSearch').onkeydown=event=>{
     if(event.key==='Enter'&&!event.isComposing){

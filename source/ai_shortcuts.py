@@ -48,8 +48,11 @@ def validate_selection(ai, value):
     else:
         if value['profile_id'] is not None:
             raise ValueError('外部 AI 连接不能附带 ChatGPT 账号')
-        with ai.lock:
-            provider = ai._profile(pid)['provider']
+        if pid == 'local_codex':
+            provider = pid
+        else:
+            with ai.lock:
+                provider = ai._profile(pid)['provider']
         options = validate_options(ai.model_options(pid, model), value['options'], provider, model)
     return {'pid': pid, 'model': model, 'options': options, 'profile_id': value['profile_id']}
 

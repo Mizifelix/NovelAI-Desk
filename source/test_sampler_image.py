@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from PIL import Image
 from app import Api, DEFAULT, MODELS, build_request, draft_from_metadata, read_metadata
-from test_app import fixture
+from test_app import OfflinePromptTests, fixture
 
 
 class SamplerParser(HTMLParser):
@@ -31,7 +31,7 @@ class SamplerParser(HTMLParser):
         if tag=='select': self.active=None
 
 
-class SamplerImageTests(unittest.TestCase):
+class SamplerImageTests(OfflinePromptTests):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.root=Path(self.temp.name)

@@ -169,6 +169,47 @@ dialog.prompt-editor-dialog{width:min(1160px,calc(100vw - 40px));height:calc(100
 .api-model-controls input,.api-model-controls select{font-size:11px;width:100%;height:33px}
 .api-model-controls select{grid-column:1/-1}.api-model-controls button{font-size:10px}
 .ai-attachments{display:flex;gap:6px;flex-wrap:wrap;max-height:100px;overflow:auto;flex-shrink:0}
+#conciseAttachments{display:none}
+body.concise-mode-on #conciseAttachments:not([hidden]){display:flex}
+#aiReferenceCards{min-width:0;flex:none;max-height:min(28vh,228px);overflow:auto;overscroll-behavior:contain}
+.ai-reference-card{position:relative;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--panel-2);color:var(--text);font-size:12px}
+.ai-reference-card+.ai-reference-card{margin-top:5px}
+.ai-image-card{padding:6px 7px;container-type:inline-size}
+.ai-image-heading{display:grid;grid-template-columns:34px minmax(0,1fr) 24px;gap:6px;align-items:center;margin-bottom:3px}
+.ai-image-heading img{width:34px;height:34px;object-fit:contain;border-radius:5px;background:var(--field)}
+.ai-image-heading strong,.ai-image-heading small{display:block;line-height:1.4}
+.ai-image-heading strong,.ai-image-summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ai-image-heading small,.ai-image-summary{font-size:11px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
+.ai-image-heading button{width:24px;min-height:24px;padding:0;font-size:17px}
+.ai-image-tools{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+#aiReferenceCards .ai-image-tools :is(select,.quiet){flex:1 1 auto;padding:0 4px;white-space:nowrap}
+#aiReferenceCards .ai-image-tools select{background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:6px}
+.ai-reference-card.ai-image-card .reference-notice{padding:4px 0 0;font-size:11px;line-height:1.35}
+@container (max-width:215px){
+  #aiReferenceCards .ai-image-tools :is(select,.quiet){padding:0 2px;font-size:10.5px}
+  .ai-image-heading{grid-template-columns:28px minmax(0,1fr) 22px;gap:3px}
+  .ai-image-heading img{width:28px;height:28px}
+}
+#aiImageInfoDialog{width:min(660px,92vw)}
+#aiImageInfoText{white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto;user-select:text;padding:12px;background:var(--field);color:var(--text);border-radius:8px;font:13px/1.6 Consolas,monospace}
+.ai-reference-card summary{display:flex;flex-wrap:wrap;align-items:center;gap:3px 5px;list-style:none;cursor:pointer;min-height:34px;padding:4px 32px 4px 8px}
+.ai-reference-card summary::before{content:"▸";color:var(--muted)}
+.ai-reference-card details[open] summary::before{content:"▾"}
+.ai-reference-card summary img{width:26px;height:26px;border-radius:4px;object-fit:contain}
+.ai-reference-card summary :is(strong,small){flex:none;white-space:nowrap}
+.ai-reference-card summary strong{color:var(--gold)}
+.ai-reference-card summary span{flex:1 1 48px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ai-reference-card summary small,.ai-reference-card .reference-notice{color:var(--muted);font-size:11px}
+.ai-reference-card .reference-notice:not(:empty){padding:4px 8px;overflow-wrap:anywhere}
+#aiReferenceCards [data-ref-remove]{position:absolute;right:4px;top:4px;min-height:26px;width:26px;height:26px;padding:0;font-size:17px}
+.reference-tools,.reference-choices label{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:3px 7px;overflow-wrap:anywhere}
+.reference-choices>button{margin:3px 7px}
+#aiReferenceCards :is(select,.quiet){min-height:26px;height:26px;max-width:100%;min-width:0;font-size:11px;padding:0 6px}
+#aiReferenceCards .reference-choices select{flex:1 1 100px}
+.ai-reference-card pre,.chat-file-list details pre{margin:5px 7px 7px;padding:7px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);border-radius:6px;font:12px/1.5 Consolas,monospace;user-select:text}
+.chat-file-list details{min-width:0;max-width:100%}
+#aiReferenceDialog{width:min(720px,92vw)}
+#aiReferenceText{width:100%;height:56vh;resize:vertical;font:13px/1.6 Consolas,monospace;white-space:pre-wrap}
 .ai-attachment{display:flex;align-items:center;gap:5px;border:1px solid #435777;border-radius:7px;background:#1d2c45;max-width:100%;padding:3px 4px}
 .ai-attachment img{width:28px;height:28px;object-fit:cover;border-radius:4px}.ai-attachment>span{font-size:10px;max-width:140px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 .ai-attachment button{width:22px;padding:0;line-height:25px}

@@ -5,7 +5,7 @@ let aiNewChatReplaceOldEnabled=false;
 let chatHistory=[], chatLeftTab='chat', chatModels=[];
 let chatConversations={active:'',items:[]},chatRenameTarget=null,chatDeleteTarget=null;
 let chatConversationProvider='',chatConversationWorkspace='',chatRenameRendering=false,chatRefreshEpoch=0;
-const chatInputDrafts=new Map(),chatAttachmentDrafts=new Map();
+const chatInputDrafts=new Map(),chatAttachmentDrafts=new Map(),chatReferenceDrafts=new Map();
 let chatInputRevision=0,chatPendingRestore=null;
 const chatEditedDrafts=new Set(),chatDeferredDrafts=new Map(),chatListViews=new Map();
 const CHAT_EFFORT_LABELS={default:'接口默认',none:'关闭',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'Max',ultra:'Ultra'};
@@ -54,7 +54,11 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
   const source=protectionSource||(scene?{positive:scene.positive,negative:scene.negative,characters:scene.actions}:current);
   result=restoreOutboundResult(result,source,filterSettings,scene?scene.basis:current);
   if(scene&&result.characters.some((c,i)=>c.source_index!==i))throw new Error('分镜中请先通过管理角色添加或移除人物，未替换');
-  const validate=proposed=>{
+  const referenced=!!source.referenceProtection;
+  const verify=referenced?restoreChatReferences(result,source.referenceProtection,scene?scene.basis:current,enabled):null;
+  const validate=(proposed,viewCleanup)=>{
+    if(referenced&&viewCleanup.skippedLocked)throw new Error('引用改图的视角要求与锁定核心冲突，未填入');
+    if(verify)verify(composePromptCores(proposed,enabled));
     const coreReply=[result,...result.characters].some(o=>o.core!==undefined);
     const content=coreReply?composePromptCores(proposed,enabled):result;
     if(![content,...content.characters].some(o=>o.positive.trim()||o.negative.trim())) {
@@ -83,7 +87,7 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
       ['positive','negative'].map(side=>[side,[...(basis.prompt_chunks?.[side]||[]),{enabled:true,text:basis[side]}]]))});
     const beforeForView={...viewOwner(scene,scene.basis),characters:scene.actions.map((a,i)=>viewOwner(a,scene.basis.characters[i]))};
     const editable={...viewOwner(next,next.basis),characters:next.actions.map((a,i)=>viewOwner(a,next.basis.characters[i]))};
-    const viewCleanup=reconcileViewConflictsForInstruction(editable,beforeForView,instructionText,{enabled});
+    const viewCleanup=reconcileViewConflictsForInstruction(editable,beforeForView,instructionText,{enabled,instructionOnly:referenced});
     for(const [i,owner] of [viewCleanup.draft,...viewCleanup.draft.characters].entries()){
       const action=i?next.actions[i-1]:next,basis=i?next.basis.characters[i-1]:next.basis;
       action.positive=owner.positive;action.negative=owner.negative;basis.core=owner.core;
@@ -91,8 +95,8 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
     const combined={...clone(current),core:clone(next.basis.core),
       positive:joinPrompts(next.basis.positive,next.positive),negative:joinPrompts(next.basis.negative,next.negative),
       characters:next.basis.characters.map((c,i)=>({...clone(c),positive:joinPrompts(c.positive,next.actions[i].positive),negative:joinPrompts(c.negative,next.actions[i].negative)}))};
-    validate(combined);
-    return {scene:next,draft:combined,viewCleanup};
+    validate(combined,viewCleanup);
+    return {scene:next,draft:combined,viewCleanup,referenced};
   }
   let next=clone(current);
   const beforeForView={...clone(current),characters:result.characters.map(c=>({...clone(c.source_index===null?newPromptCharacter(c.name):current.characters[c.source_index]),source_index:c.source_index}))};
@@ -106,11 +110,11 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
     cleanOwnerVariables(owner,enabled);
   }
   const viewCleanup=typeof reconcileViewConflictsForInstruction==='function'
-    ? reconcileViewConflictsForInstruction(next,beforeForView,instructionText,{enabled})
+    ? reconcileViewConflictsForInstruction(next,beforeForView,instructionText,{enabled,instructionOnly:referenced})
     : {draft:next,cleaned:[],skippedLocked:false};
   next=viewCleanup.draft;
-  validate(next);
-  return {draft:next,viewCleanup};
+  validate(next,viewCleanup);
+  return {draft:next,viewCleanup,referenced};
 }
 function showLeftPanel(tab) {
   if(chatLeftTab==='chat'&&tab!=='chat')saveChatListView($(conciseModeEnabled?'concisePromptList':'chatMessages'));
@@ -211,6 +215,8 @@ function recordChatInput(){
 }
 function bindChatDraftInput(){
   for(const type of ['input','compositionstart'])$('chatInput').addEventListener(type,recordChatInput);
+  $('chatInput').addEventListener('input',syncReferenceStyleChoice);
+  $('chatInput').addEventListener('input',syncV2AIComposer);
 }
 function chatInputEdited(){
   if(!chatPendingRestore)return chatEditedDrafts.has(visibleChatKey());
@@ -224,6 +230,7 @@ function stashChatConversationDraft(){
   }
   if(!chatConversationWorkspace||!chatConversationProvider||!chatConversations.active)return;
   const key=visibleChatKey();
+  if(chatReferenceDrafts.has(key))syncReferenceStyleChoice();
   chatInputDrafts.set(key,$('chatInput').value);
   chatAttachmentDrafts.set(key,[...aiAttachments]);
 }
@@ -239,6 +246,7 @@ function beginChatRestore(workspace,pid=null,cid=null){
     return;
   }
   stashChatConversationDraft();++chatRefreshEpoch;
+  if($('aiImageInfoDialog').open)$('aiImageInfoDialog').close();
   const key=chatDraftKey(workspace,pid,cid),input=$('chatInput');
   const first=!chatConversationWorkspace&&!pending;
   const text=first?input.value:chatDeferredDrafts.get(key)??'';
@@ -246,6 +254,7 @@ function beginChatRestore(workspace,pid=null,cid=null){
   chatPendingRestore={workspace,pid,cid,key,text,edited,revision:chatInputRevision};
   if(input.value!==text)input.value=text;
   aiAttachments=[];
+  renderAIAttachments();
 }
 function restoreChatDraft(workspace,pid,cid){
   const key=chatDraftKey(workspace,pid,cid),pending=chatPendingRestore;
@@ -258,7 +267,7 @@ function restoreChatDraft(workspace,pid,cid){
   }
   if(!edited)$('chatInput').value=chatInputDrafts.get(key)??'';
   chatPendingRestore=null;
-  aiAttachments=[...(chatAttachmentDrafts.get(key)||[])];renderAIAttachments();
+  aiAttachments=[...(chatAttachmentDrafts.get(key)||[])];renderAIAttachments(key);
 }
 function cancelChatRestore(){
   if(!chatPendingRestore)return;
@@ -267,10 +276,13 @@ function cancelChatRestore(){
 async function releaseDeletedChat(target){
   const key=chatDraftKey(target.workspaceId,target.pid,target.id),attachments=chatAttachmentDrafts.get(key)||[];
   chatInputDrafts.delete(key);chatAttachmentDrafts.delete(key);chatEditedDrafts.delete(key);chatDeferredDrafts.delete(key);
+  chatReferenceDrafts.delete(key);
   chatListViews.delete('chatMessages'+key);chatListViews.delete('concisePromptList'+key);
   // Sent attachments belong to the running request, never to this cleanup.
   const inUse=new Set([...aiRequests.values()].filter(task=>task.running||task.applying).flatMap(task=>task.attachmentIds||[]));
-  await Promise.all(attachments.filter(item=>!inUse.has(item.id)).map(item=>api.ai_remove_attachment(item.id)));
+  for(const task of aiRequests.values())if(task.running&&task.workspaceId===target.workspaceId&&task.pid===target.pid&&task.cid===target.id)
+    task.conversationDeleted=true;
+  await Promise.all(attachments.filter(item=>!inUse.has(item.id)).map(item=>api.ai_remove_attachment(item.id,target.workspaceId,target.pid,target.id)));
 }
 function setChatConversationListOpen(open) {
   $('chatConversationActions').hidden=!open;
@@ -594,7 +606,7 @@ function renderChatState(state) {
   renderAIControls();
   const model=currentAI()==='chatgpt'?$('chatModel'):$('apiModelPicker');
   const mode=$('chatReasoningMode');
-  const summary=model.value?model.selectedOptions[0].textContent:'模型与账号';
+  const summary=model.value?(currentAI()==='local_codex'?'本机 Codex · ':'')+model.selectedOptions[0].textContent:'模型与账号';
   $('aiSettingsSummary').textContent=summary+(mode.value&&mode.value!=='default'?' · '+mode.selectedOptions[0].textContent:'');
   $('aiSettingsSummary').title=[$('aiSettingsSummary').textContent,...['chatReasoningEffort','chatSpeed'].map(id=>$(id).value?$(id).selectedOptions[0].textContent:'')].filter(Boolean).join(' · ');
   $('aiStatusClear').disabled=!!(selectedAIRequest()?.running||selectedAIRequest()?.applying);
@@ -655,7 +667,8 @@ async function connectChatGPT(newProfile=false) {
 async function applyChatResult(result, expectedStamp, filterSettings=effectiveSendFilter(),protectionSource=null,instructionText='') {
   if(chatEditorStamp()!==expectedStamp)return false;
   const plan=planChatReplacement(result,draft,workflowActive?workflowScene():null,filterSettings,protectionSource,advancedPromptsActive(),instructionText);
-  await api.ai_validate_prompt_budget(plan.draft);
+  const budget=await api.ai_validate_prompt_budget(plan.draft);
+  if(plan.referenced&&budget.over_limit)throw new Error(budget.message+'；引用资料未填入');
   if(chatEditorStamp()!==expectedStamp)return false;
   await checkpoint('AI 自动替换前');
   if(chatEditorStamp()!==expectedStamp)return false;
@@ -674,10 +687,11 @@ async function applyChatResult(result, expectedStamp, filterSettings=effectiveSe
 async function sendChatPrompt(reverseImages=null) {
   if(chatActionsBusy())return;
   if(switchingImage){chatStatus('图片切换完成后再发送');return;}
-  const input=$('chatInput').value;
-  const message=reverseImages&&!input.trim()?(reverseImages.action==='refine'?'根据示例与生成结果优化提示词。':'根据示例图反推完整提示词。'):input;
+  const input=$('chatInput').value,imageInformation=aiAttachments.some(usesImageInformation);
+  const message=input.trim()?input:reverseImages?(reverseImages.action==='refine'?'根据示例与生成结果优化提示词。':'根据示例图反推完整提示词。')
+    :imageInformation?IMAGE_INFO_INSTRUCTION:'';
   if(!message.trim()){$('chatInput').focus();return;}
-  let request=null,failure=null;
+  let request=null,failure=null,submitted=null;
   try {
     if(aiAttachmentPending.has(aiAttachmentScope().key))throw new Error('例图正在读取，请等附件显示后再发送');
     const workspaceId=currentAIWorkspace(),selection=clone(aiRequestSelection()),{pid,model,reasoning}=selection,profileId=pid==='chatgpt'?chatState.active:null,skills=aiSkillSelection();
@@ -686,12 +700,25 @@ async function sendChatPrompt(reverseImages=null) {
     const imageId=!reverseImages&&$('chatUseCurrentImage').checked?(selected?selected.id:null):null;
     if(!reverseImages&&$('chatUseCurrentImage').checked&&!imageId)throw new Error('请先选择要参考的图片');
     if(imageId&&selected.missing)throw new Error('当前图片文件缺失，请重新选择图片');
-    if(aiOptions.image_input===false&&(imageId||reverseImages||aiAttachments.some(item=>item.kind==='image')))throw new Error('当前模型不支持图片，请换看图模型或移除图片；输入和附件已保留');
+    if(aiOptions.image_input===false&&(imageId||reverseImages||aiAttachments.some(sendsImagePixels)))throw new Error('当前模型不支持图片，请选仅图片信息、换看图模型或移除图片；输入和附件已保留');
     const cid=chatConversations.active,target=captureChatTarget(),attachmentIds=aiAttachments.map(a=>a.id),inputRevision=chatInputRevision;
-    request=beginAIRequest(selection,'prompt',{workspaceId,cid,target,profileId,filterSettings,protectionSource,context,budgetDraft,attachmentIds,imageId,message,instructionText:message,reverseImages,skills});
+    const imageModes=Object.fromEntries(aiAttachments.filter(a=>a.image_info&&!a.referenceId).map(a=>[a.id,a.mode]));
+    const sentDraftKey=chatDraftKey(workspaceId,pid,cid),cards=chatReferenceDrafts.get(sentDraftKey)||[];
+    const references=cards.map(card=>referenceSnapshot(card,context,budgetDraft,filterSettings,message));
+    const targets=references.flatMap(ref=>ref.targets.filter(id=>id!==null));
+    if(new Set(targets).size!==targets.length)throw new Error('多张引用资料卡对应同一角色，请重新确认映射');
+    if(targets.filter(id=>id>budgetDraft.characters.length).sort((a,b)=>a-b).some((id,i)=>id!==budgetDraft.characters.length+1+i))
+      throw new Error('新增角色编号必须连续，请重新确认引用角色映射');
+    request=beginAIRequest(selection,'prompt',{workspaceId,cid,target,profileId,filterSettings,protectionSource,context,budgetDraft,attachmentIds,imageId,message,instructionText:message,reverseImages,skills,references,imageInformation});
     stashChatConversationDraft();
+    if(cards.length||attachmentIds.length){
+      // Detach this exact submission before the first await. New references belong to the next turn.
+      submitted={scope:aiAttachmentScope(),cards,files:aiAttachments,inputRevision};
+      chatReferenceDrafts.delete(sentDraftKey);
+      updateAIAttachments(submitted.scope,()=>[]);
+    }
+    if(workspaceId==='draft')await rememberAIWorkspaceSelection();
     await rememberSentAIInstruction(message);
-    const sentDraftKey=chatDraftKey(workspaceId,pid,cid);
     const visible=!chatPendingRestore&&currentAIWorkspace()===workspaceId&&currentAI()===pid&&chatConversations.active===cid;
     if((!visible||chatInputRevision===inputRevision)&&chatInputDrafts.get(sentDraftKey)?.trim()===message.trim()){
       chatInputDrafts.delete(sentDraftKey);chatEditedDrafts.delete(sentDraftKey);
@@ -706,8 +733,12 @@ async function sendChatPrompt(reverseImages=null) {
     }
     await flush();
     request.dispatched=true;
-    const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId,reverseImages,skills);
-    request.result=reply.prompts;request.conversationDeleted=reply.conversation_deleted;
+    const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId,reverseImages,skills,references,imageModes);
+    submitted=null;
+    if(references.length&&!Array.isArray(reply.reference_protection))throw new Error('缺少引用资料保护信息，未填入');
+    if(references.length)protectionSource.referenceProtection=reply.reference_protection;
+    else if(imageInformation)protectionSource.referenceProtection=[];
+    request.result=reply.prompts;request.conversationDeleted||=reply.conversation_deleted;
     if(currentAIWorkspace()===workspaceId&&currentAI()===pid&&chatConversations.active===cid)await refreshChatConversations();
     const applied=await applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource,request);
     request.applied=applied;
@@ -716,6 +747,24 @@ async function sendChatPrompt(reverseImages=null) {
     if(aiSelectedRequestId===request.id&&!(request.activity?.auto_generation||request.autoGenerationTaskId||request.autoGenerationError||request.autoGenerationSkipped))chatStatus(request.message,false,request.viewCleanup||null);
   }catch(error){
     failure=error;
+    if(submitted){
+      // A failed RPC may have lost its reply after the backend consumed the files.
+      const {scope,cards,files,inputRevision}=submitted,key=scope.key;
+      const valid=new Set(files.length?await api.ai_pending_attachment_ids(...scope.workspace):[]);
+      const pending=files.filter(file=>valid.has(file.id));
+      if(request.conversationDeleted){
+        await Promise.all(pending.map(file=>api.ai_remove_attachment(file.id,...scope.workspace)));
+      }else{
+        for(const card of cards)if(card.attachment&&!valid.has(card.attachment.id)){
+          card.attachment=null;card.imageNotice='例图已失效，请重新添加';
+        }
+        if(cards.length)chatReferenceDrafts.set(key,[...cards,...(chatReferenceDrafts.get(key)||[])]);
+        if(quicktagAIScope()===key){
+          if(chatInputRevision===inputRevision&&!$('chatInput').value)$('chatInput').value=input;
+        }else if(!chatInputDrafts.get(key)&&!chatEditedDrafts.has(key))chatInputDrafts.set(key,input);
+        updateAIAttachments(scope,items=>[...pending,...items]);
+      }
+    }
     if(request){
       request.error=error;request.message=error.message||String(error);
       if(request.result)await recordAIApply(request,false,request.message);
@@ -745,7 +794,7 @@ async function applyPendingChatResult() {
   if(!task?.result||task.operation!=='prompt'||task.applying)return;
   task.applying=true;renderAIRequests();
   try {
-    const plan=planChatReplacement(task.result,task.target.draft,task.target.scene,task.filterSettings,task.protectionSource,task.target.draft.advanced_prompts_enabled,task.instructionText??task.message);
+    const plan=planChatReplacement(task.result,task.target.draft,task.target.scene,task.filterSettings,task.protectionSource,task.target.draft.advanced_prompts_enabled,task.instructionText||'');
     task.viewCleanup=plan.viewCleanup;
     const applied=await applyChatTargetPlan(task.target,plan,task);
     if(applied&&localChatTarget(task.target)&&aiSelectedRequestId===task.id)appendChatViewWarning(plan.draft,plan.viewCleanup);
@@ -790,7 +839,7 @@ async function bindChatGPT() {
   $('chatSignIn').onclick=()=>connectChatGPT();
   $('chatAddAccount').onclick=()=>connectChatGPT(true);
   $('chatCancelLogin').onclick=()=>api.chatgpt_cancel_login();
-  $('chatProfiles').onchange=async()=>{
+  $('chatProfiles').onchange=()=>trackAIModelChange((async()=>{
     const workspaceId=currentAIWorkspace(),revision=aiWorkspaceRevision,profileId=$('chatProfiles').value;
     const previous={state:chatState,models:chatModels,options:aiOptions};
     let saved=false;
@@ -811,7 +860,7 @@ async function bindChatGPT() {
         chatLoginBusy=false;renderChatState(chatState);
       }
     }
-  };
+  })());
   $('chatLogout').onclick=async()=>{
     const workspaceId=currentAIWorkspace(),revision=aiWorkspaceRevision,profileId=chatState.active;
     const state=await api.chatgpt_sign_out(profileId);
@@ -827,23 +876,27 @@ async function bindChatGPT() {
     await api.chatgpt_welcome_seen(profileId);
     if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===revision&&chatState.active===profileId)$('chatWelcomeDialog').close();
   };
-  $('chatModel').onchange=async()=>{
+  $('chatModel').onchange=()=>trackAIModelChange((async()=>{
+    if(chatActionsBusy())return;
     const workspaceId=currentAIWorkspace(),revision=aiWorkspaceRevision,profileId=chatState.active;
     const confirmed=aiOptions,model=confirmed?.model||chatState.model,picker=$('chatModel'),next=picker.value;
     const current=()=>isAIWorkspaceCurrent(workspaceId,revision)&&currentAI()==='chatgpt'&&chatState.active===profileId&&picker.value===next;
     picker.title=next;
-    if(await loadAIModelOptions()&&current()&&await saveAIModelOptions())return;
+    if(await loadAIModelOptions()&&current()&&await commitAIModelOptions())return;
     if(current()){
       picker.value=model;picker.title=model;aiOptions=confirmed;
       renderAIOptionChoices();renderChatState(chatState);
     }
-  };
+  })());
   $('chatReasoningMode').onchange=saveAIModelOptions;
   $('chatReasoningEffort').onchange=saveAIModelOptions;
   $('chatSpeed').onchange=saveAIModelOptions;
   $('chatSend').onclick=()=>sendChatPrompt();
   $('chatInput').addEventListener('keydown',event=>{
-    if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.isComposing){event.preventDefault();event.stopPropagation();sendChatPrompt();}
+    if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.isComposing){
+      event.preventDefault();event.stopPropagation();
+      if(!event.repeat)sendChatPrompt();
+    }
   });
   $('chatNew').onpointerdown=keepChatRenameFocus;
   $('chatNew').onclick=()=>changeChatConversation();

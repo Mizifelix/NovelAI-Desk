@@ -225,7 +225,12 @@ body.concise-mode-on :is(#galleryFastActions,#galleryToolsToggle,#galleryToolsDr
 /* Non-modal anchored quick picker; never a full-screen backdrop. */
 #galleryBrowseDialog.gallery-browse-popover{position:fixed;z-index:90;box-sizing:border-box;margin:0;padding:10px;border:1px solid var(--line,#555);border-radius:0 0 10px 10px;background:var(--panel,#24272e);color:var(--text,#eee);box-shadow:0 8px 22px #0005;overflow:auto;min-width:0}
 #galleryBrowseDialog[hidden]{display:none!important}
-.gallery-browse-popover .gallery-browse-list{max-height:32vh}
+.gallery-browse-popover:not([hidden]){display:flex;flex-direction:column;gap:6px;overscroll-behavior:contain}
+.gallery-browse-popover>:not(.gallery-browse-list){flex:none}
+.gallery-browse-popover .gallery-browse-list{min-height:0;max-height:32vh;overscroll-behavior:contain}
+/* 锚点下方不足以同时容纳工具栏和列表时，整块滚动，避免两层滚动条。 */
+#galleryBrowseDialog.gallery-browse-short{padding-block:0;border-block-width:0}
+.gallery-browse-short .gallery-browse-list{flex:none;max-height:none;overflow:visible}
 .auto-cleanup-toggle{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;font-size:10px}
 .auto-cleanup-toggle input{width:12px;height:12px;margin:0;accent-color:var(--accent)}
 .gallery-folder-context{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 8px;margin-bottom:6px;border:1px solid var(--line);border-radius:7px;background:var(--field);font-size:11px}

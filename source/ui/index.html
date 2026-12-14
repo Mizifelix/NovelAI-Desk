@@ -88,6 +88,7 @@
       <div class="chat-controls"><button type="button" id="aiAttach" class="text-btn">添加附件</button><button type="button" id="chatFixedPrompt" class="text-btn" title="查看和编辑 AI 助手的系统提示词">系统提示词</button></div>
       <div class="prompt-paste-tool-row"><label><input type="checkbox" id="chatUseCurrentImage">参考当前图片</label></div>
       <div class="concise-audit-row">
+        <button type="button" id="conciseAttach" class="quiet" title="添加图片或文件" aria-label="添加附件">附件</button>
       <button type="button" id="conciseAuditToggle" class="quiet concise-audit-toggle is-on" aria-pressed="true" title="开启后平时走正常本地规则过滤（不采用 AI），仅在未通过/被拒后才自动启用 AI 分析填入当前图过滤（免手动、不弹窗，不改动原提示词）">审查过滤 · 已开</button>
         <button type="button" id="conciseAuditPeekBtn" class="quiet" aria-controls="conciseAuditPopover" aria-expanded="false">查看</button>
       </div>
@@ -95,6 +96,8 @@
         <button type="button" id="conciseFailAutoAIToggle" class="quiet concise-mini-toggle is-on" aria-pressed="true" title="开启后平时不调用 AI，仅当发送未通过或被拒后才自动启用 AI 分析并将疑似词加入当前图过滤">没过才用 AI · 开</button>
         <button type="button" id="conciseAutoGenToggle" class="quiet concise-mini-toggle" aria-pressed="false" title="开启后，AI 返回并写入提示词后立即按当前参数自动生图；关闭时只写入提示词，需手动点生成图片">填入后生图 · 关</button>
       </div>
+      <div id="conciseAttachments" class="ai-attachments" aria-label="待发送附件" hidden></div>
+      <div id="aiReferenceCards" aria-label="引用资料卡" hidden></div>
       <textarea id="chatInput" aria-label="告诉 AI 画面需求" spellcheck="false" placeholder="用中文说想画什么，或哪里要改。例如：保留构图，把白天改成傍晚。"></textarea>
       <div id="chatStatus" class="chat-status" role="status" aria-live="polite"></div>
       <button type="button" id="chatManualApply" class="quiet" hidden>填入对应任务</button>
@@ -122,7 +125,7 @@
   <section id="artistPanel" class="artist-panel" hidden>
     <div class="panel-heading"><h2>画师串 <span id="artistCount" class="counter">0</span></h2><div class="inline-actions"><button type="button" id="artistQuicktag" class="text-btn" title="在法典图鉴里悬停例图点“存入画师串”或按 S">法典图鉴 ↗</button><button type="button" id="artistImportNew" class="text-btn">导入例图</button><button type="button" id="artistBack" class="quiet">返回编辑</button><button type="button" id="artistNew" class="text-btn">＋ 新建</button></div></div>
     <nav id="artistSections" class="artist-sections" aria-label="收藏分区"></nav>
-    <div class="artist-search-row"><input id="artistSearch" class="chunk-search" placeholder="搜索收藏或网页目录" aria-label="搜索收藏"><button type="button" id="artistClassify" class="text-btn">整理已有</button></div>
+    <div class="artist-search-row"><input id="artistSearch" class="chunk-search" placeholder="搜索收藏或网页目录" aria-label="搜索收藏"><button type="button" id="artistSyncPrompts" class="text-btn" title="对照网站公开例图，重新核对全部收藏；保留本地编辑">补全提示词</button><button type="button" id="artistClassify" class="text-btn">整理已有</button></div>
 <section id="artistPreviewPanel" class="artist-preview-panel" hidden aria-label="收藏例图预览">
   <div class="artist-preview-heading"><strong id="artistPreviewTitle"></strong><button type="button" id="artistPreviewClose" class="text-btn" aria-label="返回收藏列表">返回列表</button></div>
   <div class="artist-preview-content"><img id="artistPreviewImage" alt="收藏例图" role="button" tabindex="0" title="点击放大观看 · 可拖到右侧图库导入"><div class="artist-preview-controls">
@@ -279,6 +282,17 @@
 </section>
 
 <div id="toast" role="status" hidden></div>
+<dialog id="aiImageInfoDialog" aria-labelledby="aiImageInfoTitle"><div class="modal-content">
+  <div class="modal-heading"><h2 id="aiImageInfoTitle">图片信息</h2><button type="button" class="close" data-close="aiImageInfoDialog" aria-label="关闭">×</button></div>
+  <pre id="aiImageInfoText"></pre>
+  <div class="modal-actions"><button type="button" id="aiImageRewrite" class="quiet" title="填入指令，编辑后再发送">按图信息改写</button></div>
+</div></dialog>
+<dialog id="aiReferenceDialog"><div class="modal-content">
+  <div class="modal-heading"><h2>编辑引用资料</h2><button type="button" class="close" data-close="aiReferenceDialog" aria-label="关闭">×</button></div>
+  <textarea id="aiReferenceText" aria-label="引用资料全文（JSON）" spellcheck="false"></textarea>
+  <div id="aiReferenceError" class="chat-status error" role="alert"></div>
+  <div class="modal-actions"><button type="button" class="quiet" data-close="aiReferenceDialog">取消</button><button id="aiReferenceSave" type="button" class="primary">应用到本次引用</button></div>
+</div></dialog>
 <dialog id="artistDialog" class="artist-dialog"><div class="modal-content">
   <div class="modal-heading"><h2 id="artistDialogTitle">新建画师串</h2><button type="button" class="close" data-close="artistDialog" aria-label="关闭">×</button></div>
   <div class="artist-edit">
@@ -287,6 +301,9 @@
       <label>分区<select id="artistCategory" aria-label="收藏分区"></select></label>
       <label>名称<input id="artistName" maxlength="80" autocomplete="off" placeholder="可留空"></label>
       <label><span id="artistTextLabel">画师串</span><textarea id="artistText" spellcheck="false" placeholder="artist:inoino, ..."></textarea></label>
+      <label id="artistReferenceChoice" hidden>原参考
+        <select id="artistReferenceAction"><option value="">画师串或例图已更换，请选择</option><option value="keep">保留原参考</option><option value="detach">解除关联，仅用当前画师串</option></select>
+      </label>
       <div class="artist-edit-tools"><button type="button" id="artistUseCurrent" class="quiet">使用当前图片</button><button type="button" id="artistImport" class="quiet">导入图片</button><button type="button" id="artistRemoveImage" class="text-btn" hidden>移除例图</button><button type="button" id="artistFromPrompt" class="text-btn" hidden>从当前提示词提取</button></div>
       <input id="artistFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
     </div>
@@ -297,8 +314,8 @@
 <dialog id="quicktagDialog" class="quicktag-dialog"><div class="modal-content">
   <div class="modal-heading"><div class="qt-heading"><h2 id="qtTitle"></h2><span id="qtPath" class="subtle"></span></div><button type="button" class="close" data-close="quicktagDialog" aria-label="关闭">×</button></div>
   <div class="qt-body"><img id="qtImage" alt="例图"><div class="qt-side"><div class="qt-pickbar"><span id="qtPickCount"></span><button type="button" id="qtPickAll" class="quiet">全选</button><button type="button" id="qtOnlyArtist" class="quiet">只要画师串</button><button type="button" id="qtPickNone" class="text-btn">清空</button></div><div id="qtBlocks" class="qt-blocks"></div></div></div>
-  <div class="modal-actions"><button type="button" id="qtCopyFull" class="quiet">仅复制文本</button><button type="button" id="qtSaveFull" class="quiet">保存完整</button><button type="button" id="qtReferFull" class="quiet">完整引用给 AI</button><button type="button" id="qtApplyFull" class="primary">分区填入画稿…</button></div>
-  <div class="modal-actions"><button type="button" id="qtCopyAll" class="text-btn">复制所选</button><button type="button" id="qtSaveArtist" class="quiet" hidden>存为画师串</button><button type="button" id="qtRefer" class="quiet">引用所选给 AI</button><button type="button" id="qtApply" class="primary">填入所选…</button></div>
+  <div class="modal-actions"><button type="button" id="qtCopyFull" class="quiet">仅复制文本</button><button type="button" id="qtSaveFull" class="quiet">保存完整</button><button type="button" id="qtReferFull" class="accent-btn" title="不受下方勾选影响，保留画面正负面及全部角色正负面，不自动发送">完整填入 AI 助手</button><button type="button" id="qtApplyFull" class="primary">分区填入画稿…</button></div>
+  <div class="modal-actions"><button type="button" id="qtCopyAll" class="text-btn">复制所选</button><button type="button" id="qtSaveArtist" class="quiet" title="复制或插入仍只用画师串，AI 引用保留完整词条" hidden>存为画师串</button><button type="button" id="qtRefer" class="quiet">仅将所选填入 AI</button><button type="button" id="qtApply" class="primary">填入所选…</button></div>
 </div></dialog>
 
 
@@ -310,7 +327,7 @@
 <dialog id="advancedDialog"><div class="modal-content"><div class="modal-heading"><h2>参数</h2><button class="close" data-close="advancedDialog" aria-label="关闭">×</button></div><div class="settings-grid"><label>宽<input id="width" type="number" min="64" max="2048" step="64"></label><label>高<input id="height" type="number" min="64" max="2048" step="64"></label><label>Guidance Rescale<input id="cfg_rescale" type="number" min="0" max="1" step="0.01"></label></div><p id="advancedCost" class="subtle" aria-live="polite"></p><div class="modal-actions"><button id="applyAdvanced" class="primary">应用</button></div></div></dialog>
 <dialog id="inspectDialog" class="inspect-dialog"><div class="modal-content"><div class="modal-heading"><h2>图片记录</h2><button class="close" data-close="inspectDialog" aria-label="关闭">×</button></div><div id="inspectContent" class="inspect-content"></div><div class="modal-actions"><button id="copyRecord" class="quiet">复制给 AI</button><button id="inspectReuse" class="primary">载入这张图</button></div></div></dialog>
 <dialog id="folderDialog"><form class="modal-content"><div class="modal-heading"><h2>新建文件夹</h2><button type="button" class="close" data-close="folderDialog" aria-label="关闭">×</button></div><label>所属角色文件夹（父级）<select id="folderParent"></select></label><label>名称<input id="folderName" maxlength="129" autocomplete="off" required></label><output id="folderPathPreview" class="folder-path-preview"></output><div class="modal-actions"><button id="confirmFolder" type="button" class="primary">创建并存入</button></div></form></dialog>
-<dialog id="moveDialog" class="move-folder-dialog"><form class="modal-content"><div class="modal-heading"><h2 id="moveDialogTitle">移至文件夹</h2><button type="button" id="moveDialogClose" class="close" data-close="moveDialog" aria-label="关闭">×</button></div><input id="moveFolderSearch" type="search" maxlength="64" aria-label="搜索或新建文件夹" autocomplete="off" placeholder="搜索文件夹，或输入新名称"><button type="button" id="moveCreateTarget" class="quiet" hidden></button><div id="moveFolderMatches" class="move-folder-matches" aria-label="点击文件夹直接移入"></div></form></dialog>
+<dialog id="moveDialog" class="move-folder-dialog"><form class="modal-content"><div class="modal-heading"><h2 id="moveDialogTitle">移至文件夹</h2><button type="button" id="moveDialogClose" class="close" data-close="moveDialog" aria-label="关闭">×</button></div><input id="moveFolderSearch" type="search" maxlength="129" aria-label="搜索或新建文件夹" autocomplete="off" placeholder="搜索文件夹，或输入新名称"><button type="button" id="moveCreateTarget" class="quiet" hidden></button><div id="moveFolderMatches" class="move-folder-matches" aria-label="点击文件夹直接移入"></div></form></dialog>
 <dialog id="imageLineageDialog"><div class="modal-content"><div class="modal-heading"><h2>图谱系</h2><button type="button" class="close" data-close="imageLineageDialog" aria-label="关闭">×</button></div><strong id="lineageEditCount"></strong><label id="lineageBranchNameRow">母系 / 分支名称<input id="lineageBranchName" maxlength="120" placeholder="留空沿用图片名称" autocomplete="off"></label><label>上级图片<input id="lineageParentSearch" placeholder="搜索图片名称" autocomplete="off"><select id="lineageParent" aria-label="选择上级图片或独立母图"></select></label><div id="lineageEditStatus" class="chat-status error" role="status"></div><div id="imageLineageTree" class="image-lineage-tree"></div><div class="modal-actions"><button type="button" id="lineageSave" class="primary">保存归属</button></div></div></dialog>
 <dialog id="stepCostDialog" class="step-cost-dialog"><div class="modal-content"><div class="modal-heading"><h2>Steps 费用对照 · 点击应用</h2><button class="close" data-close="stepCostDialog" aria-label="关闭">×</button></div><p id="stepCostContext" class="subtle"></p><div id="stepCosts" class="step-costs"></div><p class="subtle">预计点数按当前账号计算；V5 额度耗尽后按点数计费。</p></div></dialog>
 <dialog id="trashDialog" class="trash-dialog"><div class="modal-content"><div class="modal-heading"><h2>清空旧回收站</h2><button class="close" data-close="trashDialog" aria-label="关闭">×</button></div><div id="trashList" class="trash-list"></div><div class="modal-actions"><button id="emptyTrashBtn" class="quiet danger">全部永久删除</button></div></div></dialog>

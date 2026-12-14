@@ -2,6 +2,7 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -93,6 +94,83 @@ class ContinuousAndNovelGenerationTests(unittest.TestCase):
             cancel_generation=lambda ids: None,
         )
         return ContinuousGeneration(api), calls, generated
+
+    def test_codex_plan_and_frame_keep_assistant_selection(self):
+        from ai_model_options import DEFAULT
+        runner, _, generated = self._runner()
+        ai = runner.api._ai
+        ai.model_options = lambda pid, model: dict(modes=['default'], efforts=['default', 'high'], speeds=['default', 'fast'])
+        calls = []
+        def reply(exe, model, instructions, request, schema, options):
+            calls.append((schema['name'], model, options.copy()))
+            if schema['name'].endswith('_plan'):
+                return {'steps': ['出发', '抵达']}
+            return {'positive': 'sky', 'negative': 'noise', 'characters': []}
+        with (patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+              patch('ai_providers._research_codex', side_effect=reply),
+              patch.object(ai, '_profile', side_effect=AssertionError('not an API profile'))):
+            for mode in ('novel', 'continuous'):
+                config = dict(mode=mode, count=2, use_image=False, use_prompt=True)
+                config.update(dict(novel_text='出发后抵达', guidance='') if mode == 'novel'
+                              else dict(opening='出发', ending='抵达', nodes=''))
+                choices = dict(DEFAULT, effort='high', speed='fast')
+                selection = dict(workspace_id='draft', pid='local_codex', model='vision', reasoning=choices.copy())
+                run = runner.create(config, selection, base_draft(), DEFAULT_SEND_FILTER, None)
+                rid = run['id']
+                selection.update(model='different')
+                selection['reasoning']['effort'] = 'default'
+                plan = runner.plan(rid)
+                runner.start(rid, plan['steps'], 5)
+                frame = runner.prompt(rid)
+                self.assertEqual(frame['prompts']['positive'], 'sky')
+                self.assertEqual(calls[-2:], [(mode + suffix, 'vision', choices) for suffix in ('_plan', '_prompt')])
+                saved = runner.last('draft', 'local_codex', mode)
+                self.assertEqual(saved['outbound']['stage'], 'response_received')
+                self.assertFalse({'codex_exe', 'profile', 'options', 'token'} & saved.keys())
+                self.assertEqual(runner.stop(rid)['status'], 'stopped')
+        self.assertFalse(generated)
+
+    def test_codex_stop_during_planning_and_exit_during_novel_prompt(self):
+        from unittest.mock import call
+        selection = dict(workspace_id='draft', pid='local_codex', model='vision', reasoning={})
+        for phase in ('plan', 'prompt'):
+            with (self.subTest(phase=phase),
+                  patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+                  patch('ai_providers.subprocess.run', side_effect=AssertionError('must poll')),
+                  patch('ai_providers.subprocess.Popen') as start):
+                runner, calls, generated = self._runner()
+                runner.api._ai.model_options = lambda pid, model: dict(
+                    modes=['default'], efforts=['default'], speeds=['default'])
+                config = dict(count=2, use_image=False, use_prompt=True)
+                if phase == 'plan':
+                    config.update(opening='出发', ending='抵达', nodes='')
+                else:
+                    config.update(mode='novel', novel_text='出发后抵达', guidance='')
+                rid = runner.create(config, selection, base_draft(), DEFAULT_SEND_FILTER, None)['id']
+                if phase == 'prompt':
+                    steps = runner.apply_steps(rid, ['出发', '抵达'])['steps']
+                    runner.start(rid, steps, 5)
+                proc = start.return_value
+
+                def wait(timeout):
+                    if proc.wait.call_count == 1:
+                        if phase == 'plan':
+                            runner.stop(rid)
+                        else:
+                            runner.api._research_closing = True
+                        raise subprocess.TimeoutExpired('codex.exe', timeout)
+                    return -1
+
+                proc.wait.side_effect = wait
+                with self.assertRaisesRegex(ValueError, '连续任务已停止'):
+                    getattr(runner, phase)(rid)
+                start.assert_called_once()
+                self.assertEqual(proc.method_calls, [call.wait(timeout=0.25), call.terminate(), call.wait(timeout=1)])
+                state = runner.state(rid)
+                self.assertEqual((state['status'], state['error'], state['pending']), ('stopped', '', None))
+                self.assertEqual(state['outbound']['stage'], 'prepared')
+                self.assertFalse(calls)
+                self.assertFalse(generated)
 
     def test_validate_config_continuous_custom_counts_up_to_50(self):
         for count in (2, 7, 25, 37, MAX_CONTINUOUS_COUNT):
@@ -340,6 +418,122 @@ class ContinuousAndNovelGenerationTests(unittest.TestCase):
         bad = runner.create(cfg, selection, base_draft(), DEFAULT_SEND_FILTER, 'root-0')
         with self.assertRaisesRegex(ValueError, '分镜数量'):
             runner.apply_steps(bad['id'], ['仅一条'])
+
+
+class GenerationUIInteractionTests(unittest.TestCase):
+    def run_offline(self, check):
+        ui = Path(__file__).resolve().parent/'ui'
+        source = '\n'.join((ui/name).read_text(encoding='utf-8') for name in
+                           ('app.js', 'continuous-generation.js', 'ai-auto-generation.js'))
+        script = """
+const assert=require('node:assert/strict');
+const window={addEventListener(){}},ResizeObserver=class {},IntersectionObserver=class {};
+""" + source + """
+(async()=>{
+  const messages=[];
+  toast=message=>messages.push(message);
+  renderGenerationJobs=sequenceControls=()=>{};
+""" + check + """
+  console.log('completed');
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        for command in (['node', '--check', '-'], ['node', '-']):
+            result = subprocess.run(command, input=script, text=True, encoding='utf-8',
+                                    capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'completed')
+
+    def test_reverse_single_quote_has_one_quantity_and_real_line_breaks(self):
+        self.run_offline(r"""
+  const prompts=[];
+  window.confirm=message=>{prompts.push(message);return false;};
+  const quote={total:7,per_image:7,balance:100};
+  for(const [action,n,title] of [['任务 1 · 反推并生成 1 张',1,'开始任务 1 · 反推并生成 1 张？'],
+                                  ['试生成 V2',1,'开始试生成 V2 1 张？'],['连续生成',3,'开始连续生成 3 张？']]){
+    assert.equal(await confirmSequenceQuote(action,n,null,quote,'第一行\n第二行'),false);
+    const message=prompts.at(-1);
+    assert.equal(message.split('\n')[0],title);
+    assert.ok(message.endsWith('\n第一行\n第二行')&&!message.includes('\\n'));
+  }
+  assert.equal(await confirmSequenceQuote('自动研究',1,null,{...quote,per_round:true},'持续计费'),false);
+  assert.match(prompts.at(-1),/^开始持续反推？\n每轮预计 7 点 · 累计费用无上限/);
+""")
+
+    def test_follow_preference_does_not_invalidate_either_plan(self):
+        self.run_offline("""
+  const fields={};
+  Object.assign(globalThis,{aiWorkspaceRevision:1,chatEditorRevision:2,
+    currentAIWorkspace:()=>'draft',currentAI:()=>'offline',currentAIModel:()=>'model',
+    document:{querySelectorAll:()=>[],getElementById:id=>fields[id]??={
+      id,dataset:{},closest:()=>null,addEventListener(type,fn){this[type]=fn;}
+    }}});
+  for(const mode of ['continuous','novel']){
+    const meta=sequenceMeta(mode),view={mode,follow:true,run:{id:mode},steps:['first']};
+    setSequenceActiveView(mode,view);bindCountControls(mode);
+    const valid=sequenceBinding(view),target=$(meta.followId),panel=$(meta.panelId);
+    for(const checked of [false,true]){
+      target.checked=checked;panel.input({target});
+      assert.equal(view.follow,checked);assert.equal(view.editRevision,0);assert.ok(valid());
+    }
+    panel.input({target:{dataset:{continuousStep:'0'},value:'changed',closest:()=>null}});
+    assert.equal(view.steps[0],'changed');assert.equal(view.editRevision,1);assert.ok(!valid());
+  }
+""")
+
+    def test_cancel_captures_all_workspaces_before_any_stop_finishes(self):
+        self.run_offline("""
+  const calls=[],first={pending:new Set(['r1'])},second={pending:new Set(['r2'])};
+  const later={pending:new Set(['new'])},slow={busy:true,mode:'novel',run:{id:'slow'}};
+  generationJobs.set(1,first);generationJobs.set(2,second);
+  continuousViews.set('a',{busy:true,mode:'continuous',pendingRun:{id:'bad'},run:{id:'old'}});
+  continuousViews.set('b',slow);
+  continuousViews.set('idle',{busy:false,run:{id:'idle'}});
+  let finish;
+  api={continuous_stop:async id=>{
+    calls.push(id);if(id==='bad')throw Error('stop refused');
+    return new Promise(resolve=>finish=resolve);
+  },cancel_generation:async ids=>{calls.push(ids);throw Error('cancel refused');}};
+  const pending=stopGenerationJobs();
+  assert.ok(first.cancelled&&second.cancelled);
+  first.pending.add('r3');generationJobs.set(3,later);slow.run={id:'replacement'};
+  finish({id:'slow',status:'stopped'});await pending;
+  assert.deepEqual(calls,['bad','slow',['r1','r2']]);
+  assert.ok(!later.cancelled);assert.deepEqual(slow.run,{id:'replacement'});
+  assert.match(messages.at(-1),/stop refused.*cancel refused/);
+""")
+
+    def test_post_save_balance_failure_completes_auto_generation_without_retry(self):
+        self.run_offline("""
+  const states=[],noop=()=>{};
+  let sent=0;
+  setAccount=scheduleCost=watchGenerationStatus=noop;
+  queueGalleryRefresh=async()=>{};
+  Object.assign(globalThis,{newPromptCoreId:()=>String(++sent),preciseReferences:()=>[],
+    captureGeneratedCharacterSort:async()=>null,mergeWorkspaceSendFilter:()=>({}),
+    inheritWorkspaceSendFilter:noop,queueGeneratedCharacterSort:noop,refreshConciseAuditTerms:noop,
+    refreshReversePromptResults:async()=>{},updateAIRequest:noop});
+  api={quote_cost:async()=>({affordable:true,per_image:0}),
+    generate:async()=>({status:'generated',ids:['fixture']}),
+    account:async()=>{throw Error('offline balance');},
+    ai_generation_status:async(pid,id,state,message,task,count)=>states.push([state,message,count])};
+  aiAutoGenerateEnabled=true;
+  const request={id:'a',applied:true,owned:true,dispatched:true,operation:'prompt',target:{kind:'draft'},
+    autoGenerationReceipt:{enabled:true,sourceLocalFilter:null,snapshot:{draft:{seed:12,count:2}}}};
+  await maybeAutoGenerateAI(request);await maybeAutoGenerateAI(request);
+  await new Promise(resolve=>setImmediate(resolve));await request.autoGenerationStatusSave;
+  assert.equal(sent,2);assert.equal(failedGenerationJobs.size,0);assert.ok(!request.autoGenerationError);
+  assert.deepEqual(states.map(s=>s[0]),['submitted','running','completed']);
+  assert.deepEqual(states.at(-1),['completed','已保存 2 张，余额刷新失败：offline balance',2]);
+  assert.match(messages.at(-1),/已保存 2 张，余额刷新失败/);
+  const task={id:99,job:{},count:2,frames:[{seed:1},{seed:2}],started:0,completed:0,
+    filter:{},sourceLocalFilter:null,pending:new Set(),states:{},failed:[]};
+  api.generate=async frame=>{
+    if(frame.seed===2)throw Error('real frame error');
+    return {status:'generated',ids:['ok']};
+  };
+  await assert.rejects(runGenerationTask(task,false),/已保存 1 张.*real frame error/);
+  assert.deepEqual(failedGenerationJobs.get(99).frames,[{seed:2}]);
+""")
 
 
 if __name__ == '__main__':

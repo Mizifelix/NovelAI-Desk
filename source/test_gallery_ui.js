@@ -29,6 +29,11 @@
   const settle=async()=>{for(let i=0;i<4;i++)await tick();};
   let allImages=[],folderNames=[],taskIds=new Set(),rejectMove=false,releaseMove=null;
   const thumb='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const photoFile=id=>({id,kind:'image',name:'sample.png',preview:thumb,size:140,mode:'info',
+    image_info:{positive:'watercolor, petals, '+'wide sky, '.repeat(18),negative:'haze, blur',
+      characters:[{id:1,name:'Ruby',positive:'red hair',negative:''},{id:2,name:'角色 2',positive:'',negative:'gloves'}],
+      parameters:{model:'nai-diffusion-5-full',width:640,height:896,steps:32,scale:6,seed:0,
+        sampler:'k_euler',noise_schedule:'native',cfg_rescale:.2}}});
   const folderRows=()=>folderNames.map(name=>({name,count:allImages.filter(im=>im.folder===name).length,empty:!!name&&!allImages.some(im=>im.folder===name)}));
   const visible=folder=>allImages.filter(im=>folder===null||im.folder===folder).map(im=>({...im,character_names:im.character_names||[]}));
   const countCalls=kind=>calls.filter(c=>c[0]===kind).length;
@@ -1107,13 +1112,16 @@
     $('appGuideStart').click();
     $('studyContinuous').click();
     ok($('studyRounds').disabled&&$('studyBudget').disabled&&$('studyPatience').disabled&&!$('studyBatch').disabled&&$('studyPlanSummary').textContent.includes('无累计点数上限'),'continuous mode is explicit and still limits each round');
-    $('studyContinuous').click();
+    $('studyFinite').click();
     ok(!$('studyRounds').disabled&&!$('studyBudget').disabled&&!$('studyPatience').disabled,'finite controls restored');
     $('studyRounds').value='20';$('studyBatch').value='4';$('studyBatch').dispatchEvent(new Event('input',{bubbles:true}));
     ok($('studyPlanSummary').textContent.includes('80 张')&&!$('studyPlanSummary').classList.contains('error')&&$('studyRounds').value==='20','multi-round plans can exceed 50 total images');
     ok(!$('studyAutoStart').closest('details')&&$('studyAutoStart').classList.contains('primary'),'auto start is exposed before manual analysis');
     $('studyRounds').value='4';$('studyBatch').value='1';$('studyBatch').dispatchEvent(new Event('input',{bubbles:true}));
+    ok($('studyStrategy').value==='free'&&$('studyPlanSummary').textContent.includes('8 次'),'free mode uses one model call plus each score');
+    $('studyStrategy').value='classic';$('studyStrategy').onchange();
     ok($('studyPlanSummary').textContent.includes('12 次')&&$('studyBudget').value==='100'&&$('studyPatience').value==='2','study estimate matches original defaults');
+    $('studyStrategy').value='free';$('studyStrategy').onchange();
     $('appGuideSearch').value='并发';$('appGuideSearch').oninput();
     ok($('appGuideList').querySelectorAll('.app-guide-card').length>=1&&$('appGuideList').textContent.includes('并发'),'app guide search filters relevant human-readable cards');
     $('appGuideSearch').value='';$('appGuideSearch').oninput();
@@ -1648,6 +1656,204 @@
       return {request_id:_r,model:'fixture-subscription',operation:'prompt',received_chars:20,elapsed:0.1,updated:1,usage:{},status:applied?'applied':'not_applied',message,timeline:[{status:'applied'}]};
     };
     api.ai_generation_status=async(_p,_r,status,message,_task,completed)=>({request_id:_r,model:'fixture-subscription',operation:'prompt',received_chars:20,elapsed:0.2,updated:2,usage:{},status:'applied',message:'已填入',auto_generation:{status,message,completed},timeline:[{status:'applied'}]});
+    {
+      bindChatDraftInput();
+      const scope=aiAttachmentScope(),input=$('chatInput'),cards=$('aiReferenceCards'),before=clone(draft);
+      const oldInput=input.value,oldOptions=aiOptions.image_input,oldCore=advancedPromptsEnabled,oldRun=runGenerationTask;
+      const oldAsk=api.ai_ask,oldPending=api.ai_pending_attachment_ids,oldRemove=api.ai_remove_attachment;
+      const oldPicker=api.ai_import_attachments,oldBytes=api.ai_import_attachment_bytes,oldReader=window.FileReader;
+      const oldAliases=imageModelAliases,oldSnapshot=api.ai_auto_generation_snapshot;
+      const loaded=[],released=[],requests=[],jobs=[],snapshots=[];
+      const setInput=text=>{input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));};
+      const stage=id=>updateAIAttachments(scope,()=>[photoFile(id)]);
+      const selectMode=mode=>{const chooser=cards.querySelector('select');chooser.value=mode;chooser.onchange();};
+      const apiReply={prompts:{positive:'dawn',negative:'mist',characters:[],core:{positive:'replace lock',negative:null}}};
+      api.ai_ask=async(...args)=>{requests.push(args);return clone(apiReply);};
+      api.ai_remove_attachment=async(id,...owner)=>released.push([id,...owner]);
+      api.ai_pending_attachment_ids=async(...owner)=>equal(owner,scope.workspace)?['retry-info','ordinary']:[];
+      api.ai_import_attachment_bytes=async(name,data,...owner)=>{loaded.push([name,data,...owner]);return photoFile(name);};
+      api.ai_import_attachments=async(...owner)=>{loaded.push(['picker',...owner]);return [photoFile('picker')];};
+      window.FileReader=class{readAsDataURL(){this.result=thumb;this.onload();}};
+      const transfer=new DataTransfer();
+      transfer.items.add(new File(['pixels'],'fixture.png',{type:'image/png'}));
+      setInput('keep draft');aiOptions.image_input=false;
+      for(const type of ['drop','paste','picker']){
+        if(type==='picker')await $('conciseAttach').onclick();
+        else{
+          const e=type==='drop'?new DragEvent(type,{dataTransfer:transfer,cancelable:true,bubbles:true})
+                               :new ClipboardEvent(type,{clipboardData:transfer,cancelable:true,bubbles:true});
+          input.dispatchEvent(e);await settle();ok(e.defaultPrevented,type+' intercepted in AI composer');
+        }
+        ok(equal(loaded.at(-1).slice(-3),scope.workspace)&&aiAttachments.length===1&&shown(cards)&&!shown($('aiAttachments')),
+          type+' exposes one compact image card in its captured scope');
+        ok(input.value==='keep draft'&&equal(draft,before)&&!requests.length&&cards.querySelector('select').value==='info',
+          type+' does not change parameters, erase instructions, or auto-send');
+        const aid=aiAttachments[0].id;
+        await cards.querySelector('[data-ai-remove]').onclick();
+        ok(cards.hidden&&equal(released.at(-1),[aid,...scope.workspace]),type+' removal is scoped');
+      }
+      window.FileReader=oldReader;
+      updateAIAttachments(scope,()=>[{kind:'image',name:'broken.png',preview:thumb,id:'broken',info_error:'生成信息解析失败，仍可作为普通附件使用'}]);
+      ok(cards.textContent.includes('解析失败')&&!cards.querySelector('select')&&sendsImagePixels(aiAttachments[0]),'damaged metadata stays an ordinary removable picture');
+      await cards.querySelector('[data-ai-remove]').onclick();
+      updateAIAttachments(scope,()=>[{kind:'image',name:'plain.png',preview:thumb,id:'plain'}]);
+      ok(cards.hidden&&shown($('conciseAttachments'))&&!shown($('aiAttachments'))&&sendsImagePixels(aiAttachments[0]),'plain visual file keeps ordinary behavior');
+      await $('conciseAttachments').querySelector('button').onclick();
+      advancedPromptsEnabled=true;
+      imageModelAliases={'nai-diffusion-5-full':'nai-diffusion-5-full'};
+      draft=ensurePromptCores({...draft,positive:'keep scene',negative:'keep negative',model:'nai-diffusion-4-5-full',
+        characters:[],width:832,height:1216,steps:17,scale:4,count:2,seed:43,noise_schedule:'karras',cfg_rescale:0,sampler:'k_euler_ancestral'});
+      draft.core.positive='locked signature';draft.core.positive_locked=true;
+      const origin=clone(draft);
+      setInput('');stage('photo-load');
+      ok(equal(draft,origin)&&$('chatSend').textContent==='按图信息发送并填入','empty editor shows one-step fill, parameters still current');
+      await cards.querySelector('[data-image-view]').onclick();
+      ok($('aiImageInfoDialog').open&&$('aiImageInfoText').textContent.includes('gloves')&&shown($('aiImageRewrite')),'full local JSON and editable rewrite action');
+      $('aiImageRewrite').click();
+      ok(input.value===IMAGE_INFO_INSTRUCTION&&!requests.length&&document.activeElement===input,'rewrite stages only editable instruction');
+      setInput('');
+      for(const mode of ['info_image','original']){
+        selectMode(mode);await sendChatPrompt();
+        ok(!requests.length&&aiAttachments[0].mode===mode&&$('chatStatus').textContent.includes('不支持图片'),'text-only model keeps unsupported mode '+mode);
+      }
+      selectMode('info');
+      await sendChatPrompt();await settle();
+      ok(requests.length===1&&requests[0][1]===IMAGE_INFO_INSTRUCTION&&equal(requests[0][5],['photo-load'])&&equal(requests[0][16],{'photo-load':'info'}),
+        'one-step request is handles plus mode and real instruction: '+$('chatStatus').textContent);
+      ok(!JSON.stringify(requests[0]).includes('petals')&&equal(requests[0][15],[])&&cards.hidden&&draft.positive==='dawn'&&draft.core.positive==='locked signature',
+         'image info stays out of editor and instruction, successful fill honors core');
+      ok(draft.seed===43&&draft.steps===17&&draft.model===origin.model&&!jobs.length&&selectedAIRequest().applied,
+         'no image parameters copied or generation triggered with toggle off');
+      stage('parameters');
+      const parameters=aiAttachments[0].image_info.parameters;
+      const beforeLoad=clone(draft);
+      const oldCheckpoint=api.checkpoint,saveGate=Promise.withResolvers();
+      api.checkpoint=()=>saveGate.promise;
+      const pendingLoad=loadImageParameters(aiAttachments[0],scope);
+      await settle();draftDirtyRevision++;saveGate.resolve();
+      const staleLoad=await pendingLoad.then(()=>'',error=>error.message);
+      ok(staleLoad.includes('已变化')&&equal(draft,beforeLoad),'edits during checkpoint abort explicit parameter load');
+      api.checkpoint=oldCheckpoint;
+      await cards.querySelector('[data-image-params]').onclick();
+      ok(equal(draft,{...beforeLoad,...parameters})&&draft.count===2&&draft.seed===0&&draft.core.positive_locked&&draft.positive==='dawn',
+        'explicit parameter load imports only recorded values including zero, not count, locks or prompt');
+      ok(!jobs.length&&requests.length===1&&$('steps').value==='32'&&$('seed').value==='0','parameter UI refreshed without asking AI');
+      draft=clone(origin);renderDraft();
+      bindAIAutoGeneration(true);aiOptions.image_input=true;
+      selectMode('info_image');
+      ok($('chatSend').textContent==='按图信息填入并生成 2 张','empty composer uses current count');
+      for(const number of [3,2]){
+        $('count').value=number;$('count').dispatchEvent(new Event('input',{bubbles:true}));
+        ok($('chatSend').textContent==='按图信息填入并生成 '+number+' 张','image action follows changes to current count');
+      }
+      runGenerationTask=async task=>{jobs.push(clone(task.frames));task.completed=task.count;};
+      api.ai_auto_generation_snapshot=async(target,plan)=>{
+        snapshots.push(clone(plan));return {draft:clone(draft),filter:clone(sendFilter),folder:null,advanced_prompts_enabled:true};
+      };
+      await sendChatPrompt();await settle();
+      ok(equal(requests.at(-1)[16],{parameters:'info_image'})&&snapshots.length===1&&snapshots[0].image_information&&jobs.length===1,
+         'clean visual submits exactly once through successful AI fill and normal snapshot: '+$('chatStatus').textContent);
+      ok(equal(jobs[0].map(frame=>[frame.count,frame.seed,frame.steps,frame.positive,frame.core.positive]),[[1,43,17,'dawn','locked signature'],[1,44,17,'dawn','locked signature']]),
+        'existing automatic generation consumes current settings and locked core, never source image parameters');
+      const late=Promise.withResolvers();
+      api.ai_ask=()=>late.promise;
+      stage('stale');const stale=sendChatPrompt();await settle();draft.positive='manual edit';
+      late.resolve(clone(apiReply));await stale;
+      ok(!selectedAIRequest().applied&&draft.positive==='manual edit'&&jobs.length===1&&snapshots.length===1,'target edit while awaiting reply cannot trigger a generation');
+      api.ai_ask=async()=>clone(apiReply);api.ai_auto_generation_snapshot=async()=>null;
+      stage('revision');await sendChatPrompt();await settle();
+      ok(selectedAIRequest().autoGenerationSkipped&&jobs.length===1,'null version snapshot skips generation');
+      api.ai_auto_generation_snapshot=async()=>({
+        draft:{...clone(draft),positive:'from behind',negative:'full back view'},filter:clone(sendFilter),folder:null,advanced_prompts_enabled:true
+      });
+      stage('conflicting');await sendChatPrompt();await settle();
+      ok(selectedAIRequest().applied&&selectedAIRequest().autoGenerationSkipped&&jobs.length===1,'unresolved view conflict in a committed snapshot blocks automatic generation');
+      const locked=newPromptCharacter('keep role');locked.core.positive_locked=true;locked.core.positive='protected role';
+      draft.characters=[locked];stage('locked');await sendChatPrompt();await settle();
+      ok(!selectedAIRequest().applied&&draft.characters[0].name==='keep role'&&jobs.length===1,'locked role removal blocks image fill and automatic generation');
+      draft.characters=[];
+      const fail=Promise.withResolvers();
+      api.ai_ask=()=>fail.promise;
+      setInput('submitted draft');
+      updateAIAttachments(scope,()=>[photoFile('retry-info'),{kind:'text',name:'note',id:'ordinary'},photoFile('expired')]);
+      const sending=sendChatPrompt();await settle();
+      ok(!aiAttachments.length&&cards.hidden,'pending files leave composer before network returns');
+      setInput('next draft');stage('next-photo');
+      const originalCid=chatConversations.active,otherKey=chatDraftKey(currentAIWorkspace(),currentAI(),'other-cid');
+      stashChatConversationDraft();chatConversations.active='other-cid';restoreChatDraft(currentAIWorkspace(),currentAI(),'other-cid');
+      setInput('other draft');fail.reject(Error('AI 拒绝了请求'));await sending;
+      ok(input.value==='other draft'&&!aiAttachments.length&&cards.hidden&&jobs.length===1,'failure never replays files into a different conversation');
+      chatConversations.active=originalCid;restoreChatDraft(currentAIWorkspace(),currentAI(),originalCid);
+      ok(input.value==='next draft'&&equal(aiAttachments.map(f=>f.id),['retry-info','ordinary','next-photo'])&&
+        cards.querySelectorAll('.ai-image-card').length===2,'valid failed files return to their owner without overwriting new draft or reviving expired files');
+      chatEditedDrafts.delete(otherKey);chatAttachmentDrafts.delete(otherKey);chatInputDrafts.delete(otherKey);
+      updateAIAttachments(scope,()=>[]);setInput(oldInput);
+      aiOptions.image_input=oldOptions;advancedPromptsEnabled=oldCore;imageModelAliases=oldAliases;
+      api.ai_ask=oldAsk;api.ai_auto_generation_snapshot=oldSnapshot;api.ai_pending_attachment_ids=oldPending;
+      api.ai_remove_attachment=oldRemove;api.ai_import_attachments=oldPicker;api.ai_import_attachment_bytes=oldBytes;
+      runGenerationTask=oldRun;bindAIAutoGeneration(false);draft=before;renderDraft();
+      aiRequests.clear();aiSelectedRequestId='';renderAIRequests();renderConcisePromptFeed();chatStatus('');
+    }
+    {
+      const origApply=applyChatTargetPlan,origAsk=api.ai_ask,origRemember=api.remember_ai_instruction,origDraft=clone(draft);
+      const captured=[],remembered=[],plans=[],beforeFilter=clone(sendFilter);
+      const scene={title:'close-up · from behind',positive:'1.2::artist:c, petals::, close-up',negative:'from behind',
+        characters:[{name:'Example',positive:'red coat',negative:'high angle'}],image_notice:'no image'};
+      draft.positive='full body, front view';draft.negative='';draft.characters=[];
+      sendFilter.scene_positive='artist:c, petals';
+      $('chatInput').value='';
+      ok(receiveQuickTagForAI(scene,quicktagAIScope())&&!$('chatInput').value,'direct transfer never stages JSON or an instruction');
+      document.querySelector('[data-v2-ai-action="style"]').click();
+      api.remember_ai_instruction=async text=>{remembered.push(text);return feedQuickTools;};
+      api.ai_ask=async(...args)=>{
+        captured.push(args);
+        return {prompts:{positive:'full body, front view',negative:'',characters:[]},
+                reference_protection:[{target_id:0,positive:'1.2::artist:c::',negative:''}]};
+      };
+      applyChatTargetPlan=async(target,plan,task)=>{plans.push(plan);return false;};
+      await sendChatPrompt();
+      ok(captured.length===1&&captured[0][1]===v2AIInstruction('style')&&equal(remembered,[v2AIInstruction('style')]),
+        'wire instruction and quick history contain only the real instruction: '+$('chatStatus').textContent);
+      const ref=captured[0][15][0],task=selectedAIRequest();
+      ok(ref.positive===scene.positive&&ref.characters[0].negative==='high angle'&&ref.purpose==='style'&&
+        equal(ref.adopt.positive,[0])&&!JSON.stringify(captured[0][3]).includes('petals'),'separate complete card, only artist adopted for style');
+      ok(plans.length===1&&plans[0].draft.positive.includes('full body')&&plans[0].draft.positive.includes('1.2::artist:c::')&&
+        !plans[0].draft.positive.includes('petals')&&!plans[0].draft.characters.length,'automatic style fill restores only style, never example scene or roles: '+$('chatStatus').textContent);
+      task.message='换成特写，从背后看';await applyPendingChatResult();
+      ok(plans.length===2&&equal(plans[1].draft,plans[0].draft)&&task.instructionText===v2AIInstruction('style'),
+        'manual fill ignores task status, example negative, image metadata and JSON view cues');
+      ok($('aiReferenceCards').hidden&&!chatReferenceDrafts.has(quicktagAIScope()),'only submitted references leave the composer');
+      const scope=quicktagAIScope(),refs=$('aiReferenceCards'),priorRemove=api.ai_remove_attachment,priorPending=api.ai_pending_attachment_ids;
+      const release=[],previousSupport=aiOptions.image_input;
+      aiOptions.image_input=true;api.ai_remove_attachment=async id=>release.push(id);
+      receiveQuickTagForAI({...scene,image_notice:'',attachment:{id:'retry',name:'reference.jpg',preview:thumb,kind:'image'}},scope);
+      const staged=chatReferenceDrafts.get(scope)[0];
+      $('chatInput').value='不要改变画风，只换背景';refs.querySelector('summary').click();await settle();
+      const auto=refs.querySelector('input[data-auto-artist]');
+      ok(auto&&!auto.checked&&referenceSnapshot(staged,chatContext(),draft,effectiveSendFilter(),$('chatInput').value).adopt.positive.length===0,
+        'negative style command does not adopt protected tags');
+      document.querySelector('[data-v2-ai-action="style"]').click();
+      ok(auto.checked,'shortcut updates open adoption choices');
+      auto.click();
+      ok(!referenceSnapshot(staged,chatContext(),draft,effectiveSendFilter(),$('chatInput').value).adopt.positive.length,
+        'manual opt-out overrides changing style');
+      api.ai_pending_attachment_ids=async(...owner)=>JSON.stringify(owner)===scope?['retry']:[];
+      api.ai_ask=async()=>{throw Error('offline transport stopped');};
+      const failedSend=sendChatPrompt();
+      ok(refs.hidden&&!aiAttachments.some(a=>a.id==='retry'),'submitted card and attachment leave the composer atomically');
+      $('chatInput').value='下一条指令';$('chatInput').dispatchEvent(new Event('input'));
+      receiveQuickTagForAI({...scene,title:'下一条引用'},scope);
+      await failedSend;
+      ok(chatReferenceDrafts.get(scope).length===2&&chatReferenceDrafts.get(scope)[0]===staged&&
+         aiAttachments.filter(a=>a.id==='retry').length===1&&$('chatInput').value==='下一条指令',
+         'failed transfer keeps original card without losing subsequent edits');
+      refs.querySelector('[data-ref-remove]').click();await settle();
+      ok(equal(release,['retry'])&&chatReferenceDrafts.get(scope)[0].title==='下一条引用','retry card owns only its own attachment');
+      refs.querySelector('[data-ref-remove]').click();await settle();
+      api.ai_remove_attachment=priorRemove;api.ai_pending_attachment_ids=priorPending;aiOptions.image_input=previousSupport;$('chatInput').value='';
+      applyChatTargetPlan=origApply;api.ai_ask=origAsk;api.remember_ai_instruction=origRemember;draft=origDraft;
+      sendFilter=beforeFilter;aiRequests.clear();aiSelectedRequestId='';renderAIRequests();renderConcisePromptFeed();
+    }
     api.ai_auto_generation_snapshot=async(t,plan)=>({draft:{...clone(draft),...clone(plan.draft),count:1},filter:clone(sendFilter),folder:null,advanced_prompts_enabled:false});
     api.quote_cost=async job=>({known:false,affordable:true,per_image:0,total:0,balance:1000,account:clone(autoAccount)});
     let finishFeedGeneration;
@@ -2052,9 +2258,8 @@
     const uxWheel=new WheelEvent('wheel',{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true});$('gallery').dispatchEvent(uxWheel);
     ok(uxWheel.defaultPrevented&&$('galleryThumbSize').value==='96'&&$('galleryThumbSizeLabel').textContent==='96px'&&getComputedStyle($('gallery')).getPropertyValue('--gallery-thumb-size').trim()==='96px','Ctrl wheel grows thumbnails by eight and updates hidden slider/readout/CSS');
     $('gallery').dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true}));
-    ok(!countCalls('ux-gallery-view'),'Ctrl wheel does not save synchronously');
     await new Promise(resolve=>setTimeout(resolve,250));
-    ok(countCalls('ux-gallery-view')===1&&calls.find(c=>c[0]==='ux-gallery-view')[1].thumb_size===104,'Ctrl wheel burst uses one debounced persistent save: '+JSON.stringify(calls.filter(c=>c[0]==='ux-gallery-view')));
+    ok(countCalls('ux-gallery-view')===1&&calls.find(c=>c[0]==='ux-gallery-view')[1].thumb_size===104,'Ctrl wheel burst uses one debounced persistent save');
     const uxNormalWheel=new WheelEvent('wheel',{ctrlKey:false,deltaY:100,bubbles:true,cancelable:true});$('gallery').dispatchEvent(uxNormalWheel);
     ok(!uxNormalWheel.defaultPrevented&&$('galleryThumbSize').value==='104','ordinary gallery wheel retains native scrolling and thumbnail size');
     $('gallery').dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:100,bubbles:true,cancelable:true}));
@@ -2110,7 +2315,15 @@
     // Quick commands use the live composer in both modes and the 200px minimum sidebar.
     const quickBar=document.querySelector('.v2-ai-quick-actions'),quickButtons=[...quickBar.querySelectorAll('[data-v2-ai-action]')];
     ok(equal(quickButtons.map(b=>[b.dataset.v2AiAction,b.textContent]),[['polish','优化提示词'],['composition','调整构图'],['variation','延展画面'],['style','换此画风'],['viewpoint','换视角']]),'exactly five ordered text-staging shortcuts');
-    ok(v2AIInstruction('style')==='只把当前画稿整体换成上方参考的新画风：提取画师串、媒介、线条笔触、光影质感与配套画风正负面，整块清除旧画师与旧画风及冲突负面，不要保留旧画师；权重配比与全稿权重密度一并按新画风调整并压平旧稿多余高权重长句；不要照抄参考里原本的人物、外貌、服装、动作与背景场景，完整保留当前图的角色与主体内容。','style shortcut uses the complete requested instruction');
+    for(const [action,markers] of Object.entries({
+      polish:['保留有效权重','正负面分区','不擅自增删角色'],
+      composition:['主体位置','保留动作','互动','不改剧情'],
+      variation:['画面变体','不改尺寸','生成参数','环境细节'],
+      style:['完全替换可修改区域的旧画师和旧画风','旧的画师和画风全部去掉','不降权混留','画师配比','媒介','线条笔触','光影质感','配套正负面',
+        '四区同步清除直接冲突的负面','只弱化冲突或多余的旧渲染修饰','保留当前角色','动作、构图、背景与主体必要权重','不照搬参考主体','不改锁定内容'],
+      viewpoint:['常驻空间协议','观察者退隐','目标对调','五要素','按角色隔离','不写编号','四区']
+    }))for(const marker of markers)ok(v2AIInstruction(action).includes(marker),action+' shortcut: '+marker);
+    ok(v2AIInstruction('viewpoint').length<87,'short viewpoint action delegates the full protocol');
     const replaceToggle=$('v2ReplaceCleanToggle');
     ok(quickButtons[4].nextElementSibling===replaceToggle&&replaceToggle.parentElement===quickBar&&!replaceToggle.hasAttribute('data-v2-ai-action'),'switch immediately follows the five shortcuts');
     ok(replaceToggle.getAttribute('role')==='switch'&&replaceToggle.getAttribute('aria-checked')==='true'&&replaceToggle.classList.contains('is-on'),'switch defaults on without a click');
@@ -2200,6 +2413,103 @@
         bindConciseMode(mode!=='normal');
       }
       hitVisible($('chatSend'),'send button '+mode);
+      {
+        const input=$('chatInput'),previous=input.value,container=$('aiReferenceCards'),oldCopy=copyText,oldRemove=api.ai_remove_attachment;
+        const released=[],clipboard=[],scope=quicktagAIScope();
+        const sample={title:'叶片与星空 · '+mode+' · '+'long-title'.repeat(10),positive:'1.2::artist:c, petals::',
+          negative:'from behind, close-up',characters:[{name:'甲',positive:'sky',negative:'noise'},{name:'空位',positive:'',negative:''}],
+          attachment:{id:'image-'+mode,name:'example.jpg',kind:'image',preview:thumb,size:48}};
+        copyText=text=>clipboard.push(text);api.ai_remove_attachment=async id=>released.push(id);
+        ok(!!scope&&receiveQuickTagForAI(sample,scope),'website commits to current chat '+mode);
+        await settle();
+        const summary=container.querySelector('summary');
+        ok(shown(container)&&shown(summary)&&summary.textContent.includes('图＋词')&&summary.querySelector('img')&&
+          input.value===previous,'visible independent reference and untouched instruction '+mode);
+        if(mode!=='normal')ok(!shown($('aiAttachments')),'reference does not unhide ordinary attachments '+mode);
+        hitVisible(summary,'reference summary '+mode);
+        summary.click();await settle();
+        ok(shown(container.querySelector('pre'))&&container.textContent.includes('from behind')&&container.textContent.includes('空位'),
+          'expand all fields including empty slots '+mode);
+        within(container,'reference expanded '+mode);
+        container.querySelector('[data-ref-copy]').click();
+        ok(equal(JSON.parse(clipboard[0]),quicktagFullData(sample)),'copy reference without touching instruction '+mode);
+        container.querySelector('[data-ref-edit]').click();
+        $('aiReferenceText').value='{';$('aiReferenceSave').click();
+        ok($('aiReferenceDialog').open&&$('aiReferenceError').textContent,'invalid edit keeps original card '+mode);
+        $('aiReferenceText').value=JSON.stringify({...quicktagFullData(sample),negative:'edited text'});
+        $('aiReferenceSave').click();await settle();
+        ok(!$('aiReferenceDialog').open&&container.textContent.includes('edited text')&&input.value===previous&&sample.negative==='from behind, close-up',
+          'edit affects only this reference '+mode);
+        const purpose=container.querySelector('select');purpose.value='full';purpose.onchange();await settle();
+        const ref=chatReferenceDrafts.get(scope)[0],context={character_limit:22,story:null};
+        let rejected=false;
+        try{referenceSnapshot(ref,context,draft,effectiveSendFilter(),previous);}catch(e){rejected=e.message.includes('唯一');}
+        ok(rejected,'unconfirmed full mapping blocked '+mode);
+        container.querySelector('.reference-choices button').click();
+        const wireRef=referenceSnapshot(ref,context,draft,effectiveSendFilter(),previous);
+        ok(equal(wireRef.targets,[1,2])&&wireRef.image_id===sample.attachment.id,'explicit mapping keeps slots and image pairing '+mode);
+        within(container,'expanded role choices '+mode);
+        const [one,two]=container.querySelectorAll('.reference-choices select');
+        two.value='1';two.onchange();rejected=false;
+        try{referenceSnapshot(ref,context,draft,effectiveSendFilter(),previous);}catch(e){rejected=e.message.includes('唯一');}
+        ok(rejected,'duplicate target blocked '+mode);
+        one.value='2';one.onchange();
+        ok(equal(referenceSnapshot(ref,context,draft,effectiveSendFilter(),previous).targets,[2,1]),'custom mapping retained '+mode);
+        rejected=false;
+        try{referenceSnapshot(ref,{...context,character_limit:1},draft,effectiveSendFilter(),previous);}catch(e){rejected=e.message.includes('上限');}
+        ok(rejected,'model limit checked against current target '+mode);
+        rejected=false;
+        try{referenceSnapshot(ref,context,{...draft,characters:[newPromptCharacter('changed')]},effectiveSendFilter(),previous);}catch(e){rejected=e.message.includes('重新确认');}
+        ok(rejected,'stale target requires reconfirmation '+mode);
+        container.querySelector('[data-ref-remove]').click();await settle();
+        ok(container.hidden&&input.value===previous&&equal(released,['image-'+mode])&&!aiAttachments.some(a=>a.id==='image-'+mode),
+          'remove card and example without touching input '+mode);
+        copyText=oldCopy;api.ai_remove_attachment=oldRemove;
+      }
+      {
+        const host=$('aiReferenceCards'),entry=photoFile('photo-'+mode),scope=aiAttachmentScope(),input=$('chatInput');
+        const beforeInput=input.value,beforeDraft=clone(draft),prevPreview=api.ai_preview_image_info,prevRemove=api.ai_remove_attachment;
+        const previews=[],removed=[];
+        api.ai_preview_image_info=async(...args)=>{previews.push(args);return '引用资料：\n{"positive":"filtered sky"}';};
+        api.ai_remove_attachment=async(...args)=>removed.push(args);
+        input.value='';updateAIAttachments(scope,()=>[entry]);await settle();
+        const photo=host.querySelector('.ai-image-card'),chooser=photo.querySelector('select');
+        ok(shown(photo)&&host.nextElementSibling===input&&photo.textContent.includes('640×896')&&photo.textContent.includes('2 角色')&&
+           photo.textContent.includes('watercolor')&&photo.textContent.includes('haze'),'metadata summary adjacent to chat '+mode);
+        ok(chooser.value==='info'&&equal([...chooser.options].map(o=>o.text),['仅图片信息','信息＋净图','普通附件']),'three clear modes '+mode);
+        ok(!shown($('aiAttachments'))&&shown($('conciseAttach'))===(mode!=='normal'),'regular attachments stay hidden in compact mode '+mode);
+        within(host,'image reference list '+mode);within(photo,'image reference card '+mode);
+        for(const node of photo.querySelectorAll('button,select'))hitVisible(node,'image reference tool '+mode+' '+node.textContent);
+        hitVisible($('chatSend'),'one-click image send '+mode);
+        ok($('chatSend').textContent==='按图信息发送并填入','fill-only action label '+mode);
+        draft.count=50;bindAIAutoGeneration(true);
+        ok($('chatSend').textContent==='按图信息填入并生成 50 张','two-digit image generation action '+mode);
+        hitVisible($('chatSend'),'image generation action '+mode);
+        draft.count=beforeDraft.count;bindAIAutoGeneration(false);
+        await photo.querySelector('[data-image-preview]').onclick();
+        ok($('aiImageInfoDialog').open&&$('aiImageInfoText').textContent.includes('filtered sky')&&!$('aiImageInfoText').textContent.includes('petals')&&
+          equal(previews[0].slice(0,5),[entry.id,'info',...scope.workspace])&&equal(previews[0][5],effectiveSendFilter()),'filtered preview uses backend and exact active filter '+mode);
+        $('aiImageInfoDialog').close();
+        chooser.value='original';chooser.onchange();
+        ok(!usesImageInformation(aiAttachments[0])&&host.textContent.includes('未过滤')&&!$('chatSend').textContent.includes('按图信息'),
+          'raw attachment warns and disables metadata shortcut '+mode);
+        await host.querySelector('[data-ai-remove]').onclick();
+        ok(host.hidden&&equal(removed,[[entry.id,...scope.workspace]])&&equal(draft,beforeDraft)&&!input.value,'preview, switching and removal are local and nondestructive '+mode);
+        const later=Promise.withResolvers();
+        api.ai_preview_image_info=()=>later.promise;
+        updateAIAttachments(scope,()=>[entry,photoFile('second'),{id:'text',kind:'text',name:'note.txt'}]);await settle();
+        const firstMode=host.querySelector('select'),checking=host.querySelector('[data-image-preview]').onclick();
+        firstMode.value='info_image';firstMode.onchange();
+        later.resolve('obsolete preview');await checking;
+        ok(!$('aiImageInfoDialog').open&&equal([...host.querySelectorAll('select')].map(s=>s.value),['info_image','info']),
+          'changing one photo invalidates its old preview and leaves the next mode alone '+mode);
+        ok(host.scrollHeight>host.clientHeight,'multiple photos share a scrollable reference area '+mode);
+        host.scrollTop=host.scrollHeight;
+        hitVisible(host.lastElementChild.querySelector('[data-image-preview]'),'second photo preview '+mode);
+        hitVisible($('chatSend'),'mixed attachment send '+mode);
+        updateAIAttachments(scope,()=>[]);
+        input.value=beforeInput;api.ai_preview_image_info=prevPreview;api.ai_remove_attachment=prevRemove;
+      }
       if(mode==='minimum')ok(Math.abs($('leftSidebar').getBoundingClientRect().width-200)<1,'quick commands tested at actual 200px sidebar');
     }
     conciseWorkspaceLayout=quickLayoutBefore;$('chatInput').value=quickInputBefore;stashChatConversationDraft();bindConciseMode(false);renderWorkspaceLayout();

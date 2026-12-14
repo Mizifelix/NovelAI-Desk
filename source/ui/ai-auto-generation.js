@@ -64,6 +64,10 @@ async function maybeAutoGenerateAI(request){
     ||!receipt?.enabled||aiAutoGenerationRequests.has(request.id))return;
   aiAutoGenerationRequests.add(request.id);
   if(!aiAutoGenerateEnabled){void publishAIGenerationStatus(request,'cancelled','开关已关闭，未提交生图');return;}
+  if(request.imageInformation&&receipt.snapshot&&detectPromptViewConflicts(receipt.snapshot.draft).length){
+    request.autoGenerationSkipped=true;
+    void publishAIGenerationStatus(request,'skipped','AI 已填入；仍有机位冲突，未自动生图');return;
+  }
   if(receipt.error){
     request.autoGenerationError=receipt.error;
     void publishAIGenerationStatus(request,'error','AI 已填入；生成快照未取得：'+receipt.error);
@@ -88,7 +92,7 @@ async function maybeAutoGenerateAI(request){
     const completion=runGenerationTask(task,false);
     void publishAIGenerationStatus(request,'running','排队 / 生成中',task);
     void completion.then(()=>publishAIGenerationStatus(request,task.cancelled?'cancelled':'completed',
-      task.cancelled?'已取消；已保存 '+task.completed+' 张':'已保存 '+task.completed+' 张',task),error=>{
+      (task.cancelled?'已取消；':'')+generationSavedText(task),task),error=>{
       request.autoGenerationError=error.message||String(error);
       void publishAIGenerationStatus(request,'error',request.autoGenerationError,task);
       toast('AI 已填入；自动生图失败：'+request.autoGenerationError,true);

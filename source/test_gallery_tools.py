@@ -9,10 +9,10 @@ import unittest
 from unittest.mock import patch
 
 from app import Api, DEFAULT, build_request
-from test_app import fixture
+from test_app import OfflinePromptTests, fixture
 
 
-class GalleryToolsTests(unittest.TestCase):
+class GalleryToolsTests(OfflinePromptTests):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

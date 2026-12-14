@@ -8,14 +8,14 @@ from unittest.mock import patch
 import zipfile
 
 from app import Api, DEFAULT, MODELS, build_request, estimate_cost
-from test_app import fixture
+from test_app import OfflinePromptTests, fixture
 
 
 ACCOUNT = {'tier': 3, 'active': True, 'anlas': 1872,
            'usage': {'isNegative': False, 'percent': 100, 'purchasedPercent': 0}}
 
 
-class CostTests(unittest.TestCase):
+class CostTests(OfflinePromptTests):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.api = Api(self.temp.name)

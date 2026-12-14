@@ -186,10 +186,69 @@ function syncSequenceMode(mode,workspace,pid){
   if(mode==='continuous')continuousDisplayKey=key;
   renderSequenceView(view);
 }
+// Both panels edit the assistant's controls. Only a planned run owns a frozen selection.
+const sequenceAIFields=[
+  ['Provider','连接','aiProvider'],['Model','模型','apiModelPicker'],['Mode','模式','chatReasoningMode'],
+  ['Effort','思考','chatReasoningEffort'],['Speed','速度','chatSpeed']
+];
+function sequenceAILabel(pid,model,options){
+  const tiers=options?['mode','effort','speed'].filter(k=>options[k]&&options[k]!=='default')
+    .map(k=>aiOptionLabel(k,options[k],pid)):[];
+  return [pid==='local_codex'?'本机 Codex':'API',model,...tiers].filter(Boolean).join(' · ');
+}
+function syncSequenceAI(view){
+  if(!view?.open)return;
+  const base=view.mode+'Ai',pid=currentAI(),subscription=pid==='chatgpt';
+  const ready=aiOptionsReady()&&!aiOptions.invalid;
+  const label=subscription?'请选择本机 Codex 或 API':sequenceAILabel(pid,currentAIModel(),ready?selectedAIOptions():null);
+  $(base+'Summary').textContent='跟随 AI 助手 · '+label;
+  const active=view.pendingRun?.model?view.pendingRun:view.run,locked=$(base+'Locked');
+  locked.hidden=!(active&&(view.busy||active.status==='planned'));
+  if(!locked.hidden)locked.textContent='本轮已锁定：'+sequenceAILabel(active.pid,active.model,active.options);
+  for(const [key,,id] of sequenceAIFields){
+    const select=$(base+key),owner=$(id);
+    select.parentElement.hidden=key!=='Provider'&&(subscription||key==='Mode'&&owner.options.length<2);
+    if(select.parentElement.hidden)continue;
+    if(select.innerHTML!==owner.innerHTML)select.innerHTML=owner.innerHTML;
+    select.value=owner.value;select.disabled=owner.disabled;
+    select.title=owner.selectedOptions[0]?.textContent||'';
+  }
+  $(base+'Refresh').hidden=subscription;
+  $(base+'Refresh').disabled=$('apiRefreshModels').disabled;
+}
+function bindSequenceAI(mode){
+  const base=mode+'Ai',area=document.createElement('details');
+  area.className='sequence-ai';
+  area.innerHTML='<summary id="'+base+'Summary"></summary><div class="sequence-ai-fields"></div>';
+  const fields=area.lastElementChild;
+  for(const [key,title,id] of sequenceAIFields){
+    const field=document.createElement('label'),select=document.createElement('select');
+    field.textContent=title;select.id=base+key;field.append(select);fields.append(field);
+    select.onchange=async()=>{
+      const owner=$(id),value=select.value;
+      if(key==='Provider'&&!value.startsWith('setup:')){
+        const before=sequenceActiveView(mode),workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
+        try{
+          await selectAI(value);
+          if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===value&&before.open)setContinuousPanelVisible(true,mode);
+        }catch(error){chatStatus(error.message,true);}
+      }else{
+        owner.value=value;owner.dispatchEvent(new Event('change',{bubbles:true}));
+        if(key==='Provider')select.value=currentAI();
+      }
+    };
+  }
+  const refresh=document.createElement('button');
+  refresh.type='button';refresh.className='quiet';refresh.id=base+'Refresh';refresh.textContent='刷新模型';
+  refresh.onclick=()=>refreshAPIModels(true);fields.append(refresh);
+  const locked=document.createElement('small');locked.id=base+'Locked';locked.hidden=true;
+  $(mode+'Next').before(area,locked);
+}
 function syncContinuousWorkspace(){
   const workspace=currentAIWorkspace(),pid=currentAI();
   syncSequenceMode('continuous',workspace,pid);
   syncSequenceMode('novel',workspace,pid);
+  for(const view of Object.values(sequenceActiveViews))syncSequenceAI(view);
 }
 function sequenceStatus(message,error=false,view=continuousView){
   if(!view)return;
@@ -224,7 +283,7 @@ function sequenceNextText(view){
     const field=missing==='continuousEnding'?'结尾':config.ending.trim()?'开头':'开头和结尾';
     return '填写'+field+'，再点「规划分镜」。AI 规划可能收费。';
   }
-  if(view.pid==='chatgpt')return '请在「连接与模型」选择已保存的 API。分镜不使用 ChatGPT 订阅。';
+  if(view.pid==='chatgpt')return '请展开「跟随 AI 助手」选择本机 Codex 或已保存的 API。分镜不使用 ChatGPT 订阅。';
   if(!steps.length)return '点「规划分镜」调用 AI，可能收费。确认点数后才出图。';
   const ready=run?.status==='planned';
   if(steps.length!==config.count||!!config.auto_count!==!!(run||view.results).config?.auto_count||
@@ -258,7 +317,7 @@ function sequenceControls(view=continuousView){
   if(view!==sequenceActiveView(mode))return;
   $(meta.openId).classList.toggle('is-running',!!view.busy);
   // Keep action state in sync for an explicitly open run, even in compact mode.
-  if(view.open&&!$(meta.panelId).hidden)sequenceActions(view);
+  if(view.open&&!$(meta.panelId).hidden){sequenceActions(view);syncSequenceAI(view);}
   if(!sequencePanelVisible(view))return;
   const run=view.pendingRun||view.run,busy=view.busy||view.loading;
   renderOutboundDetails(meta.outboundDetailsId,meta.outboundTextId,(view.run||view.results).outbound);
@@ -407,13 +466,14 @@ function sequenceBinding(view){
 async function prepareSequence(view,config,steps=null,source=null){
   const mode=view.mode,stillCurrent=sequenceBinding(view);
   const selection=clone(aiRequestSelection()),workspace=editorAIWorkspace();
+  if(selection.pid==='chatgpt')throw new Error('分镜请选择本机 Codex 或已保存的 API');
   if((aiWorkspaceReady&&selection.workspace_id!==workspace)||view.pid!==selection.pid)throw new Error('AI 工作区已切换，请重新选择分镜');
   const following=view.workspace!==workspace;
   if(following){
     const target=continuousViews.get(JSON.stringify([workspace,selection.pid,mode]));
     if(target?.busy||target?.loading)throw new Error('当前图片有正在执行的操作，请稍候');
   }
-  if(source&&source.pid!==selection.pid)throw new Error('请先切换到该系列原来的 API 连接');
+  if(source&&source.pid!==selection.pid)throw new Error('请先切换到该系列原来的 AI 连接');
   const sourceId=source?source.initial_source_id:draftImageId;
   if(sourceId!==null&&sourceId!==draftImageId)throw new Error('未载入本轮首图，已取消重跑');
   const fromDraft=source&&sourceId===null;
@@ -427,7 +487,14 @@ async function prepareSequence(view,config,steps=null,source=null){
   view.busy=true;view.pendingRun={id:null};view.stopRequested=false;view.imageId=sourceId;
   sequenceControls(view);sequenceStatus(steps?'正在载入本轮分镜准备重跑…':'正在准备分镜…',false,view);
   try{
-    const run=await api.continuous_create(config,selection,base,settings,sourceId,aiSkillSelection());
+    const skills=aiSkillSelection();
+    if(workspace==='draft'){
+      await rememberAIWorkspaceSelection();
+      if(view.stopRequested||!stillCurrent())return false;
+    }
+    const run=await api.continuous_create(config,selection,base,settings,sourceId,skills);
+    // UI-only snapshot for the price confirmation; never publish private run settings to the gallery.
+    run.options=selection.reasoning;
     view.pendingRun=run;
     if(run.initial_source_id!==sourceId||run.workspace_id!==selection.workspace_id||(run.pid&&run.pid!==selection.pid))
       throw new Error('分镜任务与来源不一致，未开始生图');
@@ -502,7 +569,8 @@ async function syncAfterSequenceRun(run){
 
 async function confirmSequenceQuote(actionName,count,model,quote,studyNote){
   const unlimited=quote.per_round===true;
-  const title=unlimited?'开始持续反推？':`开始${actionName} ${count} 张？`;
+  const quantity=` ${count} 张`;
+  const title=unlimited?'开始持续反推？':`开始${actionName}${actionName.endsWith(quantity)?'':quantity}？`;
   const total=unlimited?`每轮预计 ${quote.total} 点 · 累计费用无上限`:`NovelAI 预计 ${quote.total} 点`;
   const balance=quote.balance??quote.account.anlas;
   const details=[`每张 ${quote.per_image} 点 × ${count} 张`,unlimited?`当前余额 ${balance} 点，这是每轮报价，不是总价。`:`余额 ${balance} 点，预计剩余 ${balance-quote.total} 点`,quote.reason].filter(Boolean).join('\n');
@@ -549,7 +617,8 @@ async function startSequenceGeneration(mode='continuous', options={}){
     if(!quote.affordable)throw new Error(`点数不足：预计 ${quote.total} 点，余额 ${quote.balance} 点`);
     if(run.stopping||view.stopRequested||!stillCurrent())return;
     const actionName=options?.isRerun?(mode==='novel'?'按本轮分镜重新小说生图':'按本轮分镜重新连续生成'):(mode==='novel'?'小说生图':'连续生成');
-    const approved=await confirmSequenceQuote(actionName,steps.length,run.model,quote);
+    const note=run.pid==='local_codex'?'逐张用 '+sequenceAILabel(run.pid,run.model,run.options)+' 写提示词，消耗 Codex 额度。图片由 NovelAI 生成，不调用角色识别或自动归档。':undefined;
+    const approved=await confirmSequenceQuote(actionName,steps.length,run.model,quote,note);
     if(!approved||run.stopping||view.stopRequested||!stillCurrent()){
       sequenceStatus('已取消，本轮未开始生图，分镜已保留',false,view);return;
     }
@@ -638,7 +707,7 @@ async function readViewerSeries(series,rerun){
   if(serial!==sequenceSeriesRequest||!stillCurrent()||view.busy)return;
   if(!run||run.id!==runId||run.initial_source_id!==sourceId||run.workspace_id!==workspace||(run.config.mode||'continuous')!==mode)
     throw new Error('系列记录或起点已变化，请重新打开首图');
-  if(run.pid!==pid)throw new Error('请先切换到该系列原来的 API 连接');
+  if(run.pid!==pid)throw new Error('请先切换到该系列原来的 AI 连接');
   view=viewerSequenceView(mode);
   if(view.busy)return;
   const matches=panel=>{
@@ -743,12 +812,15 @@ function renderContinuousViewerBar(){
   }
 }
 
-async function stopContinuousGeneration(view=continuousView){
+async function stopContinuousGeneration(view=continuousView,run=view?.pendingRun||view?.run,id=run?.id){
   if(!view||!view.busy)return;
-  view.stopRequested=true;const run=view.pendingRun||view.run;
+  view.stopRequested=true;
   if(run){run.stopping=true;if(run.task)run.task.cancelled=true;}
   sequenceControls(view);sequenceStatus('停止后续中；已发送的请求可能仍会完成并计费。',false,view);
-  if(run?.id)Object.assign(run,await api.continuous_stop(run.id));
+  if(id){
+    const state=await api.continuous_stop(id);
+    if((view.pendingRun||view.run)===run&&run.id===id)Object.assign(run,state);
+  }
 }
 function bindCountControls(mode){
   const meta=sequenceMeta(mode),input=$(meta.countId),range=$(meta.rangeId);
@@ -781,7 +853,8 @@ function bindCountControls(mode){
   };
   $(meta.panelId).addEventListener('input',event=>{
     const field=event.target,view=sequenceActiveView(mode);
-    if(field===input||field===range||field===auto)return;
+    if(field===input||field===range||field===auto||field.closest('.sequence-ai'))return;
+    if(field.id===meta.followId){view.follow=field.checked;return;}
     ++view.editRevision;
     if(field.dataset.continuousStep!==undefined){
       const index=Number(field.dataset.continuousStep),empty=!field.value.trim(),previous=!view.steps[index].trim();
@@ -790,8 +863,7 @@ function bindCountControls(mode){
         view.emptySteps+=empty?1:-1;
         field.setAttribute('aria-invalid',String(empty));sequenceActions(view);
       }
-    }else if(field.id===meta.followId)view.follow=field.checked;
-    else {view.config=sequenceReadConfig(mode);updateSequenceNext(view);}
+    }else {view.config=sequenceReadConfig(mode);updateSequenceNext(view);}
   });
 }
 async function bindContinuousGeneration(){
@@ -846,6 +918,7 @@ async function bindContinuousGeneration(){
 
   $('novelText').addEventListener('input',updateNovelTextStats);
 
+  bindSequenceAI('continuous');bindSequenceAI('novel');
   bindCountControls('continuous');
   bindCountControls('novel');
 

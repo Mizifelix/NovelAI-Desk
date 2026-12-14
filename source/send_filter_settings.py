@@ -342,9 +342,62 @@ def filter_outbound_history(history, settings=None, context=None):
             filter_text = filter_outbound_editor_text if index == len(result) - 1 and item['role'] == 'user' else filter_outbound_text
             item['content'] = filter_text(item['content'], settings, characters)
             for attachment in item.get('attachments', []):
-                if attachment['kind'] == 'text':
+                if attachment['kind'] == 'reference':
+                    card = attachment['reference']
+                    roles = [{'name': c['name'], 'id': c['id']} for c in card['characters'] if 'name' in c]
+                    # Match complete tags before aliasing embedded names: artist:Alice must not
+                    # become artist:角色 1 and escape the rule that protected the original tag.
+                    _filter_owner(card, 'scene', settings)
+                    for slot, owner in enumerate(card['characters']):
+                        _filter_character(owner, slot, settings)
+                    owners = [card, *card['characters']]
+                    if 'current_artist' in card:
+                        _filter_owner(card['current_artist'], 'scene', settings)
+                        owners.append(card['current_artist'])
+                    for owner in owners:
+                        for side in ('positive', 'negative'):
+                            text = replace_outbound_character_mentions(owner[side], roles)
+                            owner[side] = replace_outbound_character_mentions(text, characters)
+                elif attachment['kind'] == 'text':
                     attachment['text'] = filter_outbound_text(attachment['text'], settings, characters)
                     attachment['name'] = filter_outbound_text(attachment['name'], settings)
+    return result
+
+
+def reference_protection(attachments, cards, settings):
+    """Local fill plan only. Never derive adopted tags from requirement text or old turns."""
+    result = []
+    for attachment, card in zip(attachments, cards):
+        reference = attachment['reference']
+        full = reference['purpose'] == 'full'
+        adopt = card.get('adopt')
+        if not full and (not isinstance(adopt, dict) or set(adopt) != {'positive', 'negative'}):
+            raise ValueError('画风保护项选择无效')
+        scene = reference if full else reference.get('current_artist', reference)
+        for index, owner in enumerate([scene, *(reference['characters'] if full else [])]):
+            if index and 'target_id' not in owner:
+                continue
+            local = character_filter_settings(settings, index - 1) if index else settings
+            scope = 'character' if index else 'scene'
+            entry = {'target_id': owner.get('target_id', 0)}
+            if index:
+                entry['name'] = owner['name']
+            for side in ('positive', 'negative'):
+                hits = []
+                if settings['enabled']:
+                    hits = filter_prompt_tags(owner[side], _keywords(local, scope + '_' + side),
+                                              settings['minor_protection'])['protected']
+                if not full:
+                    adopted = adopt[side]
+                    if not isinstance(adopted, list) or any(type(i) is not int or i < 0 for i in adopted):
+                        raise ValueError('画风保护项选择无效')
+                    selected = set(adopted)
+                    hits = [hit for hit in hits if hit['index'] in selected]
+                    if settings['enabled'] and len(hits) != len(selected):
+                        raise ValueError('引用画风保护项已变化，请重新确认')
+                entry[side] = ', '.join(hit['text'] for hit in hits)
+            if index or entry['positive'] or entry['negative']:
+                result.append(entry)
     return result
 
 

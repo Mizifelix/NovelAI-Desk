@@ -1,6 +1,12 @@
 # NovelAI Desk
 
-## Current release: 2.0.84-public.1
+## Current release: 2.0.95-public.1
+
+### December 14, 2026 · Edit from image metadata and compare research runs
+
+Drop a PNG or WebP into the assistant. It reads NovelAI comments, EXIF, hidden metadata and Desk snapshots locally. **Info only** sends the filtered prompt fields and parameters, not the original file, and works with text models. **Info + clean image** adds a new RGB copy without the original metadata. **Regular attachment** sends the original file, which may contain unfiltered metadata.
+
+Review the outgoing fields before sending. Source settings are suggestions until you click **载入原图参数** (Load original settings). This does not copy locks or the image count. Apply the reply first, or enable automatic generation after applying it. Images without recognized generation data remain ordinary attachments.
 
 ### December 12, 2026 · Research tabs and sharper gallery previews
 
@@ -12,15 +18,15 @@ Open **从零开始** (Start from scratch) from **速览** in the top bar or fro
 
 Separate tips explain your NovelAI generation account and the assistant API. Image-to-prompt research now includes guidance and shows live totals for planned images and the maximum number of AI calls before you start automatic iteration. Continuous generation and novel illustration show what to do next.
 
-### December 12, 2026 · Image-to-prompt research and automatic iteration
+### Image-to-prompt research and automatic iteration
 
-Open **反推研究** and select an image. By default, the model selects style examples from favorites and accessible non-V4.5 QuickTag catalogs and community entries, including restricted categories. Disable restricted categories separately or turn off online search to use favorites only. Selected site examples go to the chosen model alongside the study images and prompts.
+Open **反推研究**. L1 drafts prompts directly from the image without automatic lookup. L2 drafts first, then checks the result against references. L3 retains separate style and material searches and weight adjustments. In L2 and L3, you can disable online QuickTag search or exclude restricted categories. Drag saved styles into any mode and apply a new direction to the next round.
 
-For **自动迭代**, set 1–50 images per round and a budget, or explicitly confirm continuous mode without cumulative round, image or cost limits. Each result records the actual prompt and is scored against the target. Preview the best version before applying it. Closing the research panel or minimizing the app does not stop billing. Stop the task or exit the app to prevent further submissions. Only transient connection failures known to have occurred before sending are retried.
+Choose analysis only, confirm a single image without scoring, or run 1–50 images per round. Compare versions with the same seed and inspect the actual prompts and scores. Set round, point and early-stop limits, or explicitly confirm **∞ 无限迭代** with no cumulative limits. Closing the panel does not stop the task. Stop it or exit the app to prevent further submissions. Only temporary failures known to precede transmission are retried.
 
-Use the assistant’s current vision API or a separately installed and signed-in Codex CLI. The CLI does not reuse this chat. Images and related material go to the selected model. AI or Codex usage is separate from the NovelAI point cap.
+Each task can use a vision API or a separately installed, signed-in Codex CLI. Local CLI sessions still send selected images, prompts and references to the model service. AI and Codex usage is separate from NovelAI points. The app no longer cuts off Codex model calls at 180 seconds. Stopping research or storyboard planning, or exiting the app, ends the associated CLI processes.
 
-Continuous generation and novel illustration still default to manual counts. Select **AI 决定张数** to see the proposed count, rationale and editable shots before confirming generation costs.
+Continuous generation and novel illustration share the assistant’s API or Codex settings for planning and writing shots. Existing plans keep their settings. Select **AI 决定张数** to review the proposed count, rationale and editable shots before confirming generation costs.
 
 ### December 12, 2026 · A more compact assistant
 
@@ -53,7 +59,7 @@ See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the sep
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.84-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.95-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
@@ -65,11 +71,13 @@ Each image keeps its own prompt versions, conversations, draft input and task ta
 
 ## AI editing and presets
 
-Connect ChatGPT accounts, DeepSeek, Claude, Grok or OpenAI-compatible endpoints. Select the model, account and supported reasoning options yourself, then save the current configuration as a named preset, optionally including the input instruction.
+Connect a ChatGPT account, DeepSeek, Claude, Grok, an OpenAI-compatible endpoint or **本机 Codex · 提示词** (local Codex CLI). Save the model, account and supported reasoning options as a named preset, optionally including the instruction.
 
-The preset selector sits directly below the provider selector. Applying a preset makes it the current image default, including when returning to previously visited images. Running requests retain their captured settings. Naming and classification use independent model settings.
+Your last confirmed selection follows you across images, the draft and restarts. Manually changing the model takes precedence over a default preset. Reapply the preset to restore it. Running requests retain their settings. Naming and classification use independent models.
 
-The instruction library stores sent instructions and named reusable commands. Search and restore them directly into the composer.
+QuickTag and community entries can be saved with all scene and character prompts, or as artist tags only. Existing favorites can recover missing fields from unambiguous matches. Expand a reference card to inspect, copy or edit the text, or remove its example image. Adding a card does not send it or put its contents in the instruction library.
+
+Outgoing references follow the positive and negative filters for the scene and each character. **换此画风** (Replace style) asks the model to remove the old artists and style from editable fields while preserving the subject, pose, composition and essential weights. See [Data and privacy](docs/PRIVACY.md).
 
 ## Image-to-prompt and visual comparison
 

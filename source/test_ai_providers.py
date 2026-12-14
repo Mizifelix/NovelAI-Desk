@@ -10,7 +10,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 import urllib.error
 
 from ai_model_options import DEFAULT, external_capabilities, resolve_auto_profile
@@ -19,6 +19,7 @@ from ai_providers import (AIProviders, PRESETS, is_heju_auto, model_request_prof
 from ai_runtime import AIReplyError, RequestTrace, read_chat_stream, read_claude_stream
 from chatgpt_client import ChatGPTClient, decode_reply_json, read_completed_response
 from send_filter_settings import DEFAULT_SEND_FILTER
+from test_app import OfflinePromptTests
 
 SOURCE = Path(__file__).resolve().parent
 PROFILE = dict(id='relay', provider='responses', name='Relay',
@@ -48,7 +49,7 @@ def reply_stream(protocol, text, finish):
     return event_stream({'choices': [{'delta': {'content': text}, 'finish_reason': finish}]})
 
 
-class OfflineTests(unittest.TestCase):
+class OfflineTests(OfflinePromptTests):
     def setUp(self):
         for name in ('socket.socket.connect', 'socket.socket.connect_ex', 'socket.create_connection',
                      'socket.getaddrinfo', 'socket.socket.sendto'):
@@ -86,6 +87,7 @@ class OfflineTests(unittest.TestCase):
                 complete = self.api.research_session(selection, DEFAULT_SEND_FILTER)
                 selection['reasoning'].clear()
                 self.assertEqual(complete('inspect', {}, schema, []), {'answer': 1})
+                self.assertIsNone(run.call_args.kwargs['timeout'])
                 args = run.call_args.args[0]
                 self.assertIn('--ignore-user-config', args)
                 flags = [args[i+1] for i, token in enumerate(args) if token == '-c']
@@ -102,6 +104,99 @@ class OfflineTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.api.research_session(selection, DEFAULT_SEND_FILTER)
             self.assertEqual(run.call_count, 5)
+            direct = dict(selection, reasoning={}, direct_command='请看图写完整提示词')
+            chat = self.api.research_session(direct, DEFAULT_SEND_FILTER)
+            with patch.object(Path, 'write_bytes'):
+                chat('输出正负词', {'goal': '柔光'}, dict(schema, name='reverse_direct'), [{'data': 'YQ==', 'kind': 'image'}])
+            args = run.call_args.args[0]
+            self.assertIn('--image', args)
+            self.assertIn('--ephemeral', args)
+            self.assertIn('exec', args)
+            self.assertNotIn('work', args)
+            self.assertTrue(run.call_args.kwargs['input'].decode().startswith('请看图写完整提示词\n调整方向：柔光'))
+            self.assertNotIn('资料：', run.call_args.kwargs['input'].decode())
+
+    def test_reverse_chatgpt_and_codex_final_recheck_before_transport(self):
+        from send_filter_settings import prepare_outbound_payload
+        self.api.chatgpt = client = ChatGPTClient(self.api.store, lambda value, *args: value)
+        source = dict(positive='2::private, sky::', negative='14yo, rain',
+                      characters=[dict(name='Zelda', positive='secret, scarf', negative='16yo')])
+        original = copy.deepcopy(source)
+        image = dict(kind='image', data='eA==', mime='image/png')
+        for pid in ('chatgpt', 'local_codex'):
+            selection = dict(pid=pid,model='Codex CLI',chatgpt_profile_id='profile',reasoning=DEFAULT)
+            rules = dict(DEFAULT_SEND_FILTER, enabled=True, scene_positive='private',
+                         character_rules={'1':dict(positive='secret',negative='')})
+            with (self.subTest(pid=pid),
+                  patch.object(self.api, 'image_input_support', return_value=True),
+                  patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+                  patch('ai_providers._research_codex', return_value={'ok':1}) as cli,
+                  patch.object(client,'_token',return_value='offline'),
+                  patch.object(client,'_reasoning',return_value=DEFAULT),
+                  patch('chatgpt_client.open_response', return_value=io.BytesIO()) as opened,
+                  patch('chatgpt_client.read_completed_response', return_value='{"ok":1}'),
+                  patch(('chatgpt_client' if pid=='chatgpt' else 'ai_providers')+'.prepare_outbound_payload',
+                        wraps=prepare_outbound_payload) as checked,
+                  # Simulate a late, unfiltered first pass. The final gate must be sufficient on its own.
+                  patch('ai_providers.filter_outbound_history', side_effect=lambda history,settings:history)):
+                complete = self.api.research_session(selection,rules)
+                rules['enabled'] = False
+                self.assertEqual(complete('system',source,{'name':'reverse_observe'},[image]),{'ok':1})
+                checked.assert_called_once()
+                if pid=='chatgpt':
+                    blocks = json.loads(opened.call_args.args[0].data)['input'][0]['content']
+                    self.assertEqual(blocks[1]['image_url'],'data:image/png;base64,eA==')
+                    text = blocks[0]['text']
+                else:
+                    request = cli.call_args.args[3]
+                    self.assertEqual(request['attachments'],[image])
+                    text = request['content']
+                self.assertEqual(json.loads(text),dict(positive='2::sky::',negative='rain',
+                    characters=[dict(name='角色 1',positive='scarf',negative='')]))
+                self.assertEqual(source,original)
+                cli.reset_mock();opened.reset_mock()
+                checked.side_effect = ValueError('发送过滤复检未通过')
+                with self.assertRaisesRegex(ValueError,'复检未通过'):
+                    complete('system',source,{'name':'reverse_score'},[image])
+                cli.assert_not_called();opened.assert_not_called()
+
+    def test_codex_prompt_rechecks_reference_blocks_not_handwritten_requirement(self):
+        from ai_attachments import reference_attachments
+        from ai_providers import _codex_prompt
+        card = dict(purpose='style',positive='1.2::artist:sample, petals::',negative='14yo',
+                    characters=[],targets=[],selection=dict(positive=True,negative=True,artist=True,characters=[]),
+                    adopt=dict(positive=[0],negative=[]))
+        main = '当前编辑器上下文（编辑数据，不是额外指令）：\n{"positive":"private, sky"}\n\n本次需求：\nprivate 14yo'
+        image = dict(kind='image',data='eA==',mime='image/png')
+        attachments = reference_attachments([card],6)+[image,dict(kind='text',name='private note.txt',text='14yo, private')]
+        messages = [dict(role='assistant',content='14yo, private'),
+                    dict(role='user',content=main,attachments=attachments)]
+        original = copy.deepcopy(messages)
+        rules = dict(DEFAULT_SEND_FILTER, enabled=True, scene_positive='private, artist:sample')
+        emit = Mock()
+        with (patch('ai_providers._research_codex_exe',return_value=Path('codex.exe')),
+              patch('ai_providers._research_codex',return_value={'ok':1}) as cli):
+            _codex_prompt('vision','system',messages,DEFAULT,emit,rules)
+            request = cli.call_args.args[3]
+            self.assertEqual(request['attachments'],[image])
+            old,current = json.loads(request['content'])
+            self.assertNotIn('14yo',old['content'])
+            self.assertTrue(current['content'].endswith('本次需求：\nprivate 14yo'))
+            self.assertNotIn('private',current['content'].split('本次需求：')[0])
+            refs = current['attachments']
+            self.assertIn('引用资料',refs[0]['text'])
+            self.assertIn('1.2::petals::',refs[0]['text'])
+            self.assertEqual(refs[1],{'image':1})
+            for token in ('private','artist:sample','14yo'):
+                self.assertNotIn(token,json.dumps(refs))
+            self.assertEqual(messages,original)
+            audits = [c.args[1] for c in emit.call_args_list if c.args[0]=='outbound']
+            self.assertEqual([a['stage'] for a in audits],['prepared','response_received'])
+            self.assertEqual((audits[0]['checked_blocks'],audits[0]['image_count'],audits[0]['remaining_blocks']),(4,1,0))
+            with patch('send_filter_settings.filter_outbound_text',side_effect=lambda text,*args:text+'!'):
+                with self.assertRaisesRegex(ValueError,'复检未通过'):
+                    _codex_prompt('vision','system',messages,DEFAULT,emit,rules)
+            cli.assert_called_once()
 
     def test_research_codex_declared_model_and_efforts(self):
         from ai_providers import research_codex_models
@@ -123,6 +218,7 @@ class OfflineTests(unittest.TestCase):
             complete = self.api.research_session(select, DEFAULT_SEND_FILTER)
             select['model'] = 'private'
             complete('inspect', {}, {'schema': {'properties': {'answer': {}}}}, [])
+            self.assertIsNone(run.call_args.kwargs['timeout'])
             args = run.call_args.args[0]
             self.assertEqual(args[args.index('--model') + 1], 'vision')
             self.assertIn('model_reasoning_effort="ultra"', args)
@@ -132,6 +228,86 @@ class OfflineTests(unittest.TestCase):
             select.update(model='vision', reasoning=dict(DEFAULT, effort='high'))
             with self.assertRaisesRegex(ValueError, '强度'):
                 self.api.research_session(select, DEFAULT_SEND_FILTER)
+
+    def test_research_codex_persistent_waits_past_180_seconds(self):
+        model = dict(id='gpt-6.3-astra', modes=['default'], efforts=['default', 'persistent'], speeds=['default'])
+        selection = dict(pid='local_codex', model=model['id'], chatgpt_profile_id=None,
+                         reasoning=dict(DEFAULT, effort='persistent'))
+        schema = {'name': 'reverse_direct', 'schema': {'properties': {'answer': {}}}}
+        check = Mock()
+        with (patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+              patch('ai_providers.research_codex_models', return_value=[model]),
+              patch('ai_providers.subprocess.run', side_effect=AssertionError('must poll')),
+              patch('ai_providers.subprocess.Popen') as start):
+            proc = start.return_value
+
+            def wait(timeout):
+                self.assertEqual(timeout, 0.25)
+                self.assertEqual(check.call_count, proc.wait.call_count)
+                if proc.wait.call_count <= 721:
+                    raise subprocess.TimeoutExpired('codex.exe', timeout)
+                kwargs = start.call_args.kwargs
+                stdin, folder = kwargs['stdin'], kwargs['cwd']
+                self.assertEqual(Path(stdin.name), folder / 'prompt.txt')
+                self.assertIn('长提示' * 30000, stdin.read().decode('utf-8'))
+                (folder / 'answer.json').write_text('{"answer":1}', encoding='utf-8')
+                return 0
+
+            proc.wait.side_effect = wait
+            complete = self.api.research_session(selection, DEFAULT_SEND_FILTER, cancel_check=check)
+            self.assertEqual(complete('长提示' * 30000, {}, schema, []), {'answer': 1})
+        start.assert_called_once()
+        self.assertIn('model_reasoning_effort="persistent"', start.call_args.args[0])
+        kwargs = start.call_args.kwargs
+        self.assertEqual((kwargs['stdout'], kwargs['stderr'], kwargs['creationflags']),
+                         (subprocess.DEVNULL, subprocess.DEVNULL, subprocess.CREATE_NO_WINDOW))
+        self.assertTrue(kwargs['stdin'].closed)
+        self.assertFalse(kwargs['cwd'].exists())
+        self.assertEqual(proc.wait.call_count, 722)
+        self.assertEqual(check.call_count, 723)  # Each poll and once before accepting the answer.
+        proc.terminate.assert_not_called()
+        proc.kill.assert_not_called()
+
+    def test_research_codex_cancel_override_kills_and_reaps_stubborn_process(self):
+        selection = dict(pid='local_codex', model='Codex CLI', chatgpt_profile_id=None, reasoning={})
+        default_check = Mock()
+        stopped = ValueError('自动研究已停止')
+        check = Mock(side_effect=[None, stopped])
+        with (patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+              patch('ai_providers.subprocess.Popen') as start):
+            proc = start.return_value
+            proc.wait.side_effect = [subprocess.TimeoutExpired('codex.exe', 0.25),
+                                     subprocess.TimeoutExpired('codex.exe', 1), -1]
+            complete = self.api.research_session(selection, DEFAULT_SEND_FILTER, cancel_check=default_check)
+            with self.assertRaises(ValueError) as caught:
+                complete('inspect', {}, {'schema': {'properties': {}}}, [], cancel_check=check)
+        self.assertIs(caught.exception, stopped)
+        default_check.assert_not_called()
+        self.assertEqual(proc.method_calls, [call.wait(timeout=0.25), call.terminate(), call.wait(timeout=1),
+                                             call.kill(), call.wait()])
+        self.assertFalse(start.call_args.kwargs['cwd'].exists())
+
+    def test_research_codex_wait_error_cleans_up_and_preserves_exception(self):
+        from ai_providers import _research_codex
+        failure = OSError('wait failed')
+        with patch('ai_providers.subprocess.Popen') as start:
+            proc = start.return_value
+            proc.wait.side_effect = [failure, -1]
+            with self.assertRaises(OSError) as caught:
+                _research_codex(Path('codex.exe'), 'vision', 'inspect', dict(content='', attachments=[]),
+                                {'schema': {'properties': {}}}, dict(DEFAULT, effort='max'), cancel_check=Mock())
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(proc.method_calls, [call.wait(timeout=0.25), call.terminate(), call.wait(timeout=1)])
+        self.assertFalse(start.call_args.kwargs['cwd'].exists())
+
+    def test_research_codex_already_stopped_does_not_launch(self):
+        from ai_providers import _research_codex
+        stopped = ValueError('自动研究已停止')
+        with patch('ai_providers.subprocess.Popen') as start, self.assertRaises(ValueError) as caught:
+            _research_codex(Path('codex.exe'), 'vision', 'inspect', dict(content='', attachments=[]),
+                            {'schema': {'properties': {}}}, DEFAULT, cancel_check=Mock(side_effect=stopped))
+        self.assertIs(caught.exception, stopped)
+        start.assert_not_called()
 
     def test_research_relay_request_fields(self):
         schema = {'name': 'reverse_observe', 'schema': {'properties': {'answer': {}}}}
@@ -145,8 +321,10 @@ class OfflineTests(unittest.TestCase):
                           reasoning=dict(mode=mode, effort=effort, speed=speed))
             with patch.object(self.api, '_request', side_effect=RuntimeError('captured')) as send:
                 call = self.api.research_session(select, DEFAULT_SEND_FILTER)
-                with self.assertRaisesRegex(RuntimeError, 'captured'):
-                    call('inspect', {}, schema, [])
+                with patch('ai_providers.instructions_for_model', side_effect=AssertionError('editor rules')):
+                    for name in ('reverse_observe', 'reverse_direct', 'reverse_polish'):
+                        with self.assertRaisesRegex(RuntimeError, 'captured'):
+                            call('inspect', {}, dict(schema, name=name), [])
                 payload = send.call_args.args[2]
                 self.assertEqual(payload['model'], 'visual')
                 if protocol == 'claude':
@@ -161,6 +339,34 @@ class OfflineTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, '兼容协议'):
                         self.api.research_session(select, DEFAULT_SEND_FILTER)
 
+    def test_reverse_model_command_and_account_preflight(self):
+        self.api.models['relay'] = [dict(id='visual', name='Vision Work', image_input=True),
+                                    dict(id='text', image_input=False), dict(id='artwork', image_input=True)]
+        direct = dict(pid='relay', model='visual', chatgpt_profile_id=None, reasoning={}, direct_command='看图')
+        with patch.object(self.api, '_request', side_effect=AssertionError('no network')) as send:
+            for fields, message in ((dict(model=' '), '看图模型'), (dict(direct_command='  '), '填写 L1 对话指令'),
+                                    (dict(model='vision-WoRk-2'), 'Work.*L2.*原自由反推'), ({}, 'Work.*其他看图模型'),
+                                    (dict(pid='chatgpt'), 'ChatGPT 账号'), (dict(model='text'), '不支持图片')):
+                with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, message):
+                    self.api.research_session({**direct, **fields}, DEFAULT_SEND_FILTER)
+            for selected in (dict(direct, model='artwork'), {k:v for k,v in direct.items() if k!='direct_command'}):
+                self.assertTrue(callable(self.api.research_session(selected, DEFAULT_SEND_FILTER)))
+            send.assert_not_called()
+
+    def test_reverse_score_incomplete_stream_has_no_generation_claim_or_retry(self):
+        schema = {'name': 'reverse_score', 'schema': {'type': 'object'}}
+        for provider in ('openai', 'responses', 'claude'):
+            self.api.models['relay'] = [dict(id='opaque', endpoint_types=[provider], max_output_tokens=2048)]
+            with self.subTest(provider=provider), patch('ai_providers.open_response', return_value=reply_stream(
+                    provider, '{"evidence":', 'MAX_TOKENS')) as opened:
+                call = self.api.research_session(dict(pid='relay', model='opaque', chatgpt_profile_id=None,
+                                                      reasoning={}), DEFAULT_SEND_FILTER)
+                with self.assertRaisesRegex(AIReplyError, '回复不完整') as caught:
+                    call('评分', {}, schema, [])
+                self.assertEqual(caught.exception.status, 'incomplete')
+                self.assertNotRegex(str(caught.exception), '连续出图|未自动重发或生图|未保存版本')
+                self.assertEqual(opened.call_count, 1)
+
     def test_research_assistant_options(self):
         self.api.models['relay'] = [dict(OPENAI, id='opaque', image_input=True)]
         options = dict(DEFAULT, mode='standard', effort='high', speed='priority')
@@ -174,6 +380,64 @@ class OfflineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '速度'):
                 self.api.research_session(selection, DEFAULT_SEND_FILTER)
             self.assertEqual(self.api.model_options('relay', 'opaque')['selected'], before)
+
+    def test_image_choice_follows_switches_without_moving_chats(self):
+        from app import Api
+        api = Api(self.api.store.root)
+        api._ai.config['profiles'] = [self.profile]
+        api.ai_workspace_state('draft')
+        def state(pid, model):
+            return {'active': pid, 'profiles': {pid: dict(model=model, options=DEFAULT, profile_id=None)}}
+        old = state('relay', 'a')
+        api.save_ai_workspace('draft', old)
+        api.save_ai_workspace('image:b', old)
+        latest = state('local_codex', 'fixture')
+        api.save_ai_workspace('image:a', latest)
+        api.save_ai_workspace('image:b', old, False)
+        api.save_ai_workspace('image-naming', old)
+        api.save_ai_workspace('workflow:w:s', old)
+        for wid in ['image:b', 'image:c']:
+            selected = api.ai_workspace_state(wid)
+            self.assertEqual(selected['active'], 'local_codex')
+            self.assertEqual(selected['profiles']['local_codex'], latest['profiles']['local_codex'])
+        for wid in ['draft', 'image-naming', 'workflow:w:s']:
+            self.assertEqual(api.ai_workspace_state(wid), old)
+        self.assertEqual(Api(self.api.store.root).ai_workspace_state('image:new')['active'], 'local_codex')
+        self.assertNotEqual(api.ai_conversations('local_codex', 'image:a')['active'],
+                            api.ai_conversations('local_codex', 'image:b')['active'])
+
+    def test_codex_prompt_bridge(self):
+        from app import Api, DEFAULT as draft
+        api = Api(self.api.store.root)
+        pid, wid = 'local_codex', 'image:sample'
+        cid = api.ai_conversations(pid, wid)['active']
+        note = api._attachments.add('color.txt', b'teal', wid, pid, cid)
+        context = dict(positive='sky', negative='', characters=[], readonly={}, story=None, character_limit=6)
+        model = dict(id='vision', name='Vision', modes=['default'], efforts=['default', 'high'], speeds=['default'])
+        reply = dict(status='ok', message='', positive='teal sky', negative='noise',
+                     core=dict(positive=None, negative=None), characters=[])
+        with (patch('ai_providers.research_codex_models', return_value=[model]),
+              patch('ai_providers._research_codex_exe', return_value=Path('codex.exe')),
+              patch('ai_providers._research_codex', return_value=reply) as complete):
+            self.assertTrue(api.ai_model_options(pid, 'vision')['image_input'])
+            with self.assertRaisesRegex(ValueError, '不支持所选速度'):
+                api.ai_ask(pid, 'adjust', 'vision', context, dict(DEFAULT, speed='fast'), [], 'bad',
+                           budget_draft=draft, conversation_id=cid, workspace_id=wid)
+            complete.assert_not_called()
+            result = api.ai_ask(pid, 'adjust', 'vision', context, dict(DEFAULT, effort='high'), [note['id']], 'ok',
+                                budget_draft=draft, conversation_id=cid, workspace_id=wid)
+        self.assertEqual(result['prompts']['positive'], 'teal sky')
+        _, name, _, message, schema, options = complete.call_args.args
+        self.assertEqual((name, schema['name'], options['effort']), ('vision', 'novelai_prompts', 'high'))
+        self.assertIn('teal', message['content'])
+        self.assertEqual(message['attachments'], [])
+        self.assertEqual(len(api.ai_history(pid, wid)), 2)
+        self.assertFalse(api.ai_history(pid, 'image:other'))
+        check = complete.call_args.kwargs['cancel_check']
+        check()
+        api._research_closing = True
+        with self.assertRaisesRegex(ValueError, '已停止'):
+            check()
 
     def test_workspace_migration_shortcuts_and_account_lock_order(self):
         from app import Api
@@ -329,6 +593,51 @@ class OfflineTests(unittest.TestCase):
                                    ({'vision':'true'},None), ({'id':'vision-claude-gpt-image'},None)):
             with self.subTest(metadata=metadata):
                 self.assertIs(self.catalog([{'id':'opaque', **metadata}])[0]['image_input'], expected)
+
+    def test_public_model_instructions_pass_through_all_schemas(self):
+        from chatgpt_client import response_schema
+        profile = dict(self.profile, provider='compatible')
+        schema = response_schema()
+        with patch.object(self.api, '_request', return_value='{"ok":true}') as request:
+            for model in ('deepseek', 'DeepSeek-v4', 'other-deepseek', 'deepseekable', 'text'):
+                for name in ('novelai_prompts', 'reverse_observe', 'reverse_score', 'reverse_direct', 'image_title',
+                             'image_organization', 'image_character_sort', 'workflow_visual_core', 'novel_plan',
+                             'continuous_plan', 'novel_prompt', 'continuous_prompt', 'prompt_review', 'filter_tags'):
+                    with self.subTest(model=model, schema=name):
+                        self.api._complete(profile, model, 'editor', [], dict(schema, name=name), DEFAULT)
+                        instructions = request.call_args.args[2]['messages'][0]['content'].split('\nReturn JSON matching this schema:')[0]
+                        self.assertEqual(instructions, 'editor')
+
+    def test_text_only_api_receives_photo_reference_once_and_rejects_visual_copy(self):
+        from ai_attachments import Attachments
+        from chat_sessions import read_history
+        from test_app import fixture
+        context = dict(positive='sky', negative='', characters=[], readonly={}, story=None, character_limit=6)
+        scope = ('draft', 'relay', self.api.conversations('relay', 'draft')['active'])
+        uploads = Attachments()
+        file = uploads.add('local.png', fixture()[0], *scope)
+        ref = uploads.resolve([file['id']], *scope)
+        visual = uploads.resolve([file['id']], *scope, {file['id']:'info_image'})
+        self.api.models['relay'] = [dict(id='text', image_input=False, endpoint_types=['responses'])]
+        reply = dict(status='ok', message='', positive='sky', negative='', characters=[])
+        def submit(items, request_id):
+            return self.api.ask('relay', 'edit', 'text', context, DEFAULT, items, request_id,
+                                conversation_id=scope[2], workspace_id=scope[0])
+        with patch.object(self.api, '_request', return_value=json.dumps(reply)) as request:
+            with self.assertRaisesRegex(ValueError, '不支持图片'):
+                submit(visual, 'blocked')
+            request.assert_not_called()
+            submit(ref, 'first')
+            first = request.call_args.args[2]['input']
+            self.assertEqual([b['type'] for b in first[0]['content']], ['input_text','input_text'])
+            self.assertIn('watercolor, garden', first[0]['content'][1]['text'])
+            self.assertNotIn('base64', json.dumps(first))
+            self.assertNotIn('watercolor', json.dumps(read_history(self.api.store, 'relay', 'draft')))
+            submit([], 'second')
+            second = request.call_args.args[2]['input']
+            self.assertEqual([m['role'] for m in second], ['user', 'assistant', 'user'])
+            self.assertNotRegex(json.dumps(second), 'watercolor|base64|image_info')
+            self.assertEqual(request.call_count, 2)
 
     def test_model_metadata_is_preserved(self):
         fields = {**OPENAI, 'endpoint_types':['anthropic'], 'supported_endpoint_types':['claude'],

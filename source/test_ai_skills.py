@@ -6,9 +6,10 @@ from unittest.mock import patch
 import ai_skills
 from app import Api, DEFAULT, validate_send_filter
 from assistant_settings import assistant_instructions
+from test_app import OfflinePromptTests, check_ui
 
 
-class AISkillTests(unittest.TestCase):
+class AISkillTests(OfflinePromptTests):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -16,6 +17,37 @@ class AISkillTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_preset_sync_distinguishes_submission_from_restore_failure(self):
+        check_ui(self, """
+  const options={mode:'standard',effort:'medium',speed:'default'};
+  const preset=id=>({id,title:id,instruction:'',selection:{pid:'api',profile_id:null,model:id,options}});
+  const state={active:'api',profiles:{api:{model:'new',options}}};
+  Object.assign(globalThis,{chatInputRevision:0,stashChatConversationDraft:()=>{},aiOptionsReady:()=>true,
+    currentAI:()=>'api',currentAIModel:()=>'old',selectedAIOptions:()=>options,
+    aiOptionLabel:(_,value)=>value,chatStatus:message=>messages.push(message)});
+  stashAIWorkspaceView=renderAIQuickTools=()=>{};
+  aiQuickTools.presets=['old','new'].map(preset);aiQuickTools.default_preset='old';
+  aiQuickWorkspacePresets.set('draft','old');
+  const select=$('aiQuickPreset');
+  select.value='new';api={apply_ai_shortcut:async()=>{throw Error('missing profile');}};
+  await applyAIQuickPreset();
+  assert.equal(select.value,'old');assert.match(select.title,/old/);
+  assert.match(messages.at(-1),/提交失败.*missing profile/);
+  assert.ok(!select.disabled&&!$('aiQuickApply').disabled);
+  const delayed=Promise.withResolvers();aiWorkspaceSaves.set('draft',delayed.promise);
+  select.value='new';const pending=applyAIQuickPreset();
+  ++aiWorkspaceRevision;aiWorkspaceId='image:another';select.value='';
+  delayed.reject(Error('earlier save'));await pending;assert.equal(select.value,'');
+  aiWorkspaceId='draft';++aiWorkspaceRevision;aiWorkspaceSaves.clear();
+  select.value='new';api.apply_ai_shortcut=async()=>({default_preset:'new',state});
+  restoreAIWorkspace=async()=>{throw Error('restore failed');};
+  await applyAIQuickPreset();await aiQuickPresetChange;
+  assert.equal(aiQuickTools.default_preset,'new');assert.equal(aiAssistantChoice.entry.model,'new');
+  assert.equal(aiWorkspaceStates.get('draft'),state);assert.equal(aiQuickWorkspacePresets.get('draft'),'new');
+  assert.match(messages.at(-1),/已提交.*界面恢复失败.*restore failed/);
+  assert.ok(!aiQuickApplying&&!select.disabled);
+""", 'ai-workspaces.js', 'ai-quick-tools.js')
 
     def test_builtin_preserved_and_custom_skill_lifecycle(self):
         initial = self.api.ai_skills()
@@ -76,7 +108,7 @@ class AISkillTests(unittest.TestCase):
             self.api.ai_ask('p1', '测试未知', 'm1', context, 'default', [], 'req-2', budget_draft=DEFAULT, skills=['custom:missing'])
 
         run = {
-            'profile': {'id': 'p1'},
+            'pid': 'p1', 'profile': {'id': 'p1'},
             'model': 'm1',
             'options': {},
             'skills': [cid],

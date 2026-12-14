@@ -128,16 +128,29 @@ function renderPromptInspector(message='') {
       const cleanBtn=promptInspectorButton('一键清理冲突词',async()=>{
         cleanBtn.disabled=true;
         try{
-          const enabled=advancedPromptsActive();
+          const current=draftEditBinding(),enabled=advancedPromptsActive();
           const res=reconcileViewConflictsForInstruction(draft,null,'',{enabled,autoResolve:true});
           if(!res.cleaned.length){
             const note=res.skippedLocked?'冲突项位于已锁定核心中，请先解锁再清理':'没有可安全自动移除的冲突词，请手动微调';
             renderPromptInspector(note);return;
           }
+          const changes=[];
+          for(const [i,next] of [res.draft,...res.draft.characters].entries()){
+            const source=i?draft.characters[i-1]:draft;
+            for(const [owner,clean] of [[source,next],[source.core,next.core]]){
+              for(const side of ['positive','negative'])if(owner[side]!==clean[side])
+                changes.push({owner,side,before:owner[side],after:clean[side]});
+            }
+          }
           await checkpoint('清理机位冲突前');
-          draft=res.draft;renderDraft();persist();await flush();
-          renderPromptInspector('已清理 '+res.cleaned.length+' 处冲突旧词'+(res.skippedLocked?'（已锁定核心未改动）':''));
-        }catch(err){$('promptInspectorStatus').textContent=err.message||String(err);}
+          if(!current()||changes.some(({owner,side,before})=>owner[side]!==before||enabled&&owner[side+'_locked']))
+            throw new Error('画稿或锁定状态已变化，未清理旧内容，请重新检查');
+          for(const {owner,side,after} of changes)owner[side]=after;
+          renderDraft();persist();
+          const applied=draftEditBinding();
+          await flush();
+          if(applied()&&cleanBtn.isConnected)renderPromptInspector('已清理 '+res.cleaned.length+' 处冲突旧词'+(res.skippedLocked?'（已锁定核心未改动）':''));
+        }catch(err){if(cleanBtn.isConnected)$('promptInspectorStatus').textContent=err.message||String(err);}
         finally{cleanBtn.disabled=false;}
       },'accent-btn');
       cleanBtn.id='promptInspectorCleanConflictsBtn';

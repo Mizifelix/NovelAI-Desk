@@ -35,9 +35,15 @@ let aiFilterSettings={
 };
 let aiFilterRemoved=[],aiFilterUndone=false,aiFilterMode=null;
 function currentAI(){return aiState?aiState.active:'chatgpt';}
-function currentAIProfile(){return aiState.profiles.find(p=>p.id===currentAI());}
+const localCodexProfile={id:'local_codex',name:'本机 Codex',model:'Codex CLI'};
+function currentAIProfile(){return currentAI()==='local_codex'?localCodexProfile:aiState.profiles.find(p=>p.id===currentAI());}
 function currentAIModel(){return currentAI()==='chatgpt'?$('chatModel').value:$('apiModel').value.trim();}
 function aiOptionLabel(field,value,pid=currentAI()){
+  if(pid==='local_codex'){
+    if(value==='default')return 'CLI 默认';
+    if(value==='persistent')return '持续思考 · Persistent';
+    if(value==='fast')return '快速 · 更多额度';
+  }
   if(field==='mode')return {default:'接口默认',standard:'普通',pro:'Pro',enabled:'开启思考',disabled:'关闭思考',adaptive:'自适应',between_tools:'仅工具间思考'}[value]||value;
   if(field==='effort')return CHAT_EFFORT_LABELS[value]||value;
   return {default:'接口默认',priority:pid==='chatgpt'?'快速 · 更多额度':'优先 · 额外计费',fast:'高速 · 额外计费'}[value]||value;
@@ -54,6 +60,9 @@ function renderAIOptionChoices(){
     if(aiOptions){
       const values=field==='effort'?aiOptions.efforts_by_mode[$('chatReasoningMode').value]:aiOptions[plural];
       for(const value of values)select.add(new Option(aiOptionLabel(field,value),value));
+      if(aiOptions.invalid&&!values.includes(aiOptions.selected[field])){
+        const unavailable=new Option('已失效 · 请重选',aiOptions.selected[field]);unavailable.disabled=true;select.add(unavailable);
+      }
       select.value=aiOptions.selected[field];select.title=aiOptionLabel(field,select.value);
     }else select.add(new Option(aiOptionsLoading?'读取中…':'先选择模型',''));
   }
@@ -91,7 +100,13 @@ async function loadAIModelOptions(){
     if(!current())return false;
     const saved=aiWorkspaceProfile(pid);
     const useSaved=saved?.model===model&&(pid!=='chatgpt'||saved.profile_id===account)&&Object.keys(saved.options).length;
-    aiOptions={...options,pid,model,selected:clone(useSaved?saved.options:options.selected)};
+    const selected=clone(useSaved?saved.options:options.selected);
+    aiOptions={...options,pid,model,selected};
+    if(pid==='local_codex'&&(!options.efforts_by_mode[selected.mode]?.includes(selected.effort)||!options.speeds.includes(selected.speed))){
+      aiOptions.invalid=true;
+      chatStatus('本机 Codex 的档位已变，请重新选择标为「已失效」的档位。',true);
+      return false;
+    }
     return true;
   }catch(error){
     if(current())chatStatus('模型设置读取失败：'+(error.message||String(error)),true);
@@ -101,17 +116,22 @@ async function loadAIModelOptions(){
   }
 }
 async function saveAIModelOptions(){
-  if(chatActionsBusy()||!aiOptionsReady())return false;
+  if(chatActionsBusy())return false;
+  return commitAIModelOptions();
+}
+async function commitAIModelOptions(){
+  if(!aiOptionsReady())return false;
   const confirmed=aiOptions;
   const pid=currentAI(),model=currentAIModel(),options=selectedAIOptions(),workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
   const efforts=aiOptions.efforts_by_mode[options.mode];
+  if(pid==='local_codex'&&(!efforts.includes(options.effort)||!aiOptions.speeds.includes(options.speed)))return false;
   if(!efforts.includes(options.effort))options.effort='default';
   $('chatReasoningEffort').replaceChildren();
   for(const effort of efforts)$('chatReasoningEffort').add(new Option(aiOptionLabel('effort',effort),effort));
   $('chatReasoningEffort').value=options.effort;
   aiOptionsSaving=true;renderChatState(chatState);
   try{
-    aiOptions={...aiOptions,selected:options,pid,model};
+    aiOptions={...aiOptions,selected:options,pid,model,invalid:false};
     await rememberAIWorkspaceSelection();
     if(!isAIWorkspaceCurrent(workspace,revision)||pid!==currentAI()||model!==currentAIModel())return false;
     if(pid==='chatgpt'){chatState.model=model;chatState.reasoning[model]={...options};}
@@ -128,13 +148,18 @@ function aiRequestSelection(){
   const pid=currentAI(),model=currentAIModel();
   if(!model)throw new Error('先选择或填写模型 ID');
   if(!aiOptionsReady())throw new Error('模型设置尚未就绪，请等待或重新选择模型');
+  if(aiOptions.invalid)throw new Error('请重新选择已失效的 Codex 档位');
   return {pid,model,reasoning:selectedAIOptions(),workspace_id:currentAIWorkspace()};
 }
 function renderAIControls(){
   if(!aiState)return;
-  if($('continuousPanel'))syncContinuousWorkspace();
-  const external=currentAI()!=='chatgpt',busy=chatActionsBusy();
+  const external=currentAI()!=='chatgpt',local=currentAI()==='local_codex',busy=chatActionsBusy();
   $('aiProvider').innerHTML='<option value="chatgpt">ChatGPT · 订阅</option>'+aiState.profiles.map(p=>'<option value="'+escapeHTML(p.id)+'">'+escapeHTML(p.name)+' · API</option>').join('');
+  if(!currentAIWorkspace().startsWith('workflow:')||local){
+    const option=new Option('本机 Codex · 提示词','local_codex');
+    option.title='使用已登录的 Codex CLI 写提示词，消耗模型额度；图片仍由 NovelAI 生成';
+    $('aiProvider').add(option,1);
+  }
   for(const provider of ['grok','deepseek','claude','responses','compatible'])if(!aiState.profiles.some(p=>p.provider===provider))$('aiProvider').add(new Option('＋ 连接 '+aiState.presets[provider].label,'setup:'+provider));
   $('aiProvider').value=currentAI();
   for(const selector of ['.chat-accounts','#chatSignIn','#chatCancelLogin','#chatModelControls','#chatPlan']){
@@ -142,11 +167,16 @@ function renderAIControls(){
     if(external)item.hidden=true;
   }
   $('apiModelControls').hidden=!external;$('apiBilling').hidden=!external;
-  for(const id of ['aiProvider','aiSettings','apiModel','apiModelPicker','apiRefreshModels','aiAttach','aiPasteBtn','chatProfiles','chatAddAccount','chatLogout','chatSignIn','chatModel'])$(id).disabled=busy;
+  $('apiBilling').textContent=local?'需登录 Codex CLI · 消耗模型额度 · NovelAI 负责出图':'使用所选 API 额度';
+  $('apiRefreshModels').title=local?'重新读取本机 Codex CLI 的看图模型和档位':'从当前 API 地址刷新模型列表；中转站可选自动协议或 OpenAI 兼容';
+  $('apiModelPicker').setAttribute('aria-label',local?'选择本机 Codex 模型':'选择 API 模型');
+  $('apiCustomModel').hidden=!external||local;
+  for(const id of ['aiProvider','aiSettings','apiModel','apiModelPicker','apiRefreshModels','aiAttach','conciseAttach','aiPasteBtn','chatProfiles','chatAddAccount','chatLogout','chatSignIn','chatModel'])$(id).disabled=busy;
   renderAIOptionControls();
-  $('chatSend').disabled=busy||!aiOptionsReady()||(external?!$('apiModel').value.trim():!chatState.sharing||!$('chatModel').value);
+  $('chatSend').disabled=busy||!aiOptionsReady()||aiOptions.invalid||(external?!$('apiModel').value.trim():!chatState.sharing||!$('chatModel').value);
   $('apiModelPicker').disabled=busy||aiModelsLoading;
   $('apiRefreshModels').disabled=busy||aiModelsLoading;
+  if($('continuousPanel'))syncContinuousWorkspace();
   renderChatSessionControls();renderAIAttachments();
   document.querySelectorAll('[data-ai-remove]').forEach(b=>b.disabled=busy);
 }
@@ -159,13 +189,14 @@ function renderAPIModelPicker(){
     picker.add(new Option(model.name===model.id?model.id:model.name+' · '+model.id,model.id));
     const option=document.createElement('option');option.value=model.id;option.label=model.name;$('apiModelList').append(option);
   }
-  if(selected&&!aiModelCatalog.some(m=>m.id===selected))picker.add(new Option(selected+' · 自定义 / 已保存',selected));
+  if(selected&&!aiModelCatalog.some(m=>m.id===selected))picker.add(new Option(selected+(currentAI()==='local_codex'?' · 已保存':' · 自定义 / 已保存'),selected));
   picker.value=selected;picker.title=selected;
 }
-async function selectAI(pid,configuredModel){
+function selectAI(pid,configuredModel){return trackAIModelChange(commitSelectAI(pid,configuredModel));}
+async function commitSelectAI(pid,configuredModel){
   if(chatActionsBusy())return;
   const workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
-  beginChatRestore(workspace,pid);const saved=rememberAIWorkspaceSelection();
+  beginChatRestore(workspace,pid);const saved=rememberAIWorkspaceSelection(false);
   aiSelecting=true;aiModelsRequest++;aiModelsLoading=false;aiModelsError=false;aiOptionsRequest++;aiOptions=null;renderAIOptionChoices();renderAIControls();
   try{
     await saved;
@@ -186,7 +217,7 @@ async function selectAI(pid,configuredModel){
     chatStatus('');await loadAIActivity();
     if(!isAIWorkspaceCurrent(workspace,revision))return;
     await loadSelectedAIModels();
-    if(isAIWorkspaceCurrent(workspace,revision))await rememberAIWorkspaceSelection();
+    if(isAIWorkspaceCurrent(workspace,revision)&&aiOptionsReady()&&!aiOptions.invalid)await rememberAIWorkspaceSelection();
   }finally{if(isAIWorkspaceCurrent(workspace,revision)){cancelChatRestore();aiSelecting=false;renderChatState(chatState);}}
 }
 async function loadSelectedAIModels(){
@@ -209,16 +240,21 @@ async function refreshAPIModels(force=true){
     if(force)invalidateModelOptions(pid);
     aiModelCatalog=models;aiModelCatalogs.set(pid,models);
     await loadAIModelOptions();
-    if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid&&(!currentAIModel()||aiOptionsReady()))chatStatus(models.length?'已获取 '+models.length+' 个模型，请选择；自动协议、思考选项与看图能力以接口声明为准':'接口未返回模型，可手填模型 ID',!models.length);
+    if(pid==='local_codex'){
+      if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid&&aiOptionsReady()&&!aiOptions.invalid)chatStatus('已读取本机 Codex 看图模型。需登录 CLI，使用模型额度；出图仍由 NovelAI 完成。');
+    }else if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid&&(!currentAIModel()||aiOptionsReady()))chatStatus(models.length?'已获取 '+models.length+' 个模型，请选择；自动协议、思考选项与看图能力以接口声明为准':'接口未返回模型，可手填模型 ID',!models.length);
   }catch(error){
     if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiModelsRequest||currentAI()!==pid)return;
     aiModelsError=true;chatStatus('模型列表读取失败：'+(error.message||String(error)),true);
-    if(currentAIModel()&&!aiOptionsReady())await loadAIModelOptions();
+    if(pid==='local_codex'){
+      aiOptions=null;invalidateModelOptions(pid);aiModelCatalogs.delete(pid);aiModelCatalog=[];renderAIOptionChoices();
+    }else if(currentAIModel()&&!aiOptionsReady())await loadAIModelOptions();
   }finally{
     if(isAIWorkspaceCurrent(workspace,revision)&&request===aiModelsRequest&&currentAI()===pid){aiModelsLoading=false;renderAPIModelPicker();renderChatState(chatState);}
   }
 }
-async function chooseAPIModel(model){
+function chooseAPIModel(model){return trackAIModelChange(commitChooseAPIModel(model));}
+async function commitChooseAPIModel(model){
   model=model.trim();
   if(!model||chatActionsBusy())return;
   const pid=currentAI(),profile=currentAIProfile(),workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
@@ -359,28 +395,287 @@ async function saveAIConnection(event){
     $('aiSaveConnection').disabled=false;$('aiTestConnection').disabled=false;
   }
 }
-function renderAIAttachments(){
-  const list=$('aiAttachments');list.replaceChildren();list.hidden=!aiAttachments.length;
-  for(const item of aiAttachments){
+function finishReferenceRead(scope,card){
+  if(!card.pending)return;
+  card.pending=false;
+  const pending=aiAttachmentPending.get(scope.key)-1;
+  if(pending)aiAttachmentPending.set(scope.key,pending);else aiAttachmentPending.delete(scope.key);
+}
+function referenceCardText(card){
+  const body={...card.prompt};
+  if(card.currentArtist)body.current_artist=card.currentArtist;
+  return JSON.stringify(body,null,2);
+}
+function editReferenceCard(card,scope){
+  const dialog=$('aiReferenceDialog'),input=$('aiReferenceText'),error=$('aiReferenceError');
+  input.value=referenceCardText(card);error.textContent='';
+  $('aiReferenceSave').onclick=()=>{
+    try{
+      if(quicktagAIScope()!==scope.key||!chatReferenceDrafts.get(scope.key)?.includes(card))
+        throw new Error('目标已切换，未修改引用');
+      const data=JSON.parse(input.value);
+      const valid=(owner,keys)=>owner&&Object.keys(owner).length===keys.length&&keys.every(k=>typeof owner[k]==='string');
+      if(!data||!Array.isArray(data.characters)||typeof data.positive!=='string'||typeof data.negative!=='string'||
+         Object.keys(data).some(k=>!['positive','negative','characters','current_artist'].includes(k))||
+         !data.characters.every(c=>valid(c,['name','positive','negative']))||
+         ('current_artist' in data&&(!card.currentArtist||typeof data.current_artist!=='string'||data.current_artist.length>4000)))
+        throw new Error('请保留画面正负面和每个角色的名称、正负面文本');
+      if(JSON.stringify(data).length>200000)throw new Error('引用资料超过 200000 字符');
+      if(card.partial){
+        const mask=card.selection;
+        const split=splitArtistTags(data.positive);
+        if(data.characters.length!==mask.characters.length||(!mask.artist&&split.artist)||(!mask.positive&&split.rest)||
+          (!mask.negative&&data.negative)||data.characters.some((c,i)=>['positive','negative'].some(side=>!mask.characters[i][side]&&c[side])))
+          throw new Error('部分引用请保留原角色槽位，仅编辑已选字段');
+      }else card.selection=quicktagReferenceData(data).selection;
+      card.prompt=quicktagFullData(data);card.currentArtist=data.current_artist||'';
+      card.targets=[];card.adopt={positive:{},negative:{}};card.notice='已编辑本次引用';
+      dialog.close();renderAIReferenceCards();
+    }catch(e){error.textContent=e.message;}
+  };
+  dialog.showModal();input.focus();
+}
+function referenceStyleHits(card,side,settings){
+  const source=card.currentArtist?(side==='positive'?card.currentArtist:''):card.prompt[side];
+  return settings.enabled?filterOutboundText(source,'scene_'+side,settings).protected:[];
+}
+function referenceTarget(owners,id){
+  return {id,coreId:owners[id-1]?.core_id||null};
+}
+function requestsReferenceStyle(instructionText){
+  return instructionText.split(/[，,。；;！\n]/).some(clause=>
+    !/(?:不|别|勿|禁止|保持|保留)[^，。]{0,12}(?:换|改|采用|使用|套用|应用|画风|画师串)|(?:画风|画师串).*不变/.test(clause)&&
+    /(?:换|改成|改用|改为|采用|使用|套用|应用|按参考)[^，。]{0,20}(?:画风|画师串)/.test(clause));
+}
+function adoptStyleHit(card,side,hit,changeStyle){
+  const automatic=changeStyle&&side==='positive'&&/^artist\s*[:：]/i.test(hit.raw);
+  return card.adopt[side][hit.index]??automatic;
+}
+function syncReferenceStyleChoice(){
+  const boxes=$('aiReferenceCards').querySelectorAll('input[data-auto-artist]');
+  if(boxes.length){
+    const requested=requestsReferenceStyle($('chatInput').value);
+    boxes.forEach(box=>{box.checked=requested;});
+  }
+}
+function referenceSnapshot(card,context,draft,settings,instructionText){
+  const full=card.purpose==='full',targets=[],used=new Set(),adopt={positive:[],negative:[]};
+  for(const [i,mask] of card.selection.characters.entries()){
+    const match=card.targets[i];
+    if(!full||!mask.positive&&!mask.negative){targets.push(null);continue;}
+    if(!match||used.has(match.id))throw new Error('请展开引用资料卡，确认每个角色的唯一对应关系');
+    if(match.id>context.character_limit||(context.story&&match.id>draft.characters.length))
+      throw new Error('引用角色超过当前模型或分镜上限，未发送');
+    if(referenceTarget(draft.characters,match.id).coreId!==match.coreId)
+      throw new Error('当前画稿的角色已变化，请重新确认引用角色映射');
+    targets.push(match.id);used.add(match.id);
+  }
+  if(!full){
+    const changeStyle=requestsReferenceStyle(instructionText);
+    for(const side of ['positive','negative'])for(const hit of referenceStyleHits(card,side,settings)){
+      if(adoptStyleHit(card,side,hit,changeStyle))adopt[side].push(hit.index);
+    }
+  }
+  return {...clone(card.prompt),purpose:card.purpose,selection:clone(card.selection),targets,adopt,
+          ...(card.attachment?{image_id:card.attachment.id}:{}),
+          ...(card.currentArtist?{current_artist:card.currentArtist}:{})};
+}
+function renderReferenceChoices(host,card){
+  host.replaceChildren();
+  if(card.purpose==='style'){
+    const settings=effectiveSendFilter(),changeStyle=requestsReferenceStyle($('chatInput').value);
+    for(const side of ['positive','negative'])for(const hit of referenceStyleHits(card,side,settings)){
+      const line=document.createElement('label'),box=document.createElement('input');
+      const automatic=side==='positive'&&/^artist\s*[:：]/i.test(hit.raw);
+      box.type='checkbox';box.checked=adoptStyleHit(card,side,hit,changeStyle);
+      if(automatic&&!Object.hasOwn(card.adopt[side],hit.index))box.dataset.autoArtist='';
+      box.onchange=()=>{delete box.dataset.autoArtist;card.adopt[side][hit.index]=box.checked;};
+      line.append(box,(automatic?'采用画师（随换风指令）：':'采用画风保护项 · '+(side==='positive'?'正面':'负面')+'：')+hit.text);
+      host.append(line);
+    }
+    return;
+  }
+  const draft=currentCoreReviewDraft(),owners=draft.characters;
+  const limit=workflowActive?owners.length:draft.model.startsWith('nai-diffusion-5-')?22:6;
+  const chosen=card.selection.characters.flatMap((mask,i)=>mask.positive||mask.negative?[i]:[]);
+  if(!chosen.length)return;
+  const confirm=document.createElement('button');confirm.type='button';confirm.className='quiet';
+  confirm.textContent='按原编号确认对应';confirm.disabled=chosen.at(-1)>=limit||
+    chosen.filter(i=>i>=owners.length).some((i,n)=>i!==owners.length+n);
+  confirm.onclick=()=>{
+    for(const i of chosen)card.targets[i]=referenceTarget(owners,i+1);
+    renderReferenceChoices(host,card);
+  };
+  host.append(confirm);
+  for(const i of chosen){
+    const row=document.createElement('label'),select=document.createElement('select');
+    select.add(new Option('选择目标角色',''));
+    for(let id=1;id<=Math.min(limit,owners.length+chosen.length);id++)
+      select.add(new Option(id+' · '+(owners[id-1]?.name||'新增角色'),String(id)));
+    if(card.targets[i])select.value=String(card.targets[i].id);
+    select.onchange=()=>{card.targets[i]=select.value?referenceTarget(owners,Number(select.value)):null;};
+    row.append((i+1)+' · '+card.prompt.characters[i].name+' → ',select);host.append(row);
+  }
+}
+async function removeReferenceCard(scope,card,onlyImage){
+  if(!onlyImage){
+    finishReferenceRead(scope,card);
+    const rest=chatReferenceDrafts.get(scope.key).filter(c=>c!==card);
+    if(rest.length)chatReferenceDrafts.set(scope.key,rest);else chatReferenceDrafts.delete(scope.key);
+  }
+  if(card.attachment){
+    const id=card.attachment.id;
+    card.attachment=null;
+    updateAIAttachments(scope,items=>items.filter(a=>a.id!==id));
+    await api.ai_remove_attachment(id,...scope.workspace);
+  }else if(scope.key===quicktagAIScope())renderAIReferenceCards();
+}
+const IMAGE_INFO_INSTRUCTION='按图信息改写：以本轮图片资料为参考，整理完整的画面及各角色正负面提示词，保留有效权重和角色对应关系。遵守当前画稿的锁定与只读规则，不改生成参数。';
+function usesImageInformation(item){
+  return !item.referenceId&&item.image_info&&item.mode!=='original';
+}
+function sendsImagePixels(item){
+  return item.kind==='image'&&(!usesImageInformation(item)||item.mode==='info_image');
+}
+async function removeAIFile(item,scope){
+  try{
+    await api.ai_remove_attachment(item.id,...scope.workspace);
+    updateAIAttachments(scope,items=>items.filter(a=>a.id!==item.id));
+  }catch(error){toast(error.message,true);}
+}
+async function viewImageInfo(item,scope,filtered){
+  const stamp=filtered&&chatEditorStamp();
+  const text=filtered?await api.ai_preview_image_info(item.id,item.mode,...scope.workspace,effectiveSendFilter(),chatContext())
+                     :JSON.stringify(item.image_info,null,2);
+  if(scope.key!==quicktagAIScope()||!aiAttachments.includes(item))return;
+  if(filtered&&stamp!==chatEditorStamp())throw Error('画稿或过滤规则已变化，请重新查看发送内容');
+  $('aiImageInfoTitle').textContent=filtered?'过滤后发送内容':'原图信息 · 参数仅供参考';
+  $('aiImageInfoText').textContent=text;
+  const stage=$('aiImageRewrite'),input=$('chatInput');
+  stage.hidden=!usesImageInformation(item)||!!input.value.trim();
+  stage.onclick=()=>{
+    $('aiImageInfoDialog').close();
+    if(scope.key!==quicktagAIScope()||!aiAttachments.includes(item)||input.value.trim())return;
+    input.value=IMAGE_INFO_INSTRUCTION;input.dispatchEvent(new Event('input',{bubbles:true}));
+    stashChatConversationDraft();input.focus();
+  };
+  $('aiImageInfoDialog').showModal();
+}
+function imageInfoCard(item,scope){
+  const row=document.createElement('article'),info=item.image_info;
+  row.className='ai-reference-card ai-image-card';
+  row.innerHTML='<div class="ai-image-heading"><img alt=""><div><strong></strong><small></small></div>'+
+    '<button class="text-btn" type="button" data-ai-remove aria-label="移除图片资料">×</button></div>';
+  row.querySelector('img').src=item.preview;
+  const remove=row.querySelector('[data-ai-remove]');
+  remove.dataset.aiRemove=item.id;remove.disabled=chatActionsBusy();
+  remove.onclick=()=>removeAIFile(item,scope);
+  if(!info){
+    row.querySelector('strong').textContent=item.name;
+    row.querySelector('small').textContent=item.info_error;
+    return row;
+  }
+  const {model,width,height}=info.parameters;
+  const modelLabel=[...$('model').options].find(o=>o.value===model)?.textContent||model||'模型未记录';
+  row.querySelector('strong').textContent=modelLabel;
+  row.querySelector('strong').title=item.name+' · '+modelLabel;
+  row.querySelector('small').textContent=width+'×'+height+' · '+info.characters.length+' 角色';
+  for(const side of ['positive','negative']){
+    const line=document.createElement('div');line.className='ai-image-summary';
+    const values=[info,...info.characters].map(c=>c[side]).filter(Boolean);
+    line.textContent=(side==='positive'?'正面：':'负面：')+(values.join(' · ')||'未记录');
+    line.title=line.textContent;row.append(line);
+  }
+  const tools=document.createElement('div');tools.className='ai-image-tools';
+  tools.innerHTML='<select aria-label="图片发送模式"><option value="info">仅图片信息</option>'+
+    '<option value="info_image">信息＋净图</option><option value="original">普通附件</option></select>'+
+    '<button class="quiet" type="button" data-image-params title="仅载入已有参数，不改提示词、锁定或张数">载入原图参数</button>'+
+    '<button class="quiet" type="button" data-image-view>查看内容</button>'+
+    '<button class="quiet" type="button" data-image-preview>查看过滤后发送内容</button>';
+  const mode=tools.querySelector('select');
+  mode.value=item.mode;
+  mode.onchange=()=>updateAIAttachments(scope,items=>items.map(a=>a===item?{...a,mode:mode.value}:a));
+  tools.querySelector('[data-image-view]').onclick=()=>viewImageInfo(item,scope,false);
+  tools.querySelector('[data-image-preview]').onclick=()=>viewImageInfo(item,scope,true).catch(e=>toast(e.message,true));
+  tools.querySelector('[data-image-params]').onclick=()=>loadImageParameters(item,scope).catch(e=>toast(e.message,true));
+  for(const control of tools.children)control.disabled=chatActionsBusy();
+  const note=document.createElement('div');note.className='reference-notice';
+  if(sendsImagePixels(item)&&aiOptionsReady()&&aiOptions.image_input===false)
+    note.textContent='当前模型不支持看图，请选「仅图片信息」';
+  else if(item.mode==='original')note.textContent='发送原图，可能包含未过滤的元数据';
+  else if(item.mode==='info_image')note.textContent='附去除元数据的 RGB 净图，参数仅供参考';
+  else note.textContent='仅本轮 · 参数仅供参考，不发原图';
+  row.append(tools,note);
+  return row;
+}
+function renderAIReferenceCards(key=chatPendingRestore?null:aiAttachmentScope().key){
+  const host=$('aiReferenceCards'),cards=chatReferenceDrafts.get(key)||[];
+  const photos=key?aiAttachments.filter(a=>!a.referenceId&&(a.image_info||a.info_error)):[];
+  host.hidden=!cards.length&&!photos.length;host.replaceChildren();
+  for(const item of photos)host.append(imageInfoCard(item,aiAttachmentScope(key)));
+  for(const card of cards){
+    const {scope}=card,row=document.createElement('article');
+    row.className='ai-reference-card';
+    row.innerHTML='<details><summary><strong>引用资料</strong><span></span><small></small></summary>'+
+      '<div class="reference-tools"><select aria-label="引用用途"><option value="style">仅参考画风</option><option value="full">完整改图</option></select>'+
+      '<button type="button" class="quiet" data-ref-copy>复制</button><button type="button" class="quiet" data-ref-edit>编辑全文</button></div>'+
+      '<div class="reference-choices"></div><div class="reference-notice"></div><pre></pre></details>'+
+      '<button type="button" class="text-btn" data-ref-remove aria-label="移除引用资料卡">×</button>';
+    const details=row.querySelector('details'),summary=row.querySelector('summary'),tools=row.querySelector('.reference-tools');
+    const choices=row.querySelector('.reference-choices'),purpose=tools.querySelector('select');
+    summary.querySelector('span').textContent=card.title;summary.title=card.title;
+    const image=card.pending?'例图仍在读取':card.attachment?'图＋词':card.imageNotice?'例图不可用':'仅词';
+    summary.querySelector('small').textContent=(card.purpose==='style'?'画风':'改图')+' · '+image;
+    if(card.attachment){
+      const thumb=document.createElement('img');thumb.alt='例图';thumb.src=card.attachment.preview;
+      summary.prepend(thumb);
+      const drop=document.createElement('button');drop.type='button';drop.className='quiet';drop.textContent='移除例图';
+      drop.onclick=()=>removeReferenceCard(scope,card,true).catch(e=>toast(e.message,true));tools.append(drop);
+    }
+    purpose.value=card.purpose;
+    purpose.onchange=()=>{card.purpose=purpose.value;card.open=true;renderAIReferenceCards();};
+    row.querySelector('[data-ref-copy]').onclick=()=>copyText(referenceCardText(card));
+    row.querySelector('[data-ref-edit]').onclick=()=>editReferenceCard(card,scope);
+    row.querySelector('[data-ref-remove]').onclick=()=>removeReferenceCard(scope,card,false).catch(e=>toast(e.message,true));
+    row.querySelector('.reference-notice').textContent=[card.notice,card.imageNotice,
+      card.attachment&&aiOptionsReady()&&aiOptions.image_input===false&&'当前模型不支持图片，请切换模型或移除例图'].filter(Boolean).join('；');
+    row.querySelector('pre').textContent=referenceCardText(card);
+    details.open=card.open;
+    if(details.open)renderReferenceChoices(choices,card);
+    details.ontoggle=()=>{
+      if(!details.isConnected)return;
+      card.open=details.open;
+      if(card.open)renderReferenceChoices(choices,card);
+    };
+    host.append(row);
+  }
+}
+function renderAIAttachments(key){
+  const files=aiAttachments.filter(item=>!item.referenceId&&!item.image_info&&!item.info_error);
+  const list=$('aiAttachments');list.replaceChildren();list.hidden=!files.length;
+  const compact=$('conciseAttachments');compact.replaceChildren();compact.hidden=!files.length;
+  for(const item of files){
     const chip=document.createElement('div');chip.className='ai-attachment';
     if(item.kind==='image'){const img=document.createElement('img');img.src=item.preview;img.alt='';chip.append(img);}
     const name=document.createElement('span');name.textContent=item.name;name.title=item.name;chip.append(name);
     const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','移除 '+item.name);
-    remove.dataset.aiRemove=item.id;remove.disabled=chatBusy;remove.onclick=async()=>{
-      const scope=aiAttachmentScope();
-      await api.ai_remove_attachment(item.id);updateAIAttachments(scope,items=>items.filter(a=>a.id!==item.id));
-    };chip.append(remove);list.append(chip);
+    const scope=aiAttachmentScope(key);
+    remove.dataset.aiRemove=item.id;remove.disabled=chatActionsBusy();remove.onclick=()=>removeAIFile(item,scope);
+    chip.append(remove);list.append(chip);
+    const copy=chip.cloneNode(true);copy.querySelector('button').onclick=remove.onclick;compact.append(copy);
   }
-  if(aiOptionsReady()&&aiOptions.image_input===false&&aiAttachments.some(item=>item.kind==='image')){
-    const notice=document.createElement('small');notice.textContent='当前模型不支持图片，请换看图模型或移除图片；附件已保留';list.append(notice);
+  if(aiOptionsReady()&&aiOptions.image_input===false&&files.some(item=>item.kind==='image')){
+    const notice=document.createElement('small');notice.textContent='当前模型不支持图片，请换看图模型或移除图片；附件已保留';list.append(notice);compact.append(notice.cloneNode(true));
   }
+  renderAIReferenceCards(key);
+  syncV2AIComposer();
 }
-function aiAttachmentScope(){
-  const workspace=currentAIWorkspace(),pid=currentAI(),cid=chatConversations.active;
-  return {workspace,pid,cid,revision:aiWorkspaceRevision,key:chatDraftKey(workspace,pid,cid)};
+function aiAttachmentScope(key=chatDraftKey(currentAIWorkspace(),currentAI(),chatConversations.active)){
+  const workspace=JSON.parse(key);
+  return {workspace,revision:aiWorkspaceRevision,key};
 }
 function updateAIAttachments(scope,update){
-  const visible=currentAIWorkspace()===scope.workspace&&currentAI()===scope.pid&&chatConversations.active===scope.cid;
+  const visible=!chatPendingRestore&&aiAttachmentScope().key===scope.key;
   const items=update(visible?aiAttachments:chatAttachmentDrafts.get(scope.key)||[]);
   chatAttachmentDrafts.set(scope.key,[...items]);
   if(visible){aiAttachments=items;renderAIAttachments();}
@@ -389,7 +684,7 @@ async function importAIFiles(files,scope){
   for(const file of files){
     if(file.size>20*1024*1024)throw new Error(file.name+' 超过 20 MB');
     const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
-    const attachment=await api.ai_import_attachment_bytes(file.name,encoded,scope.workspace);
+    const attachment=await api.ai_import_attachment_bytes(file.name,encoded,...scope.workspace);
     updateAIAttachments(scope,items=>[...items,attachment]);
   }
 }
@@ -399,12 +694,17 @@ async function addAIFiles(files){
   chatBusy=true;renderChatState(chatState);
   try {
     await importAIFiles(files,scope);
-  } finally {if(isAIWorkspaceCurrent(scope.workspace,scope.revision)){chatBusy=false;renderChatState(chatState);}}
+  } finally {if(isAIWorkspaceCurrent(scope.workspace[0],scope.revision)){chatBusy=false;renderChatState(chatState);}}
 }
 function appendHistoryAttachments(article,item){
   if(!item.attachments?.length)return;
   const list=document.createElement('div');list.className='chat-file-list';
   for(const a of item.attachments){
+    if(a.kind==='reference'){
+      const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
+      summary.textContent=a.name+' · '+(a.reference.purpose==='style'?'仅参考画风':'完整改图');
+      pre.textContent=JSON.stringify(a.reference,null,2);details.append(summary,pre);list.append(details);continue;
+    }
     const chip=document.createElement('span');chip.className='chat-file';
     if(a.kind==='image'){const img=document.createElement('img');img.src=a.preview;img.alt='';chip.append(img);}
     chip.append(document.createTextNode(a.name));list.append(chip);
@@ -753,6 +1053,8 @@ async function runAIPaste(mode='normal'){
   }
 }
 async function bindAIIntegrations(deferConversations=false){
+  // Reverse and sequence tools also insert before the input during startup.
+  $('chatInput').before($('conciseAttachments'),$('aiReferenceCards'));
   aiSelecting=true;renderChatState(chatState);
   try {
     aiState=await api.ai_state();aiState.active=aiWorkspaceStates.get(currentAIWorkspace()).active;bindAIFilter();
@@ -767,7 +1069,7 @@ async function bindAIIntegrations(deferConversations=false){
     }
     selectAI(value).catch(e=>chatStatus(e.message,true));
   };
-  $('aiSettings').onclick=()=>{editAIConnection(currentAI()==='chatgpt'?'':currentAI());$('aiSettingsDialog').showModal();};
+  $('aiSettings').onclick=()=>{editAIConnection(['chatgpt','local_codex'].includes(currentAI())?'':currentAI());$('aiSettingsDialog').showModal();};
   $('aiConnectionList').onclick=e=>{const b=e.target.closest('[data-ai-edit]');if(b)editAIConnection(b.dataset.aiEdit);};
   $('aiConfigProvider').onchange=()=>applyAIConfigTemplate($('aiConfigProvider').value);
   $('aiConnectionTemplates').onclick=e=>{
@@ -810,13 +1112,13 @@ async function bindAIIntegrations(deferConversations=false){
   $('apiModel').onchange=()=>chooseAPIModel($('apiModel').value);
   $('apiModelPicker').onchange=()=>chooseAPIModel($('apiModelPicker').value);
   renderAPIModelPicker();
-  $('aiAttach').onclick=async()=>{
+  $('conciseAttach').onclick=$('aiAttach').onclick=async()=>{
     if(chatActionsBusy())return;
     const scope=aiAttachmentScope();
     chatBusy=true;renderChatState(chatState);
-    try{const attachments=await api.ai_import_attachments(scope.workspace);updateAIAttachments(scope,items=>[...items,...attachments]);}
+    try{const attachments=await api.ai_import_attachments(...scope.workspace);updateAIAttachments(scope,items=>[...items,...attachments]);}
     catch(error){chatStatus(error.message||String(error),true);}
-    finally{if(isAIWorkspaceCurrent(scope.workspace,scope.revision)){chatBusy=false;renderChatState(chatState);}}
+    finally{if(isAIWorkspaceCurrent(scope.workspace[0],scope.revision)){chatBusy=false;renderChatState(chatState);}}
   };
   const panel=$('chatPanel');
   for(const type of ['dragenter','dragover'])panel.addEventListener(type,e=>{if(!e.dataTransfer.types.includes('Files'))return;e.preventDefault();e.stopPropagation();panel.classList.add('file-drag');});

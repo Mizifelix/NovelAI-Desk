@@ -36,7 +36,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.84-public.1'
+VERSION = '2.0.95-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -98,18 +98,23 @@ def read_metadata(data):
         im.load()
         meta = {k: im.info[k] for k in ('Description', 'Comment', 'Software', 'Source', 'Title', 'Generation time') if k in im.info}
         desk = json.loads(im.info['NovelAI Desk']) if 'NovelAI Desk' in im.info else None
+        if 'NovelAI Desk' in im.info and not isinstance(desk, dict):
+            raise ValueError('Desk 快照格式无效')
         if 'Comment' not in meta and im.format == 'WEBP':
             exif = im.getexif()
             meta['Description'] = exif.get(270, '')
             meta['Source'] = exif.get(305, '')
-            comment = exif.get_ifd(ExifTags.IFD.Exif).get(37510, '')
+            comment = exif.get_ifd(ExifTags.IFD.Exif).get(37510, exif.get(37510, ''))
             if isinstance(comment, bytes):
                 if comment.startswith(b'UNICODE\x00'):
-                    comment = comment[8:].decode('utf-16')
+                    # EXIF Unicode may omit the BOM. A JSON opening brace or
+                    # leading whitespace starts with a zero byte in UTF-16BE.
+                    text = comment[8:]
+                    comment = text.decode('utf-16-be' if text.startswith(b'\x00') else 'utf-16')
                 else:
                     comment = comment.removeprefix(b'ASCII\x00\x00\x00').decode('utf-8')
             if comment:
-                meta['Comment'] = comment
+                meta['Comment'] = comment.rstrip('\x00')
         if 'Comment' not in meta and 'A' in im.getbands():
             alpha = im.getchannel('A').transpose(Image.Transpose.TRANSPOSE).tobytes()
 
@@ -119,9 +124,18 @@ def read_metadata(data):
                 return bytes(sum((alpha[(start + i) * 8 + j] & 1) << (7 - j)
                                  for j in range(8)) for i in range(count))
 
-            if len(alpha) >= 152 and unpack(0, 15) == b'stealth_pngcomp':
-                length = int.from_bytes(unpack(15, 4), 'big') // 8
-                meta = json.loads(gzip.decompress(unpack(19, length)))
+            if len(alpha) >= 120 and unpack(0, 15) == b'stealth_pngcomp':
+                bits = int.from_bytes(unpack(15, 4), 'big')
+                if not bits or bits % 8:
+                    raise ValueError('图片元数据长度无效')
+                length = bits // 8
+                with gzip.GzipFile(fileobj=io.BytesIO(unpack(19, length))) as stream:
+                    raw = stream.read(4 * 1024 * 1024 + 1)
+                if len(raw) > 4 * 1024 * 1024:
+                    raise ValueError('图片元数据超过 4 MB')
+                meta = json.loads(raw)
+                if 'Comment' not in meta and ('prompt' in meta or 'v4_prompt' in meta or 'v4_negative_prompt' in meta):
+                    meta = {'Comment': meta}
         comment = meta.get('Comment', {})
         if isinstance(comment, str):
             try:
@@ -156,17 +170,21 @@ def draft_from_metadata(meta, size):
         draft['model'] = normalize_model_id(model)
     elif 'V5' in meta.get('Source', ''):
         draft['model'] = 'nai-diffusion-5-full'
-    if 'v4_prompt' in c:
-        cap = c['v4_prompt']['caption']
-        draft['positive'] = cap['base_caption']
-        negatives = c.get('v4_negative_prompt', {}).get('caption', {})
+    if 'v4_prompt' in c or 'v4_negative_prompt' in c:
+        cap = c['v4_prompt']['caption'] if c.get('v4_prompt') is not None else {}
+        draft['positive'] = cap.get('base_caption', draft['positive'])
+        negatives = c['v4_negative_prompt']['caption'] if c.get('v4_negative_prompt') is not None else {}
         draft['negative'] = negatives.get('base_caption', draft['negative'])
-        nc = negatives.get('char_captions', [])
-        for i, ch in enumerate(cap['char_captions']):
+        pc, nc = cap.get('char_captions', []), negatives.get('char_captions', [])
+        if not isinstance(pc, list) or not isinstance(nc, list):
+            raise ValueError('图片角色提示词须为列表')
+        for i in range(max(len(pc), len(nc))):
+            ch = pc[i] if i < len(pc) and pc[i] is not None else {}
+            neg = nc[i] if i < len(nc) and nc[i] is not None else {}
             draft['characters'].append({
-                'name': f'角色 {i + 1}', 'positive': ch['char_caption'],
-                'negative': nc[i]['char_caption'] if i < len(nc) else '',
-                'centers': ch.get('centers', [{'x': .5, 'y': .5}]),
+                'name': f'角色 {i + 1}', 'positive': ch.get('char_caption', ''),
+                'negative': neg.get('char_caption', ''),
+                'centers': ch.get('centers', neg.get('centers', [{'x': .5, 'y': .5}])),
             })
     return draft
 
@@ -1128,10 +1146,12 @@ class Workflows:
             scene['status'] = 'ready'
             return self.write(project)
 
-    def finish(self, pid, scene_id):
+    def finish(self, pid, scene_id, image_id=None):
         with self.store.lock:
             project = self.get(pid)
             scene = next(scene for scene in project['scenes'] if scene['id'] == scene_id)
+            if image_id is not None and scene['image_id'] != image_id:
+                raise ValueError('本镜图片已更换，请确认后再定稿')
             self.require_image(scene['image_id'])
             scene['status'] = 'done'
             return self.write(project)
@@ -1343,11 +1363,11 @@ class Api:
     def continuous_run(self, run_id):
         return self._continuous.run_details(run_id)
 
-    def ai_workspace_state(self, workspace_id):
-        return self._ai.workspace_state(workspace_id)
+    def ai_workspace_state(self, workspace_id, follow_model=False):
+        return self._ai.workspace_state(workspace_id, follow_model=follow_model)
 
-    def save_ai_workspace(self, workspace_id, state):
-        return self._ai.save_workspace(workspace_id, state)
+    def save_ai_workspace(self, workspace_id, state, remember=True):
+        return self._ai.save_workspace(workspace_id, state, remember)
 
     def ai_quick_tools(self):
         from ai_shortcuts import read
@@ -1542,8 +1562,9 @@ class Api:
         return self.ai_prompt_budget(draft)
 
     def ai_ask(self, pid, message, model, context, reasoning, attachment_ids, request_id,
-               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None, reverse_images=None, skills=None):
-        from ai_attachments import decode_attachment, MAX_BYTES, MAX_TOTAL
+               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None, reverse_images=None, skills=None, references=None, image_modes=None):
+        from ai_attachments import decode_attachment, reference_attachments, MAX_BYTES, MAX_TOTAL
+        from send_filter_settings import reference_protection
         from prompt_core import compose_prompt_cores
         if not isinstance(context, dict):
             raise ValueError('当前编辑上下文无效')
@@ -1560,7 +1581,10 @@ class Api:
         allow_empty = has_outbound_protection(compose_prompt_cores(budget_draft), send_filter)
         budget_draft = filter_outbound_draft(budget_draft, send_filter)
         context = {**context, 'token_budget': {**self.ai_prompt_budget(budget_draft), 'advanced_prompts_enabled': enabled}}
-        attachments = list(self._attachments.resolve(attachment_ids))
+        owner = workspace_id, pid, conversation_id
+        attachments = self._attachments.resolve(attachment_ids, *owner, image_modes)
+        if any(a['kind'] == 'image' for a in attachments) and self._ai.image_input_support(pid, model, chatgpt_profile_id) is False:
+            raise ValueError('当前模型不支持图片，请切换为仅图片信息或移除图片')
         if reverse_images is not None:
             from image_prompt_reverse import prepare_request
             if current_image_id is not None:
@@ -1586,12 +1610,38 @@ class Api:
             reference.update(id='current-image:' + current_image_id, name='当前图片：' + row['title'])
             attachments.append(reference)
             context['reference_image'] = {'id': current_image_id, 'name': row['title']}
-        if len(attachments) > 8 or sum(item['size'] for item in attachments) > MAX_TOTAL:
+        cards = reference_attachments(references, context['character_limit']) if references is not None else []
+        protection = reference_protection(cards, references, send_filter) if cards else []
+        if sum(not item.get('with_image') for item in attachments) > 8 or sum(item['size'] for item in attachments + cards) > MAX_TOTAL:
             raise ValueError('当前图片与附件合计最多 8 个、32 MB')
+        # Keep each example immediately after its card, even if two reads finished out of order.
+        if cards:
+            examples = {item['id']: item for item in attachments
+                        if item['kind'] == 'image' and item['id'] in attachment_ids and not item.get('turn_only')}
+            for source, card in zip(references, cards):
+                attachments.append(card)
+                if 'image_id' in source:
+                    aid = source['image_id']
+                    if not isinstance(aid, str) or aid not in examples:
+                        raise ValueError('引用资料的例图缺失或重复，请重新添加或移除例图')
+                    example = examples.pop(aid)
+                    attachments.remove(example)
+                    attachments.append(example)
+                    card['with_image'] = True
+        allow_empty |= any(item['positive'] or item['negative'] for item in protection)
         from ai_skills import normalize_selection
         skills = normalize_selection([] if skills is None else skills, self._store)
-        reply = self._ai.ask(pid,message,model,context,reasoning,attachments,request_id,send_filter,allow_empty,conversation_id,chatgpt_profile_id,workspace_id,skills)
-        self._attachments.consumed(attachment_ids)
+
+        def check_closing():
+            if self._research_closing:
+                raise ValueError('软件正在退出，本机 Codex 已停止')
+
+        with self._attachments.sending(attachment_ids, *owner):
+            reply = self._ai.ask(pid, message, model, context, reasoning, attachments, request_id, send_filter,
+                                 allow_empty, conversation_id, chatgpt_profile_id, workspace_id, skills,
+                                 cancel_check=check_closing)
+        if cards:
+            reply['reference_protection'] = protection
         return reply
 
     def image_reverse_state(self, image_id):
@@ -1609,6 +1659,10 @@ class Api:
     def reverse_research_run(self, image_id, example_id, result_id, version, goal, online, selection, settings):
         from image_prompt_reverse import run_research
         return run_research(self, image_id, example_id, result_id, version, goal, online, selection, settings)
+
+    def reverse_research_edit(self, image_id, example_id, version, prompt, window_id):
+        from image_prompt_reverse import edit_study
+        return edit_study(self._store, image_id, example_id, version, prompt, window_id)
 
     def reverse_trial_generate(self, image_id, example_id, version, frame, max_cost, settings, request_id):
         from image_prompt_reverse import _study_source, _save_study, research_folder, link_trial
@@ -1638,6 +1692,12 @@ class Api:
 
     def reverse_auto_generate(self, job_id, frame, request_id):
         return self._research_jobs[job_id].step('generate', frame, request_id)
+
+    def reverse_auto_steer(self, job_id, goal, saved_styles):
+        job = self._research_jobs.get(job_id)
+        if job is None:
+            raise ValueError('任务已结束，可用新方向再启动')
+        return job.steer(goal, saved_styles)
 
     def reverse_auto_stop(self, job_id):
         job = self._research_jobs.get(job_id)
@@ -2005,7 +2065,7 @@ class Api:
     def ai_filter(self, pid, items, model, reasoning, request_id, chatgpt_profile_id=None, workspace_id=None):
         return self._ai.filter_tags(pid,items,model,reasoning,request_id,chatgpt_profile_id,workspace_id)
 
-    def ai_import_attachments(self, workspace_id=None):
+    def ai_import_attachments(self, workspace_id, pid, conversation_id):
         import webview
         paths = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
                     file_types=('参考文件 (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.txt;*.md;*.json;*.csv;*.pdf;*.docx;*.yaml;*.yml)',))
@@ -2018,20 +2078,35 @@ class Api:
                 from ai_attachments import MAX_BYTES
                 if file.stat().st_size > MAX_BYTES:
                     raise ValueError(file.name+' 超过 20 MB')
-                result.append(self._attachments.add(file.name,file.read_bytes(),workspace_id))
+                result.append(self._attachments.add(file.name, file.read_bytes(), workspace_id, pid, conversation_id))
             return result
         except Exception:
             for item in result:
-                self._attachments.remove(item['id'])
+                self._attachments.remove(item['id'], workspace_id, pid, conversation_id)
             raise
 
-    def ai_import_attachment_bytes(self, name, encoded, workspace_id=None):
+    def ai_import_attachment_bytes(self, name, encoded, workspace_id, pid, conversation_id):
         if not isinstance(encoded,str) or len(encoded)>28*1024*1024:
             raise ValueError('附件超过 20 MB')
-        return self._attachments.add(name,base64.b64decode(encoded,validate=True),workspace_id)
+        return self._attachments.add(name, base64.b64decode(encoded, validate=True), workspace_id, pid, conversation_id)
 
-    def ai_remove_attachment(self, aid):
-        return self._attachments.remove(aid)
+    def ai_remove_attachment(self, aid, workspace_id, pid, conversation_id):
+        return self._attachments.remove(aid, workspace_id, pid, conversation_id)
+
+    def ai_pending_attachment_ids(self, workspace_id, pid, conversation_id):
+        return self._attachments.available(workspace_id, pid, conversation_id)
+
+    def ai_preview_image_info(self, aid, mode, workspace_id, pid, conversation_id, settings, context):
+        from ai_attachments import content_blocks
+        from send_filter_settings import filter_outbound_history, prepare_outbound_payload
+        items = self._attachments.resolve([aid], workspace_id, pid, conversation_id, {aid: mode})
+        if mode == 'original':
+            return '普通附件会发送原图，文件内可能包含未过滤的元数据。'
+        history = [{'role': 'user', 'content': '', 'attachments': items}]
+        checked = filter_outbound_history(history, settings, context)[0]
+        blocks = content_blocks('', checked['attachments'], 'responses')
+        payload, _ = prepare_outbound_payload({'input': [{'role': 'user', 'content': blocks}]}, settings)
+        return payload['input'][0]['content'][1]['text']
 
     def prompt_chunks(self):
         from prompt_chunks import EMPTY_LIBRARY
@@ -2083,8 +2158,8 @@ class Api:
     def use_workflow_image(self, pid, scene_id, image_id):
         return self._workflows.attach(pid, scene_id, [image_id])
 
-    def finish_workflow_scene(self, pid, scene_id):
-        return self._workflows.finish(pid, scene_id)
+    def finish_workflow_scene(self, pid, scene_id, image_id=None):
+        return self._workflows.finish(pid, scene_id, image_id)
 
     def set_workflow_mode(self, active, pid):
         if pid is not None:
@@ -2253,7 +2328,12 @@ class Api:
             raise ValueError('AI 填入目标无效')
         with self._store.lock:
             if target['kind'] == 'image':
-                from image_prompt_versions import apply
+                from image_prompt_versions import apply, current as current_image
+                if plan.get('image_information') and 'prompt_version' in target['draft']:
+                    if not self._store.run('SELECT id FROM images WHERE id=?', (target['image_id'],)):
+                        return False
+                    if current_image(self._store, target['image_id'])['prompt_version'] != target['draft']['prompt_version']:
+                        return False
                 return apply(self._store, target, plan, self.checkpoint)
             if target['kind'] == 'workflow':
                 rows = self._store.run('SELECT payload FROM workflows WHERE id=?', (target['project_id'],))
@@ -2311,6 +2391,9 @@ class Api:
                 from image_prompt_versions import current
                 draft = current(self._store, target['image_id'])
                 if draft['prompt_version'] != 'ai':
+                    return None
+                if (plan.get('image_information') and 'prompt_revision' in target['draft']
+                        and draft['prompt_revision'] != target['draft']['prompt_revision'] + 1):
                     return None
             elif target['kind'] == 'workflow':
                 rows = self._store.run('SELECT payload FROM workflows WHERE id=?', (target['project_id'],))
@@ -3112,8 +3195,8 @@ class Api:
     def artist_styles(self):
         return self._artist_styles().list()
 
-    def artist_save_quicktag(self, url):
-        return self._quicktag_save(url)
+    def artist_save_quicktag(self, url, only_artist=False):
+        return self._quicktag_save(url, only_artist)
 
     def artist_categories(self):
         from artist_sections import CATEGORIES
@@ -3124,6 +3207,12 @@ class Api:
         if getattr(self, '_quicktag', None) is None:
             self._quicktag = QuickTagCatalog(self._store.root)
         return self._artist_styles().classify_saved(self._quicktag)
+
+    def artist_sync_site_prompts(self, refresh=False):
+        from quicktag import QuickTagCatalog
+        if getattr(self, '_quicktag', None) is None:
+            self._quicktag = QuickTagCatalog(self._store.root)
+        return self._artist_styles().sync_site_prompts(self._quicktag, refresh)
 
     def artist_style_example(self, sid):
         return self._artist_styles().example(sid)
@@ -3228,51 +3317,90 @@ class Api:
                 raise
             return None, '例图需要网站访问权限；完整提示词已保留，未下载例图。'
 
-    def _quicktag_save(self, url):
-        from prompt_bundle import prompt_bundle
+    def _quicktag_save(self, url, only_artist=False):
+        from prompt_bundle import artist_tags, prompt_bundle
         from artist_sections import CATEGORIES
         entry = self._quicktag_entry(url)
         bundle = prompt_bundle(entry)
         artists = self._artist_styles()
-        existing = artists.find_source(entry['filename'])
-        image_notice = ''
-        if existing and existing.get('prompt_data') and artists.has_example(existing['id']):
-            status = 'exists'
-            category = existing['category']
-        else:
-            value = {'id': existing['id'] if existing else '', 'name': existing['name'] if existing else entry['title'][:80],
-                     'text': existing['text'] if existing else entry['positive'] or '（完整提示词）',
-                     'source': entry['filename'], 'image': 'keep',
-                     'prompt_data': existing['prompt_data'] if existing and existing.get('prompt_data') else bundle}
-            data = None
-            if not existing or not artists.has_example(existing['id']):
-                data, image_notice = self._quicktag_image(url)
-                if data is not None:
-                    value['image'] = 'replace'
+        artists.sync_site_prompts(self._quicktag, legacy_source=entry['filename'])
+        key = entry['source_key']
+        existing = artists.find_source(key, full=not only_artist)
+        data, image_notice = None, ''
+        if not existing or not (existing['has_example'] or existing.get('image_removed')):
+            data, image_notice = self._quicktag_image(url)
+        value = {'name': entry['title'][:80], 'source': entry['filename'], 'source_key': key,
+                 'source_restricted': entry['source_restricted'], 'image': 'replace' if data else 'keep',
+                 'text': artist_tags(entry['positive']) if only_artist else entry['positive'].strip() or '（完整提示词）',
+                 'ai_reference' if only_artist else 'prompt_data': bundle}
+        section = entry['section']
+        if only_artist and section['category'].startswith('v5_') and not entry['source_restricted']:
+            section = {**section, 'category': 'v5_artist'}
+        with artists.lock:
             saved = artists.save(value, data)
-            category = artists.set_section(saved['id'], entry['section'])['category']
-            status = 'updated' if existing else 'saved'
+            category = artists.set_section(saved['id'], section)['category']
+        status = 'saved' if not existing else 'updated' if data else 'exists'
         try:
             self._window.evaluate_js("typeof loadArtistStyles==='function'&&loadArtistStyles()")
         except Exception:
             pass
-        return {'status': status, 'id': existing['id'] if existing else saved['id'], 'name': entry['title'],
+        return {'status': status, 'id': saved['id'], 'source_key': key, 'name': entry['title'][:80],
                 'text': image_notice, 'category': dict(CATEGORIES)[category], 'category_id': category}
 
     def _quicktag_import(self, url):
         return self._quicktag_save(url)
 
-    def _quicktag_send(self, url):
+    def _quicktag_send(self, url, to_ai=False):
+        from quicktag import ai_example_copy
+        from PIL.Image import DecompressionBombError
+        if to_ai:
+            # Only the local window receives the draft key; never expose it to the website.
+            scope = self._window.evaluate_js("typeof quicktagAIScope==='function' && quicktagAIScope()")
+            if not scope:
+                return {'status': 'switched'}
         entry = self._quicktag_entry(url)
-        data, entry['image_notice'] = self._quicktag_image(url)
-        entry['image'] = data_url(data, 'image/jpeg' if entry['filename'].lower().endswith(('.jpg', '.jpeg')) else 'image/webp' if entry['filename'].lower().endswith('.webp') else 'image/png') if data is not None else None
-        self._window.evaluate_js('typeof receiveQuickTagEntry===\'function\'&&receiveQuickTagEntry(' + json.dumps(entry, ensure_ascii=False) + ')')
+        try:
+            data, entry['image_notice'] = self._quicktag_image(url)
+        except (OSError, ValueError) as error:
+            if not to_ai:
+                raise
+            data = None
+            entry['image_notice'] = f'例图读取失败（{type(error).__name__}），已保留完整提示词。'
+        clean = None
+        if data:
+            try:
+                clean = ai_example_copy(data)
+            except (OSError, ValueError, DecompressionBombError) as error:
+                entry['image_notice'] = f'例图无法用于 AI：{error}'
+        status = 'sent'
+        if to_ai:
+            # Commit only a public attachment handle to the bound conversation. Never report
+            # success while a later FileReader or attachment-size check could still fail.
+            entry['attachment'] = None
+            if clean:
+                try:
+                    entry['attachment'] = self._attachments.add('法典例图.jpg', clean, *json.loads(scope))
+                except ValueError as error:
+                    entry['image_notice'] = str(error)
+            transferred = False
+            try:
+                transferred = self._window.evaluate_js('receiveQuickTagForAI(' + json.dumps(entry) + ',' + json.dumps(scope) + ')')
+            finally:
+                if not transferred and entry['attachment']:
+                    self._attachments.remove(entry['attachment']['id'], *json.loads(scope))
+            if not transferred:
+                return {'status': 'switched', 'title': entry['title']}
+            status = 'with_image' if entry['attachment'] else 'text_only'
+        else:
+            entry['image'] = data_url(data, 'image/jpeg' if entry['filename'].lower().endswith(('.jpg', '.jpeg')) else 'image/webp' if entry['filename'].lower().endswith('.webp') else 'image/png') if data is not None else None
+            entry['ai_image'] = data_url(clean, 'image/jpeg') if clean else None
+            self._window.evaluate_js('typeof receiveQuickTagEntry===\'function\'&&receiveQuickTagEntry(' + json.dumps(entry, ensure_ascii=False) + ')')
         try:
             self._window.restore()
             self._window.show()
         except Exception:
             pass
-        return {'status': 'sent', 'title': entry['title']}
+        return {'status': status, 'title': entry['title'], 'image_notice': entry['image_notice']}
 
     def artist_style_delete(self, sid):
         return self._artist_styles().delete(sid)
@@ -3321,7 +3449,18 @@ class Api:
         if not paths:
             return []
         folder = self._store.get('archive_folder', None)
-        return [self._store.archive(Path(p).read_bytes(), Path(p).stem, folder=folder) for p in paths]
+        ids = []
+        total = len(paths)
+        for index, path in enumerate(map(Path, paths), 1):
+            try:
+                if total > 1:
+                    self._window.evaluate_js(f'showImageImportProgress({index}, {total})')
+                ids.append(self._store.archive(path.read_bytes(), path.stem, folder=folder))
+            except Exception as error:
+                if total == 1:
+                    raise
+                raise ValueError(f'已导入 {len(ids)} 张，文件「{path.name}」导入失败：{error}，未处理 {total - index} 张') from error
+        return ids
 
     def import_bytes(self, filename, encoded):
         data = base64.b64decode(encoded, validate=True)
@@ -3495,7 +3634,7 @@ class Api:
     def generate(self, draft, max_cost=0, send_filter=None, destination=None, request_id=None, source_image_id=None, character_sort=None):
         return self._generate(draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort)
 
-    def _generate(self, draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort, expected_token=None, *, research=False, before_send=None):
+    def _generate(self, draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort, expected_token=None, *, research=False, before_send=None, check_job=None):
         from image_lineage import capture_parent
         parent_id = capture_parent(self._store, source_image_id)
         character_sort = copy.deepcopy(character_sort)
@@ -3522,20 +3661,38 @@ class Api:
                 raise ValueError('工作流提交内容已变化，请重新载入当前分镜')
         token = self._token()
         if expected_token is not None and token != expected_token:
-            raise ValueError('NovelAI 账号已改变，自动研究已停止')
+            raise ValueError('NovelAI 账号已改变，自动研究已停止，请重新确认')
         request_id = request_id or secrets.token_hex(16)
+
+        def check_research():
+            if check_job is not None:
+                check_job()
+            elif self._research_closing:
+                raise ValueError('软件正在退出，未提交生图')
+            elif self._token() != token:
+                raise ValueError('NovelAI 账号已改变，未提交试生成，请重新确认')
+
         def execute():
+            # Re-entered after every queue wait, including a generation-lock retry.
+            if research:
+                check_research()
             quote = self.quote_cost(dict(draft, count=1), True, token)
+            if research:
+                check_research()
             if not quote['affordable']:
                 return {'status': 'insufficient', 'quote': quote}
             if quote['per_image'] > max_cost:
                 return {'status': 'approval_required', 'quote': quote}
-            if (research and self._research_closing) or self._generation_queue.cancel_requested(request_id):
+            if self._generation_queue.cancel_requested(request_id):
                 return {'status': 'cancelled'}
             if before_send is None:
                 self.checkpoint(draft, '生成前')
             else:
                 before_send(draft)
+            if research:
+                if self._generation_queue.cancel_requested(request_id):
+                    return {'status': 'cancelled'}
+                check_research()
             raw = self._request('https://image.novelai.net/ai/generate-image', request, token)
             snapshot = copy.deepcopy(draft)
             snapshot['core_layout_version'] = 1
@@ -3581,7 +3738,7 @@ class Api:
 
 
 class QuickTagBridge:
-    """法典窗口仅暴露完整导入/收藏、来源、词条读取与送到画稿，不暴露其他接口。"""
+    """法典窗口仅暴露导入、收藏、来源、词条读取、送到画稿或追加到助手草稿，不允许自动发送。"""
 
     def __init__(self, api):
         self._api = api
@@ -3597,6 +3754,9 @@ class QuickTagBridge:
 
     def saved_sources(self):
         return self._api._artist_styles().sources()
+
+    def send_ai(self, image_url):
+        return self._api._quicktag_send(image_url, to_ai=True)
 
     def send_entry(self, image_url):
         return self._api._quicktag_send(image_url)
@@ -3631,6 +3791,7 @@ def main():
                                         background_color='#f3f1ec', text_select=True)
     closing = False
     def finish_close():
+        from ai_providers import wait_for_codex
         api._research_closing = True
         for job in tuple(api._research_jobs.values()):
             job.stopped = True
@@ -3638,6 +3799,7 @@ def main():
         api._window.evaluate_js("typeof draft === 'undefined' ? null : flush()")
         api._generation_queue.wait_idle()
         api._wait_generated_character_sorts()
+        wait_for_codex()
         api._window.events.closing -= save_on_close
         api._window.destroy()
     def save_on_close():

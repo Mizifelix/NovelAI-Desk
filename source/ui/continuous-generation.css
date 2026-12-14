@@ -12,6 +12,12 @@
 .continuous-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding-top:9px;min-width:0}
 .continuous-next{min-width:0;padding-inline-start:8px;border-inline-start:2px solid var(--accent);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .continuous-next:empty{display:none}
+.sequence-ai{min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--field)}
+.sequence-ai summary{cursor:pointer;padding:7px 9px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.sequence-ai-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:7px;padding:2px 9px 9px;align-items:end}
+.sequence-ai-fields label:not([hidden]){display:grid;gap:3px;font-size:11.5px;color:var(--muted);min-width:0}
+.sequence-ai-fields select,.sequence-ai-fields button{min-width:0;width:100%;font-size:12px;height:32px}
+.sequence-ai+small{overflow-wrap:anywhere}
 .continuous-fields>label{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-width:0;font-size:11.5px;color:var(--muted)}
 .novel-label-row{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .continuous-fields textarea{width:100%;min-height:54px;resize:vertical;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--field);color:var(--text);font-size:12px;line-height:1.5}

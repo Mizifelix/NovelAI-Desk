@@ -1,5 +1,6 @@
 import copy
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,11 +8,11 @@ from unittest.mock import patch
 import zipfile
 
 from app import Api, DEFAULT, build_request, compose_workflow, draft_from_metadata, read_metadata
-from test_app import fixture
+from test_app import OfflinePromptTests, check_ui, fixture
 from test_cost import ACCOUNT
 
 
-class WorkflowTests(unittest.TestCase):
+class WorkflowTests(OfflinePromptTests):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.api = Api(self.temp.name)
@@ -115,6 +116,94 @@ class WorkflowTests(unittest.TestCase):
         self.save()
         self.assertEqual(self.project['scenes'][1]['image_id'], self.iid)
         self.assertEqual(self.project['scenes'][1]['status'], 'done')
+
+    def test_finish_rejects_an_image_replaced_during_save(self):
+        pid, sid = self.project['id'], self.project['active']
+        replacement = self.api._store.archive(fixture(color='#773399')[0], '替换', self.draft)
+        self.api.use_workflow_image(pid, sid, replacement)
+        with self.assertRaisesRegex(ValueError, '本镜图片已更换'):
+            self.api.finish_workflow_scene(pid, sid, self.iid)
+        scene = self.api.workflow(pid)['scenes'][0]
+        self.assertEqual((scene['image_id'], scene['status']), (replacement, 'ready'))
+        self.assertEqual(self.api.finish_workflow_scene(pid, sid, replacement)['scenes'][0]['status'], 'done')
+
+    def test_scene_commands_keep_click_target_and_merge_only_their_result(self):
+        self.next()
+        check_ui(self, '  const initial=' + json.dumps(self.project) + ';' + """
+  const [first,second]=initial.scenes;
+  workflowActive=true;
+  renderWorkflowEditor=()=>{draft=composeWorkflowDraft();};
+  renderWorkflowTimeline=restoreWorkflowAI=()=>{};
+  const previews=[];
+  renderWorkflowOutputs=select=>previews.push(select);
+  globalThis.syncWorkflowCoreUI=()=>{};
+  globalThis.requestWorkflowCore=()=>assert.fail('wrong scene recognition');
+  clearImage=()=>{selected=null;++gallerySelectionRevision;};
+  for(const action of ['finish','use','next']){
+    previews.length=0;workflow=clone(initial);workflow.active=first.id;renderWorkflowEditor();
+    const project=workflow,gate=Promise.withResolvers(),called=Promise.withResolvers(),reply=Promise.withResolvers();
+    const writes=[],rpc=(...args)=>{called.resolve(args);return reply.promise;};
+    api={save_workflow:async p=>{writes.push(p);if(writes.length===1)await gate.promise;return p;},
+      use_workflow_image:rpc,finish_workflow_scene:rpc,next_workflow_scene:rpc};
+    selected={id:'chosen'};
+    const pending=action==='finish'?commitWorkflowOutput(true):action==='use'?useWorkflowImage():nextWorkflowScene();
+    const switching=switchWorkflowScene(second.id);
+    assert.equal(selected,null);gate.resolve();
+    const args=await called.promise;
+    assert.deepEqual(args,[initial.id,first.id,...(action==='next'?[]:[action==='use'?'chosen':first.image_id])]);
+    assert.equal(writes.length,1);
+    project.scenes[0].state='new ending';project.scenes[1].title='new title';
+    const remote=clone(initial);remote.active=first.id;
+    if(action==='use')Object.assign(remote.scenes[0],{image_id:'chosen',images:['chosen']});
+    if(action==='finish')remote.scenes[0].status='done';
+    if(action==='next'){remote.active='created';remote.scenes.splice(1,0,{...clone(second),id:'created'});}
+    reply.resolve(remote);await Promise.all([pending,switching]);
+    assert.equal(workflow,project);assert.equal(workflow.active,second.id);
+    assert.equal(workflowScene().title,'new title');assert.equal(project.scenes[0].state,'new ending');
+    assert.equal(project.folder,initial.folder);assert.ok(project.scenes[0].locked);
+    assert.equal(project.scenes[0].image_id,remote.scenes[0].image_id);
+    assert.equal(project.scenes[0].status,remote.scenes[0].status);
+    assert.deepEqual(project.scenes.map(s=>s.id),remote.scenes.map(s=>s.id));
+    assert.equal(writes.at(-1).active,second.id);
+    assert.deepEqual(previews,action==='finish'?[true]:[true,false]);
+    if(action==='next')assert.ok(writes.slice(1).every(p=>p.scenes[1].id==='created'));
+  }
+  await useWorkflowImage();assert.match(messages.at(-1),/选择.*图片/);
+  const delayed=Promise.withResolvers();
+  selected={id:'fixed'};api.save_workflow=()=>delayed.promise;
+  api.use_workflow_image=async(pid,sid,iid)=>{assert.equal(iid,'fixed');return initial;};
+  const pending=useWorkflowImage();workflow={id:'other',active:'different',scenes:[]};
+  delayed.resolve(initial);await pending;assert.equal(workflow.id,'other');
+""", 'prompt-chunks.js', 'prompt-core.js', 'workflow.js')
+
+    def test_workflow_late_refresh_and_normal_next_scene(self):
+        self.next()
+        check_ui(self, '  const initial=' + json.dumps(self.project) + ';' + """
+  const [first,second]=initial.scenes,old=Promise.withResolvers(),previews=[];
+  workflowActive=true;workflow=clone(initial);workflow.active=first.id;
+  renderWorkflowEditor=()=>{draft=composeWorkflowDraft();};
+  renderWorkflowTimeline=restoreWorkflowAI=refreshWorkflowPreviews=()=>{};
+  renderWorkflowOutputs=select=>previews.push(select);
+  $('scenePositive').focus=()=>{};
+  renderWorkflowEditor();
+  api={save_workflow:async p=>p,workflow:()=>old.promise,
+    finish_workflow_scene:async(pid,sid,iid)=>{
+      assert.deepEqual([pid,sid,iid],[initial.id,first.id,first.image_id]);
+      const p=clone(initial);p.scenes[0].status='done';return p;
+    }};
+  const pending=refreshWorkflowOutputs(initial.id);
+  await commitWorkflowOutput(true);
+  const generated=clone(initial);
+  Object.assign(generated.scenes[1],{images:['other'],image_id:'other',status:'ready'});
+  old.resolve(generated);await pending;
+  assert.equal(workflowScene().status,'done');assert.equal(workflow.scenes[1].image_id,'other');
+  const source=workflowScene(),next={...clone(second),id:'added'};
+  api.next_workflow_scene=async()=>({...initial,active:next.id,scenes:[first,next,second]});
+  await nextWorkflowScene();
+  assert.equal(workflow.scenes[0],source);assert.equal(source.status,'done');
+  assert.equal(workflowScene().id,'added');assert.equal(workflow.scenes[2].image_id,'other');
+  assert.deepEqual(previews,[true]);assert.equal($('nextScene').disabled,false);
+""", 'prompt-chunks.js', 'prompt-core.js', 'workflow.js')
 
     def test_cannot_finish_unillustrated_scene(self):
         s = self.next()

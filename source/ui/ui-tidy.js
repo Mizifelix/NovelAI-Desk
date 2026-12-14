@@ -39,7 +39,7 @@ function tidyAIPanel(){
   if($('apiCustomModel')&&settingsBody&&$('apiModelControls')){
     settingsBody.prepend($('apiCustomModel'));
     // 只对 API 连接显示，跟随原模型区的显示状态
-    const sync=()=>{$('apiCustomModel').hidden=$('apiModelControls').hidden;};
+    const sync=()=>{$('apiCustomModel').hidden=$('apiModelControls').hidden||currentAI()==='local_codex';};
     new MutationObserver(sync).observe($('apiModelControls'),{attributes:true,attributeFilter:['hidden']});sync();
   }
   // 当前对话标题与“对话”列表中高亮的一项相同（列表内也有改名），收起这一行节省高度

@@ -289,6 +289,11 @@ function renderTheaterNavigation(state){
   const active=[...document.querySelectorAll('.theater-side [data-kind]')].some(b=>b.dataset.kind===theater.kind&&b.dataset.name===theater.name);
   if(!active){theater.kind='quick';theater.name='all';}
 }
+function paintTheaterStar(star,favorite){
+  star.textContent=favorite?'★':'☆';
+  star.title=favorite?'取消收藏':'收藏';
+  star.setAttribute('aria-pressed',String(!!favorite));
+}
 function appendTheaterCards(){
   const grid=$('theaterGrid'),start=grid.childElementCount;
   for(const row of theater.visible.slice(start,start+96)){
@@ -301,8 +306,7 @@ function appendTheaterCards(){
     const [names,family]=b.querySelectorAll('small');
     names.textContent=names.title=row.character_names.join('、')||folderLabel(row.folder);
     family.textContent=imageLineageLabel(row.lineage);
-    star.textContent=row.favorite?'★':'☆';star.dataset.star=row.id;
-    star.title=row.favorite?'取消收藏':'收藏';star.setAttribute('aria-pressed',String(!!row.favorite));
+    star.dataset.star=row.id;paintTheaterStar(star,row.favorite);
     grid.append(card);theaterThumbs.observe(b.firstChild,row.id);
   }
 }
@@ -332,7 +336,7 @@ function renderTheaterGrid(reset=false){
     (grid.childElementCount<keep||grid.scrollHeight<=grid.clientHeight));
   grid.scrollTop=top;theaterSyncSelection();
 }
-async function refreshTheater(){
+async function refreshTheater(afterFavorite=false){
   const revision=++theater.revision;
   try{
     const state=await api.gallery_snapshot('',false,null,null,null,imageLineages.version,false,true);
@@ -340,7 +344,9 @@ async function refreshTheater(){
     theater.rows=state.images;
     renderTheaterNavigation(state);renderTheaterGrid();
   }catch(error){
-    if(revision===theater.revision)$('theaterStatus').textContent='画廊读取失败：'+error.message;
+    if(revision!==theater.revision||!$('galleryTheaterDialog').open)return;
+    if(afterFavorite)throw error;
+    $('theaterStatus').textContent='画廊读取失败：'+error.message;
   }
 }
 async function openTheater(){
@@ -402,9 +408,27 @@ function bindTheater(){
   grid.onclick=async e=>{
     const star=e.target.closest('[data-star]'),b=e.target.closest('[data-view-image]');
     if(star){
-      const row=theater.rows.find(r=>r.id===star.dataset.star);
-      star.disabled=true;await toggleGalleryFavorite(row);
-      if(dialog.open)await refreshTheater();
+      const id=star.dataset.star,row=theater.rows.find(r=>r.id===id);
+      star.disabled=true;$('theaterStatus').textContent='';
+      let saved=false;
+      try{
+        const result=await toggleGalleryFavorite(row);
+        if(!result)return;
+        saved=result.saved;
+        const current=theater.rows.find(r=>r.id===id);
+        if(current){
+          current.favorite=result.confirmed;
+          const button=grid.querySelector('[data-star="'+CSS.escape(id)+'"]');
+          if(button)paintTheaterStar(button,result.confirmed);
+        }
+        if(!saved)return;
+        if(favoriteOnly)await refreshImages('favorite');
+        else if(dialog.open)await refreshTheater(true);
+      }catch(error){
+        toast((saved?'收藏已保存，但列表刷新失败：':'收藏写入失败：')+(error.message||String(error)),true);
+      }finally{
+        if(star.isConnected&&star.dataset.star===id)star.disabled=false;
+      }
     }else if(b){
       const id=b.dataset.viewImage;
       if(!theater.multiple)return theaterZoom(id);

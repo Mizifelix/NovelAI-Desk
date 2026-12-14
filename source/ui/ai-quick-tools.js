@@ -1,5 +1,6 @@
 let aiQuickTools={instructions:[],presets:[],default_preset:null},aiQuickApplying=false,aiQuickSaveSnapshot=null,aiQuickSaving=false;
 let aiSkills={items:[],enabled:[]},aiSkillsSaving=false,aiSkillInlineEditId=null,aiSkillEditingId=null;
+const aiSkillDrafts=new Map();
 const aiDefaultInstructionsStaged=new Set(),aiQuickWorkspacePresets=new Map();
 let aiQuickPresetChange=Promise.resolve();
 function aiSkillSelection(){return [...aiSkills.enabled];}
@@ -70,17 +71,23 @@ function renderAISkills(){
       body.append(description);
     }
     if(aiSkillEditingId===item.id&&!item.builtin){
-      const editor=document.createElement('div');
+      const editor=document.createElement('div'),values=aiSkillDrafts.get(item.id)||item;
       editor.className='ai-skill-inline-editor';
       const titleInput=document.createElement('input'),descInput=document.createElement('input'),instArea=document.createElement('textarea'),row=document.createElement('div'),saveBtn=document.createElement('button'),cancelBtn=document.createElement('button');
-      titleInput.type='text';titleInput.className='ai-skill-edit-title';titleInput.maxLength=80;titleInput.value=item.title;titleInput.placeholder='技能名称';titleInput.setAttribute('aria-label','编辑技能名称');
-      descInput.type='text';descInput.className='ai-skill-edit-desc';descInput.maxLength=200;descInput.value=item.description||'';descInput.placeholder='一句话简介（选填）';descInput.setAttribute('aria-label','编辑技能简介');
-      instArea.className='ai-skill-edit-instruction';instArea.rows=3;instArea.maxLength=8000;instArea.value=item.instruction||'';instArea.placeholder='技能规则 / 提示词';instArea.setAttribute('aria-label','编辑技能规则');
+      titleInput.type='text';titleInput.className='ai-skill-edit-title';titleInput.maxLength=80;titleInput.value=values.title;titleInput.placeholder='技能名称';titleInput.setAttribute('aria-label','编辑技能名称');
+      descInput.type='text';descInput.className='ai-skill-edit-desc';descInput.maxLength=200;descInput.value=values.description||'';descInput.placeholder='一句话简介（选填）';descInput.setAttribute('aria-label','编辑技能简介');
+      instArea.className='ai-skill-edit-instruction';instArea.rows=3;instArea.maxLength=8000;instArea.value=values.instruction||'';instArea.placeholder='技能规则 / 提示词';instArea.setAttribute('aria-label','编辑技能规则');
       row.className='ai-quick-row ai-skill-editor-actions';
       saveBtn.type='button';saveBtn.className='ai-skill-edit-save';saveBtn.textContent='保存修改';saveBtn.disabled=aiSkillsSaving;
       cancelBtn.type='button';cancelBtn.className='quiet ai-skill-edit-cancel';cancelBtn.textContent='取消';cancelBtn.disabled=aiSkillsSaving;
-      saveBtn.onclick=()=>saveCustomAISkill({skillId:item.id,title:titleInput.value,description:descInput.value,instruction:instArea.value});
-      cancelBtn.onclick=()=>{aiSkillEditingId=null;renderAISkills();};
+      const remember=()=>{
+        const fields={skillId:item.id,title:titleInput.value,description:descInput.value,instruction:instArea.value};
+        aiSkillDrafts.set(item.id,fields);
+        return fields;
+      };
+      titleInput.oninput=descInput.oninput=instArea.oninput=remember;
+      saveBtn.onclick=()=>saveCustomAISkill(remember());
+      cancelBtn.onclick=()=>{aiSkillDrafts.delete(item.id);aiSkillEditingId=null;setAISkillStatus('');renderAISkills();};
       row.append(cancelBtn,saveBtn);editor.append(titleInput,descInput,instArea,row);
       body.append(editor);
     }
@@ -100,11 +107,15 @@ async function saveAISkills(){
 }
 async function saveCustomAISkill({skillId=null,title,description,instruction,autoEnable=true}){
   if(aiSkillsSaving)return;
+  const submitted=aiSkillDrafts.get(skillId);
   aiSkillsSaving=true;setAISkillStatus('');renderAISkills();
   try{
     aiSkills=await api.save_ai_skill(title,instruction,description,skillId,autoEnable);
-    if(skillId){aiSkillEditingId=null;setAISkillStatus('技能已保存');}
-    else{
+    if(skillId){
+      if(aiSkillDrafts.get(skillId)===submitted){
+        aiSkillDrafts.delete(skillId);aiSkillEditingId=null;setAISkillStatus('技能已保存');
+      }else setAISkillStatus('技能已保存，等待期间的新修改尚未保存');
+    }else{
       if($('aiNewSkillTitle'))$('aiNewSkillTitle').value='';
       if($('aiNewSkillDesc'))$('aiNewSkillDesc').value='';
       if($('aiNewSkillInstruction'))$('aiNewSkillInstruction').value='';
@@ -120,6 +131,7 @@ async function deleteAISkill(skillId){
   aiSkillsSaving=true;setAISkillStatus('');renderAISkills();
   try{
     aiSkills=await api.delete_ai_skill(skillId);
+    aiSkillDrafts.delete(skillId);
     if(aiSkillEditingId===skillId)aiSkillEditingId=null;
     setAISkillStatus('技能已删除');
   }catch(error){
@@ -156,7 +168,7 @@ function renderInstructionResults(){
 
 }
 function aiQuickSelectionLabel(selection){
-  return selection.model+' · '+aiOptionLabel('mode',selection.options.mode)+' · '+aiOptionLabel('effort',selection.options.effort)+' · '+aiOptionLabel('speed',selection.options.speed);
+  return (selection.pid==='local_codex'?'本机 Codex · ':'')+selection.model+' · '+aiOptionLabel('mode',selection.options.mode,selection.pid)+' · '+aiOptionLabel('effort',selection.options.effort,selection.pid)+' · '+aiOptionLabel('speed',selection.options.speed,selection.pid);
 }
 function syncAIQuickPreset(){
   const item=aiQuickTools.presets.find(x=>x.id===$('aiQuickManagePreset').value);
@@ -225,20 +237,28 @@ async function saveAIQuickPreset(){
 async function applyAIQuickPreset(iid=$('aiQuickPreset').value){
   if(!iid||aiQuickApplying)return;
   const workspace=currentAIWorkspace(),revision=aiWorkspaceRevision,inputRevision=chatInputRevision;
-  let finishChange;aiQuickPresetChange=new Promise(resolve=>{finishChange=resolve;});
+  let finishChange,submitted=false;aiQuickPresetChange=new Promise(resolve=>{finishChange=resolve;});
   aiQuickApplying=true;$('aiQuickPreset').disabled=true;$('aiQuickApply').disabled=true;
   try{
     stashChatConversationDraft();stashAIWorkspaceView();await (aiWorkspaceSaves.get(workspace)||Promise.resolve());
     const result=await api.apply_ai_shortcut(iid,workspace);
-    aiQuickTools.default_preset=result.default_preset;renderAIQuickTools();
+    submitted=true;
+    aiQuickTools.default_preset=result.default_preset;
     aiWorkspaceStates.set(workspace,result.state);aiQuickWorkspacePresets.set(workspace,iid);
+    confirmAssistantModel(workspace,result.state);renderAIQuickTools();
     if(!isAIWorkspaceCurrent(workspace,revision))return;
     await restoreAIWorkspace();
     if(!isAIWorkspaceCurrent(workspace,revision))return;
     if(result.instruction&&inputRevision===chatInputRevision)stageSavedAIInstruction(result.instruction);
     $('aiQuickPreset').value=iid;syncAIQuickPreset();chatStatus('已调用：'+aiQuickTools.presets.find(x=>x.id===iid).title);
-  }catch(error){quickToolError(error);}
-  finally{aiQuickApplying=false;$('aiQuickPreset').disabled=false;syncAIQuickPreset();finishChange();}
+  }catch(error){
+    const message=(submitted?'快捷预设已提交，但界面恢复失败：':'快捷预设提交失败：')+(error.message||String(error));
+    if(isAIWorkspaceCurrent(workspace,revision)){
+      $('aiQuickPreset').value='';
+      if(!submitted)syncAIQuickWorkspacePreset();
+      quickToolError(new Error(message));
+    }else toast('原工作区：'+message,true);
+  }finally{aiQuickApplying=false;$('aiQuickPreset').disabled=false;finishChange();syncAIQuickPreset();}
 }
 function quickToolError(error){
   const message=error.message||String(error);chatStatus(message,true);
@@ -253,7 +273,7 @@ async function bindAIQuickTools(){
     <select id="aiQuickManagePreset" size="4" aria-label="管理已保存的 AI 预设"></select>
     <div id="aiQuickManagedSummary" class="ai-quick-summary"></div><div id="aiQuickManagedInstruction" class="ai-quick-instruction"></div>
     <div class="ai-quick-row"><button id="aiQuickManageApply" type="button">调用这套</button><button id="aiQuickUpdate" type="button">用当前配置更新</button><button id="aiQuickDelete" type="button" class="quiet">删除预设</button></div>
-    <label class="ai-quick-default"><input id="aiQuickDefault" type="checkbox">切图默认使用这套</label>
+    <label class="ai-quick-default"><input id="aiQuickDefault" type="checkbox" title="调用后沿用这套设置；手动改模型或档位后，切图跟随最近选择。">切图默认使用这套</label>
     <div id="aiQuickManagerStatus" class="chat-status error"></div>
     <hr><strong>指令库</strong><input id="aiInstructionSearch" placeholder="搜索已保存 / 已发送指令" aria-label="搜索指令">
     <select id="aiSavedInstruction" size="4" aria-label="已存指令"></select>

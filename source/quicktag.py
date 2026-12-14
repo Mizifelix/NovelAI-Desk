@@ -1,6 +1,6 @@
 """法典图鉴（novelai.quicktagcloud.com）对接：按例图地址查出画师串并下载例图。
 
-只读取站点公开发布的数据与图片；数据按发布版本缓存在应用数据目录的 quicktag-cache 子目录。
+只读取站点公开发布的数据与图片；数据按发布版本缓存在 data/quicktag-cache。
 """
 import json
 import re
@@ -9,7 +9,7 @@ import time
 import urllib.request
 from pathlib import PurePosixPath
 from urllib.parse import urljoin, urlsplit
-from prompt_bundle import prompt_bundle
+from prompt_bundle import artist_tags, prompt_bundle
 
 from network_transport import open_response
 from artist_sections import classify_entry, V5_CODEXES
@@ -80,6 +80,52 @@ def parse_image_url(url):
     return match['codex'], key
 
 
+def _source_key(entry, image, codex, url=''):
+    path = image.get('saved_path', image['path']).split('?', 1)[0]
+    if codex == 'community':
+        # The two community hosts, protected/public endpoints and original/preview
+        # suffixes identify the same upload. Keep the containing album, not just the stem.
+        album = re.sub(r'^/(?:r2/)?community/(?:protected-)?img/|^/images/', '', urlsplit(path).path)
+        return 'community:' + re.sub(r'(?:\.(?:preview-q80|orig))?\.(?:webp|png|jpe?g)$', '', album, flags=re.I)
+    if codex == 'external' or EXTERNAL_RE.fullmatch(url):
+        return 'external:' + urlsplit(urljoin(EXTERNAL_BASE + '/', path)).path.lstrip('/')
+    return 'codex:' + (entry.get('assetCodexId') or codex) + '/' + path
+
+
+def _source_restricted(entry, image, codex, section):
+    return (section['category'] in ('v5_adult', 'v5_r18g')
+            or codex == 'external' or 'r18' in codex.lower() or 'r18' in (entry.get('assetCodexId') or '').lower()
+            or '/protected-img/' in image['path'] or '/protected-img/' in (image.get('original') or '')
+            or any(record.get('nsfw') or any(str(record.get(k, '')).casefold() in
+                   ('r18', 'r18g', 'nsfw', 'restricted', 'adult') for k in ('rating', 'level'))
+                   for record in (entry, image)))
+
+
+def _image_positive(entry, image):
+    # An explicit empty field belongs to this image. Only absent keys inherit the cover.
+    value = image.get('rawTag', image.get('prompt', entry.get('tags', entry.get('prompt'))))
+    return '' if value is None else str(value)
+
+
+def ai_example_copy(data):
+    """Decode a site download once, then encode only oriented pixels, never the original metadata."""
+    import io
+    from PIL import Image, ImageOps
+    from ai_attachments import MAX_BYTES
+    with Image.open(io.BytesIO(data)) as source:
+        if source.width * source.height > 40_000_000:
+            raise ValueError('法典例图超过 4000 万像素')
+        source.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+        rgba = ImageOps.exif_transpose(source).convert('RGBA')
+        clean = Image.new('RGB', rgba.size, 'white')
+        clean.paste(rgba, mask=rgba.getchannel('A'))
+        output = io.BytesIO()
+        clean.save(output, format='JPEG', quality=90)
+    if output.tell() > MAX_BYTES:
+        raise ValueError('压缩后的例图超过 20 MB')
+    return output.getvalue()
+
+
 class QuickTagCatalog:
     def __init__(self, data_root):
         self.cache = data_root / 'quicktag-cache'
@@ -106,7 +152,7 @@ class QuickTagCatalog:
             rating = str(source.get('rating') or source.get('level') or '').lower()
             entry = {**source, 'tags': source.get('prompt', ''), 'note': source.get('comment', ''),
                      'path': source['category'] if isinstance(source.get('category'), list) else [source.get('category', '')],
-                     'rating': 'r18g' if rating == 'r18g' else 'nsfw' if source.get('nsfw') or rating in ('r18', 'nsfw', 'restricted') else 'safe'}
+                     'rating': 'r18g' if rating == 'r18g' else 'nsfw' if source.get('nsfw') or rating in ('r18', 'nsfw', 'restricted', 'adult') else 'safe'}
             for value in source.get('images', []):
                 item = {'file': value} if isinstance(value, str) else value
                 raw = item.get('file', '')
@@ -205,7 +251,7 @@ class QuickTagCatalog:
                 continue
             if codex != data_codex and (entry.get('assetCodexId') or data_codex) != codex:
                 continue
-            images = entry.get('images') or ([{'path': entry.get('image'), 'rawTag': entry.get('tags')}] if entry.get('image') else [])
+            images = entry.get('images') or ([{'path': entry['image']}] if entry.get('image') else [])
             for image in images:
                 if isinstance(image, dict) and isinstance(image.get('path'), str):
                     asset = entry.get('assetCodexId') or data_codex
@@ -234,6 +280,13 @@ class QuickTagCatalog:
             if asset in ('community', 'external'):
                 index = self._community_index() if asset == 'community' else self._external_index()
                 found = index.get(filename)
+                if not found and asset == 'community':
+                    # The gallery and API may use different public URL variants for one upload.
+                    key = _source_key({}, {'path': filename}, asset)
+                    candidates = {item[1]['path']: item for path, item in index.items()
+                                  if _source_key({}, {'path': path}, asset) == key}
+                    if len(candidates) == 1:
+                        found = next(iter(candidates.values()))
                 return (*found, 'community' if asset == 'community' else 'mengshen_r18') if found else None
             if filename.startswith(('cards/', 'originals/')):
                 kind, name = filename.split('/', 1)
@@ -251,64 +304,147 @@ class QuickTagCatalog:
         if found is None:
             raise ValueError('在法典图鉴数据里找不到这张例图，可能是网站刚更新，请稍后再试')
         entry, image, codex = found
-        text = str(image.get('rawTag') or entry.get('tags') or '').strip()
+        text = self._entry_data(entry, image, codex, url)['positive'].strip()
         if not text:
             raise ValueError('这张例图没有画师串')
         name = str(entry.get('styleArtistTitle') or entry.get('title') or '').strip()
         return {'text': text, 'name': name[:80], 'group': str(entry.get('styleGroupName') or ''),
+                'source_key': _source_key(entry, image, codex, url),
                 'codex': codex, 'filename': image['path'], 'section': classify_entry(codex, entry)}
 
     def entry(self, url):
         found = self._find(url)
         if found is None:
             raise ValueError('在法典图鉴数据里找不到这张例图，可能已下架或网站刚更新，请刷新后再试')
-        entry, image, codex = found
+        return self._entry_data(*found, url)
+
+    def _entry_data(self, entry, image, codex, url):
         text = lambda value: '' if value is None else str(value)
-        character_prompts = image['characterPrompts'] if isinstance(image.get('characterPrompts'), list) else entry.get('characterPrompts') or []
+        character_prompts = image.get('characterPrompts', entry.get('characterPrompts')) or []
+        if not isinstance(character_prompts, list):
+            raise ValueError('法典图鉴角色提示词须为列表')
         characters = []
         for index, item in enumerate(character_prompts):
             if not isinstance(item, dict):
                 raise ValueError('法典图鉴角色提示词格式不正确')
-            characters.append({'name': text(item.get('label')) or '角色 ' + str(index + 1),
-                               'positive': text(item.get('prompt')), 'negative': text(item.get('negative'))})
+            characters.append({'name': text(item.get('label') or item.get('name')) or '角色 ' + str(index + 1),
+                               'positive': text(item.get('prompt', item.get('positive'))), 'negative': text(item.get('negative'))})
         path = entry.get('stylePath') or entry.get('path') or []
         section = classify_entry(codex, entry)
         if codex == 'community' and re.search(r'(?:nai|novelai)[ -]*(?:v5\b|diffusion-5\b)', text(image.get('model') or entry.get('model')), re.I):
             section = {**classify_entry('nai5_community_pack', entry), 'source_codex': 'community'}
-        bundle = prompt_bundle({'positive': text(image['rawTag'] if isinstance(image.get('rawTag'), str) else entry.get('tags')),
-                                'negative': text(image['negative'] if isinstance(image.get('negative'), str) else entry.get('negative')),
+        bundle = prompt_bundle({'positive': _image_positive(entry, image),
+                                'negative': text(image.get('negative', entry.get('negative'))),
                                 'characters': characters})
         return {**bundle, 'id': text(entry.get('id')), 'title': text(entry.get('styleArtistTitle') or entry.get('title')),
+                'source_key': _source_key(entry, image, codex, url),
+                'source_restricted': _source_restricted(entry, image, codex, section),
                 'path': ' › '.join(str(part) for part in path if part) if isinstance(path, list) else '',
                 'note': text(entry.get('note'))[:4000], 'codex': codex, 'filename': image['path'],
                 'source_url': url, 'section': section}
 
+    def _prompt_examples(self):
+        # Use immutable release files without building image indexes or evicting other releases.
+        with self.lock:
+            release = self._release()
+        folder = self.cache / PurePosixPath(release['root']).name
+        for catalog in release['catalogs']:
+            code = catalog['id']
+            path = folder / (code + '.json')
+            raw = path.read_bytes() if path.is_file() else _get(release['root'] + '/' + code + '.json', MAX_JSON, timeout=180)
+            entries = json.loads(raw).get('entries')
+            if not isinstance(entries, list):
+                raise ValueError('法典图鉴词条格式不正确')
+            for entry in entries:
+                images = entry.get('images') or ([{'path': entry['image']}] if entry.get('image') else [])
+                for image in images:
+                    yield entry, image, code
+        for code, read_index in [('community', self._community_index), ('external', self._external_index)]:
+            with self.lock:
+                index = read_index()
+            for url, (entry, image) in index.items():
+                yield entry, {**image, 'path': url, 'saved_path': image['path']}, code
+
+    def match_saved_prompts(self, items, *, identities=None):
+        sources, texts, matches = {}, {}, {}
+        for item in items:
+            source = (item.get('source_key') or item.get('source', '')).split('?', 1)[0]
+            if COMMUNITY_RE.fullmatch(source):
+                source = _source_key({}, {'path': source}, 'community')
+            if source:
+                sources.setdefault(source, []).append(item['id'])
+            else:
+                texts.setdefault(item['text'].strip(), []).append(item['id'])
+        for entry, image, code in self._prompt_examples():
+            path = image['path']
+            key = _source_key(entry, image, code)
+            aliases = {key, path, image.get('saved_path', path), PurePosixPath(path).name}
+            if code == 'community':
+                aliases.add(_source_key(entry, {'path': path}, code))
+            elif code != 'external':
+                asset = entry.get('assetCodexId') or code
+                aliases.add(f'{ASSET_BASE}/images/{asset}/{path}')
+                aliases.add(f'{ASSET_BASE}/cards/{asset}/{PurePosixPath(path).with_suffix(".webp")}')
+                original = image.get('original') or (entry.get('original') if path == entry.get('image') else None)
+                if original:
+                    aliases.add(f'{ASSET_BASE}/originals/{asset}/{original}')
+            targets = {sid: 3 for alias in aliases for sid in sources.get(alias, ())}
+            if texts:
+                positive = _image_positive(entry, image).strip()
+                if 'artist' in positive.lower():
+                    targets.update(dict.fromkeys(texts.get(artist_tags(positive), ()), 1))
+                targets.update(dict.fromkeys(texts.get(positive, ()), 2))
+            if not targets:
+                continue
+            data = self._entry_data(entry, image, code, '')
+            bundle = prompt_bundle(data)
+            for sid, rank in targets.items():
+                best, previous, old_key, _ = matches.get(sid, (0, None, None, None))
+                if rank > best:
+                    matches[sid] = rank, bundle, key, data
+                elif rank == best and (previous != bundle or rank == 3 and old_key != key):
+                    # A bare filename is not an identity, even if both images share identical tags.
+                    matches[sid] = rank, None, None, None
+        if identities is not None:
+            for sid, (rank, bundle, key, data) in matches.items():
+                if rank == 3 and bundle:
+                    identities[sid] = {field: data[field] for field in ('source_key', 'source_restricted', 'section')}
+                elif bundle and data['source_restricted']:
+                    identities[sid] = {'source_restricted': True}
+        return {sid: (('artist', 'text', 'source')[rank - 1] if bundle else 'ambiguous', bundle)
+                for sid, (rank, bundle, _, _) in matches.items()}
+
     def classify_saved(self, items):
-        # Exact source filename first; text-only matches must agree on a single V5 section.
+        # Resolve old filenames against all packs, not just the four V5 sections.
         if not items:
             return {}
-        by_source, by_text = {}, {}
-        wanted_sources = {PurePosixPath(item.get('source', '')).name.split('?')[0] for item in items}
-        wanted_text = {item['text'].strip() for item in items if not item.get('source')}
-        with self.lock:
+        identities, by_text = {}, {}
+        linked = [i for i in items if i.get('source_key') or i.get('source')]
+        resolved = self.match_saved_prompts(linked, identities=identities) if linked else {}
+        wanted_text = {item['text'].strip() for item in items if not (item.get('source_key') or item.get('source'))}
+        if wanted_text:
             for codex in V5_CODEXES:
-                for filename, (entry, image) in self._index(codex).items():
+                with self.lock:
+                    index = self._index(codex)
+                for entry, image in index.values():
                     section = classify_entry(codex, entry)
-                    if PurePosixPath(filename).name in wanted_sources:
-                        by_source.setdefault(PurePosixPath(filename).name, []).append(section)
-                    text = str(image.get('rawTag') or entry.get('tags') or '').strip()
+                    text = _image_positive(entry, image).strip()
                     if text in wanted_text:
                         by_text.setdefault(text, []).append(section)
         result = {}
         legacy_prefixes = ('artist_nai45_', 'artist_300_', 'suozhang-', 'suozhang_r18-',
                            'codex_6e699406-', 'kisegaeningyou-', 'nai45_community_', 'mengshen_pack-')
         for item in items:
+            if item['id'] in identities:
+                result[item['id']] = identities[item['id']]['section']
+                continue
             source = PurePosixPath(item.get('source', '')).name.split('?')[0]
-            matches = by_source.get(source, []) if source else by_text.get(item['text'].strip(), [])
+            matches = [] if source or item.get('source_key') else by_text.get(item['text'].strip(), [])
             if matches and len({m['category'] for m in matches}) == 1:
                 result[item['id']] = matches[0]
             else:
-                result[item['id']] = {'category': 'legacy' if source.startswith(legacy_prefixes) else 'pending', 'mode': 'auto'}
+                legacy = item['id'] not in resolved and source.startswith(legacy_prefixes)
+                result[item['id']] = {'category': 'legacy' if legacy else 'pending', 'mode': 'auto'}
         return result
 
     def study_thumbnail(self, url):
@@ -351,7 +487,7 @@ class QuickTagCatalog:
         return _get(url, MAX_IMAGE)
 
 
-# 注入法典图鉴页面：完整导入 App / 分区填入 / 仅复制文本；快捷键 S / D
+# 注入法典图鉴页面：完整导入 App / 完整填入 AI / 分区填入 / 仅复制文本；快捷键 S / D
 INJECT_JS = r"""
 (()=>{
 if(window.__naiDeskArtist)return;window.__naiDeskArtist=true;
@@ -370,25 +506,32 @@ const sendBtn=document.createElement('button');sendBtn.type='button';sendBtn.id=
 const copyBtn=document.createElement('button');copyBtn.type='button';copyBtn.id='naiDeskCopy';
 artistBtn.title='完整保存提示词、全部角色和例图到 App，不切换窗口';
 copyBtn.title='只复制完整提示词文本到剪贴板，不保存到 App';
-bar.append(artistBtn,sendBtn,copyBtn);document.documentElement.append(bar);
+const aiBtn=document.createElement('button');aiBtn.type='button';aiBtn.id='naiDeskAI';
+aiBtn.title='添加画面正负面、全部角色正负面及可用例图到 AI 引用资料卡，不自动发送';
+bar.append(aiBtn,artistBtn,sendBtn,copyBtn);document.documentElement.append(bar);
 const toast=document.createElement('div');toast.id='naiDeskToast';document.documentElement.append(toast);
 let current=null,saved=new Set(),timer=0,busy='';
-const file=src=>{
-  const clean=src.split('?')[0];
-  if(clean.includes('/community/'))return clean.replace(/\.(?:preview-q80\.webp|orig\.png|webp|png|jpe?g)$/i,'');
-  return clean.split('/').pop().replace(/\.(?:jpe?g|png|webp)$/i,'');
-};
+const sourceKeys=new Map();
+const imageUrl=()=>current&&(current.currentSrc||current.src);
 const api=()=>window.pywebview&&window.pywebview.api;
 const show=(text,error)=>{toast.textContent=text;toast.className=error?'error':'';toast.style.display='block';clearTimeout(timer);timer=setTimeout(()=>toast.style.display='none',error?5000:2600);};
-const label=()=>{const has=current&&saved.has(file(current.currentSrc||current.src));
+const label=()=>{const has=current&&saved.has(sourceKeys.get(imageUrl()));
+  aiBtn.textContent=busy==='ai'?'例图仍在读取…':'完整填入 AI';
   copyBtn.textContent=busy==='copy'?'复制中…':'仅复制文本';
   artistBtn.innerHTML=busy==='artist'?'保存中…':has?'✓ 已保存 <kbd>S</kbd>':'＋ 保存到 App <kbd>S</kbd>';artistBtn.classList.toggle('saved',!!has&&busy!=='artist');artistBtn.classList.toggle('busy',busy==='artist');
   sendBtn.innerHTML=busy==='send'?'发送中…':'→ 分区填入 App <kbd>D</kbd>';sendBtn.classList.toggle('busy',busy==='send');};
-const refresh=()=>{const a=api();if(a&&a.saved_sources)a.saved_sources().then(list=>{saved=new Set(list.map(file));label();}).catch(()=>{});};
+const identify=async()=>{
+  const src=imageUrl(),a=api();
+  if(!src||!a||!saved.size||sourceKeys.has(src))return;
+  sourceKeys.set(src,null);
+  try{sourceKeys.set(src,(await a.entry_data(src)).source_key);label();}
+  catch(error){sourceKeys.delete(src);console.warn('无法核对法典收藏',error);}
+};
+const refresh=()=>{const a=api();if(a&&a.saved_sources)a.saved_sources().then(list=>{saved=new Set(list);label();identify();}).catch(error=>console.warn('无法刷新法典收藏',error));};
 const place=()=>{if(!current||!current.isConnected){bar.style.display='none';return;}const r=current.getBoundingClientRect();if(r.width<60||r.height<60||r.bottom<0||r.top>innerHeight){bar.style.display='none';return;}bar.style.left=Math.max(6,r.left+8)+'px';bar.style.top=Math.max(6,r.top+8)+'px';bar.style.display='flex';label();bar.style.left=Math.max(6,Math.min(r.left+8,innerWidth-bar.offsetWidth-6))+'px';};
 const imageAt=(x,y)=>{for(const el of document.elementsFromPoint(x,y)){if(bar.contains(el))return current;if(el.tagName==='IMG'&&RE.test(el.currentSrc||el.src))return el;}return null;};
 let frame=0;
-document.addEventListener('mousemove',e=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;current=imageAt(e.clientX,e.clientY);place();});},true);
+document.addEventListener('mousemove',e=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;current=imageAt(e.clientX,e.clientY);place();identify();});},true);
 addEventListener('scroll',()=>place(),true);addEventListener('resize',()=>place());
 const run=async kind=>{
   if(!current||busy)return;const src=current.currentSrc||current.src,a=api();
@@ -402,12 +545,18 @@ const run=async kind=>{
       document.documentElement.append(area);area.select();const copied=document.execCommand('copy');area.remove();
       if(!copied)throw new Error('剪贴板写入失败，请先送到画稿再复制完整');
       show('已复制完整提示词（正面、负面、全部角色）');
-    }else if(kind==='artist'){const r=await a.import_entry(src);saved.add(file(src));
-      show((r.status==='exists'?'已保存，无需重复保存：':'已完整保存到 App：')+(r.category?'['+r.category+'] ':'')+(r.name?r.name+'\n':'')+r.text);}
+    }else if(kind==='ai'){
+      show('例图仍在读取');
+      const r=await a.send_ai(src);
+      const receipt={with_image:'已填入文字和例图',text_only:'已填入文字，例图不可用',reading:'例图仍在读取',switched:'目标已切换，未填入'};
+      show(receipt[r.status]+(r.image_notice?'\n'+r.image_notice:''),r.status==='switched'||r.status==='text_only');
+    }else if(kind==='artist'){const r=await a.import_entry(src);sourceKeys.set(src,r.source_key);saved.add(r.source_key);
+      show((r.text?'提示词已保存，例图不可用：':r.status==='exists'?'已保存，无需重复保存：':'已完整保存到 App：')+(r.category?'['+r.category+'] ':'')+(r.name?r.name+'\n':'')+r.text);}
     else{const r=await a.send_entry(src);show('已送到 NovelAI Desk'+(r.title?'：'+r.title:''));}
   }catch(err){show((kind==='copy'?'复制失败：':kind==='artist'?'导入提示：':'发送失败：')+(err&&err.message||err),true);}
   finally{busy='';label();}
 };
+aiBtn.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();run('ai');},true);
 copyBtn.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();run('copy');},true);
 artistBtn.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();run('artist');},true);
 sendBtn.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();run('send');},true);

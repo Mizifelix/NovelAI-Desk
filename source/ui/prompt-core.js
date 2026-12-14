@@ -139,6 +139,7 @@ const CORE_LOCK_ICON='<svg viewBox="0 0 24 24" width="14" height="14" fill="none
 const CORE_OPEN_ICON='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7-2.6"/></svg>';
 function renderCoreFields() {
   ensurePromptCores(coreWorkspace());
+  if(!workflowActive)syncRemoveCharacter();
   const fields=workflowActive?['scenePositive','sceneNegative','actionPositive','actionNegative']:['positive','negative','characterPositive','characterNegative'];
   Object.keys(CORE_FIELDS).forEach((id,i)=>{
     const block=$(id).closest('.core-inline'),parent=$(fields[i]).closest('.prompt-parts');
@@ -157,7 +158,7 @@ function renderCoreFields() {
 }
 async function togglePromptCore(owner,side) {
   await flush(); owner.core[side+'_locked']=!owner.core[side+'_locked'];
-  coreChanged();await flush();renderCoreFields();schedulePromptTokens();
+  coreChanged();renderCoreFields();schedulePromptTokens();await flush();
   if($('promptEditorDialog').open)showPromptEntry(promptEditorId,false);
 }
 function variableDraftForCopy() {
@@ -557,12 +558,13 @@ function _ownerOrientations(owner) {
 function reconcileViewConflictsForInstruction(draft, beforeDraft=null, instructionText='', options={}) {
   const copyVal=v=>typeof clone==='function'?clone(v):JSON.parse(JSON.stringify(v));
   const enabled=options.enabled!==undefined?!!options.enabled:(typeof advancedPromptsActive==='function'?advancedPromptsActive():true);
-  const autoResolve=!!options.autoResolve;
+  const autoResolve=!!options.autoResolve,instructionOnly=options.instructionOnly&&!autoResolve;
   const result=copyVal(draft);
   instructionText=(instructionText||'').replace(VIEW_NEGATIVE_SPAN_RE,'');
   const globalIntent=parseViewInstructionIntent(instructionText);
   const cleaned=[];
   let skippedLocked=false;
+  // A style example (including a new camera term echoed by the model) is not a view instruction.
   const beforeOwners=beforeDraft&&typeof beforeDraft==='object'?[beforeDraft,...(beforeDraft.characters||[])]:[];
 
   const applyStrip=(owner,ownerPath,side,match,reason)=>{
@@ -609,11 +611,11 @@ function reconcileViewConflictsForInstruction(draft, beforeDraft=null, instructi
     const wanted=new Set(Object.keys(intent.wants).filter(k=>intent.wants[k]));
     const forbidden=new Set(Object.keys(intent.forbidden).filter(k=>intent.forbidden[k]&&!wanted.has(k)));
     const fresh=new Set([...st.present].filter(k=>bst&&!bst.present.has(k)));
-    const targets=new Set([...(autoResolve?st.present:fresh)].filter(k=>!forbidden.has(k)));
+    const targets=new Set(instructionOnly?[]:[...(autoResolve?st.present:fresh)].filter(k=>!forbidden.has(k)));
     for(const k of wanted)if(!idx||st.present.has(k)||namedTargets[idx].has(k)||k==='pov'||k==='third_person')targets.add(k);
     const turn=intent.wants_looking_back||(st.looking_back&&!intent.forbids_looking_back);
     const shoulder=intent.wants_over_shoulder||(st.markers.shoulder&&!intent.forbids_over_shoulder&&!intent.wants_full);
-    if(st.present.has('second_person')&&!forbidden.has('second_person')&&!(turn||shoulder||wanted.has('back'))){
+    if(!instructionOnly&&st.present.has('second_person')&&!forbidden.has('second_person')&&!(turn||shoulder||wanted.has('back'))){
       targets.add('second_person');targets.delete('back');
     }
     for(const axis of VIEW_AXES){
@@ -651,7 +653,7 @@ function reconcileViewConflictsForInstruction(draft, beforeDraft=null, instructi
       if(forbidden.has(kind))applyStrip(owner,path,'positive',n=>_viewBlocks(n,kind),'forbidden_'+kind);
 
     let full=intent.wants_full||intent.wants.distance,close=intent.wants_medium||intent.wants_close;
-    if(!full&&!close){
+    if(!instructionOnly&&!full&&!close){
       const hasClose=st.has_close||afterStates[0].has_close;
       const hasFull=st.has_full||afterStates[0].has_full||(autoResolve&&!idx&&hasClose&&afterStates.some(subject=>subject.has_full));
       if(hasFull&&hasClose){
@@ -687,8 +689,8 @@ function reconcileViewConflictsForInstruction(draft, beforeDraft=null, instructi
     if(!(ownRear||inheritedRear||distant))continue;
     if(st.looking_back||globalLookingBack||intent.wants_looking_back||intent.wants.front||intent.wants.side||
         intent.keep_details||st.markers.shoulder||afterStates[0].markers.shoulder)continue;
-    if(intent.wants.back||autoResolve||distant||(bst&&!bst.explicit_rear&&ownRear)||
-        (inheritedRear&&beforeStates.length&&!beforeStates[0].explicit_rear))
+    if(intent.wants.back||autoResolve||distant||(!instructionOnly&&((bst&&!bst.explicit_rear&&ownRear)||
+        (inheritedRear&&beforeStates.length&&!beforeStates[0].explicit_rear))))
       applyStrip(owner,path,'positive',n=>_viewFaceTerms(n).length,'rear_invisible_face_detail');
   }
 

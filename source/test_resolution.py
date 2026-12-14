@@ -7,6 +7,7 @@ import unittest
 
 from PIL import Image
 from app import Api, DEFAULT, MODELS, build_request, draft_from_metadata, estimate_cost, read_metadata
+from test_app import OfflinePromptTests
 
 
 EXPECTED = {'正常':[(832,1216),(1216,832),(1024,1024)],
@@ -36,7 +37,7 @@ class ResolutionParser(HTMLParser):
         if tag == 'select': self.active = False
 
 
-class ResolutionTests(unittest.TestCase):
+class ResolutionTests(OfflinePromptTests):
     def test_all_eleven_presets_match_live_web_ui(self):
         parser = ResolutionParser()
         parser.feed((Path(__file__).parent / 'ui/index.html').read_text('utf-8'))

@@ -1,5 +1,6 @@
 """User-started, finite image sequences; saved records never contain credentials."""
 import copy
+import hashlib
 import json
 import secrets
 import threading
@@ -8,7 +9,7 @@ from chat_sessions import workspace_key, validate_workspace
 from ai_attachments import decode_attachment, MAX_BYTES
 from chatgpt_client import response_schema, parse_prompt_reply
 from prompt_core import compose_prompt_cores, validate_core_change
-from send_filter_settings import validate_send_filter, filter_outbound_context, has_outbound_protection, filter_outbound_history
+from send_filter_settings import validate_send_filter, filter_outbound_context, has_outbound_protection, filter_outbound_history, prepare_outbound_payload
 
 
 MAX_CONTINUOUS_COUNT = 50
@@ -107,6 +108,10 @@ def frame_context(draft, include_prompts):
     return {**fields(full), 'characters': [dict(id=i + 1, name=c['name'], **fields(c)) for i, c in enumerate(full['characters'])],
             'readonly': {'style': {'positive': '', 'negative': ''}, 'characters': [{'positive': '', 'negative': ''} for _ in full['characters']], 'basis': None},
             'character_limit': 22 if draft['model'].startswith('nai-diffusion-5-') else 6}
+
+
+class _CodexStopped(ValueError):
+    """A requested stop, not a failed plan or frame."""
 
 
 class ContinuousGeneration:
@@ -236,23 +241,34 @@ class ContinuousGeneration:
             raise ValueError('连续出图需要绑定图片工作区')
         skills = normalize_selection([] if skills is None else skills, getattr(self.api, '_store', None))
         if selection['pid'] == 'chatgpt':
-            raise ValueError('连续出图请先选择已保存的 API 连接；此入口暂不使用 ChatGPT 订阅登录')
+            raise ValueError('分镜请选择本机 Codex 或已保存的 API；此入口暂不使用 ChatGPT 订阅登录')
         if not isinstance(selection['model'], str) or not selection['model'].strip():
-            raise ValueError('请选择 API 模型')
+            raise ValueError('请选择分镜模型')
         if 'workflow' in draft:
             raise ValueError('请在普通图片工作区启动连续出图，原分镜工作流保持独立')
         settings = validate_send_filter(settings)
         if config['use_image'] and self.api._ai.image_input_support(selection['pid'], selection['model']) is False:
             label = '接入当前图（看图）' if config.get('mode') == 'novel' else '上一张图片'
             raise ValueError(f'当前模型不支持图片：请换看图模型，或取消“{label}”')
-        with self.api._ai.lock:
-            profile = copy.deepcopy(self.api._ai._profile(selection['pid']))
-            options = self.api._ai._selected_options(selection['pid'], selection['model'], selection['reasoning'])
+        if selection['pid'] == 'local_codex':
+            from ai_model_options import DEFAULT, validate_options
+            from ai_providers import _research_codex_exe
+            model, reasoning = selection['model'], selection['reasoning']
+            caps = self.api._ai.model_options('local_codex', model)
+            options = validate_options(caps, DEFAULT if reasoning == {} else reasoning, 'local_codex', model)
+            profile = None
+            exe = _research_codex_exe()
+        else:
+            with self.api._ai.lock:
+                profile = copy.deepcopy(self.api._ai._profile(selection['pid']))
+                options = self.api._ai._selected_options(selection['pid'], selection['model'], selection['reasoning'])
         run = dict(id=secrets.token_hex(16), config=config, steps=[], count_reason='', status='created', completed=[], pending=None, error='',
                    pid=selection['pid'], workspace_id=workspace_id, model=selection['model'], profile=profile, options=copy.deepcopy(options),
                    draft=copy.deepcopy(draft), initial_draft=clean_initial_draft(draft), initial_source_id=source_id,
                    filter=settings, source_id=source_id, skills=skills,
                    stopped=False, seed=draft['seed'], generation_request=None, outbound=None)
+        if run['pid'] == 'local_codex':
+            run['codex_exe'] = exe
         with self.lock:
             self.runs[run['id']] = run
             return self._save(run)
@@ -272,8 +288,11 @@ class ContinuousGeneration:
 
     def _failed(self, run, error):
         with self.lock:
-            run['status'] = 'error'
-            run['error'] = str(error)
+            if isinstance(error, _CodexStopped):
+                run['status'] = 'stopped'
+            else:
+                run['status'] = 'error'
+                run['error'] = str(error)
             run['stopped'] = True
             self._save(run)
 
@@ -298,9 +317,29 @@ class ContinuousGeneration:
                 with self.lock:
                     run['outbound'] = copy.deepcopy(value)
                     self._save(run)
-        return self.api._ai._complete(run['profile'], run['model'], instructions + skill_instructions(run['skills'], getattr(self.api, '_store', None), strict=False),
-            filter_outbound_history([{'role': 'user', 'content': message, 'attachments': self._attachments(run)}], run['filter']),
-            schema, run['options'], progress, retry_incomplete=False, send_filter=run['filter'])
+        instructions += skill_instructions(run['skills'], getattr(self.api, '_store', None), strict=False)
+        history = filter_outbound_history([{'role': 'user', 'content': message, 'attachments': self._attachments(run)}], run['filter'])
+        if run['pid'] == 'local_codex':
+            from ai_providers import _call_with_cancel, _research_codex
+
+            def check():
+                if run['stopped'] or getattr(self.api, '_research_closing', False):
+                    raise _CodexStopped('连续任务已停止')
+
+            check()
+            # Review the exact text sent to the CLI. Keep image data and the executable out of saved records.
+            payload, audit = prepare_outbound_payload({'messages': history}, run['filter'])
+            request = payload['messages'][0]
+            audit['image_count'] = len(request['attachments'])
+            packet = [run['model'], run['options'], instructions, schema, request]
+            audit['payload_sha256'] = hashlib.sha256(json.dumps(packet, ensure_ascii=False).encode()).hexdigest()
+            progress('outbound', {**audit, 'stage': 'prepared'})
+            answer = _call_with_cancel(_research_codex, run['codex_exe'], run['model'], instructions, request,
+                                       schema, run['options'], cancel_check=check)
+            progress('outbound', {**audit, 'stage': 'response_received'})
+            return answer
+        return self.api._ai._complete(run['profile'], run['model'], instructions, history, schema,
+                                      run['options'], progress, retry_incomplete=False, send_filter=run['filter'])
 
     def plan(self, rid):
         run = self._claim(rid, 'created', 'planning')

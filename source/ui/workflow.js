@@ -196,36 +196,77 @@ async function switchWorkflowScene(id) {
   if(workflow.active===id)return;
   // Preserve the previous scene's live parameters; one queued project write saves both scenes.
   syncWorkflowDraft();workflow.active=id;workflowCharacter=0;
+  const project=workflow,previous=()=>project.scenes[project.scenes.indexOf(workflowScene())-1];
+  const before=previous(),imageId=before?.image_id;
   renderWorkflowEditor();clearImage();syncWorkflowCoreUI();
   const saved=flush();
   restoreWorkflowAI(true);
   await Promise.all([saved,renderWorkflowOutputs(true,true)]);
+  // 切镜期间，前一镜可能刚插入或换图。只刷新预览，不重新选图。
+  if(workflowActive&&workflow===project&&project.active===id&&(previous()!==before||before?.image_id!==imageId))
+    await renderWorkflowOutputs(false,true);
 }
 async function nextWorkflowScene() {
+  const project=workflow,projectId=project.id,sceneId=project.active;
+  const selection=gallerySelectionRevision,revision=draftDirtyRevision;
   $('nextScene').disabled = true;
   try {
-    await flush();
-    workflow = await api.next_workflow_scene(workflow.id,workflow.active);
-    workflowCharacter = 0;renderWorkflowEditor();
+    // 后续切镜保存必须看见新镜头，否则后端会拒绝旧的分镜列表。
+    saveChain=flush().then(async()=>{
+      const saved=await api.next_workflow_scene(projectId,sceneId);
+      const next=saved.scenes.find(s=>s.id===saved.active);
+      project.scenes.splice(project.scenes.findIndex(s=>s.id===sceneId)+1,0,next);
+      return next.id;
+    });
+    const nextId=await saveChain;
+    if(!workflowActive||workflow!==project)return;
+    if(project.active!==sceneId||selection!==gallerySelectionRevision||revision!==draftDirtyRevision){
+      renderWorkflowTimeline();
+      $('sceneNumber').textContent='第 '+(project.scenes.indexOf(workflowScene())+1)+' 镜';
+      if(project.active===sceneId)await flush();
+      return;
+    }
+    project.active=nextId;workflowCharacter=0;renderWorkflowEditor();
     restoreWorkflowAI();
     await renderWorkflowOutputs(true,true);
-    $('scenePositive').focus(); toast('已继承角色、画风和参数 · 填写本镜内容');
+    if(!workflowActive||workflow!==project||project.active!==nextId)return;
+    $('scenePositive').focus();toast('已继承角色、画风和参数 · 填写本镜内容');
   } finally { $('nextScene').disabled = false; }
 }
-async function useWorkflowImage() {
-  await flush();
-  workflow = await api.use_workflow_image(workflow.id,workflow.active,selected.id);
-  $('inspectDialog').close(); await renderWorkflow(false);
+function mergeSceneOutput(scene,output) {
+  for(const key of ['images','image_id','status'])scene[key]=clone(output[key]);
+}
+async function commitWorkflowOutput(finish) {
+  const project=workflow,projectId=project.id,sceneId=project.active,selection=gallerySelectionRevision;
+  const imageId=finish?workflowScene().image_id:selected?.id;
+  if(!imageId||(!finish&&selected.missing)){toast('请先选择可用的分镜图片',true);return;}
+  saveChain=flush().then(async()=>{
+    const saved=finish?await api.finish_workflow_scene(projectId,sceneId,imageId):
+      await api.use_workflow_image(projectId,sceneId,imageId);
+    mergeSceneOutput(project.scenes.find(s=>s.id===sceneId),saved.scenes.find(s=>s.id===sceneId));
+  });
+  await saveChain;
+  if(!workflowActive||workflow!==project)return;
+  renderWorkflowTimeline();
+  if(project.active!==sceneId)return;
+  $('sceneStatus').textContent=sceneStatusLabel(workflowScene());
+  if(finish){toast('本镜已定稿');return;}
+  if(selection===gallerySelectionRevision&&selected?.id===imageId)$('inspectDialog').close();
+  await renderWorkflowOutputs(false);
+  if(!workflowActive||workflow!==project||project.active!==sceneId||workflowScene().image_id!==imageId)return;
   toast('已设为本镜图片 · 锁定基础不变');requestWorkflowCore();
 }
+function useWorkflowImage() {return commitWorkflowOutput(false);}
 async function refreshWorkflowOutputs(projectId) {
   if(!workflowActive||workflow.id!==projectId)return;
   const serial=++workflowOutputsSerial;
+  // 仅跳过读取期间已经收到定稿或换图回执的镜头，其余镜头仍接收生成结果。
+  const outputs=new Map(workflow.scenes.map(scene=>[scene.id,scene.images]));
   const saved=await api.workflow(projectId);
   if(serial!==workflowOutputsSerial||!workflowActive||workflow.id!==projectId)return;
   for(const scene of workflow.scenes){
     const output=saved.scenes.find(item=>item.id===scene.id);
-    if(output)for(const key of ['images','image_id','status'])scene[key]=clone(output[key]);
+    if(output&&scene.images===outputs.get(scene.id))mergeSceneOutput(scene,output);
   }
   renderWorkflowTimeline(); $('sceneStatus').textContent = sceneStatusLabel(workflowScene());
   await refreshWorkflowPreviews();
@@ -275,7 +316,7 @@ async function bindWorkflow(initial) {
   $('workflowSelect').onchange=async()=>{const id=$('workflowSelect').value;await flush();await enterWorkflow(await api.workflow(id));};
   $('sceneList').onclick=e=>{const b=e.target.closest('[data-scene]');if(b)void switchWorkflowScene(b.dataset.scene).catch(error=>toast('切镜失败：'+error.message,true));};
   $('nextScene').onclick=nextWorkflowScene;
-  $('finishScene').onclick=async()=>{await flush();workflow=await api.finish_workflow_scene(workflow.id,workflow.active);renderWorkflowTimeline();$('sceneStatus').textContent=sceneStatusLabel(workflowScene());toast('本镜已定稿');};
+  $('finishScene').onclick=()=>commitWorkflowOutput(true);
   $('workflowFolder').onclick=()=>api.open_folder(workflow.folder);
   $('previousImageBtn').onclick=async()=>{const i=workflow.scenes.findIndex(s=>s.id===workflow.active);await selectImage(workflow.scenes[i-1].image_id);toast('正在查看上一镜 · 当前编辑分镜不变');};
   for (const [id,key] of [['sceneTitle','title'],['scenePositive','positive'],['sceneNegative','negative'],['sceneState','state']]) {

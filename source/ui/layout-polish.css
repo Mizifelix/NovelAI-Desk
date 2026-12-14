@@ -416,7 +416,7 @@ body.workspace26.workspace-v2.concise-mode-on #imageSummary{flex:1;min-width:0;o
 .workspace26.workspace-v2.ui-polish .generate-dest-hint{grid-area:dest;line-height:16px;padding:0 2px}
 body.workspace26.workspace-v2.concise-mode-on .image-toolbar>button{flex:0 0 auto;padding:4px 6px;font-size:11px;white-space:nowrap}
 body.workspace26.workspace-v2.concise-mode-on #imageSummary{flex:1 1 0}
-.concise-audit-row>#conciseAuditPeekBtn{flex:0 0 auto;min-height:28px;padding:3px 7px;font-size:11px}
+.concise-audit-row>:is(#conciseAuditPeekBtn,#conciseAttach){flex:0 0 auto;min-height:28px;padding:3px 5px;font-size:11px}
 .concise-audit-popover{position:fixed;z-index:1100;width:min(320px,calc(100vw - 16px));max-height:min(320px,calc(100vh - 16px));overflow:auto;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);box-shadow:0 8px 26px #0005;font-size:11px}
 .concise-audit-popover>header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .concise-audit-popover>header button{padding:0 6px;font-size:18px}
@@ -495,6 +495,21 @@ body.workspace26.workspace-v2.concise-mode-on .concise-prompt-feed{min-height:16
 
 body.workspace26.workspace-v2.concise-mode-on #chatPanel{gap:6px}
 body.workspace26.workspace-v2.concise-mode-on .v2-ai-composer{gap:4px}
+body.workspace26.workspace-v2.concise-mode-on #aiReferenceCards{max-height:min(25vh,200px)}
+body.workspace26.workspace-v2.concise-mode-on .ai-reference-card{background:var(--concise-surface)}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(#aiReferenceCards:not([hidden])) .concise-prompt-feed{min-height:80px}
+body.workspace26.workspace-v2.ui-polish:not(.concise-mode-on) .v2-ai-composer:has(.ai-image-card){gap:4px;padding-top:5px}
+body.workspace26.workspace-v2.ui-polish:not(.concise-mode-on) #chatPanel:has(.ai-image-card) #chatInput{height:74px;min-height:64px}
+body.workspace26.workspace-v2.concise-mode-on .ai-image-card{padding:4px 5px}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) #chatInput{height:clamp(62px,8vh,88px);min-height:62px;padding-block:6px}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) #aiReferenceCards{max-height:min(24vh,180px)}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) .v2-ai-composer{gap:3px;padding-top:2px}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) .concise-prompt-feed{min-height:68px}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) .concise-prompt-feed>header{padding:4px 6px;flex-direction:row;align-items:center}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) .concise-prompt-feed>header strong{flex:none}
+/* 普通附件和图片资料共用输入区的高度，混合添加时各自滚动。 */
+body.workspace26.workspace-v2 #chatPanel:has(.ai-image-card) .ai-attachments{max-height:40px}
+body.workspace26.workspace-v2 #chatPanel:has(.ai-image-card):has(#aiAttachments:not([hidden])) #aiReferenceCards{max-height:clamp(120px,24vh - 48px,180px)}
 
 /* 顶栏固定动作位置，把工作台切换、导入放在一起；账号文本弹性收缩。 */
 body.workspace26.workspace-v2.ui-polish .top-actions{align-items:center;gap:5px}

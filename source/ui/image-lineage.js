@@ -180,6 +180,7 @@ function setLineageBrowserVisible(open){
 function showLineageEditor(){
   if(!lineageBrowserOpen)return;
   ++lineageBrowserEpoch;++lineageBrowserLoad;setLineageBrowserVisible(false);lineageThumbObserver.disconnect();
+  $('lineageBrowserStatus').textContent='';
   clearTimeout(lineageSearchTimer);lineageThumbPending.clear();lineageThumbTargets.clear();
 }
 async function openLineageBrowser(root=null){
@@ -199,7 +200,7 @@ async function refreshLineageBrowserCatalog(){
   }catch(error){if(load===lineageBrowserLoad&&lineageBrowserOpen)$('lineageBrowserStatus').textContent=error.message||String(error);}
 }
 function openLineageBranch(id){
-  ++lineageBrowserEpoch;++lineageBrowserLoad;
+  ++lineageBrowserEpoch;
   lineageBrowserFocus=id;lineageBrowserScope='direct';lineageBranchQuery='';
   const {nodes}=lineageBrowserIndex();let node=nodes.get(id);
   while(node){lineageCollapsedBranches.delete(node.id);node=nodes.get(node.parent_id);}

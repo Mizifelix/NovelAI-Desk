@@ -8,7 +8,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import re
-from ai_attachments import content_blocks, public_history
+from ai_attachments import content_blocks, history_attachments, public_history
 from chat_sessions import read_history, write_history, new_chat
 from ai_model_options import openai_capabilities, saved_selection, validate_options, apply_openai_options, efforts_by_mode
 from ai_runtime import AIReplyError, ignore_progress, OUTPUT_LIMIT_REASONS, normalize_finish_reason
@@ -168,7 +168,7 @@ def _reply_status(value):
                            ('AI 拒绝了请求' if status == 'refused' else 'AI 需要补充信息'))
 
 
-def validate_result(value, context, allow_empty=False, original_context=None):
+def validate_result(value, context, allow_empty=False, original_context=None, *, mapped_reference=False):
     if not isinstance(value, dict) or not _reply_has_fields(value):
         raise AIReplyError('error', '回复没有可识别的提示词内容；原文已保留')
     expected = context['characters']
@@ -223,6 +223,8 @@ def validate_result(value, context, allow_empty=False, original_context=None):
                 new_count += 1
         elif len(matches) == 1:
             index = matches[0]
+        elif mapped_reference:
+            raise ValueError('AI 回复缺少明确编号或唯一名称，无法确认引用角色对应，未填入')
         elif not expected or (all_idless and len(changes) == len(expected)):
             index = position
         else:
@@ -255,7 +257,7 @@ def validate_result(value, context, allow_empty=False, original_context=None):
     return result
 
 
-def parse_prompt_reply(value, context, allow_empty=False, original_context=None):
+def parse_prompt_reply(value, context, allow_empty=False, original_context=None, *, attachments=()):
     while isinstance(value, dict):
         _reply_status(value)
         if _reply_has_fields(value):
@@ -264,8 +266,9 @@ def parse_prompt_reply(value, context, allow_empty=False, original_context=None)
         if len(wrapped) != 1:
             break
         value = wrapped[0]
-    result = validate_result(value, context, allow_empty, original_context)
-    return result
+    mapped = any(item['kind'] == 'reference' and any('target_id' in c for c in item['reference']['characters'])
+                 for item in attachments)
+    return validate_result(value, context, allow_empty, original_context, mapped_reference=mapped)
 
 
 def read_completed_response(stream, emit=ignore_progress):
@@ -723,9 +726,9 @@ class ChatGPTClient:
             emit('waiting')
             text = read_completed_response(response,emit)
         emit('validating')
-        result = parse_prompt_reply(decode_reply_json(text), context, allow_empty, original_context)
+        result = parse_prompt_reply(decode_reply_json(text), context, allow_empty, original_context, attachments=attachments)
         return {'prompts': result, 'turn': {
-            'user': {'role': 'user', 'content': message.strip(), 'attachments': list(attachments)},
+            'user': {'role': 'user', 'content': message.strip(), 'attachments': history_attachments(attachments)},
             'assistant': {'role': 'assistant', 'content': json.dumps(result, ensure_ascii=False),
                           'model': model, 'reasoning': selected_reasoning, 'request_options': selected_reasoning}}}
 
@@ -766,7 +769,7 @@ class ChatGPTClient:
         emit('validating')
         return decode_reply_json(text)
 
-    def review_text(self, content, model, reasoning, instructions, schema, emit=ignore_progress, *, profile_id=None):
+    def review_text(self, content, model, reasoning, instructions, schema, emit=ignore_progress, *, profile_id=None, send_filter=None):
         with self.lock:
             if profile_id is None:
                 profile_id = self.state['active']
@@ -777,7 +780,7 @@ class ChatGPTClient:
                    'text':{'format':schema}}
         apply_openai_options(payload, selected)
         emit('request_options', selected)
-        with self._open(RESOURCE + '/responses', payload, token, emit=emit) as response:
+        with self._open(RESOURCE + '/responses', payload, token, send_filter=send_filter, emit=emit) as response:
             emit('waiting')
             text = read_completed_response(response, emit)
         emit('validating')
