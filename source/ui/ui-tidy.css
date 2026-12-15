@@ -1,41 +1,117 @@
-/* 界面整理：AI 助手分组与反推（使用全局主题色板） */
-.chat-panel .ai-connect-card{display:flex;flex-direction:column;gap:7px;padding:9px;border:1px solid var(--line-soft);border-radius:10px;background:var(--panel-2);flex-shrink:0}
-.chat-panel .ai-connect-card .ai-source-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.chat-panel .ai-connect-card .ai-source-row{display:flex;gap:4px;margin:0}
-.chat-panel .ai-connect-card .ai-source-row>select{flex:1;min-width:0}
-.chat-panel .ai-connect-card .api-model-controls,.chat-panel .ai-connect-card .chat-model-controls{margin:0;padding:0;border:0;background:none}
-.chat-panel .ai-connect-card .api-model-row{display:flex;gap:4px;align-items:center}
-.chat-panel .ai-connect-card .api-model-row label,.chat-panel .ai-connect-card .chat-model-select{
-  flex:1;min-width:0;display:flex;align-items:center;font-size:0
+/* AI 助手：平台与模型常驻，普通和简洁模式共用同一组控件。 */
+#leftSidebar{container:assistant / inline-size}
+#chatPanel>#aiChatMode{
+  order:-3;flex:none;position:sticky;top:0;z-index:4;display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);min-width:0;padding:2px;gap:2px;
 }
-.ai-connect-card :is(#aiProvider,#apiModelPicker,#chatModel,#aiSettings,#apiRefreshModels){
-  min-width:0;height:28px;min-height:28px;padding:0 6px;margin:0;font-size:12px;line-height:1.35
+#aiChatMode button{min-width:0;min-height:26px;padding:3px 2px;white-space:nowrap;font-size:12px}
+#aiChatMode button.active{font-weight:600;outline:1px solid var(--gold-line);outline-offset:-1px}
+#aiChatMode button:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+#chatPanel>.chat-conversations{top:36px}
+@container assistant (max-width:210px){
+  #aiChatMode button{font-size:11px}
 }
-.ai-connect-card :is(#aiSettings,#apiRefreshModels){flex:none;width:42px;border:1px solid var(--line);color:var(--text);background:var(--field)}
-.chat-panel .ai-connect-card #apiCustomModel{font-size:11.5px;color:var(--muted);margin-top:4px}
-.chat-panel .ai-connect-card #apiCustomModel summary{display:inline-block}
-.chat-panel .ai-connect-card .ai-settings-fold{border:0;background:none;margin:0;padding:0}
-#chatPanel .ai-connect-card .ai-settings-fold>summary{min-height:24px;padding:1px 3px;gap:5px;font-size:11.5px;color:var(--muted)}
-.chat-panel .ai-connect-card .ai-settings-label{flex:none;color:var(--gold);font-weight:600}
-.chat-panel .ai-connect-card .ai-settings-fold>summary #aiSettingsSummary{color:var(--muted)}
-.chat-panel .ai-connect-card .ai-settings-fold[open]>summary{margin-bottom:6px}
-.chat-panel .ai-connect-card .ai-settings-body{padding:0}
-.chat-panel .ai-connect-card .ai-preset-actions{display:flex;gap:4px;padding-top:4px}
-#chatPanel .ai-preset-actions button{flex:1;min-width:0;padding:0 4px;min-height:28px;font-size:11px;color:var(--text);background:var(--field)}
-#chatPanel .ai-connect-card :is(.ai-preset-actions button,#aiSettings,#apiRefreshModels,#aiSkillToggle,#aiQuickApply):hover{
+#chatPanel[data-chat-mode=pure_chat] :is(.v2-ai-quick-actions,#chatFixedPrompt,#aiInstructionsBtn,
+  .concise-audit-row,#conciseFailAutoAIToggle,
+  #aiQuickPresetBar,.ai-preset-actions,#reversePromptPanel,.continuous-launch-bar,#continuousPanel,#novelGenPanel){
+  display:none!important
+}
+body.workspace26.workspace-v2 #chatPanel[data-chat-mode=pure_chat] .ai-composer-tools{
+  display:grid!important;grid-template-columns:minmax(0,1fr) auto
+}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel[data-chat-mode=pure_chat] .concise-quick-options{
+  grid-template-columns:minmax(0,1fr)
+}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel[data-chat-mode=pure_chat] :is(#v2AITarget,.ai-prompt-tools,#chatManualApply:not([hidden])){
+  display:block!important
+}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel[data-chat-mode=pure_chat] #imagePromptVersions:not([hidden]){
+  display:flex!important
+}
+@container assistant (max-width:230px){
+  #chatPanel[data-chat-mode=pure_chat] #chatSend{font-size:11px;padding-inline:2px;white-space:normal;line-height:1.3}
+  #chatPanel[data-chat-mode=pure_chat] .ai-prompt-tools{grid-template-columns:minmax(0,1fr)}
+}
+.pure-chat-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-right:34px;font-size:11px;color:var(--muted)}
+.pure-chat-actions button{color:var(--gold);font-size:11px;padding:2px 4px}
+.pure-chat-text{
+  margin:6px 0 2px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:13px;
+  color:var(--text);user-select:text;cursor:text
+}
+#concisePromptList [data-mode=pure_chat] .concise-prompt-snippet{display:block;user-select:text}
+#concisePromptList [data-mode=pure_chat] .concise-prompt-actions{flex-wrap:wrap}
+#chatPanel[data-chat-mode=prompt] .pure-chat-apply{display:none}
+#concisePromptList .pure-chat-copy{flex:none}
+#concisePromptList .pure-chat-text{border-top:1px solid var(--line);padding-top:6px}
+#chatPanel .ai-connect-card{
+  display:flex;flex-direction:column;flex:none;min-width:0;gap:4px;padding:6px;
+  border:1px solid var(--line-soft);border-radius:10px;background:var(--panel-2)
+}
+.ai-connect-card .ai-source-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+#aiConnectCard :is(.ai-source-row,.api-model-row,.chat-accounts,.ai-preset-actions){
+  display:flex;align-items:center;gap:4px;min-width:0;margin:0
+}
+#aiConnectCard :is(.api-model-controls,.chat-model-controls){margin:0;padding:0;border:0;background:none}
+#aiConnectCard :is(select,#apiModel,.quiet){
+  min-width:0;height:28px;min-height:28px;padding:0 6px;margin:0;font-size:12px;line-height:1.35;
+  border:1px solid var(--line);border-radius:var(--r-sm);color:var(--text);background:var(--field)
+}
+#aiConnectCard select{text-overflow:ellipsis}
+#aiConnectCard #aiProvider{flex:1;font-weight:500}
+#aiConnectCard :is(#aiSettings,#apiRefreshModels){flex:0 0 44px;font-size:11px}
+#aiConnectCard .ai-model-select{position:relative;display:flex;align-items:center;min-width:0;flex:1}
+#aiConnectCard .ai-model-select>span{
+  position:absolute;left:7px;padding-right:6px;border-right:1px solid var(--gold-line);pointer-events:none;
+  color:var(--gold);font-size:11px;font-weight:650;line-height:15px;white-space:nowrap
+}
+#aiConnectCard :is(#apiModelPicker,#chatModel){
+  width:100%;height:30px;padding-left:42px;font-size:12.5px;font-weight:650;
+  border-color:var(--gold-line);background:var(--accent-soft);color:var(--text)
+}
+#aiConnectCard #apiRefreshModels{height:30px}
+#aiConnectCard :is(#apiModelPicker,#chatModel):is(:hover,:focus):not(:disabled){
+  border-color:var(--focus);box-shadow:0 0 0 2px var(--gold-soft)
+}
+#aiRecentModels:not([hidden]){display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;min-width:0}
+#aiRecentModels button{
+  display:flex;align-items:center;justify-content:center;min-width:0;height:23px;min-height:0;padding:0 3px;
+  font-size:11px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--muted)
+}
+#aiRecentModels button span,#aiSkillSummary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#chatPanel #aiConnectCard .quiet:hover:not(:disabled),#aiRecentModels button:is([aria-pressed=true],:hover){
   color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
+}
+#aiRecentModels button[aria-pressed=true]{font-weight:650;border-color:var(--gold)}
+#aiConnectCard #aiSettingsDetails{border:0;background:none;margin:0;padding:0}
+#chatPanel #aiSettingsDetails>summary{min-height:23px;padding:1px 3px;gap:5px;font-size:11px;color:var(--muted)}
+#chatPanel #aiSettingsDetails>summary:focus-visible{outline-offset:-2px}
+#aiSettingsDetails .ai-settings-label{flex:none;color:var(--text);font-weight:600}
+#aiSettingsDetails>summary:hover .ai-settings-label{color:var(--gold)}
+#chatPanel #aiSettingsDetails[open]>summary{margin-bottom:4px;border-color:var(--line-soft)}
+#aiConnectCard .ai-settings-body{padding:0;gap:4px}
+#aiConnectCard #apiCustomModel{font-size:11.5px;color:var(--muted);margin:0}
+#aiConnectCard #apiCustomModel summary{display:inline-block}
+#aiConnectCard #apiModel{width:100%;margin-top:4px}
+#aiConnectCard #aiOptionControls{gap:4px}
+#aiOptionControls label{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;font-size:11px}
+#aiConnectCard :is(#aiOptionControls select,#chatProfiles,#aiQuickPresetBar .ai-quick-row>*,.ai-preset-actions button){padding:0 4px;font-size:11px}
+#aiConnectCard .chat-accounts button{flex:none;height:28px;padding:0 3px;white-space:nowrap}
+#aiConnectCard .ai-preset-actions button{flex:1}
+#chatPanel #aiSettingsDetails:not([open])>.ai-settings-body{display:none}
+@container assistant (width < 265px){
+  #chatPanel #aiSettingsDetails>summary{font-size:10.5px;padding-inline:1px;gap:3px}
+  #aiSettingsSummary{word-spacing:-2px;letter-spacing:-.2px}
+}
+@container assistant (width < 226px){
+  #chatPanel #aiSettingsDetails>summary{font-size:10px;gap:2px}
+  #aiSettingsSummary{word-spacing:-2.5px;letter-spacing:-.35px}
+}
+/* 侧栏外宽 230px，包括两侧各 10px 内边距和 1px 边框。 */
+@container assistant (width < calc(230px - 22px)){
+  #aiOptionControls{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 .chat-panel .chat-conversations{padding:7px 8px;flex-shrink:0}
 .chat-panel .chat-empty-state{min-height:40px;flex:1 1 40px}
-/* 输入工具行 */
-.v2-ai-composer .ai-composer-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:12px;color:var(--text)}
-.v2-ai-composer .ai-composer-tools>button{height:26px;padding:0 2px;font-size:12px}
-.v2-ai-composer .ai-composer-tools>label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
-.v2-ai-composer .ai-composer-tools>label input{margin:0}
-.v2-ai-composer .ai-composer-tools .ai-prompt-tools{display:flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0}
-.v2-ai-composer .ai-prompt-tools #chatFixedPrompt{min-height:36px;padding:6px 10px;white-space:nowrap;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel);color:var(--text);font-size:12px}
-.v2-ai-composer .ai-prompt-tools #chatFixedPrompt:hover{border-color:var(--gold-line)}
-.v2-ai-composer .ai-composer-tools .ai-auto-generation{min-height:26px;height:26px;padding:0 9px;margin-left:0;border-radius:999px;font-size:12px;white-space:nowrap}
 /* 反推 */
 .reverse-prompt-panel>summary{display:flex;align-items:center;gap:8px}
 .reverse-summary-badge{margin-left:auto;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:400;color:var(--muted)}
@@ -54,9 +130,6 @@
 .reverse-capability .reverse-prompt-model{font-size:inherit;color:inherit}
 .image-prompt-versions #promptCompareOpen{flex:0 0 auto;padding:0 10px}
 
-.chat-panel .chat-conversation-current.tidy-collapsed{display:none}
-.chat-panel .ai-connect-card .ai-settings-body #apiCustomModel{margin:0 0 6px}
-.chat-panel .ai-connect-card .ai-settings-body #apiCustomModel input{width:100%;height:30px;margin-top:4px}
 .chat-panel .chat-conversations .chat-conversation-heading{min-height:26px}
 .chat-panel .chat-conversations .chat-conversation-list{max-height:112px;overflow:auto}
 
@@ -69,6 +142,7 @@
 #chatConversationActions{justify-content:flex-end}
 #chatPanel .chat-conversation-divider{flex:0 0 1px;height:18px;background:var(--line);margin-inline:3px}
 #chatPanel .chat-conversation-toolbar>#chatNew{flex:none;justify-content:center;white-space:nowrap;font-size:12px;padding:0 9px}
+#chatPanel .chat-conversation-toolbar>#chatRename{flex:none;white-space:nowrap;font-size:11px;padding:0 3px}
 #chatPanel .chat-conversation-toolbar>#chatNew.is-replacing{background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold)}
 .chat-conversation-list[hidden]{display:none!important}
 .chat-panel .chat-conversation-list{max-height:160px;margin-top:6px;overflow:auto}
@@ -187,23 +261,17 @@ body.workspace26.workspace-v2.ui-polish .top-actions .save-status{
 }
 
 /* 左栏：预设动作成组，技能名称再长也不挤掉调用按钮。 */
-body.workspace26.workspace-v2.ui-polish #chatPanel .ai-connect-card{background:var(--panel-2);border-color:var(--line-soft);padding:6px;gap:4px}
 body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar .ai-quick-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,36%);gap:4px}
 body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar .ai-quick-row>*{min-width:0;height:28px;min-height:28px;padding:0 5px;font-size:11px}
 body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar #aiQuickPreset{width:100%}
 body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar #aiSkillToggle{display:flex;align-items:center;justify-content:center}
-.ui-polish #aiSkillSummary{overflow:hidden;text-overflow:ellipsis}
 #chatPanel .chat-conversation-toolbar{gap:4px}
-#chatPanel .chat-conversation-toolbar>:is(#chatConversationToggle,#chatNew,#chatNewReplaceOldToggle){
+#chatPanel .chat-conversation-toolbar>:is(#chatConversationToggle,#chatRename,#chatNew,#chatNewReplaceOldToggle){
   height:29px;min-height:29px;display:flex;align-items:center
 }
 #chatPanel .chat-conversation-toolbar #chatConversationToggle{background:var(--field);color:var(--text);padding-inline:7px}
 #chatPanel>.chat-conversations{padding:0;border:0;background:transparent}
 #chatPanel #chatConversationToggle[aria-expanded=true]>span:last-child{transform:rotate(180deg)}
-/* The concise layout keeps its own provider and model pickers. */
-body:not(.concise-mode-on) #chatPanel .ai-connect-card:has(>#aiSettingsDetails:not([open]))>:is(.ai-source-row,#apiModelControls,#chatModelControls,#aiQuickPresetBar){display:none}
-body:not(.concise-mode-on) #chatPanel #aiSettingsDetails[open]{display:contents}
-#chatPanel #aiSettingsDetails>summary{order:-1;margin:0;min-height:26px}
 #chatPanel #aiRequestPanel{padding:4px 8px}
 #chatPanel #aiRequestToggle{display:flex;align-items:center;flex:1;min-width:0;width:auto;height:26px;gap:7px;text-align:left;font-size:12px}
 #aiRequestToggle::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);flex:none}
@@ -215,14 +283,15 @@ body:not(.concise-mode-on) #chatPanel #aiSettingsDetails[open]{display:contents}
 #aiRequestBody #aiRequestSelect{width:100%;max-width:100%;text-overflow:ellipsis}
 body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{border-radius:7px;font-size:11.5px;padding:3px;min-height:28px}
 body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions #v2ReplaceCleanToggle{font-size:11px;padding:3px}
-body.workspace26.workspace-v2.ui-polish .v2-ai-composer .ai-composer-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px}
-body.workspace26.workspace-v2.ui-polish .v2-ai-composer .ai-composer-tools>.ai-prompt-tools{
-  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-column:1/-1;width:100%;gap:4px
+body.workspace26.workspace-v2.ui-polish .v2-ai-composer .ai-composer-tools{
+  display:grid;grid-template-columns:1fr 1.25fr auto;align-items:center;gap:4px;color:var(--text);border:0
 }
-body.workspace26.workspace-v2.ui-polish .ai-composer-tools :is(#chatFixedPrompt,#aiAttach,.ai-auto-generation),
+.v2-ai-composer .ai-prompt-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px}
+body.workspace26.workspace-v2.ui-polish .ai-composer-tools :is(#chatFixedPrompt,#aiAttach),
+body.workspace26.workspace-v2.ui-polish .ai-prompt-tools .ai-auto-generation,
 body.workspace26.workspace-v2.ui-polish .ai-composer-tools>label{
   min-height:28px;height:28px;padding:0 4px;font-size:11px;line-height:1.35;
-  gap:4px;display:inline-flex;align-items:center;justify-content:center;min-width:0;border-radius:7px
+  gap:4px;display:inline-flex;align-items:center;justify-content:center;min-width:0;border-radius:7px;white-space:nowrap
 }
 body.workspace26.workspace-v2.ui-polish .ai-composer-tools :is(#chatFixedPrompt,#aiAttach){
   color:var(--text);background:var(--field);border:1px solid var(--line)
@@ -230,8 +299,18 @@ body.workspace26.workspace-v2.ui-polish .ai-composer-tools :is(#chatFixedPrompt,
 body.workspace26.workspace-v2.ui-polish .ai-composer-tools :is(#chatFixedPrompt,#aiAttach):hover{
   border-color:var(--gold-line);color:var(--gold)
 }
-body.workspace26.workspace-v2.ui-polish .ai-composer-tools label{cursor:pointer;white-space:nowrap}
+body.workspace26.workspace-v2.ui-polish .ai-composer-tools label{cursor:pointer}
 body.workspace26.workspace-v2.ui-polish .ai-composer-tools label input{margin:0}
+@container (max-width:225px){
+  body.workspace26.workspace-v2.ui-polish .v2-ai-composer .ai-composer-tools{grid-template-columns:1fr auto auto;gap:2px}
+  body.workspace26.workspace-v2.ui-polish .ai-composer-tools :is(#chatFixedPrompt,#aiAttach,label){
+    font-size:10.5px;padding-inline:2px;gap:2px
+  }
+  .ai-composer-tools #aiAttach svg{display:none}
+}
+@container (max-width:180px){
+  #chatPanel[data-chat-mode=prompt] .ai-composer-tools label span>span{display:none}
+}
 body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-quick-options{gap:4px}
 body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-quick-options .concise-mini-toggle{
   padding-inline:2px;white-space:nowrap;letter-spacing:0;font-size:11px;min-height:28px
@@ -246,14 +325,42 @@ body.workspace26.workspace-v2.ui-polish.concise-mode-on :is(.concise-prompt-card
   }
 }
 @container (max-width:210px){
-  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{grid-template-columns:minmax(0,1fr) minmax(93px,1fr)}
   body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button,
   body.workspace26.workspace-v2.ui-polish.concise-mode-on .concise-quick-options .concise-mini-toggle{font-size:10.5px}
 }
-@container (min-width:265px){
-  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{grid-template-columns:1fr 1fr minmax(100px,1fr)}
-  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions :is([data-v2-ai-action=viewpoint],#v2ReplaceCleanToggle){grid-column:auto}
+/* 给「只留角色重画」按文字留宽，不把每列强制等分。 */
+@container (min-width:140px) and (width < 210px){
+  .workspace26.workspace-v2 .v2-ai-quick-actions{grid-template-columns:repeat(2,minmax(max-content,1fr))}
 }
-@container (min-width:500px){
-  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{grid-template-columns:repeat(5,minmax(0,1fr)) max-content}
+@container (min-width:210px) and (width < 265px){
+  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{grid-template-columns:repeat(3,minmax(max-content,1fr));column-gap:2px}
+}
+@container (min-width:265px) and (width < 320px){
+  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{column-gap:2px}
+  body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions :is(button,#v2ReplaceCleanToggle){font-size:10.5px;padding-inline:1px}
+}
+/* 最窄简洁栏有最近设置或图片时，给发送按钮留出一行。 */
+@container (min-width:160px) and (width < 210px){
+  body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card,#aiRecentModels:not([hidden])) .v2-ai-quick-actions{
+    grid-template-columns:repeat(3,minmax(max-content,1fr));column-gap:2px
+  }
+  body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card,#aiRecentModels:not([hidden])) .v2-ai-quick-actions button{
+    font-size:10px;padding-inline:1px;letter-spacing:-.5px
+  }
+}
+/* 低高度下给常驻的模式切换留出空间，附件区单独滚动。 */
+@media(max-height:790px){
+  body.workspace26.workspace-v2.ui-polish:not(.workflow-on) #chatPanel{gap:5px}
+  body.workspace26.workspace-v2.ui-polish #chatPanel .v2-ai-composer{gap:3px;padding-top:4px}
+  body.workspace26.workspace-v2.ui-polish #chatPanel .v2-ai-quick-actions{row-gap:2px}
+  body.workspace26.workspace-v2.ui-polish:not(.concise-mode-on) #chatPanel #chatInput{height:74px;min-height:68px}
+  body.workspace26.workspace-v2.ui-polish #chatPanel #chatSend{height:36px;min-height:36px}
+  body.workspace26.workspace-v2.concise-mode-on:not(.workflow-on) #chatPanel{gap:4px}
+  body.workspace26.workspace-v2.concise-mode-on #aiConnectCard{padding-block:3px}
+  body.workspace26.workspace-v2.concise-mode-on #aiConnectCard:has(#aiRecentModels:not([hidden])){gap:3px}
+  body.workspace26.workspace-v2.concise-mode-on #chatPanel #chatSend{height:34px;min-height:34px}
+  body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(#aiReferenceCards .ai-image-card) #concisePromptFeed{min-height:64px}
+  body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(#aiRecentModels:not([hidden])){--recent-row:26px}
+  body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) #aiReferenceCards{max-height:calc(24vh - 10px - var(--recent-row,0px))}
+  body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card):has(#aiAttachments:not([hidden])) #aiReferenceCards{max-height:calc(24vh - 54px - var(--recent-row,0px))}
 }

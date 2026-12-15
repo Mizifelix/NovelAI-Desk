@@ -11,10 +11,16 @@ import secrets
 from PIL import Image, ImageOps
 
 
+REFERENCE_POINTS = 5
+MAX_REFERENCE_BYTES = 50 * 1024 * 1024
 REFERENCE_TYPES = ('character', 'style', 'outfit', 'character&style')
 REFERENCE_FIELDS = {'id', 'name', 'type', 'strength', 'prefer_same_outfit', 'fidelity', 'enabled'}
 V45_BUCKETS = ((1024, 1536), (1536, 1024), (1472, 1472))
 V5_BUCKETS = ((256, 4096), (256, 4032), (256, 3968), (256, 3904), (256, 3840), (256, 3776), (256, 3712), (256, 3648), (256, 3584), (256, 3520), (256, 3456), (256, 3392), (256, 3328), (320, 3264), (320, 3200), (320, 3136), (320, 3072), (320, 3008), (320, 2944), (320, 2880), (320, 2816), (320, 2752), (384, 2688), (384, 2624), (384, 2560), (384, 2496), (384, 2432), (384, 2368), (448, 2304), (448, 2240), (448, 2176), (448, 2112), (512, 2048), (512, 1984), (512, 1920), (512, 1856), (576, 1792), (576, 1728), (576, 1664), (640, 1600), (640, 1536), (704, 1472), (704, 1408), (768, 1344), (768, 1280), (832, 1216), (896, 1152), (960, 1088), (1024, 1024), (1088, 960), (1152, 896), (1216, 832), (1280, 768), (1344, 768), (1408, 704), (1472, 704), (1536, 640), (1600, 640), (1664, 576), (1728, 576), (1792, 576), (1856, 512), (1920, 512), (1984, 512), (2048, 512), (2112, 448), (2176, 448), (2240, 448), (2304, 448), (2368, 384), (2432, 384), (2496, 384), (2560, 384), (2624, 384), (2688, 384), (2752, 320), (2816, 320), (2880, 320), (2944, 320), (3008, 320), (3072, 320), (3136, 320), (3200, 320), (3264, 320), (3328, 256), (3392, 256), (3456, 256), (3520, 256), (3584, 256), (3648, 256), (3712, 256), (3776, 256), (3840, 256), (3904, 256), (3968, 256), (4032, 256), (4096, 256))
+
+
+def supports_precise_reference(model):
+    return model.startswith(('nai-diffusion-5-', 'nai-diffusion-4-5-'))
 
 
 def validate_references(references, model=None):
@@ -34,7 +40,7 @@ def validate_references(references, model=None):
             if type(reference[key]) not in (int, float) or not math.isfinite(reference[key]):
                 raise ValueError('参考强度须为有限数值')
         if reference['enabled']:
-            if model is not None and not model.startswith(('nai-diffusion-5-', 'nai-diffusion-4-5-')):
+            if model is not None and not supports_precise_reference(model):
                 raise ValueError('当前模型不支持精确参考')
             if model is not None and model.startswith('nai-diffusion-4-5-') and reference['type'] == 'outfit':
                 raise ValueError('服装参考需要 V5 模型；请切换模型或停用该参考')
@@ -94,7 +100,7 @@ class ReferenceImages:
         return self.root / (reference_id + '.png')
 
     def import_image(self, filename, data):
-        if len(data) > 50 * 1024 * 1024:
+        if len(data) > MAX_REFERENCE_BYTES:
             raise ValueError('单张参考图片限 50 MB')
         with Image.open(io.BytesIO(data)) as original:
             if original.format not in ('PNG', 'JPEG', 'WEBP'):

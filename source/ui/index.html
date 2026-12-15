@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'">
-<title>NovelAI Desk v2</title>
+<title>NovelAI Desk</title>
 <style>/* APP_CSS */</style>
 </head>
 <body class="workspace26 workspace-v2 ui-polish">
 <header class="topbar">
-  <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong><span class="branch-badge">v2</span></div><nav class="lineage-major-tabs" aria-label="客户端大类"><button id="lineageEditorTab" class="active" aria-pressed="true">编辑工作台</button><button id="lineageBrowseTab" aria-pressed="false">图谱系</button></nav><label class="advanced-prompts-toggle" title="开启后显示画风/角色核心词与🔒锁定、词块、精确参考与完整导出；关闭后原有核心仍参与生图且不受锁定拦截。发送过滤已独立移至「总过滤」"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="核心锁定"><span class="advanced-prompts-track" aria-hidden="true"></span><span>核心锁定</span></label><label class="advanced-prompts-toggle concise-mode-toggle" title="隐藏繁杂工具与高级选项，保留左侧选模型发 AI、中间基础正负面与右侧图片图库；全部原有功能与数据仍在后台完整保留"><input id="conciseModeToggle" type="checkbox" role="switch" aria-label="简洁模式"><span class="advanced-prompts-track" aria-hidden="true"></span><span>简洁模式</span></label><div class="top-send-filter-group"><label class="advanced-prompts-toggle" title="总过滤独立于核心锁定；简洁模式下与左侧审查过滤同步"><input id="topSendFilterToggle" type="checkbox" role="switch" aria-label="总过滤"><span class="advanced-prompts-track" aria-hidden="true"></span><span>总过滤</span></label><button id="topSendFilterSettingsBtn" class="quiet" type="button" aria-controls="sendFilterDialog" aria-expanded="false" hidden>设置</button></div></div>
+  <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong></div><nav class="lineage-major-tabs" aria-label="客户端大类"><button id="lineageEditorTab" class="active" aria-pressed="true">编辑工作台</button><button id="lineageBrowseTab" aria-pressed="false">图谱系</button></nav><label class="advanced-prompts-toggle" title="开启后显示画风/角色核心词与🔒锁定、词块、精确参考与完整导出；关闭后原有核心仍参与生图且不受锁定拦截。发送过滤已独立移至「总过滤」"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="核心锁定"><span class="advanced-prompts-track" aria-hidden="true"></span><span>核心锁定</span></label><label class="advanced-prompts-toggle concise-mode-toggle" title="隐藏繁杂工具与高级选项，保留左侧选模型发 AI、中间基础正负面与右侧图片图库；全部原有功能与数据仍在后台完整保留"><input id="conciseModeToggle" type="checkbox" role="switch" aria-label="简洁模式"><span class="advanced-prompts-track" aria-hidden="true"></span><span>简洁模式</span></label><div class="top-send-filter-group"><label class="advanced-prompts-toggle" title="总过滤独立于核心锁定；简洁模式下与左侧审查过滤同步"><input id="topSendFilterToggle" type="checkbox" role="switch" aria-label="总过滤"><span class="advanced-prompts-track" aria-hidden="true"></span><span>总过滤</span></label><button id="topSendFilterSettingsBtn" class="quiet" type="button" aria-controls="sendFilterDialog" aria-expanded="false" hidden>设置</button></div></div>
   <div class="top-actions" role="group" aria-label="工作台与账号"><button id="toggleAI" class="quiet" type="button" aria-pressed="true">AI 助手</button><button id="workflowToggle" class="accent-btn">分镜工作流</button><button id="importBtn" class="quiet">↥ 导入图片</button><span class="save-status" id="saveStatus">本地工作台</span><button id="appGuideBtn" aria-label="功能速览与从零开始" class="quiet app-guide-btn" type="button" aria-expanded="false" aria-controls="appGuidePopover" title="从零开始 · 分步定位和功能速览">？速览</button><button id="accountBtn" class="account"><i></i><span id="accountLabel">连接账号</span></button></div>
 </header>
 <dialog id="sendFilterDialog" aria-labelledby="sendFilterDialogTitle"><header class="send-filter-dialog-header"><h2 id="sendFilterDialogTitle">总过滤设置</h2><button id="sendFilterDialogClose" type="button" class="quiet" aria-label="关闭过滤设置" autofocus>关闭</button></header><p class="send-filter-role-note">只过滤发给 AI 的副本，不改本地原稿与 NovelAI 生图提示词。设置即时保存，无需开启核心锁定。</p><details id="sendFilterBox" class="send-filter-box" open><summary id="sendFilterSummary"><span class="send-filter-summary-title">总规则与 AI 接口</span><span id="sendFilterBadges" class="send-filter-badges"></span></summary>
@@ -38,9 +38,34 @@
     <button type="button" class="workspace-pane-handle" draggable="true" data-pane-grip="ai" title="拖到另一栏交换位置 · 左右方向键调换" aria-label="拖动 AI 助手栏换位">⠿ AI 助手<span>拖动换位</span></button>
     <nav class="segmented sidebar-tabs" role="tablist" aria-label="左侧面板"><button type="button" data-left-tab="chat" class="active" role="tab" aria-selected="true">AI 助手</button><button type="button" data-left-tab="story" id="leftStoryTab" role="tab" aria-selected="false">分镜</button></nav>
     <section id="chatPanel" class="chat-panel">
+      <div id="aiChatMode" class="segmented" role="group" aria-label="AI 对话模式">
+        <button type="button" data-chat-mode="prompt" class="active" aria-pressed="true" title="根据当前画稿写提示词，沿用原有填入设置">提示词模式</button>
+        <button type="button" data-chat-mode="pure_chat" aria-pressed="false" title="不附带默认写词规则、技能与自动清冲突，带上当前画稿与参考资料直接对话，回复后照常自动填入提示词框">纯净对话模式</button>
+      </div>
       <div id="imagePromptVersions" class="segmented image-prompt-versions" aria-label="图片提示词版本" hidden><button id="imagePromptOriginal" type="button" aria-pressed="false">原图提示词</button><button id="imagePromptAI" type="button" class="active" aria-pressed="true">AI 编辑版</button></div>
-      <label class="ai-source-label" for="aiProvider">平台</label><div class="ai-source-row"><select id="aiProvider" aria-label="选择 AI 连接"><option value="chatgpt">ChatGPT · 订阅</option></select><button id="aiSettings" type="button" class="quiet" title="管理 AI 连接">连接</button></div>
-      <section class="chat-conversations" aria-label="独立对话"><div class="chat-conversation-toolbar"><button type="button" id="chatConversationToggle" class="chat-conversation-toggle" aria-expanded="false" aria-controls="chatConversationActions chatConversationList"><span id="chatCurrentConversationLabel">新对话</span><span aria-hidden="true">⌄</span></button>
+      <section id="aiConnectCard" class="ai-connect-card" aria-label="AI 连接与模型">
+        <label class="ai-source-label" for="aiProvider">平台</label><div class="ai-source-row"><select id="aiProvider" aria-label="选择 AI 连接"><option value="chatgpt">ChatGPT · 订阅</option></select><button id="aiSettings" type="button" class="quiet" title="管理 AI 连接">连接</button></div>
+        <div id="apiModelControls" class="api-model-controls" hidden>
+          <div class="api-model-row"><label class="ai-model-select"><span>模型</span><select id="apiModelPicker" aria-label="选择 API 模型"><option value="">选择模型…</option></select></label><button id="apiRefreshModels" type="button" class="quiet" title="从当前 API 地址刷新模型列表；中转站可选自动协议或 OpenAI 兼容" aria-label="刷新模型列表">刷新</button></div>
+        </div>
+        <div id="chatModelControls" class="chat-model-controls" hidden>
+          <label class="chat-model-select ai-model-select"><span>模型</span><select id="chatModel" aria-label="ChatGPT 模型" disabled><option value="">请先登录 ChatGPT</option></select></label>
+        </div>
+        <div id="aiRecentModels" role="group" aria-label="最近使用的 3 套 AI 设置" hidden></div>
+        <details id="aiSettingsDetails" class="ai-settings-fold">
+          <summary><span class="ai-settings-label">参数与预设</span><span id="aiSettingsSummary">技能 关</span></summary>
+          <div class="ai-settings-body">
+            <details id="apiCustomModel" hidden><summary>手填模型 ID</summary><input id="apiModel" list="apiModelList" placeholder="自定义模型 ID" aria-label="自定义 API 模型 ID"><datalist id="apiModelList"></datalist></details>
+            <div class="chat-accounts"><select id="chatProfiles" aria-label="ChatGPT 账号" hidden></select><button type="button" id="chatAddAccount" class="text-btn" aria-label="添加 ChatGPT 账号">＋ 账号</button><button type="button" id="chatLogout" class="text-btn" hidden>退出</button></div>
+            <button type="button" id="chatSignIn" class="chat-signin">Continue with ChatGPT</button><button type="button" id="chatCancelLogin" hidden>取消登录</button>
+            <div id="aiOptionControls" class="chat-model-controls ai-option-controls"><label>模式<select id="chatReasoningMode" aria-label="当前 AI 模型的运行模式"></select></label><label>思考<select id="chatReasoningEffort" aria-label="当前 AI 模型的思考强度"></select></label><label>速度<select id="chatSpeed" aria-label="当前 AI 模型的处理速度"></select></label></div>
+            <div id="chatPlan" class="chat-plan" hidden><span>使用 ChatGPT 订阅</span><button type="button" id="chatManageUsage" class="text-btn">管理用量 ↗</button></div>
+            <div id="apiBilling" class="chat-plan" hidden>使用所选 API 额度</div>
+          </div>
+        </details>
+      </section>
+      <section class="chat-conversations" aria-label="独立对话"><div class="chat-conversation-toolbar"><button type="button" id="chatConversationToggle" class="chat-conversation-toggle" aria-expanded="false" aria-controls="chatConversationActions chatConversationList"><span id="chatCurrentConversationLabel"><span id="chatConversationTitle">新对话</span></span><span aria-hidden="true">⌄</span></button>
+          <button type="button" id="chatRename" class="text-btn" title="重命名当前对话" aria-controls="chatConversationList">改名</button>
           <span class="chat-conversation-divider" aria-hidden="true"></span>
           <button type="button" id="chatNew" class="quiet" title="新建对话" aria-label="新建对话">＋ 新建对话</button>
         </div>
@@ -48,17 +73,6 @@
           <button type="button" id="chatNewReplaceOldToggle" class="quiet chat-new-replace-toggle" role="switch" aria-checked="false" aria-label="开新窗口自动去掉旧窗口" title="开启后，点「＋」新开窗口会自动去掉上一个旧对话窗口（减少旧历史重复耗 Token）">开新删旧</button>
         </div>
         <nav id="chatConversationList" class="chat-conversation-list" aria-label="选择历史对话" hidden></nav></section>
-      <details id="aiSettingsDetails" class="ai-settings-fold"><summary><span id="aiSettingsSummary">模型与账号</span></summary><div class="ai-settings-body">
-      <div id="apiModelControls" class="api-model-controls" hidden><div class="api-model-row"><label>模型<select id="apiModelPicker" aria-label="选择 API 模型"><option value="">选择模型…</option></select></label><button id="apiRefreshModels" type="button" class="quiet" title="从当前 API 地址刷新模型列表；中转站可选自动协议或 OpenAI 兼容" aria-label="刷新模型列表">刷新</button></div><details id="apiCustomModel"><summary>手填模型 ID</summary><input id="apiModel" list="apiModelList" placeholder="自定义模型 ID" aria-label="自定义 API 模型 ID"><datalist id="apiModelList"></datalist></details></div>
-      <div class="chat-accounts"><select id="chatProfiles" aria-label="ChatGPT 账号" hidden></select><button type="button" id="chatAddAccount" class="text-btn" aria-label="添加 ChatGPT 账号">＋ 账号</button><button type="button" id="chatLogout" class="text-btn" hidden>退出</button></div>
-      <button type="button" id="chatSignIn" class="chat-signin">Continue with ChatGPT</button><button type="button" id="chatCancelLogin" hidden>取消登录</button>
-      <div id="chatModelControls" class="chat-model-controls" hidden>
-        <label class="chat-model-select">模型<select id="chatModel" aria-label="ChatGPT 模型"></select></label>
-      </div>
-      <div id="aiOptionControls" class="chat-model-controls ai-option-controls"><label>模式<select id="chatReasoningMode" aria-label="当前 AI 模型的运行模式"></select></label><label>思考<select id="chatReasoningEffort" aria-label="当前 AI 模型的思考强度"></select></label><label>速度<select id="chatSpeed" aria-label="当前 AI 模型的处理速度"></select></label></div>
-      <div id="chatPlan" class="chat-plan" hidden><span>使用 ChatGPT 订阅</span><button type="button" id="chatManageUsage" class="text-btn">管理用量 ↗</button></div>
-      <div id="apiBilling" class="chat-plan" hidden>使用所选 API 额度</div>
-      </div></details>
       <section id="concisePromptFeed" class="concise-prompt-feed" aria-label="本次指令与进度">
         <header><strong>本次指令与进度</strong><span id="concisePromptContext"></span></header>
         <div class="concise-chat-bar">
@@ -81,12 +95,14 @@
         <details><summary>返回详情</summary><div id="aiRequestTimeline"></div><div id="aiRequestUsage"></div><pre id="aiResponseText"></pre></details>
         </div>
       </section>
-      <div class="chat-conversation-current"><strong id="chatConversationTitle">新对话</strong><button type="button" id="chatRename" class="text-btn">改名</button></div>
       <div id="chatEmptyState" class="chat-empty-state" hidden>开始这段对话</div>
       <div id="chatMessages" class="chat-messages" aria-label="AI 对话"></div>
       <div id="aiAttachments" class="ai-attachments" hidden></div>
-      <div class="chat-controls"><button type="button" id="aiAttach" class="text-btn">添加附件</button><button type="button" id="chatFixedPrompt" class="text-btn" title="查看和编辑 AI 助手的系统提示词">系统提示词</button></div>
-      <div class="prompt-paste-tool-row"><label><input type="checkbox" id="chatUseCurrentImage">参考当前图片</label></div>
+      <div class="chat-controls ai-composer-tools">
+        <button type="button" id="aiAttach" class="text-btn" aria-label="添加附件" title="添加附件">附件</button>
+        <button type="button" id="chatFixedPrompt" class="text-btn" title="查看和编辑 AI 助手的系统提示词">系统提示词</button>
+        <label title="参考当前图片"><input type="checkbox" id="chatUseCurrentImage" aria-label="参考当前图片"><span><span>参考</span>当前图片</span></label>
+      </div>
       <div class="concise-audit-row">
         <button type="button" id="conciseAttach" class="quiet" title="添加图片或文件" aria-label="添加附件">附件</button>
       <button type="button" id="conciseAuditToggle" class="quiet concise-audit-toggle is-on" aria-pressed="true" title="开启后平时走正常本地规则过滤（不采用 AI），仅在未通过/被拒后才自动启用 AI 分析填入当前图过滤（免手动、不弹窗，不改动原提示词）">审查过滤 · 已开</button>
@@ -100,6 +116,7 @@
       <div id="aiReferenceCards" aria-label="引用资料卡" hidden></div>
       <textarea id="chatInput" aria-label="告诉 AI 画面需求" spellcheck="false" placeholder="用中文说想画什么，或哪里要改。例如：保留构图，把白天改成傍晚。"></textarea>
       <div id="chatStatus" class="chat-status" role="status" aria-live="polite"></div>
+      <button type="button" id="aiWorkspaceRetry" class="quiet" hidden>重试加载 AI 工作区</button>
       <button type="button" id="chatManualApply" class="quiet" hidden>填入对应任务</button>
       <button type="button" id="chatSend" class="primary" title="Ctrl+Enter" disabled>发送并替换提示词</button>
     </section>
@@ -121,7 +138,22 @@
   <div id="leftDivider" class="workspace-divider" role="separator" aria-orientation="vertical" aria-label="调整左侧宽度" title="拖动调整宽度 · 双击复位" tabindex="0"></div>
   <section class="editor panel" data-workspace-pane="editor">
     <button type="button" class="workspace-pane-handle" draggable="true" data-pane-grip="editor" title="拖到另一栏交换位置 · 左右方向键调换" aria-label="拖动提示词编辑栏换位">⠿ 提示词编辑<span>拖动换位</span></button>
-    <div class="editor-quickbar" role="group" aria-label="画师串、粘贴与导出、检查与过滤"><button id="artistQuickBtn" type="button" class="accent-btn" title="在中间浏览画师串与例图 · Alt+A" aria-expanded="false" aria-controls="artistPanel">画师串</button><button id="copyAll" class="accent-btn">⧉ 复制给 AI</button><button id="coreExportBtn" class="quiet" type="button">完整导出</button><button id="aiPasteBtn" type="button" class="accent-btn">AI 分框贴入</button><button id="promptPasteBtn" class="accent-btn">整段粘贴</button></div>
+    <div class="editor-quickbar" role="group" aria-label="画师串、粘贴与导出、检查与过滤">
+      <div class="editor-actions" role="group" aria-label="编辑与新建独立画稿">
+        <button id="artistQuickBtn" type="button" class="accent-btn" title="在中间浏览画师串与例图 · Alt+A" aria-expanded="false" aria-controls="artistPanel">画师串</button>
+        <button id="newDraftBtn" type="button" class="quiet" title="新建空白画稿，保留生图参数和助手设置">＋ 新建</button>
+        <button id="promptPasteBtn" class="accent-btn">整段粘贴</button>
+        <button id="copyAll" class="accent-btn">⧉ 复制给 AI</button>
+        <button id="editorMoreBtn" type="button" class="quiet more-trigger" aria-label="编辑更多操作" popovertarget="editorMoreMenu" aria-controls="editorMoreMenu" aria-expanded="false">⋯ 更多</button>
+      </div>
+      <div id="editorMoreMenu" class="action-menu" popover="auto" role="group" aria-label="编辑更多操作">
+        <button id="newCopyDraftBtn" type="button" class="quiet" title="沿用当前提示词、角色、锁定和参考，不改原图">带词新建</button>
+        <button id="coreExportBtn" class="quiet" type="button">完整导出</button>
+        <button id="aiPasteBtn" type="button" class="accent-btn">AI 分框贴入</button>
+        <button id="saveFull" class="quiet">存为整套</button>
+        <button id="promptEditorBtn" class="quiet" title="大窗口编辑与查找 · Ctrl+F">展开提示词</button>
+      </div>
+    </div>
   <section id="artistPanel" class="artist-panel" hidden>
     <div class="panel-heading"><h2>画师串 <span id="artistCount" class="counter">0</span></h2><div class="inline-actions"><button type="button" id="artistQuicktag" class="text-btn" title="在法典图鉴里悬停例图点“存入画师串”或按 S">法典图鉴 ↗</button><button type="button" id="artistImportNew" class="text-btn">导入例图</button><button type="button" id="artistBack" class="quiet">返回编辑</button><button type="button" id="artistNew" class="text-btn">＋ 新建</button></div></div>
     <nav id="artistSections" class="artist-sections" aria-label="收藏分区"></nav>
@@ -136,7 +168,10 @@
     <div id="artistList" class="artist-list"></div>
   </section>
     <div class="editor-scroll">
-    <div class="editor-heading"><input id="draftTitle" placeholder="新出图预设名称" title="只作用于点「生成图片」生成的新图文件名；要直接给右边已有图片改名，请用右侧名称栏「改名」或多选「分配角色并命名」" aria-label="画稿名称"><span id="draftContextTag" class="draft-context-tag">独立新画稿</span><div class="inline-actions"><button id="promptEditorBtn" class="quiet" title="大窗口编辑与查找 · Ctrl+F">展开提示词</button><button id="saveFull" class="quiet">存为整套</button></div></div>
+    <div class="editor-heading">
+      <input id="draftTitle" placeholder="新出图预设名称" title="只作用于点「生成图片」生成的新图文件名；要直接给右边已有图片改名，请用右侧名称栏「改名」或多选「分配角色并命名」" aria-label="画稿名称">
+      <span id="draftContextTag" class="draft-context-tag">独立新画稿</span>
+    </div>
     <section id="workflowEditor" class="workflow-editor">
       <div class="workflow-heading"><span id="sceneNumber" class="counter">第 1 镜</span><input id="sceneTitle" aria-label="分镜名称" placeholder="分镜名称"><span id="sceneStatus" class="counter">草稿</span></div>
       <button id="basisBtn" class="basis-summary"><strong id="basisLabel">🔒 角色基础与画风已锁定</strong><span id="basisSummary"></span><small>查看基础 ↗</small></button>
@@ -190,12 +225,20 @@
     <div id="viewerContent">
     <div id="viewerPreview">
     <div class="viewer-meta">
-    <div class="viewer-heading"><div><h2>图片</h2></div><div class="inline-actions"><button id="favoriteBtn" class="icon-btn" title="收藏" disabled>☆</button><button id="moveImageBtn" class="quiet" disabled>移动</button><button id="exportBtn" class="quiet" disabled>导出</button><label class="seamless-delete-toggle" title="开启后删图不再二次确认，直接删除"><input id="seamlessDirectDelete" type="checkbox">直删</label><button id="deleteImageBtn" class="quiet danger" title="永久删除当前图片 · Delete" disabled>永久删除</button></div></div>
-    <div class="image-filebar"><input id="imageTitle" aria-label="图片名称" placeholder="图片名称 · 回车保存" maxlength="124" autocomplete="off" disabled><button id="renameImageBtn" class="quiet" title="保存图片名称 · Enter" disabled>改名</button><button id="locateImageBtn" class="quiet" title="打开所在文件夹并选中图片" disabled>定位</button></div>
+    <div class="viewer-heading"><div><h2>图片</h2></div><div class="inline-actions"><button id="favoriteBtn" class="icon-btn" title="收藏" disabled>☆</button><button id="moveImageBtn" class="quiet" disabled>移动</button><label class="seamless-delete-toggle" title="开启后删图不再二次确认，直接删除"><input id="seamlessDirectDelete" type="checkbox">直删</label><button id="deleteImageBtn" class="quiet danger" title="永久删除当前图片 · Delete" disabled>永久删除</button></div></div>
+    <div class="image-filebar"><button type="button" id="previewFolderBtn" class="quiet" hidden></button><input id="imageTitle" aria-label="图片名称" placeholder="图片名称 · 回车保存" maxlength="124" autocomplete="off" disabled><button id="renameImageBtn" class="quiet" title="保存图片名称 · Enter" disabled>改名</button></div>
     </div>
     <div id="seamlessDeleteBar" class="seamless-delete-bar" role="region" aria-label="删除确认" hidden><div id="seamlessDeleteSummary" class="seamless-delete-summary"></div><div id="seamlessDeletePreviews" class="seamless-delete-previews"></div><div class="seamless-delete-actions"><button id="seamlessDeleteConfirm" type="button" class="primary danger-solid">确认永久删除</button><button id="seamlessDeleteCancel" type="button" class="quiet">取消</button></div></div>
     <div id="imageStage" class="image-stage"><div id="imageEmpty" class="empty-stage"><div class="empty-frame"><span>＋</span></div><h3>把图片放进来</h3><div class="starter-empty-actions"><button id="emptyImport" class="quiet">导入图片</button><button type="button" id="emptyStart" aria-controls="starterPane">从零开始</button></div></div><img id="mainImage" alt="当前图片" hidden></div>
-    <div class="image-toolbar" role="group" aria-label="查看图片、载入与再次生成"><span id="imageSummary">—</span><button id="promptAutoNameBtn" class="quiet" title="免费对照图库已有角色与手动命名提示词，补全全部角色名与图名，命中已有角色夹时按首角色顺手归档（不调用 AI）" aria-label="提示词命名" disabled><span class="viewer-detail">提示词</span>命名</button><button id="zoomImageBtn" class="quiet" aria-label="放大预览" title="放大预览" disabled>放大<span class="viewer-detail">预览</span></button><button id="inspectBtn" class="quiet" aria-label="提示词参数" title="查看提示词参数" disabled><span class="viewer-detail">提示词</span>参数</button><button id="reuseBtn" class="accent-btn" disabled>载入 ↗</button><button type="button" id="quickRegenBtn" class="quiet" title="用当前画稿再生成 1 张；保留原张数与费用确认" aria-label="再来一张">再来<span class="viewer-detail">一张</span></button><button type="button" id="galleryCollapseBtn" class="quiet" aria-pressed="false" title="收起或展开图库，专注查看当前大图">收起图库</button></div>
+    <div class="image-toolbar" role="group" aria-label="查看图片、载入与再次生成"><span id="imageSummary">—</span><button id="zoomImageBtn" class="quiet" aria-label="放大预览" title="放大预览" disabled>放大<span class="viewer-detail">预览</span></button><button id="reuseBtn" class="accent-btn" disabled>载入 ↗</button><button type="button" id="quickRegenBtn" class="quiet" title="用当前画稿再生成 1 张；保留原张数与费用确认" aria-label="再来一张">再来<span class="viewer-detail">一张</span></button><button type="button" id="galleryCollapseBtn" class="quiet" aria-pressed="false" title="收起或展开图库，专注查看当前大图">收起图库</button>
+      <button id="previewMoreBtn" type="button" class="quiet more-trigger" aria-label="图片更多操作" popovertarget="previewMoreMenu" aria-controls="previewMoreMenu" aria-expanded="false">⋯ 更多</button>
+      <div id="previewMoreMenu" class="action-menu" popover="auto" role="group" aria-label="图片更多操作">
+        <button id="exportBtn" class="quiet" disabled>导出</button>
+        <button id="locateImageBtn" class="quiet" title="打开所在文件夹并选中图片" disabled>定位</button>
+        <button id="promptAutoNameBtn" class="quiet" title="免费对照图库已有角色与手动命名提示词，补全全部角色名与图名，命中已有角色夹时按首角色顺手归档（不调用 AI）" aria-label="提示词命名" disabled><span class="viewer-detail">提示词</span>命名</button>
+        <button id="inspectBtn" class="quiet" aria-label="提示词参数" title="查看提示词参数" disabled><span class="viewer-detail">提示词</span>参数</button>
+      </div>
+    </div>
     <div id="continuousViewerBar" class="continuous-viewer-bar" role="region" aria-label="连续生图系列与首图重跑" hidden></div>
     </div>
     <section id="gallerySection" class="gallery-section" aria-label="图库选择">
@@ -218,7 +261,7 @@
       <button type="button" id="characterSortOrganizerBtn" class="accent-btn" aria-haspopup="dialog" aria-controls="characterSortOrganizerDialog" title="按角色智能分组整理（0 额度）"><span aria-hidden="true">⚡ </span>智能分组</button>
       <button id="batchSelectBtn" class="quiet" title="Ctrl+点击多选 · Shift+点击连选">多选</button>
     </div>
-    <div id="galleryCharacterStrip" role="group" aria-label="角色快切" hidden></div>
+    <div id="galleryCharacterStrip" role="group" aria-label="角色文件夹快切" aria-keyshortcuts="Alt+[ Alt+]" hidden></div>
     <div id="galleryToolsDrawer" role="region" aria-labelledby="galleryToolsToggle" hidden>
     <div id="galleryFolderContextBar" class="gallery-folder-context" hidden><span id="galleryFolderContextName"></span><input id="folderRoleInlineInput" maxlength="120" aria-label="文件夹角色名" placeholder="角色名"><button id="renameFolderRoleBtn" type="button" class="quiet">一键改角色名</button></div>
     <div class="folder-controls gallery-folder-controls"><label>存入<select id="archiveFolder" aria-label="新图片保存到"></select></label><label class="archive-subfolder-toggle" title="按角色自动存入时，首个角色作父级文件夹、后续/变种作子级文件夹"><input type="checkbox" id="archiveSubfolderMode">子级分层</label><label class="auto-cleanup-toggle archive-subfolder-toggle"><input id="autoCleanupEmptyFolders" type="checkbox" checked>0图自动删夹</label><button id="newFolderBtn" class="quiet" title="新建角色文件夹">＋新建</button><button id="openGalleryFolder" class="icon-btn" title="打开当前浏览文件夹或图库目录" aria-label="打开当前文件夹">↗</button></div>
@@ -345,7 +388,7 @@
 </div></dialog>
 <dialog id="chatFixedPromptDialog" class="chat-prompt-dialog"><div class="modal-content"><div class="modal-heading"><h2>系统提示词</h2><button type="button" id="chatFixedPromptClose" class="close" aria-label="关闭">×</button></div><textarea id="chatFixedPromptText" spellcheck="false" aria-label="固定提示词"></textarea><div id="chatFixedPromptStatus" class="chat-status" role="status" aria-live="polite"></div><div class="inline-actions"><button type="button" id="chatFixedPromptSave" class="primary">保存</button><button type="button" id="chatFixedPromptReset" class="quiet">恢复默认</button><button type="button" id="chatFixedPromptCopy" class="quiet">复制</button></div></div></dialog>
 <dialog id="chatDeleteDialog"><div class="modal-content"><div class="modal-heading"><h2>删除这段对话？</h2></div><strong id="chatDeleteName" class="delete-target"></strong><p id="chatDeleteTurns" class="subtle"></p><p class="subtle">不会删除图库图片或修改当前提示词。</p><div id="chatDeleteStatus" class="chat-status error" role="status"></div><div class="modal-actions"><button type="button" id="chatDeleteCancel" class="quiet">取消</button><button type="button" id="chatDeleteConfirm" class="primary danger-solid">永久删除对话</button></div></div></dialog>
-<dialog id="chatWelcomeDialog"><div class="modal-content"><h2>正在使用你的 ChatGPT 订阅</h2><p class="chat-welcome-text">提示词对话使用已授权的 ChatGPT 额度；图片生成仍使用 NovelAI。</p><div class="inline-actions"><button type="button" id="chatWelcomeUsage" class="quiet">管理用量 ↗</button><button type="button" id="chatWelcomeOk" class="primary">知道了</button></div></div></dialog>
+<dialog id="chatWelcomeDialog"><div class="modal-content"><h2>正在使用你的 ChatGPT 订阅</h2><p class="chat-welcome-text">写提示词和纯净对话均使用已授权的 ChatGPT 额度；图片生成仍使用 NovelAI。</p><div class="inline-actions"><button type="button" id="chatWelcomeUsage" class="quiet">管理用量 ↗</button><button type="button" id="chatWelcomeOk" class="primary">知道了</button></div></div></dialog>
 <dialog id="chunkEditDialog" class="chunk-edit-dialog"><div class="modal-content"><div class="modal-heading"><h2 id="chunkEditTitle">提示词块</h2><button type="button" class="close" data-close="chunkEditDialog" aria-label="关闭">×</button></div><label>名称<input id="chunkName" maxlength="64" autocomplete="off"></label><label id="chunkCategoryLabel">分类<input id="chunkCategory" list="chunkCategoryNames" maxlength="64" placeholder="未分类"><datalist id="chunkCategoryNames"></datalist></label><label>内容<textarea id="chunkContent" spellcheck="false"></textarea></label><div id="chunkInstanceActions" class="chunk-editor-actions" hidden><button type="button" id="chunkDialogLock" class="core-lock"></button><button type="button" id="chunkRefresh" class="quiet">从库更新</button><button type="button" id="chunkExpand" class="quiet">展开为文字</button></div><div class="chunk-editor-footer"><button type="button" id="chunkDelete" class="text-btn">删除</button><button type="button" id="chunkSave" class="primary">保存</button></div></div></dialog>
 <dialog id="chunkCategoryDialog"><div class="modal-content"><div class="modal-heading"><h2>新建分类</h2><button type="button" class="close" data-close="chunkCategoryDialog" aria-label="关闭">×</button></div><input id="chunkCategoryName" maxlength="64" aria-label="分类名称"><button type="button" id="chunkCategorySave" class="primary">保存</button></div></dialog>
 <div id="chunkSuggest" class="chunk-suggest" popover="manual" role="listbox" aria-label="提示词块候选"></div>

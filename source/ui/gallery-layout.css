@@ -2,7 +2,7 @@
 #viewerPreview,.viewer-meta{display:contents}
 #galleryDockBtn{display:none}
 /* Share the file row with closed tools; keep the expanded controls full-width. */
-@container viewerpane (400px <= width < 660px){
+@container viewerpane (455px <= width < 660px){
   body:not(.concise-mode-on) .viewer-meta:has(#imageAITools:not([open])){
     display:grid;grid-template-columns:minmax(0,1fr) clamp(185px,40%,240px);align-items:center;flex:none
   }
@@ -39,7 +39,8 @@
   }
 }
 #viewerPreview .viewer-heading{min-height:36px;padding:3px 8px}
-#viewerPreview .image-filebar{padding:0 8px 4px}
+#viewerPreview .image-filebar{padding:0 8px 4px;gap:4px}
+#viewerPreview .image-filebar>*{height:28px}
 #viewerPreview #imageAITools{margin:0 8px 4px}
 #viewerPreview #imageAITools>summary{min-height:27px;padding:4px 8px}
 #viewerPreview #imageStage{margin-inline:6px}
@@ -196,7 +197,7 @@ body.gallery-resizing #galleryDivider::after{background:var(--gold)}
 body:not(.concise-mode-on) #galleryToolsDrawer[hidden]:has(.folder-drop-active),
 body:not(.concise-mode-on) .artist-drop-ready #galleryToolsDrawer[hidden]:has(#galleryRecentFilters:not([hidden])){display:block!important}
 #galleryToolsDrawer[hidden]>:not(#galleryDropHint,#galleryRecentFilters){display:none!important}
-body.concise-mode-on :is(#galleryFastActions,#galleryToolsToggle,#galleryToolsDrawer,#galleryCharacterStrip){display:none!important}
+body.concise-mode-on :is(#galleryFastActions,#galleryToolsToggle,#galleryToolsDrawer){display:none!important}
 @container gallerypane (max-width:500px){
   #galleryFastActions .gallery-size-control{flex-basis:19%}
   #galleryFastActions #galleryThumbSizeLabel{display:none}
@@ -258,8 +259,8 @@ body.workspace26.workspace-v2.ui-polish .image-toolbar{
 body.workspace26.workspace-v2.ui-polish .image-toolbar>button{
   flex:1 0 auto;height:30px;min-width:0;font-size:12px;line-height:1.4;padding:0 4px;white-space:nowrap
 }
-body.workspace26.workspace-v2.ui-polish .image-toolbar>#imageSummary{flex:1 0 100%;min-width:0;max-width:100%}
-@container viewerpane (min-width:460px){
+body.workspace26.workspace-v2.ui-polish .image-toolbar>#imageSummary{flex:1 0 100%;min-width:0;max-width:100%;line-height:1.3}
+@container viewerpane (min-width:397px){
   #viewerPreview .image-toolbar>#imageSummary{flex:1 1 0;line-height:1.3;white-space:normal;text-wrap:balance}
   #viewerPreview .image-toolbar>button{flex:0 0 auto}
 }
@@ -333,7 +334,7 @@ body.workspace26.workspace-v2.ui-polish #batchBar :is(#batchCount,#imageAIOrgani
   body.workspace26.workspace-v2.ui-polish .image-toolbar>button{font-size:11px;padding:0 3px}
 }
 @container viewerpane (max-width:395px){
-  .ui-polish .image-toolbar .viewer-detail{display:none}
+  .ui-polish .image-toolbar>button .viewer-detail{display:none}
   body.workspace26.workspace-v2.ui-polish .viewer-heading .inline-actions{gap:3px}
   body.workspace26.workspace-v2.ui-polish .viewer-heading .inline-actions>button{padding-inline:4px}
   body.workspace26.workspace-v2.ui-polish .viewer-heading .seamless-delete-toggle{padding-left:4px;margin-left:0}
@@ -344,7 +345,7 @@ body.workspace26.workspace-v2.ui-polish #batchBar :is(#batchCount,#imageAIOrgani
 }
 @container viewerpane (max-width:320px){
   body.workspace26.workspace-v2.ui-polish .image-toolbar{gap:3px;padding-inline:6px}
-  body.workspace26.workspace-v2.ui-polish .image-toolbar>button{font-size:10.5px;padding-inline:2px}
+  body.workspace26.workspace-v2.ui-polish #viewerPreview .image-toolbar>button{font-size:10.5px;padding-inline:2px}
   body.workspace26.workspace-v2.ui-polish .viewer-heading{padding-inline:6px}
   body.workspace26.workspace-v2.ui-polish .viewer-heading .inline-actions>button{font-size:11px}
 }

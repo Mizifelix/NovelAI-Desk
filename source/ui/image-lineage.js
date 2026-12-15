@@ -1,11 +1,6 @@
 'use strict';
 let galleryLineage=null,imageLineages={images:[],families:[],nodes:[]},lineageEditIds=[],lineageEditParent='',lineageSaving=false,lineageEditContext=null;
 function imageLineageLabel(item){return item.generation===0?'母图':item.generation===1?'子图':'第 '+item.generation+' 代子图';}
-function imageLineageBadge(image){
-  const item=image.lineage,label=imageLineageLabel(item);
-  const note=item.parent_id&&!item.parent_present?' · 上级已删除':item.root_present===false?' · 母图已删除':'';
-  return '<i class="thumb-lineage" title="'+escapeHTML(label+note)+'">'+label+'</i>';
-}
 let lineageIndex=null,lineagePickerVersion=null;
 function lineageCatalogIndex(){
   const version=imageLineages.version??imageLineages;
@@ -35,11 +30,8 @@ function applyGalleryLineages(state){
   imageLineages=state;
   const index=lineageCatalogIndex();
   for(const image of images){
-    const item=index.images.get(image.id),old=image.lineage;
-    if(!item)continue;
-    image.lineage=item;
-    if(old?.generation!==item.generation||old?.parent_present!==item.parent_present||old?.root_present!==item.root_present)
-      patchGalleryCard(image);
+    const item=index.images.get(image.id);
+    if(item)image.lineage=item;
   }
   renderImageLineageControls();
 }

@@ -107,8 +107,8 @@ body.workspace26.workspace-v2.ui-polish{
 /* 输入区：固定在底部，带上缘阴影，内容在其下方滚动时有清晰分层 */
 .workspace26.workspace-v2.ui-polish .v2-ai-composer{background:var(--panel);border-top:1px solid var(--line);padding-top:10px;gap:8px;box-shadow:0 -12px 18px -10px #0000008c;margin:0 -2px;padding-left:2px;padding-right:2px}
 .workspace26.workspace-v2.ui-polish .v2-ai-target{color:var(--gold);font-size:11px;letter-spacing:.3px}
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{gap:6px}
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{min-height:28px;border-radius:999px;font-size:11px;background:var(--field);color:var(--text);border-color:#818d8e}
+.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{gap:4px}
+.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{min-height:28px;padding:4px 3px;border-radius:999px;font-size:10px;background:var(--field);color:var(--text);border-color:#818d8e}
 .workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button:not(:disabled):hover{border-color:var(--gold-line);color:#f3e2bd;background:#2a251d}
 .workspace26.workspace-v2.ui-polish .reverse-prompt-panel{border-radius:var(--r-md)}
 .workspace26.workspace-v2.ui-polish #chatInput{background:var(--field);border:1px solid var(--line);border-radius:10px;min-height:84px;padding:10px 12px;line-height:1.6}
@@ -135,12 +135,12 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .prompt-tag-modebar :is(select,input){height:30px;min-height:30px;font-size:12px;padding-top:0;padding-bottom:0}
 .workspace26.workspace-v2.ui-polish .prompt-tag-modes{height:30px}
 .workspace26.workspace-v2.ui-polish .editor-scroll{padding:16px 16px 20px;gap:20px}
-.workspace26.workspace-v2.ui-polish .editor-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px;padding-bottom:10px;border-bottom:1px solid var(--line-soft)}
-.workspace26.workspace-v2.ui-polish #draftTitle{flex:1;font-size:17px;font-weight:650;color:#f1ebdf;padding:2px 0;border-radius:4px}
+.workspace26.workspace-v2.ui-polish .editor-heading{display:grid;grid-template-columns:minmax(128px,1fr) minmax(60px,42%);align-items:center;gap:8px;min-height:32px;padding-bottom:5px;border-bottom:1px solid var(--line-soft)}
+.workspace26.workspace-v2.ui-polish #draftTitle{min-width:0;width:100%;font-size:17px;font-weight:650;color:#f1ebdf;padding:2px 0;border-radius:4px}
 .workspace26.workspace-v2.ui-polish #draftTitle:hover{background:#ffffff05}
 .workspace26.workspace-v2.ui-polish #draftTitle:focus{box-shadow:none;border:0;background:#ffffff07}
-.workspace26.workspace-v2.ui-polish .editor-heading .inline-actions{flex-shrink:0;gap:6px}
-.workspace26.workspace-v2.ui-polish .editor-heading .inline-actions button{height:28px;padding:0 10px;font-size:11px;border-radius:999px}
+.workspace26.workspace-v2.ui-polish .editor-heading .draft-context-tag{text-align:right}
+.workspace26.workspace-v2.ui-polish #newDraftBtn{color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line);font-weight:600}
 .workspace26.workspace-v2.ui-polish .section-heading{margin-bottom:10px;height:auto;min-height:26px}
 .workspace26.workspace-v2.ui-polish .section-heading h2{font-size:14px;font-weight:650;color:#f0e9dc;gap:9px}
 .workspace26.workspace-v2.ui-polish .section-number{display:inline-grid;place-items:center;min-width:24px;height:20px;padding:0 5px;border-radius:5px;background:#d6b36a18;border:1px solid #d6b36a3a;color:var(--gold);font-weight:600;letter-spacing:.5px}
@@ -274,6 +274,7 @@ body.workspace26.workspace-v2.ui-polish{
 /* 提示移到右下角，不再挡住“生成图片”和“发送”按钮 */
 .workspace26.workspace-v2.ui-polish #toast{left:auto;right:22px;bottom:22px;transform:none;max-width:min(460px,40vw);border-radius:10px;padding:9px 16px;background:#2b261eee;border-color:#7a6642;color:#f6e7c8;box-shadow:0 12px 32px #00000080;backdrop-filter:blur(6px);animation:uiPolishToast .18s ease-out}
 .workspace26.workspace-v2.ui-polish #toast.error{background:#43241eee;border-color:#9a5a47;color:#ffe1d8}
+.workspace26.workspace-v2.ui-polish #toast button{margin-left:12px;padding:0 4px;border:0;background:none;color:inherit;text-decoration:underline}
 @keyframes uiPolishToast{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
 /* ---------- 矮窗口 ---------- */
@@ -322,9 +323,8 @@ body.concise-mode-on:not(.workflow-on) :is(
   .v2-ai-target,.ai-composer-tools,#chatPanel .chat-controls,
   #chatPanel .prompt-paste-tool-row,.ai-prompt-tools,#chatManualApply,#reversePromptPanel,.ai-auto-generation,
   .continuous-launch-bar,#continuousPanel,#novelGenPanel,#reverseCompareToggle,#reversePromptComparison,
-  #copyAll,#coreExportBtn,#aiPasteBtn,#promptPasteBtn,#promptEditorBtn,#saveFull,#workflowEditor,.core-inline,
+  #workflowEditor,.core-inline,
   .base-section .text-btn,.feature-help-mark,#saveCharacter,#preciseReferencePanel,
-  #moveImageBtn,#exportBtn,#locateImageBtn,#promptAutoNameBtn,#inspectBtn,
   #galleryQuickFilters,#galleryFolderContextBar,.folder-controls.gallery-folder-controls,
   #galleryRecentFilters,#galleryDropHint,.gallery-library-tools,.gallery-selection-heading,
   #batchBar,#aiOrganizeBox,#imageAITools
@@ -380,7 +380,6 @@ body.workspace26.workspace-v2.concise-mode-on :is(.concise-audit-toggle,.concise
 }
 body.workspace26.workspace-v2.concise-mode-on .concise-mini-toggle.is-standby{opacity:.72}
 body.workspace26.workspace-v2.concise-mode-on #chatStatus{margin:0}
-body.workspace26.workspace-v2.concise-mode-on:not(.workflow-on) .editor-heading{display:flex!important}
 body.workspace26.workspace-v2.concise-mode-on:not(.workflow-on) :is(.base-section,.character-section){display:flex!important;flex-direction:column}
 body.workspace26.workspace-v2.concise-mode-on .editor-scroll{display:flex!important;padding:10px 12px;gap:10px;min-width:0}
 body.workspace26.workspace-v2.concise-mode-on :is(.prompt-grid,.prompt-parts,.parameter-top,.parameter-bottom,.generate-bar,.parameters,.character-name){min-width:0}
@@ -403,16 +402,20 @@ body.workspace26.workspace-v2.concise-mode-on .image-toolbar{flex-wrap:wrap;gap:
 body.workspace26.workspace-v2.concise-mode-on #imageSummary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Slot geometry is identical in full and concise modes, with no viewport caps. */
-.workspace26.workspace-v2.ui-polish .workspace-pane-handle{height:16px;min-height:16px;flex-basis:16px;border-radius:4px;flex-shrink:0}
-.workspace26.workspace-v2.ui-polish .workspace-pane-handle:is(:hover,:focus-visible),.workspace26.workspace-v2.ui-polish :is(.pane-drag-source,.pane-drop-target)>.workspace-pane-handle{background:var(--field);border-color:var(--line);color:var(--text);opacity:1}
+.workspace26.workspace-v2.ui-polish .workspace-pane-handle{
+  position:relative;height:8px;min-height:8px;flex:0 0 8px;border-radius:4px;opacity:0
+}
+.workspace26.workspace-v2.ui-polish .workspace-pane-handle:is(:hover,:focus-visible),
+.workspace26.workspace-v2.ui-polish :is(.pane-drag-source,.pane-drop-target)>.workspace-pane-handle{
+  z-index:2;height:18px;flex-basis:18px;margin-bottom:-10px;background:var(--field);border-color:var(--line);color:var(--text);opacity:1
+}
 .workspace26.workspace-v2.ui-polish .workspace>[data-workspace-pane]{min-width:0;min-height:0}
 .workspace26.workspace-v2.ui-polish .viewer{min-width:0;min-height:0}
 .workspace26.workspace-v2.ui-polish #imageStage{flex:1 1 0;min-width:0;min-height:64px}
 .workspace26.workspace-v2.ui-polish #mainImage{min-width:0;min-height:0;max-width:100%;max-height:100%;object-fit:contain}
 
 /* Low-frequency affordances stay compact without changing pane geometry. */
-.workspace26.workspace-v2.ui-polish .editor-heading{flex-wrap:wrap;column-gap:8px;row-gap:2px}
-.workspace26.workspace-v2.ui-polish .draft-context-tag{order:3;flex-basis:100%;line-height:16px;padding-left:2px}
+.workspace26.workspace-v2.ui-polish .draft-context-tag{line-height:16px;padding-left:2px}
 .workspace26.workspace-v2.ui-polish .generate-dest-hint{grid-area:dest;line-height:16px;padding:0 2px}
 body.workspace26.workspace-v2.concise-mode-on .image-toolbar>button{flex:0 0 auto;padding:4px 6px;font-size:11px;white-space:nowrap}
 body.workspace26.workspace-v2.concise-mode-on #imageSummary{flex:1 1 0}
@@ -454,8 +457,6 @@ body.workspace26.workspace-v2.concise-mode-on #imageSummary{flex:1 1 0}
 }
 
 /* Concise mode keeps artist insertion and explicit direct-delete consent reachable. */
-body.workspace26.workspace-v2.concise-mode-on .editor-quickbar{display:flex;flex:0 0 auto;min-width:0;padding:4px 12px;gap:0}
-body.workspace26.workspace-v2.concise-mode-on #artistQuickBtn{min-height:26px;padding:3px 10px;border-radius:16px;font-size:12px}
 body.workspace26.workspace-v2.concise-mode-on .editor.artist-browser-open>.editor-scroll{display:none!important}
 .workspace26.workspace-v2.ui-polish .viewer-heading{flex-wrap:nowrap;gap:6px;min-width:0}
 .workspace26.workspace-v2.ui-polish .viewer-heading .inline-actions{min-width:0;flex-wrap:nowrap;gap:4px}
@@ -463,11 +464,7 @@ body.workspace26.workspace-v2.concise-mode-on .editor.artist-browser-open>.edito
 .workspace26.workspace-v2.ui-polish .viewer-heading .seamless-delete-toggle{display:inline-flex;align-items:center;flex-shrink:0;white-space:nowrap;gap:3px}
 .workspace26.workspace-v2.ui-polish .seamless-delete-bar{flex-shrink:0;min-width:0;max-width:100%;box-sizing:border-box}
 
-/* Keep shortcut labels readable at the minimum sidebar width. */
-@container (max-width:220px){
-  .workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{font-size:10px;padding:4px 3px}
-}
-/* One persistent switch next to the five text-staging shortcuts, in both modes. */
+/* Persistent cleanup switch in both modes. */
 .workspace26.workspace-v2.ui-polish #v2ReplaceCleanToggle{font-size:10px;padding:4px;letter-spacing:0}
 .workspace26.workspace-v2.ui-polish #v2ReplaceCleanToggle.is-on{color:#f8e3ab;background:#4a391b;border-color:#d1ad65;font-weight:650}
 .workspace26.workspace-v2.ui-polish #v2ReplaceCleanToggle:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
@@ -476,18 +473,23 @@ body.workspace26.workspace-v2.concise-mode-on .editor.artist-browser-open>.edito
 body.workspace26.workspace-v2.concise-mode-on #batchBar:not([hidden]){display:flex!important}
 body.workspace26.workspace-v2.concise-mode-on #galleryBrowseDialog{min-width:min(400px,calc(100vw - 8px))}
 
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{grid-template-columns:minmax(0,1fr) minmax(100px,1fr);gap:4px}
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{padding:4px 3px;font-size:10px}
-@container (min-width:540px){
-  .workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{grid-template-columns:repeat(5,minmax(0,1fr)) max-content}
-}
 body.workspace26.workspace-v2.concise-mode-on .concise-chat-bar{flex-wrap:nowrap;gap:2px;padding:0}
 body.workspace26.workspace-v2.concise-mode-on :is(#conciseChatNew,#conciseChatDelete){padding:0 3px}
 .workspace26.workspace-v2.ui-polish .chat-new-replace-toggle{flex:0 0 auto;min-width:30px;padding:0 3px;white-space:nowrap;font-size:10px;height:26px;color:#e9e6df;background:#24211c;border:1px solid #999184}
 .workspace26.workspace-v2.ui-polish .chat-new-replace-toggle.is-on{color:#fff1ce;background:#56401b;border-color:#d0b477}
 
-/* Keep new-window controls above the sticky composer in short normal panes. */
-.workspace26.workspace-v2.ui-polish #chatPanel>.chat-conversations{order:-1}
+/* 对话与模型排在图片工具前。展开长列表或参数时，输入区随内容滚动，不遮住设置。 */
+.workspace26.workspace-v2.ui-polish #chatPanel>.chat-conversations{order:-2}
+#chatPanel>.ai-connect-card{order:-1}
+body:not(.concise-mode-on) #chatPanel:has(#aiSettingsDetails[open],#chatConversationToggle[aria-expanded=true])>.v2-ai-composer{position:static}
+/* 资料卡撑高输入区时，给对话栏、模型卡（含最近使用）和两段间距留出 29 + 130 + 16px。 */
+body:not(.concise-mode-on) #chatPanel>.v2-ai-composer:has(#aiReferenceCards:not([hidden])){
+  max-height:calc(100% - 175px);overflow-y:auto;scrollbar-width:thin
+}
+body:not(.concise-mode-on) #chatPanel>.v2-ai-composer:has(#aiReferenceCards:not([hidden]))>*{flex-shrink:0}
+@media(max-height:790px){
+  body:not(.concise-mode-on) #chatPanel>.v2-ai-composer{gap:5px;padding-top:6px}
+}
 .workspace26.workspace-v2.ui-polish #chatNewReplaceOldToggle{height:32px}
 
 body.workspace26.workspace-v2.concise-mode-on #chatInput{height:clamp(112px,12vh,128px);min-height:112px}
@@ -501,6 +503,8 @@ body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(#aiReferenceCards:n
 body.workspace26.workspace-v2.ui-polish:not(.concise-mode-on) .v2-ai-composer:has(.ai-image-card){gap:4px;padding-top:5px}
 body.workspace26.workspace-v2.ui-polish:not(.concise-mode-on) #chatPanel:has(.ai-image-card) #chatInput{height:74px;min-height:64px}
 body.workspace26.workspace-v2.concise-mode-on .ai-image-card{padding:4px 5px}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card){gap:4px}
+body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) #aiConnectCard{padding-block:3px;gap:3px}
 body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) #chatInput{height:clamp(62px,8vh,88px);min-height:62px;padding-block:6px}
 body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) #aiReferenceCards{max-height:min(24vh,180px)}
 body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) .v2-ai-composer{gap:3px;padding-top:2px}
@@ -530,16 +534,33 @@ body.workspace26.workspace-v2.ui-polish .topbar .account{max-width:178px}
 
 /* 不按整窗猜测栏宽；同组按钮在拖动分栏后仍共同换行。 */
 body.workspace26.workspace-v2.ui-polish .editor-quickbar{
-  display:flex;flex-wrap:wrap;gap:5px;padding:7px 10px;align-items:stretch
+  display:flex;flex-wrap:wrap;min-width:0;gap:4px;padding:5px 8px;align-items:stretch
 }
 body.workspace26.workspace-v2.ui-polish .editor-quickbar>button{
-  flex:1 0 auto;min-height:30px;font-size:12px;padding:3px 6px;border-radius:7px
+  flex:1 0 auto;min-height:26px;font-size:12px;padding:2px 6px;border-radius:7px
 }
-body.workspace26.workspace-v2.ui-polish .editor-quickbar :is(#artistQuickBtn,#promptInspectorBtn,#promptInspectorAIAuditBtn){
-  order:-1;flex-basis:28%
+body.workspace26.workspace-v2.ui-polish .editor-actions{
+  display:flex;flex:1 0 100%;align-items:stretch;gap:4px;min-width:0
 }
-body.workspace26.workspace-v2.ui-polish .editor-quickbar :is(#copyAll,#coreExportBtn,#aiPasteBtn,#promptPasteBtn){
-  flex-basis:21%;gap:4px
+body.workspace26.workspace-v2.ui-polish .editor-actions>button[id]{
+  order:0;flex:1 0 auto;min-height:28px;gap:4px;white-space:nowrap;padding:2px 5px;font-size:12px
+}
+.ui-polish .editor-quickbar .editor-actions #copyAll,
+.ui-polish .editor-quickbar #editorMoreMenu>button{order:0}
+body.workspace26.workspace-v2.ui-polish .more-trigger[aria-expanded=true]{
+  color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
+}
+.ui-polish .action-menu{
+  position:fixed;inset:auto;margin:0;padding:5px;min-width:140px;border-radius:10px;overflow:auto;
+  background:var(--panel);color:var(--text);border:1px solid var(--line);box-shadow:var(--shadow-2)
+}
+.ui-polish .action-menu:popover-open{display:grid;gap:2px}
+body.workspace26.workspace-v2.ui-polish .action-menu>button[id]{
+  order:0;min-height:30px;padding:4px 10px;font-size:12px;white-space:nowrap;text-align:left;
+  border:1px solid transparent;background:transparent;color:var(--text);border-radius:6px
+}
+body.workspace26.workspace-v2.ui-polish .action-menu>button[id]:not(:disabled):is(:hover,:focus-visible){
+  color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
 }
 body.workspace26.workspace-v2.ui-polish .editor-quickbar>.prompt-tag-modebar{
   flex:1 0 100%;order:6;min-width:0;border-color:var(--line);padding-top:6px;margin:0
@@ -570,9 +591,10 @@ body.workspace26.workspace-v2.ui-polish .section-heading :is(#addCharacter,#save
 }
 body.workspace26.workspace-v2.ui-polish .section-heading #removeCharacter:hover{color:var(--danger);background:var(--error-bg)}
 @container editorpane (min-width:610px){
-  body.workspace26.workspace-v2.ui-polish .editor-quickbar>button[id]{flex-basis:auto}
+  body.workspace26.workspace-v2.ui-polish .editor-actions{flex-basis:auto}
 }
 @container editorpane (max-width:450px){
+  body.workspace26.workspace-v2.ui-polish .editor-actions>button[id]{font-size:11px;padding-inline:3px}
   body.workspace26.workspace-v2.ui-polish .editor-quickbar>button[id]{padding-inline:2px;font-size:11px}
   body.workspace26.workspace-v2.ui-polish .editor-quickbar{padding-inline:8px;gap:4px}
   body.workspace26.workspace-v2.ui-polish .prompt>span{padding-inline:5px 3px;gap:1px;font-size:11px}
@@ -582,8 +604,11 @@ body.workspace26.workspace-v2.ui-polish .section-heading #removeCharacter:hover{
   body.workspace26.workspace-v2.ui-polish .editor-scroll{padding-inline:10px}
   body.workspace26.workspace-v2.ui-polish .generate-bar>#generateBtn{padding-inline:9px}
 }
-@container editorpane (max-width:320px){
-  body.workspace26.workspace-v2.ui-polish .editor-quickbar :is(#artistQuickBtn,#promptInspectorBtn,#promptInspectorAIAuditBtn){flex-basis:auto}
+@container editorpane (max-width:340px){
+  body.workspace26.workspace-v2.ui-polish .editor-actions svg{display:none}
+  body.workspace26.workspace-v2.ui-polish .editor-quickbar{padding-inline:4px}
+  body.workspace26.workspace-v2.ui-polish .editor-actions{gap:3px}
+  body.workspace26.workspace-v2.ui-polish .editor-actions>button[id]{padding-inline:2px;letter-spacing:0}
   body.workspace26.workspace-v2.ui-polish .prompt-tag-modebar{gap:4px}
   body.workspace26.workspace-v2.ui-polish .prompt-tag-modebar :is(#promptTagField,#promptTagSearch){font-size:11px}
   body.workspace26.workspace-v2.ui-polish .prompt-tag-modes button{padding-inline:4px}

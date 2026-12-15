@@ -8,6 +8,7 @@ import ctypes
 from ctypes import wintypes
 import gzip
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import math
@@ -36,7 +37,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.95-public.1'
+VERSION = '2.0.107-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -151,12 +152,30 @@ def read_metadata(data):
         return meta, im.size, im.format
 
 
+def normalize_generation_size(draft):
+    """Align an image-derived draft, not the source pixels or its recorded metadata."""
+    result = draft.copy()
+    for key in ('width', 'height'):
+        if key in result:
+            # Round ties up like Math.round in the editor (1440 -> 1472).
+            result[key] = max(64, min(2048, (int(result[key]) + 32) // 64 * 64))
+    return result
+
+
+def _restore_image_draft(key, value):
+    # A prompt switch saves the working copy before returning. Align it on read,
+    # whether it comes from saved edits or the original gallery snapshot.
+    if key.startswith('image_draft:') and value is not None:
+        return normalize_generation_size(value)
+    return value
+
+
 def draft_from_metadata(meta, size):
     if 'Desk' in meta:
         draft = copy.deepcopy(meta['Desk']['snapshot'])
         draft['model'] = normalize_model_id(draft['model'])
         draft.setdefault('precise_references', [])
-        return draft
+        return normalize_generation_size(draft)
     c = meta['Comment'] if isinstance(meta['Comment'], dict) else {}
     draft = copy.deepcopy(DEFAULT)
     draft['positive'] = c.get('prompt', meta.get('Description', ''))
@@ -186,7 +205,7 @@ def draft_from_metadata(meta, size):
                 'negative': neg.get('char_caption', ''),
                 'centers': ch.get('centers', neg.get('centers', [{'x': .5, 'y': .5}])),
             })
-    return draft
+    return normalize_generation_size(draft)
 
 
 def image_with_snapshot(data, snapshot, meta, title):
@@ -296,10 +315,10 @@ def build_request(draft, send_filter=None, reference_root=None):
 
 
 def estimate_cost(draft, account):
-    from precise_reference import validate_references
+    from precise_reference import REFERENCE_POINTS, validate_references
     draft = dict(draft, model=normalize_model_id(draft['model']))
     reference_count = len(validate_references(draft.get('precise_references', []), draft['model']))
-    reference_cost = reference_count * 5
+    reference_cost = reference_count * REFERENCE_POINTS
     if draft['model'] not in MODELS:
         raise ValueError('请选择模型')
     width, height, steps, count = (draft[key] for key in ('width', 'height', 'steps', 'count'))
@@ -334,7 +353,7 @@ def estimate_cost(draft, account):
     if reference_count:
         price += reference_cost
         paid += reference_cost
-        reason += f' · 精确参考 {reference_count} 张 × 5 点'
+        reason += f' · 精确参考 {reference_count} 张 × {REFERENCE_POINTS} 点'
         if mode in ('free', 'allowance'):
             mode = 'reference'
     total = price * int(count)
@@ -360,7 +379,7 @@ class _DraftTransaction:
         if key in self.pending:
             return self.pending[key]
         row = self.conn.execute('SELECT value FROM state WHERE key=?', (key,)).fetchone()
-        return json.loads(row[0]) if row else default
+        return _restore_image_draft(key, json.loads(row[0]) if row else default)
 
     def put(self, key, value):
         self.pending[key] = value
@@ -444,7 +463,7 @@ class Store:
 
     def get(self, key, default):
         rows = self.run('SELECT value FROM state WHERE key=?', (key,))
-        return json.loads(rows[0]['value']) if rows else copy.deepcopy(default)
+        return _restore_image_draft(key, json.loads(rows[0]['value']) if rows else copy.deepcopy(default))
 
     def put(self, key, value):
         with self.lock, closing(sqlite3.connect(self.db)) as conn, conn:
@@ -963,7 +982,8 @@ class Store:
                 return digest
             if fmt not in ('PNG', 'WEBP', 'JPEG'):
                 raise ValueError('请选择 PNG、WebP 或 JPG')
-            snapshot = draft_from_metadata(meta, size) if snapshot is None else copy.deepcopy(snapshot)
+            snapshot = (draft_from_metadata(meta, size) if snapshot is None
+                        else normalize_generation_size(copy.deepcopy(snapshot)))
             if 'Desk' in meta:
                 title = meta['Desk']['title']
                 meta = meta['Desk']['metadata']
@@ -1228,6 +1248,8 @@ class Api:
                 'concise_auto_audit': bool(self._store.get('concise_auto_audit_enabled', True)),
                 'concise_fail_auto_ai': bool(self._store.get('concise_fail_auto_ai_enabled', True)),
                 'ai_auto_generate': self._store.get('ai_auto_generate', False),
+                'ai_chat_mode': self.ai_chat_mode(),
+                'ai_recent_selections': self.ai_recent_selections(),
                 'ai_replace_clean': bool(self._store.get('ai_replace_clean_enabled', True)),
                 'ai_new_chat_replace_old': bool(self._store.get('ai_new_chat_replace_old', False)),
                 'draft_image_id': self._store.get('draft_image_id', None),
@@ -1272,7 +1294,9 @@ class Api:
         return self._chatgpt.set_reasoning(model, reasoning)
 
     def chatgpt_sign_out(self, profile_id=None):
-        return self._chatgpt.sign_out(profile_id)
+        state = self._chatgpt.sign_out(profile_id)
+        self._ai.forget_recent_selections(lambda item: item['pid'] == 'chatgpt' and item['profile_id'] == state['active'])
+        return state
 
     def chatgpt_usage(self):
         return webbrowser.open('https://chatgpt.com/settings/usage')
@@ -1290,7 +1314,8 @@ class Api:
         settings = load_send_filter(self._store)
         return self._ai.ask('chatgpt', message, model, context,
                             reasoning, [], secrets.token_hex(16), send_filter=settings,
-                            allow_empty=has_outbound_protection(context, settings))
+                            allow_empty=has_outbound_protection(context, settings),
+                            pure_chat=self.ai_chat_mode() == 'pure_chat')
 
     def save_advanced_prompts(self, enabled):
         if type(enabled) is not bool:
@@ -1299,6 +1324,15 @@ class Api:
             conn.executemany('INSERT OR REPLACE INTO state VALUES (?,?)',
                              [('advanced_prompts_enabled', dumps(enabled)), ('core_lock_default_off_v1', 'true')])
         return enabled
+
+    def ai_chat_mode(self):
+        return self._store.get('ai_chat_mode', 'prompt')
+
+    def set_ai_chat_mode(self, mode):
+        if mode not in ('prompt', 'pure_chat'):
+            raise ValueError('AI 对话模式无效')
+        self._store.put('ai_chat_mode', mode)
+        return mode
 
     def save_ai_replace_clean(self, enabled):
         if type(enabled) is not bool:
@@ -1342,6 +1376,9 @@ class Api:
     def continuous_start(self, run_id, steps, max_cost):
         return self._continuous.start(run_id, steps, max_cost)
 
+    def continuous_resume(self, run_id, steps, max_cost):
+        return self._continuous.resume(run_id, steps, max_cost)
+
     def continuous_prompt(self, run_id):
         return self._continuous.prompt(run_id)
 
@@ -1365,6 +1402,12 @@ class Api:
 
     def ai_workspace_state(self, workspace_id, follow_model=False):
         return self._ai.workspace_state(workspace_id, follow_model=follow_model)
+
+    def ai_recent_selections(self):
+        return self._ai.recent_selections()
+
+    def forget_ai_recent_selection(self, selection):
+        self._ai.forget_recent_selections(lambda item: item == selection)
 
     def save_ai_workspace(self, workspace_id, state, remember=True):
         return self._ai.save_workspace(workspace_id, state, remember)
@@ -1417,7 +1460,7 @@ class Api:
         selection = validate_selection(self._ai, item['selection'])
         with self._ai.lock:
             state = self._ai.workspace_state(workspace_id, inherit_preset=False)
-            with self._store.lock:
+            with self._chatgpt.lock, self._store.lock:
                 current = next((x for x in read(self._store)['presets'] if x['id'] == iid), None)
                 if current != item:
                     raise ValueError('预设已修改或删除，请重新选择')
@@ -1534,7 +1577,7 @@ class Api:
             raise ValueError('自动生图任务编号或数量无效')
         with self._ai.lock:
             current = self._ai.request_status(pid, request_id, workspace_id)
-            if current is None or current['operation'] not in ('prompt', 'paste', 'filter'):
+            if current is None or current['workspace_id'] != workspace_id or current['operation'] not in ('prompt', 'pure_chat', 'paste', 'filter'):
                 raise ValueError('自动生图对应的 AI 任务不存在')
             self._store.put('ai_generation_status:'+pid+':'+request_id,
                             {'status': status, 'message': message, 'task_id': task_id,
@@ -1562,16 +1605,21 @@ class Api:
         return self.ai_prompt_budget(draft)
 
     def ai_ask(self, pid, message, model, context, reasoning, attachment_ids, request_id,
-               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None, reverse_images=None, skills=None, references=None, image_modes=None):
-        from ai_attachments import decode_attachment, reference_attachments, MAX_BYTES, MAX_TOTAL
+               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None, reverse_images=None, skills=None, references=None, image_modes=None, pure_chat=None):
+        from ai_attachments import decode_attachment, reference_attachments, _clean_image, MAX_BYTES, MAX_TOTAL
         from send_filter_settings import reference_protection
         from prompt_core import compose_prompt_cores
-        if not isinstance(context, dict):
+        # The UI snapshots the mode at submission. Never re-read it during a request.
+        if pure_chat is None:
+            pure_chat = self.ai_chat_mode() == 'pure_chat'
+        if type(pure_chat) is not bool:
+            raise ValueError('纯净对话开关须为布尔值')
+        send_filter = load_send_filter(self._store) if pure_chat and send_filter is None else validate_send_filter(send_filter)
+        if not isinstance(context, dict) or not isinstance(budget_draft, dict):
             raise ValueError('当前编辑上下文无效')
         enabled = budget_draft.get('advanced_prompts_enabled', True)
         if type(enabled) is not bool:
             raise ValueError('高级提示词开关须为布尔值')
-        send_filter = validate_send_filter(send_filter)
         if not enabled:
             context = copy.deepcopy(context)
             from assistant_settings import fold_context_core
@@ -1581,9 +1629,14 @@ class Api:
         allow_empty = has_outbound_protection(compose_prompt_cores(budget_draft), send_filter)
         budget_draft = filter_outbound_draft(budget_draft, send_filter)
         context = {**context, 'token_budget': {**self.ai_prompt_budget(budget_draft), 'advanced_prompts_enabled': enabled}}
+        if pure_chat:
+            skills = None
+        else:
+            from ai_skills import normalize_selection
+            skills = normalize_selection([] if skills is None else skills, self._store)
         owner = workspace_id, pid, conversation_id
         attachments = self._attachments.resolve(attachment_ids, *owner, image_modes)
-        if any(a['kind'] == 'image' for a in attachments) and self._ai.image_input_support(pid, model, chatgpt_profile_id) is False:
+        if (current_image_id is not None or any(a['kind'] == 'image' for a in attachments)) and self._ai.image_input_support(pid, model, chatgpt_profile_id) is False:
             raise ValueError('当前模型不支持图片，请切换为仅图片信息或移除图片')
         if reverse_images is not None:
             from image_prompt_reverse import prepare_request
@@ -1608,7 +1661,7 @@ class Api:
                     raise ValueError('当前参考图超过 20 MB，请缩小后作为附件添加')
                 reference = decode_attachment(path.name, path.read_bytes())
             reference.update(id='current-image:' + current_image_id, name='当前图片：' + row['title'])
-            attachments.append(reference)
+            attachments.append(_clean_image(reference) if pure_chat else reference)
             context['reference_image'] = {'id': current_image_id, 'name': row['title']}
         cards = reference_attachments(references, context['character_limit']) if references is not None else []
         protection = reference_protection(cards, references, send_filter) if cards else []
@@ -1628,9 +1681,7 @@ class Api:
                     attachments.remove(example)
                     attachments.append(example)
                     card['with_image'] = True
-        allow_empty |= any(item['positive'] or item['negative'] for item in protection)
-        from ai_skills import normalize_selection
-        skills = normalize_selection([] if skills is None else skills, self._store)
+            allow_empty |= any(item['positive'] or item['negative'] for item in protection)
 
         def check_closing():
             if self._research_closing:
@@ -1639,7 +1690,7 @@ class Api:
         with self._attachments.sending(attachment_ids, *owner):
             reply = self._ai.ask(pid, message, model, context, reasoning, attachments, request_id, send_filter,
                                  allow_empty, conversation_id, chatgpt_profile_id, workspace_id, skills,
-                                 cancel_check=check_closing)
+                                 cancel_check=check_closing, pure_chat=pure_chat)
         if cards:
             reply['reference_protection'] = protection
         return reply
@@ -1674,6 +1725,7 @@ class Api:
             if 'folder' not in item:
                 item['folder'] = research_folder(self._store)
                 _save_study(self._store, image_id, example_id, versions)
+        frame = normalize_generation_size(frame)
         result = self._generate(frame, max_cost, settings, {'folder': item['folder']}, request_id,
                                 image_id, None, research=True)
         if result['status'] == 'generated':
@@ -2085,6 +2137,53 @@ class Api:
                 self._attachments.remove(item['id'], workspace_id, pid, conversation_id)
             raise
 
+    def ai_gallery_reference(self, iid, pixels_only=False):
+        """Read clean pixels; prompt mode also reads the active branch without activating it."""
+        from image_prompt_versions import current
+        from prompt_bundle import prompt_bundle
+        from prompt_core import compose_prompt_cores
+        from quicktag import ai_example_copy
+
+        if not isinstance(iid, str) or not iid:
+            raise ValueError('请选择图库图片')
+        with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn:
+            store = _DraftTransaction(conn)  # current() may stage a version; never flush it here.
+            rows = store.run('SELECT id, filename, title FROM images WHERE id=?', (iid,))
+            if not rows:
+                raise ValueError('图库图片已删除，请重新选择')
+            title = Path(rows[0]['title']).name
+            if not pixels_only:
+                draft = current(store, iid)
+            path = self._store.image_paths(rows[0])['image.png']
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                data, notice = None, '原图缺失'
+            except OSError:
+                data, notice = None, '无法读取原图'
+
+        prompt = None
+        if not pixels_only:
+            for owner in [draft, *draft['characters']]:
+                if owner.get('core') is None:
+                    owner.pop('core', None)  # Legacy Desk snapshots can carry a null core.
+            prompt = prompt_bundle(compose_prompt_cores(draft))
+            if not any(owner['positive'].strip() or owner['negative'].strip()
+                       for owner in [prompt, *prompt['characters']]):
+                prompt = None
+        image = None
+        if data is not None:
+            try:
+                image = data_url(ai_example_copy(data), 'image/jpeg')
+                notice = ''
+            except (OSError, ValueError, Image.DecompressionBombError) as error:
+                notice = f'无法生成净图（{type(error).__name__}）'
+        if pixels_only and not image:
+            raise ValueError(f'「{title}」{notice}，无法添加图片')
+        if not prompt and not image:
+            raise ValueError(f'「{title}」暂无保存提示词，{notice}，无法引用')
+        return {'title': title, 'prompt': prompt, 'ai_image': image, 'image_notice': notice}
+
     def ai_import_attachment_bytes(self, name, encoded, workspace_id, pid, conversation_id):
         if not isinstance(encoded,str) or len(encoded)>28*1024*1024:
             raise ValueError('附件超过 20 MB')
@@ -2271,6 +2370,44 @@ class Api:
                 from image_prompt_versions import fields
                 result['prompt_current'] = fields(draft)
         return result
+
+    def new_draft(self, mode='blank', snapshot=None):
+        """Start a separate document, without saving edits to the source image."""
+        from image_prompt_versions import FIELDS
+        from precise_reference import validate_references
+        from prompt_core import validate_core_change
+        if mode not in ('blank', 'copy'):
+            raise ValueError('请选择空白新建或带词新建')
+        with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
+            store = _DraftTransaction(conn)
+            before = store.get('draft', DEFAULT) if snapshot is None else snapshot
+            if (not isinstance(before, dict) or not isinstance(before.get('characters'), list)
+                    or not (DEFAULT.keys() - {'precise_references'}) <= before.keys()):
+                raise ValueError('画稿快照无效')
+            # Only editor content crosses the boundary, never an image branch,
+            # workflow, lineage or continuous-generation identity.
+            draft = copy.deepcopy(DEFAULT)
+            draft['core'] = {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}
+            draft['prompt_chunks'] = {'positive': [], 'negative': []}
+            for key in WORKFLOW_PARAMETERS:
+                if key != 'precise_references':
+                    draft[key] = before[key]
+            if mode == 'copy':
+                for key in (*FIELDS, 'precise_references'):
+                    if key in before:
+                        draft[key] = copy.deepcopy(before[key])
+                validate_references(draft['precise_references'])
+                validate_core_change(DEFAULT, draft)
+            label = '带词新建前' if mode == 'copy' else '新建空白画稿前'
+            revision = conn.execute('INSERT INTO revisions (label,payload,created) VALUES (?,?,?)',
+                                    (label, dumps(before), time.time()))
+            store.put('draft', draft)
+            store.put('ordinary_draft', draft)
+            store.put('draft_image_id', None)
+            # Only deletion may accept a late save for a now missing image.
+            store.put('detached_draft_image_id', None)
+            store.flush()
+        return {'draft': draft, 'revision_id': revision.lastrowid}
 
     def image_prompt_version_state(self, image_id):
         from image_prompt_versions import current
@@ -3124,7 +3261,7 @@ class Api:
             row = self._store.run('SELECT filename,title,snapshot,metadata,favorite FROM images WHERE id=?', (iid,))[0]
             path = self._store.root / 'images' / row['filename']
             missing = not path.is_file()
-            snapshot = json.loads(row['snapshot'])
+            snapshot = normalize_generation_size(json.loads(row['snapshot']))
             versions = self._store.gallery_versions()
             characters = self._gallery_names([iid], versions['characters'])
             item = {'id': iid, 'title': row['title'], 'snapshot': snapshot,
@@ -3636,7 +3773,11 @@ class Api:
 
     def _generate(self, draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort, expected_token=None, *, research=False, before_send=None, check_job=None):
         from image_lineage import capture_parent
-        parent_id = capture_parent(self._store, source_image_id)
+        try:
+            parent_id = capture_parent(self._store, source_image_id)
+        except ValueError as error:
+            from continuous_generation import SourceImageUnavailable
+            raise SourceImageUnavailable(str(error)) from error
         character_sort = copy.deepcopy(character_sort)
         draft = copy.deepcopy(draft)
         draft.setdefault('precise_references', [])
@@ -3763,13 +3904,55 @@ class QuickTagBridge:
 
 
 def live_ui_dir():
-    """打包版优先使用程序旁 source\\ui 的界面文件，界面更新重启即生效；缺少时用打包内置版本。"""
-    bundled = Path(__file__).parent / 'ui'
-    if getattr(sys, 'frozen', False):
-        live = Path(sys.executable).resolve().parent / 'source' / 'ui'
-        if (live / 'index.html').is_file() and (live / 'ui-manifest.json').is_file():
-            return live
-    return bundled
+    """使用当前源码或已打包程序随附的 ui 目录，避免误读外层旧版 source\\ui。"""
+    return Path(__file__).parent / 'ui'
+
+
+def render_ui_html(ui: Path | None = None) -> str:
+    """按 ui-manifest.json 组装单页 UI HTML。"""
+    ui_dir = ui or live_ui_dir()
+    order = json.loads((ui_dir / 'ui-manifest.json').read_text(encoding='utf-8'))
+    html = (ui_dir / 'index.html').read_text(encoding='utf-8')
+    html = html.replace('/* APP_CSS */', '\n'.join((ui_dir / name).read_text(encoding='utf-8') for name in order['styles']))
+    for marker, name in order['scripts']:
+        html = html.replace('// ' + marker, (ui_dir / name).read_text(encoding='utf-8'))
+    return html
+
+
+def _start_ui_server(payload: bytes):
+    """通过本机回环 HTTP 提供组装后的 UI，规避 WebView2 NavigateToString 体积上限导致白屏卡死。"""
+    class UiHandler(BaseHTTPRequestHandler):
+        def _send_meta(self, status: int, content_type: str = '', length: int = 0):
+            self.send_response(status)
+            if content_type:
+                self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(length))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+
+        def _dispatch(self, send_body: bool):
+            path = self.path.split('?', 1)[0]
+            if path in ('/', '/index.html'):
+                self._send_meta(200, 'text/html; charset=utf-8', len(payload))
+                if send_body:
+                    self.wfile.write(payload)
+            else:
+                self._send_meta(404)
+
+        def do_HEAD(self):
+            self._dispatch(False)
+
+        def do_GET(self):
+            self._dispatch(True)
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), UiHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f'http://127.0.0.1:{server.server_address[1]}/'
 
 
 def main():
@@ -3780,13 +3963,9 @@ def main():
     data = args.data_dir or DEFAULT_DATA_DIR
     api = Api(data)
     import webview
-    ui = live_ui_dir()
-    order = json.loads((ui / 'ui-manifest.json').read_text(encoding='utf-8'))
-    html = (ui / 'index.html').read_text(encoding='utf-8')
-    html = html.replace('/* APP_CSS */', '\n'.join((ui / name).read_text(encoding='utf-8') for name in order['styles']))
-    for marker, name in order['scripts']:
-        html = html.replace('// ' + marker, (ui / name).read_text(encoding='utf-8'))
-    api._window = webview.create_window('NovelAI Desk v2', html=html, js_api=api,
+    payload = render_ui_html().encode('utf-8')
+    ui_server, ui_url = _start_ui_server(payload)
+    api._window = webview.create_window('NovelAI Desk', url=ui_url, js_api=api,
                                         width=1440, height=900, min_size=(1080, 720),
                                         background_color='#f3f1ec', text_select=True)
     closing = False
@@ -3809,7 +3988,11 @@ def main():
             threading.Thread(target=finish_close).start()
         return False
     api._window.events.closing += save_on_close
-    webview.start(gui='edgechromium', debug=args.debug, private_mode=True)
+    try:
+        webview.start(gui='edgechromium', debug=args.debug, private_mode=True)
+    finally:
+        ui_server.shutdown()
+        ui_server.server_close()
 
 
 if __name__ == '__main__':

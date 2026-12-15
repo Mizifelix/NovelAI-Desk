@@ -3,7 +3,7 @@ import copy
 import json
 import secrets
 
-from ai_attachments import public_history
+from ai_attachments import history_attachments, public_attachment, public_history
 
 
 def validate_workspace(workspace_id):
@@ -15,6 +15,21 @@ def validate_workspace(workspace_id):
 def workspace_key(prefix, workspace_id, pid=None):
     validate_workspace(workspace_id)
     return prefix + json.dumps([workspace_id, pid], ensure_ascii=False, separators=(',', ':'))
+
+
+def model_settings(store, key, *path):
+    """Old installations may have non-object records at the account or model level."""
+    value = store.get(key, {})
+    for part in path:
+        if not isinstance(value, dict):
+            return {}
+        value = value.get(part, {})
+    return value if isinstance(value, dict) else {}
+
+
+def selected_chat_model(store, profile_id):
+    model = model_settings(store, 'chatgpt_models_selected').get(profile_id)
+    return model if isinstance(model, str) else ''
 
 
 def _key(pid, workspace_id=None):
@@ -86,6 +101,25 @@ def request_snapshot(store, pid, cid=None, workspace_id=None):
         value = _load(store, pid, workspace_id)
         item = _active(value) if cid is None else _find(value, cid)
         return {'conversation_id': item['id'], 'history': copy.deepcopy(item['messages'])}
+
+
+def matching_turns(history, pure_chat):
+    """Decide the mode of the whole pair before interpreting either message."""
+    for index in range(0, len(history), 2):
+        user, assistant = history[index:index + 2]
+        if (assistant.get('mode', user.get('mode', 'prompt')) == 'pure_chat') == pure_chat:
+            yield user, assistant
+
+
+def assistant_turn(message, attachments, model, options, result, pure_chat):
+    user = {'role': 'user', 'content': message.strip(), 'attachments': history_attachments(attachments)}
+    assistant = {'role': 'assistant', 'model': model, 'request_options': options,
+                 'content': json.dumps(result, ensure_ascii=False)}
+    if pure_chat:
+        # Photos and documents are sent once. Persist display receipts, not file contents.
+        user.update(mode='pure_chat', content=message, attachments=[public_attachment(a) for a in user['attachments']])
+        assistant.update(mode='pure_chat', structured=True)
+    return {'user': user, 'assistant': assistant}
 
 
 def append_turn(store, pid, cid, request_id, user, assistant, workspace_id=None):

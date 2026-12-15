@@ -12,6 +12,7 @@ const galleryCards=new Map(),galleryFolderSelections=new Map(),favoriteWrites=ne
 let activeGalleryButton=null, galleryHasMore=false, favoriteRevision=0;
 let gallerySelectionRevision=0,galleryActivationRevision=0;
 let draftDirty=false,draftDirtyRevision=0,draftSaveRevision=0,draftSavePending=null;
+let draftCreation=null;
 function invalidateGalleryImages(ids=null){
   for(const id of ids===null?[...galleryImageCache.keys()]:ids){
     const entry=galleryImageCache.get(id);
@@ -101,12 +102,10 @@ function flushPendingImageDraft(){
   return rules?Promise.all([rules,draftSavePending]):draftSavePending||Promise.resolve();
 }
 function restoreImageAIWorkspace(){
-  const workspace=editorAIWorkspace();
-  void switchAIWorkspace(workspace).catch(error=>{
-    if(currentAIWorkspace()===workspace)toast('AI 工作区读取失败：'+error.message,true);
-  });
+  void switchAIWorkspace(editorAIWorkspace());
 }
 function syncGalleryActiveSelection(){
+  syncPreviewFolder();
   const next=galleryCards.get(selected?.id)?.button;
   if(next===activeGalleryButton)return;
   if(activeGalleryButton){
@@ -143,6 +142,7 @@ let movingImages = false, moveTargetIds = [];
 let workflowActive = false, workflow = null;
 let batchSelecting = false, batchSelection = new Set(), switchingImage = false;
 let galleryRangeAnchor = null;
+const GALLERY_DRAG_MIME='application/x-novelai-gallery';
 let galleryDrag=null, galleryOrderBusy=false, galleryLoadedView='', galleryRefreshSerial=0;
 let galleryScrollFrame=0, galleryScrollStep=0, galleryIgnoreClickUntil=0;
 let galleryBrowseSerial=0, galleryFolderSave=Promise.resolve();
@@ -449,6 +449,7 @@ async function saveBoundDraft(snapshot,imageId,enabled=null) {
   return result.saved;
 }
 function flush() {
+  if(draftCreation)return draftCreation;
   clearTimeout(saveTimer);
   const rules=flushSendFilterWrites();
   const source=draft,imageId=draftImageId;
@@ -535,7 +536,8 @@ async function applyChatTargetPlan(target,plan,request=null) {
   return saveChain;
 }
 async function applyChatTargetResult(result,target,filterSettings,protectionSource=null,request=null) {
-  const plan=planChatReplacement(result,target.draft,target.scene,filterSettings,protectionSource,target.draft.advanced_prompts_enabled,request?.instructionText||'');
+  const instruction=request?.operation==='pure_chat'?null:request?.instructionText||'';
+  const plan=planChatReplacement(result,target.draft,target.scene,filterSettings,protectionSource,target.draft.advanced_prompts_enabled,instruction);
   if(request)request.viewCleanup=plan.viewCleanup||null;
   const applied=await applyChatTargetPlan(target,plan,request);
   if(applied&&localChatTarget(target)&&(!request||aiSelectedRequestId===request.id))appendChatViewWarning(plan.draft,plan.viewCleanup);
@@ -742,6 +744,10 @@ function renderSampling() {
     select.value = draft[id];
   }
 }
+function alignGenerationSize(params) {
+  for(const key of ['width','height'])if(key in params)
+    params[key]=Math.max(64,Math.min(2048,Math.round(params[key]/64)*64));
+}
 async function loadImageParameters(item,scope) {
   const values=item.image_info.parameters;
   const supported=['model','width','height','steps','scale','seed','sampler','noise_schedule','cfg_rescale'];
@@ -752,8 +758,9 @@ async function loadImageParameters(item,scope) {
     if(draft.characters.length>(model.startsWith('nai-diffusion-5-')?22:6))throw Error('角色数量超过原图模型上限，未载入参数');
     changes.model=model;
   }
-  for(const key of ['width','height'])if(key in changes&&(changes[key]<64||changes[key]>2048||changes[key]%64!==0))
-    throw Error('原图尺寸不符合 64–2048 且为 64 倍数的要求，未载入参数');
+  alignGenerationSize(changes);
+  const sizeNote=changes.width!==values.width||changes.height!==values.height
+    ? `原图尺寸 ${values.width}×${values.height} 已对齐为 ${changes.width}×${changes.height}，` : '';
   for(const [key,min,max] of [['steps',1,50],['scale',0,10],['seed',0,4294967295],['cfg_rescale',0,1]])
     if(key in changes&&(changes[key]<min||changes[key]>max))throw Error('原图 '+key+' 超出范围，未载入参数');
   // Flushing a workflow synchronously recomposes its draft. Bind the resulting
@@ -765,7 +772,7 @@ async function loadImageParameters(item,scope) {
   Object.assign(draft,changes);
   renderDraft();persist();
   if(!await flush())throw Error('原图参数已载入，但画稿未保存');
-  toast('已载入原图参数，提示词和张数未改动');
+  toast(`已载入原图参数，${sizeNote}提示词和张数未改动`);
 }
 function renderSize() {
   const size = `${draft.width},${draft.height}`;
@@ -965,11 +972,12 @@ function createGalleryCard(id){
   item.className='thumb-item';
   // Dynamic text and IDs are assigned through DOM properties, never interpolated.
   item.innerHTML='<button class="thumbnail" draggable="true"><img draggable="false"><small class="thumb-caption"></small></button>'+
+    '<button type="button" class="thumb-folder-jump" hidden></button>'+
     '<button class="thumb-delete" title="永久删除图片"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg></button>';
-  const button=item.firstElementChild,trash=item.lastElementChild,check=document.createElement('i');
-  button.dataset.image=trash.dataset.deleteImage=id;
+  const [button,jump,trash]=item.children,check=document.createElement('i');
+  button.dataset.image=jump.dataset.jumpFolderImage=trash.dataset.deleteImage=id;
   check.className='thumb-check';check.setAttribute('aria-hidden','true');
-  const card={item,button,trash,check,picture:button.firstElementChild,caption:button.lastElementChild};
+  const card={item,button,jump,trash,check,picture:button.firstElementChild,caption:button.lastElementChild};
   galleryCards.set(id,card);
   galleryDetail.watch(card.picture,id);
   return card;
@@ -986,6 +994,7 @@ function dropGalleryCard(id){
 function patchGalleryCheck(card){
   const {item,button,check,trash,image}=card;
   const checked=batchSelecting&&batchSelection.has(image.id);
+  syncGalleryFolderJump(card);
   if(batchSelecting!==card.batch){
     card.batch=batchSelecting;
     if(batchSelecting){trash.remove();button.append(check);}
@@ -1001,15 +1010,20 @@ function patchGalleryCheck(card){
     }
   }
   const hint=batchSelecting?(checked?' · 拖动所选图片到文件夹':' · 拖动 1 张图片到文件夹'):' · 拖动排序或移入文件夹';
-  const title=image.title+(card.task?' · 任务进行中':'')+hint;
+  const title=image.title+(card.task?' · 任务进行中':'')+hint+'，拖到 AI 助手引用';
   if(button.title!==title)button.title=title;
 }
 function patchGalleryCard(image,task=galleryTaskImageIds().has(image.id)){
   const card=galleryCards.get(image.id);
   if(!card)return;
-  const {item,button,picture,caption,trash}=card;
+  const {item,button,picture,caption,jump,trash}=card;
   if(card.loaded&&card.image.thumb)image.thumb=card.image.thumb;
   card.image=image;card.task=task;
+  const folderTitle='切入所属文件夹：'+(image.folder||'未分类');
+  if(jump.title!==folderTitle){
+    jump.title=folderTitle;
+    jump.textContent='📁 '+folderLabel(image.folder,true).replace(/^　└ /,'');
+  }
   if(caption.textContent!==image.title){
     caption.textContent=picture.alt=image.title;
     const label='永久删除 '+image.title;
@@ -1023,15 +1037,16 @@ function patchGalleryCard(image,task=galleryTaskImageIds().has(image.id)){
       galleryThumbObserver.observe(button);
     }
   }
-  const badges=characterSortBadge(image)+imageLineageBadge(image)+continuousOrderBadge(image);
+  const badges=characterSortBadge(image)+continuousOrderBadge(image);
   if(card.badges!==badges){
     card.badges=badges;
     item.classList.toggle('is-continuous',!!image.continuous);
     item.classList.toggle('is-continuous-root',!!image.continuous_root);
-    for(const badge of button.querySelectorAll('.thumb-character-status,.thumb-lineage,.thumb-seq'))badge.remove();
+    for(const badge of button.querySelectorAll('.thumb-character-status,.thumb-seq'))badge.remove();
     if(badges)caption.insertAdjacentHTML('afterend',badges);
   }
   if(!!image.favorite!==!!card.star){
+    jump.classList.toggle('has-star',!!image.favorite);
     if(image.favorite){card.star=document.createElement('span');card.star.textContent='★';button.append(card.star);}
     else{card.star.remove();card.star=null;}
   }
@@ -1133,16 +1148,22 @@ async function saveGalleryOrder(ids,view) {
     toast(error.message||String(error));
   } finally {galleryOrderBusy=false;refreshGalleryTaskOrder();resumeGalleryRefresh();}
 }
+function galleryDragData(ids) {
+  return ids.length===1?ids[0]:JSON.stringify(ids);
+}
+function showGalleryDrag(drag) {
+  galleryDrag=drag;
+  for(const item of $('gallery').querySelectorAll('[data-image]'))if(drag.moveIds.includes(item.dataset.image))item.closest('.thumb-item').classList.add('dragging');
+  renderGalleryNavigation();
+}
 function bindGalleryDrag() {
   const gallery=$('gallery');
   gallery.addEventListener('dragstart',e=>{
     const button=e.target.closest('[data-image]'),view=galleryView();
     if(!button||galleryOrderBusy||movingImages||folderOperationBusy||deletingImage||switchingImage||JSON.stringify(view)!==galleryLoadedView){e.preventDefault();return;}
     const id=button.dataset.image,moveIds=batchSelection.has(id)?[...batchSelection]:[id];
-    galleryDrag={id,view,ids:images.map(im=>im.id),moveIds,reorder:!batchSelecting&&moveIds.length===1&&!galleryTaskImageIds().has(id)};
-    e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-novelai-gallery',button.dataset.image);
-    for(const item of gallery.querySelectorAll('[data-image]'))if(moveIds.includes(item.dataset.image))item.closest('.thumb-item').classList.add('dragging');
-    renderGalleryNavigation();
+    e.dataTransfer.effectAllowed='copyMove';e.dataTransfer.setData(GALLERY_DRAG_MIME,galleryDragData(moveIds));
+    showGalleryDrag({id,view,ids:images.map(im=>im.id),moveIds,reorder:!batchSelecting&&moveIds.length===1&&!galleryTaskImageIds().has(id)});
   });
   gallery.addEventListener('dragover',e=>{
     if(!galleryDrag)return;
@@ -1186,6 +1207,7 @@ function clearImage() {
   renderDraftContext();
   if ($('imagePreviewDialog').open&&previewMode==='gallery') $('imagePreviewDialog').close();
   $('zoomImageBtn').disabled = true;
+  $('mainImage').draggable = false;
   $('mainImage').hidden = true; $('imageEmpty').hidden = false;
   $('imageEmpty').querySelector('h3').textContent = '把图片放进来';
   $('imageTitle').value = ''; $('imageTitle').title = '';
@@ -1515,7 +1537,7 @@ async function moveImagesToFolder(ids,name,create=false) {
     const moved=await api.move_images(ids,name,true,$('autoCleanupEmptyFolders').checked);
     completed=true;
     const current=moved.find(im=>selected&&im.id===selected.id);
-    if(current){Object.assign(selected,current);$('imageTitle').title=selected.path;}
+    if(current){Object.assign(selected,current);$('imageTitle').title=selected.path;syncPreviewFolder();}
     ids.forEach(id=>batchSelection.delete(id));galleryRangeAnchor=null;
     if($('galleryTheaterDialog').open)ids.forEach(id=>theater.chosen.delete(id));
     recentMoveTargets=[name,...recentMoveTargets.filter(value=>value!==name)].slice(0,6);
@@ -1551,6 +1573,7 @@ async function selectImage(id,keepContinuousWindow=false,revision=++gallerySelec
   if(galleryFolder===null||galleryFolder===image.folder)galleryFolderSelections.set(galleryFolder,id);
   renderDraftContext();
   if (!selected.missing) $('mainImage').src = selected.image;
+  $('mainImage').draggable = !selected.missing;
   $('mainImage').hidden = selected.missing; $('imageEmpty').hidden = !selected.missing;
   $('zoomImageBtn').disabled = selected.missing;
   $('imageEmpty').querySelector('h3').textContent = selected.missing ? '原图缺失 · 提示词与参数仍可载入' : '把图片放进来';
@@ -1569,10 +1592,91 @@ async function selectImage(id,keepContinuousWindow=false,revision=++gallerySelec
   void loadReversePromptState(id).catch(error=>{if(revision===gallerySelectionRevision)toast('示例图状态读取失败：'+error.message,true);});
   return true;
 }
-async function activateGalleryImage(id,keepContinuousWindow=false,original=true) {
+function setEditorSwitching(busy){
+  switchingImage=busy;
+  // Keep the two navigation actions reachable even while a gallery read is pending.
+  for(const node of document.querySelectorAll(`
+    .editor > :not(.editor-quickbar), .editor-quickbar > :not(.editor-actions,#editorMoreMenu),
+    .editor-actions > :not(#newDraftBtn,#editorMoreBtn), #editorMoreMenu > :not(#newCopyDraftBtn)`))
+    node.inert=busy;
+}
+function finishEditorSwitch(revision){
+  if(galleryActivationRevision!==revision)return;
+  if(aiWorkspaceReady&&chatPendingRestore&&chatPendingRestore.workspace!==currentAIWorkspace()&&
+     !(aiModelChange&&chatPendingRestore.workspace===aiExpectedWorkspace)){
+    // A failed or superseded local activation never took ownership of the editor.
+    stashChatConversationDraft();chatPendingRestore=null;
+    restoreChatDraft(chatConversationWorkspace,chatConversationProvider,chatConversations.active);
+  }
+  setEditorSwitching(false);syncGalleryActiveSelection();refreshV2WorkspaceTabs();syncReversePromptUI();syncImageNamingUI();syncV2AIComposer();
+}
+function offerDraftUndo(revisionId){
+  const current=draftEditBinding(),undo=document.createElement('button');
+  undo.type='button';undo.textContent='撤回';undo.title='取回上稿内容，仍作为独立画稿';
+  undo.onclick=async()=>{
+    undo.disabled=true;
+    const before=await api.revision(revisionId);
+    if(switchingImage||!current()){toast('画稿已变化，未覆盖当前内容');return;}
+    // Use the new document's fields, not image version or workflow metadata.
+    for(const key of Object.keys(draft))if(Object.hasOwn(before,key))draft[key]=before[key];
+    renderDraft();renderPresets();persist();
+    await flush();toast('已取回上稿内容');
+  };
+  toast('已新建独立画稿');
+  $('toast').append(undo);
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,7000);
+}
+async function newDraft(mode){
+  if(draftCreation)return draftCreation;
+  if(imagePromptVersionBusy||deletingImage){toast('当前图片操作完成后再新建');return;}
   clearArmedDelete('gallery');
   const revision=++gallerySelectionRevision;galleryActivationRevision=revision;
-  switchingImage=true;document.querySelector('.editor').inert=true;showLineageEditor();
+  setEditorSwitching(true);
+  $('newDraftBtn').disabled=$('newCopyDraftBtn').disabled=true;
+  $('imagePromptVersions').inert=true;
+  // Capture what is visible, not the selected thumbnail or a late image response.
+  // The transaction checkpoints unsaved edits; flushing them to the image would change its AI version.
+  clearTimeout(saveTimer);
+  const lastChoice=aiAssistantChoice;
+  if(workflowActive){
+    syncWorkflowDraft();
+    // Storyboards normally keep their own settings. Only this explicit transition
+    // carries the confirmed choice through leaveWorkflow's workspace restore.
+    const workspace=editorAIWorkspace();
+    if(aiWorkspaceRestoredId===workspace)confirmAssistantModel('draft',aiWorkspaceStates.get(workspace),false);
+  }
+  const snapshot=clone(draft);
+  const leaving=workflowActive?leaveWorkflow():flushSendFilterWrites();
+  const create=async()=>{
+    await leaving;
+    const result=await api.new_draft(mode,snapshot);
+    draft=ensurePromptCores(result.draft);draftImageId=null;activeCharacter=0;sourceIds={};
+    draftDirty=false;++draftDirtyRevision;characterViews.delete(null);
+    for(const key of presetUndoRecords.keys())if(key.startsWith('draft|'))presetUndoRecords.delete(key);
+    forgetV2ParameterBaseline('draft');
+    renderDraft();renderPresets();$('saveStatus').textContent='● 已保存到本地';
+    await switchAIWorkspace('draft');
+    offerDraftUndo(result.revision_id);
+    return true;
+  };
+  try{
+    draftCreation=saveChain=saveChain.then(create,create);
+    await draftCreation;
+  }catch(error){
+    if(workflowActive)aiAssistantChoice=lastChoice;
+    if(draftDirty)$('saveStatus').textContent='未保存';
+    toast('新建画稿失败：'+error.message,true);
+  }finally{
+    draftCreation=null;$('newDraftBtn').disabled=$('newCopyDraftBtn').disabled=false;
+    $('imagePromptVersions').inert=false;
+    finishEditorSwitch(revision);
+  }
+}
+async function activateGalleryImage(id,keepContinuousWindow=false,original=true) {
+  if(draftCreation)await draftCreation;
+  clearArmedDelete('gallery');
+  const revision=++gallerySelectionRevision;galleryActivationRevision=revision;
+  setEditorSwitching(true);showLineageEditor();
   // The user can already type in the side pane while the local image is loading.
   if(aiWorkspaceReady&&!workflowActive&&!aiSelecting&&!chatBusy&&currentAIWorkspace()!=='image:'+id)
     beginChatRestore('image:'+id);
@@ -1607,16 +1711,8 @@ async function activateGalleryImage(id,keepContinuousWindow=false,original=true)
   } catch(error) {
     if(revision===gallerySelectionRevision)throw error;
   } finally {
-    if(galleryActivationRevision===revision){
-      if(aiWorkspaceReady&&chatPendingRestore&&chatPendingRestore.workspace!==currentAIWorkspace()&&
-         !(aiModelChange&&chatPendingRestore.workspace===aiExpectedWorkspace)){
-        // A failed or superseded local activation never took ownership of the editor.
-        stashChatConversationDraft();chatPendingRestore=null;
-        restoreChatDraft(chatConversationWorkspace,chatConversationProvider,chatConversations.active);
-      }
-      switchingImage=false;document.querySelector('.editor').inert=false;syncGalleryActiveSelection();refreshV2WorkspaceTabs();syncReversePromptUI();syncImageNamingUI();syncV2AIComposer();
-      if(revision===gallerySelectionRevision&&draftImageId===id)restoreCharacterFocus();
-    }
+    finishEditorSwitch(revision);
+    if(revision===gallerySelectionRevision&&draftImageId===id)restoreCharacterFocus();
   }
 }
 
@@ -1795,7 +1891,15 @@ function bindImagePreview() {
   $('mainImage').onclick = openImagePreview;
   $('mainImage').tabIndex = 0;
   $('mainImage').setAttribute('role', 'button');
-  $('mainImage').title = '点击放大预览';
+  $('mainImage').title = '点击放大预览 · 拖到 AI 助手引用';
+  $('mainImage').draggable = !!selected&&!selected.missing;
+  $('mainImage').ondragstart = e => {
+    if(!selected||selected.missing||switchingImage){e.preventDefault();return;}
+    // Only the saved ID travels, never the native image URL or a folder move.
+    e.dataTransfer.clearData();
+    e.dataTransfer.effectAllowed='copy';
+    e.dataTransfer.setData(GALLERY_DRAG_MIME,selected.id);
+  };
   $('mainImage').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') {e.preventDefault();openImagePreview();} };
   bindPreviewImage($('previewImage'));
   $('previewFit').title='适应窗口并居中 · 0';
@@ -1872,6 +1976,7 @@ function bindImagePreview() {
   stage.ondblclick=()=>{if(dialog.open&&!panned&&!resumed)toggleZoom();};
   dialog.addEventListener('keydown', e => {
     e.stopPropagation();
+    if(isTextEntry(e.target))return;
     if (e.key==='Delete' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing) {e.preventDefault();deletePreviewImage();return;}
     const actions={ArrowLeft:()=>stepImagePreview(-1),ArrowRight:()=>stepImagePreview(1),'+':()=>zoomImagePreview(previewScale*1.25),'=':()=>zoomImagePreview(previewScale*1.25),'-':()=>zoomImagePreview(previewScale/1.25),'0':fitImagePreview,'1':()=>zoomImagePreview(1)};
     if(actions[e.key]){e.preventDefault();actions[e.key]();}
@@ -1993,17 +2098,23 @@ async function importImages() {
 }
 async function reuseImage(original = false) {
   if (workflowActive) return useWorkflowImage();
-  const imageId = selected.id;
+  const imageId = selected.id,revision=gallerySelectionRevision;
   await flush();
+  if(revision!==gallerySelectionRevision)return;
   let aiSwitch=null;
   const load=async()=>{
+    if(revision!==gallerySelectionRevision)return;
     if(original)await api.switch_image_prompt_version(imageId,'original');
-    draft=ensurePromptCores(await api.load_image_draft(imageId));
+    if(revision!==gallerySelectionRevision)return;
+    const next=await api.load_image_draft(imageId);
+    if(revision!==gallerySelectionRevision)return;
+    draft=ensurePromptCores(next);
     draftImageId=imageId;activeCharacter=characterViews.get(imageId)?.index??0;sourceIds={};
     // 先切换 AI 工作区归属（同步部分立即完成），提示词立即显示，AI 面板随后恢复
     aiSwitch=switchAIWorkspace(editorAIWorkspace());
   };
   saveChain=saveChain.then(load,load);await saveChain;
+  if(revision!==gallerySelectionRevision)return;
   renderDraft(); renderPresets(); persist();
   $('inspectDialog').close();
   toast('已载入图片参数');
@@ -2149,7 +2260,7 @@ function renderGenerationJobs(message = '') {
   $('generateBtn').disabled = false;
   $('accountBtn').disabled = generating;
   $('connectBtn').disabled = generating;
-  $('stopBtn').hidden = !jobs.some(task => !task.cancelled && (task.pending.size || task.started < task.count));
+  $('stopBtn').hidden = !jobs.some(task => !task.continuous && !task.cancelled && (task.pending.size || task.started < task.count));
   if (generating) {
     const completed = jobs.reduce((sum, task) => sum + task.completed, 0);
     const total = jobs.reduce((sum, task) => sum + task.count, 0);
@@ -2178,9 +2289,10 @@ function watchGenerationStatus() {
     finally{generationStatusPolling=false;watchGenerationStatus();}
   },600);
 }
-async function stopGenerationJobs() {
-  const tasks=[...generationJobs.values()],ids=tasks.flatMap(task=>[...task.pending]);
-  const stops=[...continuousViews.values()].filter(view=>view.busy).map(view=>{
+async function stopGenerationJobs(includeSequences=true) {
+  const tasks=[...generationJobs.values()].filter(task=>includeSequences||!task.continuous);
+  const ids=tasks.flatMap(task=>[...task.pending]);
+  const stops=[...continuousViews.values()].filter(view=>includeSequences&&view.busy).map(view=>{
     const run=view.pendingRun||view.run,id=run?.id;
     return {label:sequenceMeta(view.mode).label+(id?' '+id:''),stop:()=>stopContinuousGeneration(view,run,id)};
   });
@@ -2193,6 +2305,7 @@ async function stopGenerationJobs() {
   if(errors.length)toast('取消等待失败：'+errors.join('；'),true);
 }
 async function generate(customCount = null) {
+  if(draftCreation)await draftCreation;
   if(lineageBrowserOpen)return;
   if ($('coreExportDialog').open || $('accountDialog').open) return;
   if(imagePromptVersionBusy||switchingImage){toast('提示词切换完成后再生成');return;}
@@ -2226,16 +2339,21 @@ async function runGenerationTask(task,saveDraft) {
   let message = '';
   try {
     const characterSortOptions=await characterSorting;
-    if(saveDraft)await flush();
-    else await flushSendFilterWrites();
-    const quote = await api.quote_cost({...clone(job),count:task.count}, true);
-    setAccount(quote.account);
-    if (!quote.affordable) throw new Error(`点数不足：预计 ${quote.total} 点，余额 ${quote.balance} 点`);
-    if (!(quote.per_image <= ceiling)) {
-      if(!saveDraft && !explicit)task.failed.push(...task.frames.map(clone));
-      throw new Error('生图点数超出已确认上限，请重新确认');
+    let approved=ceiling;
+    // Sequence frames are assembled and live-quoted by the scheduler after
+    // resolving their Director Reference. The editor draft has no such slot.
+    if(!task.continuous){
+      if(saveDraft)await flush();
+      else await flushSendFilterWrites();
+      const quote = await api.quote_cost({...clone(job),count:task.count}, true);
+      setAccount(quote.account);
+      if (!quote.affordable) throw new Error(`点数不足：预计 ${quote.total} 点，余额 ${quote.balance} 点`);
+      if (!(quote.per_image <= ceiling)) {
+        if(!saveDraft && !explicit)task.failed.push(...task.frames.map(clone));
+        throw new Error('生图点数超出已确认上限，请重新确认');
+      }
+      approved=quote.per_image;
     }
-    const approved = quote.per_image;
     const outcomes = await Promise.allSettled(task.frames.map(async frame => {
       if (task.cancelled) return;
       const requestId=newPromptCoreId();
@@ -2484,7 +2602,61 @@ async function bindWorkspaceLayout() {
   renderWorkspaceLayout();
 }
 
+function isTextEntry(target){
+  return target instanceof Element && (target.isContentEditable||target.matches('input,textarea,select'));
+}
+function bindActionMenus(){
+  let openMenu,composing=false;
+  const close=()=>openMenu?.hidePopover();
+  const modes=new MutationObserver(close);
+  for(const trigger of document.querySelectorAll('.more-trigger')){
+    const menu=trigger.popoverTargetElement;
+    menu.addEventListener('beforetoggle',event=>{
+      const opening=event.newState==='open';
+      trigger.setAttribute('aria-expanded',String(opening));
+      modes.disconnect();
+      openMenu=opening?menu:null;
+      if(!opening)return;
+      const rect=trigger.getBoundingClientRect(),below=innerHeight-rect.bottom>=rect.top;
+      menu.style.right=Math.max(6,innerWidth-rect.right)+'px';
+      menu.style.top=below?rect.bottom+4+'px':'auto';
+      menu.style.bottom=below?'auto':innerHeight-rect.top+4+'px';
+      menu.style.maxHeight=Math.max(rect.top,innerHeight-rect.bottom)-12+'px';
+      modes.observe(document.body,{attributeFilter:['class']});
+      modes.observe($('chatPanel'),{attributeFilter:['data-chat-mode']});
+      for(const panel of document.querySelectorAll('.continuous-panel'))modes.observe(panel,{attributeFilter:['hidden']});
+    });
+  }
+  // Close before an action opens its own dialog. Leave button IDs and handlers intact.
+  document.addEventListener('click',event=>{
+    if(openMenu&&event.target.closest('.more-trigger')?.popoverTargetElement!==openMenu&&
+       (!openMenu.contains(event.target)||event.target.closest('button')))close();
+  },true);
+  window.addEventListener('resize',close);
+  window.addEventListener('compositionstart',()=>{composing=true;},true);
+  window.addEventListener('compositionend',()=>{composing=false;},true);
+  window.addEventListener('keydown',event=>{
+    const key=event.key,artist=event.altKey&&key.toLowerCase()==='a';
+    const editShortcut=(event.ctrlKey||event.metaKey)&&['Enter','f','F','s','S'].includes(key);
+    const folderKey=event.altKey&&['[',']'].includes(key);
+    if(!artist&&!editShortcut&&!folderKey&&!['Escape','Delete','F2','Enter'].includes(key))return;
+    // Let the IME consume its native key without dispatching an application shortcut.
+    if(event.isComposing||event.keyCode===229||composing){event.stopImmediatePropagation();return;}
+    if(openMenu&&(key==='Escape'||key==='Delete'||artist||editShortcut||folderKey)){
+      event.preventDefault();event.stopImmediatePropagation();
+      if(key==='Escape'){
+        const trigger=document.querySelector('.more-trigger[aria-expanded=true]');
+        close();trigger.focus({preventScroll:true});
+      }
+      return;
+    }
+    if(artist&&document.querySelector('dialog[open],:popover-open')){
+      event.preventDefault();event.stopImmediatePropagation();
+    }
+  },true);
+}
 function bind() {
+  bindActionMenus();
   bindConciseAuditPeek();
   bindPreciseReferences();
   bindSendFilterControls();
@@ -2497,6 +2669,8 @@ function bind() {
   for (const id of ['steps','scale','count']) $(id).addEventListener('input',()=>{draft[id]=Number($(id).value);persist(false);scheduleCost();if(id==='count')syncV2AIComposer();});
   for (const id of ['sampler','noise_schedule']) $(id).addEventListener('change',()=>{draft[id]=$(id).value;persist(false);scheduleCost();});
   $('draftTitle').addEventListener('input',()=>{draft.title=$('draftTitle').value;persist(false);});
+  $('newDraftBtn').onclick=()=>newDraft('blank');
+  $('newCopyDraftBtn').onclick=()=>newDraft('copy');
   $('model').addEventListener('change',()=>{draft.model=$('model').value;persist();scheduleCost();renderPreciseReferences();});
   $('size').addEventListener('change',()=>{
     if ($('size').value === 'custom') openAdvanced();
@@ -2544,7 +2718,21 @@ function bind() {
   $('applyAdvanced').onclick=applyAdvanced;
   $('importBtn').onclick=importImages;$('emptyImport').onclick=importImages;
   bindGalleryDrag();
-  $('gallery').onclick=e=>{if(performance.now()<galleryIgnoreClickUntil)return;const remove=e.target.closest('[data-delete-image]');if(remove){deleteImage(remove.dataset.deleteImage,remove);return;}const b=e.target.closest('[data-image]');if(b){if(batchSelecting||e.ctrlKey||e.metaKey||e.shiftKey)toggleBatchImage(b.dataset.image,e.shiftKey);else{galleryRangeAnchor=b.dataset.image;activateGalleryImage(b.dataset.image);}}};
+  $('gallery').onclick=e=>{
+    if(performance.now()<galleryIgnoreClickUntil)return;
+    const jump=e.target.closest('[data-jump-folder-image]');
+    if(jump){
+      if(jump.hidden||batchSelecting||galleryDrag||deletingImage||switchingImage)return;
+      return jumpToImageFolder(jump.dataset.jumpFolderImage).catch(error=>toast(error.message,true));
+    }
+    const remove=e.target.closest('[data-delete-image]');
+    if(remove){deleteImage(remove.dataset.deleteImage,remove);return;}
+    const b=e.target.closest('[data-image]');
+    if(b){
+      if(batchSelecting||e.ctrlKey||e.metaKey||e.shiftKey)toggleBatchImage(b.dataset.image,e.shiftKey);
+      else{galleryRangeAnchor=b.dataset.image;activateGalleryImage(b.dataset.image);}
+    }
+  };
   $('batchSelectBtn').onclick=()=>{if(batchSelecting)cancelGallerySelection();else{batchSelecting=true;batchSelection.clear();galleryRangeAnchor=null;syncGalleryChecks();}};
   $('cancelImageSelection').onclick=cancelGallerySelection;
   $('selectAllImages').onclick=()=>{batchSelection=new Set(images.map(im=>im.id));syncGalleryChecks();};
@@ -2593,7 +2781,9 @@ function bind() {
   };
   $('accountBtn').onclick=()=>{$('accountDialog').showModal();$('token').focus();};
   $('connectBtn').onclick=connect;$('tokenPage').onclick=()=>api.token_page();
-  $('generateBtn').onclick=()=>generate();$('quickRegenBtn').onclick=()=>generate(1);$('stopBtn').onclick=stopGenerationJobs;$('stopBtn').textContent='取消等待';
+  $('generateBtn').onclick=()=>generate();$('quickRegenBtn').onclick=()=>generate(1);
+  $('stopBtn').onclick=()=>stopGenerationJobs(false);$('stopBtn').textContent='取消等待';
+  $('stopBtn').title='取消普通生图等待；连续出图和小说生图请在各自面板中停止';
   $('failedGenerationJobs').onclick=e=>{
     const retry=e.target.closest('[data-retry-generation]'),dismiss=e.target.closest('[data-dismiss-generation]');
     if(retry)openGenerationRetry(Number(retry.dataset.retryGeneration));
@@ -2602,10 +2792,11 @@ function bind() {
   $('generationRetryConfirm').onclick=confirmGenerationRetry;
   $('generationRetryDialog').addEventListener('close',()=>{generationRetryTarget=null;});
   document.addEventListener('keydown',e=>{
-    if(e.isComposing)return;
+    if(e.isComposing||e.defaultPrevented)return;
     if(e.key==='F2' && selected && !selected.missing && !e.target.closest('input,textarea,select,[contenteditable]') && !document.querySelector('dialog[open]')) {e.preventDefault();$('imageTitle').focus();$('imageTitle').select();return;}
     if(e.key==='Delete' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (selected || batchSelection.size) &&
-       !e.target.closest('input,textarea,select,[contenteditable]') && !document.querySelector('dialog[open]')) {
+       !isTextEntry(e.target) && !isTextEntry(document.activeElement) &&
+       !document.querySelector('dialog[open],:popover-open,#galleryBrowseDialog:not([hidden]),#conciseAuditPopover:not([hidden]),#appGuidePopover:not([hidden])')) {
       e.preventDefault();if(batchSelecting)deleteSelectedImages();else deleteImage(selected.id);return;
     }
     if(e.ctrlKey&&e.key==='Enter'){
@@ -2620,7 +2811,7 @@ function bind() {
       if(!document.querySelector('#saveDialog[open],#aiQuickSaveDialog[open]'))openSave('full');
     }
   });
-  document.addEventListener('dragover',e=>{e.preventDefault();if(galleryDrag||(typeof artistGalleryDrag!=='undefined'&&artistGalleryDrag)||!Array.from(e.dataTransfer.types).includes('Files'))return;$('imageStage').classList.add('dragover');});
+  document.addEventListener('dragover',e=>{e.preventDefault();if(galleryDrag||e.dataTransfer.types.includes(GALLERY_DRAG_MIME)||(typeof artistGalleryDrag!=='undefined'&&artistGalleryDrag)||!e.dataTransfer.types.includes('Files'))return;$('imageStage').classList.add('dragover');});
   document.addEventListener('paste',e=>{
     if(typeof openPromptPaste!=='function'||e.target.closest('input,textarea,select,[contenteditable]')||document.querySelector('dialog[open]'))return;
     const text=e.clipboardData.getData('text/plain');
@@ -2629,7 +2820,7 @@ function bind() {
   document.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('imageStage').classList.remove('dragover');});
   document.addEventListener('drop',async e=>{
     e.preventDefault();$('imageStage').classList.remove('dragover');
-    if(galleryDrag){clearGalleryDrag();return;}
+    if(galleryDrag||e.dataTransfer.types.includes(GALLERY_DRAG_MIME)){clearGalleryDrag();return;}
     if(typeof artistGalleryDrag!=='undefined'&&artistGalleryDrag){clearArtistGalleryDrag();return;}
     const files=[...e.dataTransfer.files];
     let last=null,count=0;
@@ -2995,6 +3186,7 @@ window.addEventListener('pywebviewready',async()=>{
   bindV2InputComposition();
   bindChatDraftInput();
   const initial=await api.bootstrap();
+  loadAIRecentSelections(initial.ai_recent_selections);
   conciseWorkspaceLayout=initial.concise_workspace_ui;
 
   applyAutoCleanupSetting(initial.auto_cleanup_empty_folders);
@@ -3055,10 +3247,20 @@ window.addEventListener('pywebviewready',async()=>{
   void safeInit('分镜工作流',()=>bindWorkflow(initial));
   void safeInit('AI 快捷工具',bindAIQuickTools);
   void safeInit('界面整理',bindUITidy);
-  await safeInit('AI 工作区',async()=>{
-    await initializeAIWorkspace(editorAIWorkspace());
+  async function startAssistant(){
+    try{
+      if(!await initializeAIWorkspace(editorAIWorkspace()))return;
+    }catch(error){
+      offerAIWorkspaceRetry(error,()=>safeInit('AI 工作区',startAssistant));
+      return;
+    }
     await bindChatGPT();
     void safeInit('AI 命名与整理',bindImageNaming);
-    await restoreAIWorkspace();
-  });
+    const id=currentAIWorkspace(),revision=aiWorkspaceRevision;
+    try{await restoreAIWorkspace();}
+    catch(error){
+      if(isAIWorkspaceCurrent(id,revision))offerAIWorkspaceRetry(error,()=>switchAIWorkspace(id));
+    }
+  }
+  await safeInit('AI 工作区',startAssistant);
 });

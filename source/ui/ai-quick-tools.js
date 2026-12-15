@@ -96,6 +96,7 @@ function renderAISkills(){
   }));
   const names=aiSkills.items.filter(item=>aiSkills.enabled.includes(item.id)).map(item=>item.title);
   $('aiSkillSummary').textContent=names.length?'技能：'+names.join('、'):'技能：未启用';
+  renderAISettingsSummary();
 }
 async function saveAISkills(){
   if(aiSkillsSaving)return;
@@ -235,10 +236,10 @@ async function saveAIQuickPreset(){
   finally{aiQuickSaving=false;$('aiQuickSave').disabled=false;$('aiQuickSaveCancel').disabled=false;}
 }
 async function applyAIQuickPreset(iid=$('aiQuickPreset').value){
-  if(!iid||aiQuickApplying)return;
+  if(!iid||aiQuickApplying||aiModelChange)return;
   const workspace=currentAIWorkspace(),revision=aiWorkspaceRevision,inputRevision=chatInputRevision;
   let finishChange,submitted=false;aiQuickPresetChange=new Promise(resolve=>{finishChange=resolve;});
-  aiQuickApplying=true;$('aiQuickPreset').disabled=true;$('aiQuickApply').disabled=true;
+  aiQuickApplying=true;$('aiConnectCard').inert=true;$('aiQuickPreset').disabled=true;$('aiQuickApply').disabled=true;
   try{
     stashChatConversationDraft();stashAIWorkspaceView();await (aiWorkspaceSaves.get(workspace)||Promise.resolve());
     const result=await api.apply_ai_shortcut(iid,workspace);
@@ -258,7 +259,7 @@ async function applyAIQuickPreset(iid=$('aiQuickPreset').value){
       if(!submitted)syncAIQuickWorkspacePreset();
       quickToolError(new Error(message));
     }else toast('原工作区：'+message,true);
-  }finally{aiQuickApplying=false;$('aiQuickPreset').disabled=false;finishChange();syncAIQuickPreset();}
+  }finally{aiQuickApplying=false;$('aiConnectCard').inert=false;$('aiQuickPreset').disabled=false;finishChange();syncAIQuickPreset();}
 }
 function quickToolError(error){
   const message=error.message||String(error);chatStatus(message,true);
@@ -287,8 +288,11 @@ async function bindAIQuickTools(){
     <textarea id="aiQuickSaveInstruction" aria-label="当前指令快照" readonly></textarea><div id="aiQuickSaveStatus" class="chat-status error"></div>
     <div class="ai-quick-row"><button id="aiQuickSaveCancel" type="button" class="quiet">取消</button><button id="aiQuickSave" type="submit">保存为新预设</button></div>
   </form></dialog>`;
-  $('aiProvider').closest('.ai-source-row').after(panel);
+  $('aiOptionControls').after(panel);
   document.body.append($('aiSkillDialog'),$('aiQuickLibrary'),$('aiQuickSaveDialog'));
+  const actions=document.createElement('div');actions.className='ai-preset-actions';
+  actions.append($('aiQuickSaveNew'),$('aiQuickLibraryToggle'));
+  panel.after(actions);
   const run=fn=>async()=>{try{await fn();}catch(error){quickToolError(error);}};
   $('aiQuickLibraryToggle').onclick=()=>{
     if($('aiQuickPreset').value)$('aiQuickManagePreset').value=$('aiQuickPreset').value;

@@ -326,7 +326,7 @@ function bindResearchTask(desk,context){
             <button id="studySteer" type="button" class="primary" hidden>应用到下一轮</button>
           </div>
           <label id="studyDirectLine">L1 对话指令
-            <input type="text" id="studyDirectCommand" maxlength="2000" aria-describedby="studyCommandIssue" value="请根据示例图的构图、画风、光照和材质，写出完整的画面与各角色正负面提示词。">
+            <input type="text" id="studyDirectCommand" maxlength="2000" aria-describedby="studyCommandIssue" value="给我反推novelai5这个图丝袜材质皮肤等画风给我完整提示词">
             <small class="study-issue" id="studyCommandIssue" role="status"></small>
           </label>
           <textarea id="studyGoal" rows="2" maxlength="2000" placeholder="例：保留原图的构图，用参考 1 的柔光和参考 2 的布料质感，不改变服装颜色。" aria-label="反推方向"></textarea>
@@ -1432,6 +1432,7 @@ function bindResearchTask(desk,context){
 
   function studyBase(){
     const base=ensurePromptCores(clone(context.draft));
+    alignGenerationSize(base);
     if(!$('studyClean').checked)return base;
     // Isolate the experiment on a copy. Never strip a locked core or locked chunk.
     base.precise_references=[];

@@ -1,61 +1,164 @@
 'use strict';
 
-// Role chips change the same filter fields as the original anchored pickers.
-let stripSource,stripUnclassified;
+// The strip browses physical folders. The character picker remains a tag filter.
+let stripSource;
 function renderCharacterStrip(){
-  const strip=$('galleryCharacterStrip');
-  strip.hidden=!galleryCharacters.length;
-  if(strip.hidden){strip.replaceChildren();stripSource=null;return;}
-  const count=folders.find(f=>!f.name)?.count||0;
-  if(stripSource!==galleryCharacters||stripUnclassified!==count){
-    stripSource=galleryCharacters;stripUnclassified=count;
-    const chip=(label,kind,name)=>{
+  // The current cards stay mounted while a new filter or debounced search loads.
+  for(const card of galleryCards.values())syncGalleryFolderJump(card);
+  const strip=$('galleryCharacterStrip'),pins=galleryFolderPreferences.pinned;
+  const parent=galleryFolder?.split('/')[0],value=JSON.stringify(galleryFolder);
+  const source=JSON.stringify([folders,pins,parent]);
+  const changed=strip.dataset.current!==value;
+  if(stripSource!==source){
+    stripSource=source;
+    const focused=strip.contains(document.activeElement)?document.activeElement.dataset.value:null;
+    const compare=(a,b)=>Number(pins.includes(b.name))-Number(pins.includes(a.name))||
+      b.count-a.count||a.name.localeCompare(b.name,'zh-CN',{numeric:true});
+    const chip=(name,label)=>{
       const b=document.createElement('button');
-      b.type='button';b.className='quiet';b.textContent=b.title=label;
-      b.dataset.kind=kind;b.dataset.value=JSON.stringify(name);
+      b.type='button';b.className='quiet';b.textContent=label;
+      b.dataset.kind='folder';b.dataset.value=JSON.stringify(name);
+      b.title=name===null?'浏览全部文件夹':'浏览或拖入图片移至：'+folderLabel(name);
+      if(name!==null)bindFolderDropTarget(b,()=>name);
       return b;
     };
-    const roles=[...galleryCharacters].sort((a,b)=>b.count-a.count);
-    strip.replaceChildren(chip('全部','character',null),chip('未分类 ('+count+')','folder',''),
-      ...roles.map(r=>chip(r.name+' · '+r.count,'character',r.name)));
+    const folderChip=({name,count})=>chip(name,(pins.includes(name)?'★ ':'')+folderLabel(name,true)+' · '+count);
+    const count=folders.find(f=>!f.name)?.count||0;
+    const chips=[chip(null,'全部'),chip('','未分类 ('+count+')')];
+    for(const folder of folders.filter(f=>f.name&&!f.name.includes('/')).sort(compare)){
+      chips.push(folderChip(folder));
+      if(folder.name===parent){
+        for(const child of folders.filter(f=>f.name.startsWith(parent+'/')).sort(compare)){
+          const b=folderChip(child);b.classList.add('folder-child-option');chips.push(b);
+        }
+      }
+    }
+    strip.replaceChildren(...chips);strip.hidden=false;
+    if(focused)chips.find(b=>b.dataset.value===(changed?value:focused))?.focus({preventScroll:true});
   }
+  strip.dataset.current=value;
   for(const b of strip.children){
-    const name=JSON.parse(b.dataset.value);
-    const on=b.dataset.kind==='folder'?galleryFolder==='':galleryCharacter===name&&(name!==null||galleryFolder!=='');
-    b.setAttribute('aria-pressed',String(on));
+    const active=b.dataset.value===value;
+    b.setAttribute('aria-pressed',String(active));
+    if(active&&changed){
+      const box=strip.getBoundingClientRect(),tab=b.getBoundingClientRect();
+      const next=b.nextElementSibling;
+      const right=next?.classList.contains('folder-child-option')?next.getBoundingClientRect().right:tab.right;
+      const space=box.width-(right-tab.left);
+      if(tab.left<box.left||right>box.right)strip.scrollLeft+=tab.left-box.left-Math.max(0,space/2);
+    }
   }
 }
+
+// Unlike browseFolder(), browsing only the list must not activate another draft.
+async function quickBrowseFolder(name){
+  const serial=++galleryBrowseSerial;
+  clearTimeout(searchTimer);clearArmedDelete('gallery');
+  galleryCharacter=null;galleryFolder=name;
+  renderGalleryNavigation();
+  const write=()=>api.set_gallery_folder(name);
+  galleryFolderSave=galleryFolderSave.then(write,write);await galleryFolderSave;
+  return serial===galleryBrowseSerial&&await refreshImages('view')&&serial===galleryBrowseSerial;
+}
+
+function inImageFolder(folder){
+  return galleryFolder===folder&&galleryCharacter===null&&!galleryLineage&&!favoriteOnly&&!$('imageSearch').value.trim();
+}
+function syncGalleryFolderJump({image,jump}){
+  const hidden=batchSelecting||inImageFolder(image.folder);
+  if(jump.hidden!==hidden)jump.hidden=hidden;
+}
+function syncPreviewFolder(){
+  const button=$('previewFolderBtn'),locator=$('galleryLocatedPreview');
+  button.hidden=!selected||selected.missing;
+  if(locator&&(locator.dataset.previewImage!==selected?.id||!inImageFolder(selected.folder)||galleryCards.has(selected.id)||!galleryHasMore))locator.remove();
+  if(!selected)return;
+  const name=folderLabel(selected.folder);
+  button.textContent='📁 '+name;
+  button.title='切入所属文件夹并定位当前图片：'+name;
+  button.setAttribute('aria-label','所属文件夹：'+name);
+}
+
+async function jumpToImageFolder(id){
+  if(switchingImage||deletingImage||movingImages||galleryDrag||$('galleryTheaterDialog').open)return;
+  const image=selected?.id===id?selected:images.find(row=>row.id===id);
+  if(!image)return;
+  const {folder}=image,same=galleryFolder===folder,revision=gallerySelectionRevision;
+  if($('gallerySection').hidden)$('galleryCollapseBtn').click();
+  if(!inImageFolder(folder)||galleryLoadedView!==JSON.stringify(galleryView())||!galleryCards.has(id)&&!$('galleryLocatedPreview')){
+    galleryLineage=null;favoriteOnly=false;$('imageSearch').value='';$('favoriteFilter').textContent='☆';
+    if(!await quickBrowseFolder(folder)||revision!==gallerySelectionRevision||!inImageFolder(folder))return;
+  }
+  if(selected?.id!==id){
+    if(batchSelecting||switchingImage||deletingImage||movingImages||$('galleryTheaterDialog').open)return;
+    if(!galleryCards.has(id)&&!galleryHasMore){toast('当前图片已不在此文件夹');return;}
+    galleryRangeAnchor=id;
+    await activateGalleryImage(id);
+  }
+  if(selected?.id!==id||selected.folder!==folder||!inImageFolder(folder))return;
+  let item=galleryCards.get(id)?.item||$('galleryLocatedPreview');
+  if(!item&&galleryHasMore){
+    // A theater selection can fall outside the 150 sortable rows. Show a
+    // temporary preview without changing the reorder, select-all or tail IDs.
+    item=document.createElement('div');item.id='galleryLocatedPreview';item.className='thumb-item';
+    item.dataset.previewImage=id;
+    item.innerHTML='<div class="thumbnail active" aria-current="true"><img draggable="false"><small class="thumb-caption"></small></div>';
+    const image=item.querySelector('img');
+    if(!selected.missing)image.src=selected.image;
+    image.alt=item.querySelector('small').textContent=selected.title;
+    $('gallery').append(item);
+  }
+  if(!item){toast('当前图片已不在此文件夹');return;}
+  item.scrollIntoView({block:'nearest',behavior:'smooth'});
+  if(same)toast('已定位当前图片 · '+folderLabel(folder));
+}
+
 function bindCharacterStrip(){
-  const strip=$('galleryCharacterStrip');
+  const strip=$('galleryCharacterStrip'),section=$('gallerySection');
+  $('previewFolderBtn').onclick=()=>jumpToImageFolder(selected?.id).catch(error=>toast(error.message,true));
   strip.onwheel=event=>{
-    if(event.ctrlKey||!event.deltaY||strip.scrollWidth<=strip.clientWidth)return;
-    event.preventDefault();strip.scrollLeft+=event.deltaY*(event.deltaMode===1?16:1);
+    event.preventDefault();event.stopPropagation();
+    const delta=Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY;
+    strip.scrollLeft+=delta*(event.deltaMode===1?16:event.deltaMode===2?strip.clientWidth:1);
   };
   let drag,scrolled=false;
   strip.onpointerdown=e=>{
-    if(e.button!==0)return;
-    drag={x:e.clientX,start:strip.scrollLeft};scrolled=false;
+    if(e.button!==0||galleryDrag)return;
+    drag={id:e.pointerId,x:e.clientX,start:strip.scrollLeft};scrolled=false;
+    if(e.isTrusted)e.target.setPointerCapture(e.pointerId);
   };
   strip.onpointermove=e=>{
-    if(!drag||!e.buttons||(!scrolled&&Math.abs(e.clientX-drag.x)<5))return;
-    if(!scrolled)strip.setPointerCapture(e.pointerId);
+    if(drag?.id!==e.pointerId||(!scrolled&&Math.abs(e.clientX-drag.x)<=6))return;
     scrolled=true;strip.scrollLeft=drag.start+drag.x-e.clientX;
   };
-  strip.onpointerup=strip.onpointercancel=strip.onlostpointercapture=()=>{drag=null;};
-  strip.onclick=async e=>{
-    const b=e.target.closest('button');
-    if(!b||(scrolled&&e.detail))return;
-    const name=JSON.parse(b.dataset.value);
-    if(b.dataset.kind==='folder'||(name===null&&galleryFolder==='')){
-      if(name===null)galleryCharacter=null;
-      const value=galleryFolder===''?null:'';
-      const serial=++galleryBrowseSerial;
-      galleryFolder=value;renderGalleryNavigation();
-      const write=()=>api.set_gallery_folder(value);
-      galleryFolderSave=galleryFolderSave.then(write,write);await galleryFolderSave;
-      if(serial===galleryBrowseSerial)await refreshImages('view');
-    }else await chooseGalleryFilter('character',name===galleryCharacter?null:name);
+  const endDrag=e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    if(e.type!=='pointerup'||Math.abs(e.clientX-drag.x)>6)scrolled=true;
+    drag=null;
   };
+  strip.onpointerup=strip.onpointercancel=endDrag;
+  // A refresh can detach the captured chip; in that case the document gets the event.
+  document.addEventListener('lostpointercapture',endDrag,true);
+  strip.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')scrolled=false;};
+  strip.onclick=e=>{
+    const b=e.target.closest('button');
+    if(scrolled){scrolled=false;return;}
+    if(!b||galleryDrag||deletingImage||e.detail&&performance.now()<galleryIgnoreClickUntil)return;
+    return quickBrowseFolder(JSON.parse(b.dataset.value)).catch(error=>toast(error.message,true));
+  };
+  section.addEventListener('keydown',e=>{
+    if(!e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.repeat||e.defaultPrevented||
+       !['[',']'].includes(e.key)||galleryDrag||deletingImage||drag||section.hidden)return;
+    if(!section.contains(document.activeElement)||isTextEntry(document.activeElement)||isTextEntry(e.target))return;
+    if(document.querySelector('dialog[open],:popover-open,:is(#galleryBrowseDialog,#conciseAuditPopover,#appGuidePopover,#starterHint,#lineageWorkspace):not([hidden])'))return;
+    e.preventDefault();
+    const current=strip.querySelector('[aria-pressed=true]');
+    const target=e.key==='['?current?.previousElementSibling:current?.nextElementSibling;
+    if(!target)return;
+    // A thumbnail can disappear during the refresh. Keep subsequent shortcuts in the gallery.
+    target.focus({preventScroll:true});
+    void quickBrowseFolder(JSON.parse(target.dataset.value)).catch(error=>toast(error.message,true));
+  });
 }
 
 // Dialog thumbnails share a bounded bridge queue. Detached or scrolled-out

@@ -102,8 +102,9 @@ class SendFilterTests(unittest.TestCase):
                          character_negative='fog', character_rules={'2':dict(positive='cape',negative='glove')})
         current = dict(DEFAULT, positive='sky', seed=17, count=3)
         context = dict(frame_context(current, True), story=None)
-        for mode in ('info', 'info_image', 'original'):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as root:
+        from itertools import product
+        for pure, mode in product((False, True), ('info', 'info_image', 'original')):
+            with self.subTest(pure=pure, mode=mode), tempfile.TemporaryDirectory() as root:
                 api = Api(Path(root))
                 cid = api.ai_conversations('chatgpt','draft')['active']
                 scope = ('draft','chatgpt',cid)
@@ -113,6 +114,7 @@ class SendFilterTests(unittest.TestCase):
                 preview = api.ai_preview_image_info(aid, mode, *scope, rules, context)
                 with (patch.object(api,'ai_prompt_budget',return_value={}),
                       patch.object(api._ai,'image_input_support',return_value=mode != 'info'),
+                      patch.object(api._chatgpt,'_model_capabilities',return_value={'image_input': mode != 'info'}),
                       patch.object(api._chatgpt,'_token',return_value='offline'),
                       patch.object(api._chatgpt,'_reasoning',return_value=dict(mode='default',effort='default',speed='default')),
                       patch('chatgpt_client.open_response',side_effect=lambda *a,**k:io.BytesIO()) as wire,
@@ -120,7 +122,7 @@ class SendFilterTests(unittest.TestCase):
                     def submit(n, ids, modes):
                         api.ai_ask('chatgpt','按图改写' if n==1 else '加一点光', 'fixture',context,{},ids,str(n),
                                    budget_draft=current, send_filter=rules, conversation_id=cid,
-                                   workspace_id='draft',image_modes=modes)
+                                   workspace_id='draft',image_modes=modes,pure_chat=pure)
                         return json.loads(wire.call_args.args[0].data)['input']
                     first = submit(1, [aid], {aid:mode})
                     blocks = first[-1]['content']
@@ -1178,6 +1180,7 @@ class SendFilterTests(unittest.TestCase):
                     return {'positive':'scene','negative':'','characters':[{'id':1,'name':'角色 1','positive':'wave','negative':''}]}
                 with patch.object(runner,'_complete',side_effect=complete),patch.object(runner,'_save'):
                     result=runner.prompt('fixture')
+                self.assertEqual((result['notice'], result['max_cost'], result['index']), ('', 0, 0))
                 self.assertEqual(result['prompts']['characters'][0]['name'],'private alias')
                 self.assertEqual(run['pending']['prompts']['characters'][0]['name'],'private alias')
                 self.assertEqual(current['characters'][0]['name'],'private alias')

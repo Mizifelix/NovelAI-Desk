@@ -1,6 +1,17 @@
 # NovelAI Desk
 
-## Current release: 2.0.95-public.1
+## Current release: 2.0.107-public.1
+
+### December 15, 2026 · Start a new draft and resume unfinished shots
+
+Choose **＋ 新建** for a blank draft or **⋯ 更多 → 带词新建** to keep prompts, characters, locks and references. Both keep your generation and assistant settings without changing the original image or conversation. Drag the preview, one or more gallery images, or an artist card into the assistant to add references. Images without prompts become visual attachments.
+
+- **Switch models** directly at the top of the assistant. The buttons below the highlighted model field restore your last three combinations of connection, model, account, operating mode, reasoning effort and speed. The list persists across restarts and does not store keys.
+- **Change just the style** with **只换画风**, or keep only the characters and protected details with **只留角色重画**. Both shortcuts ask the model to remove old text, speech bubbles, signatures and watermarks unless you request lettering.
+- **Pure chat** (**纯净对话模式**) sends your draft and references without default or custom writing rules, skills, automatic conflict cleanup or camera rules. It still applies structured replies to prompt fields, respecting locks and outbound filters. Each mode follows its own conversation history. Automatic generation after application can still spend NovelAI points.
+- **Plan in the background.** Changing images or models no longer interrupts storyboard planning. Vision models use images by default to help keep characters, clothing and style consistent across shots. This is separate from optional NovelAI V4.5 / V5 precise references: using the previous result or starting image costs 5 extra points per added reference. Other AI tasks can run independently. If the previous image is deleted, the sequence uses the latest available result, the starting image or no image. After a stop or error, edit unfinished shots and select **继续剩余** to confirm only the remaining cost.
+- **Browse and edit.** Switch character folders or jump from the preview or a gallery card to its folder without changing the save destination. Thumbnails omit generation-depth badges; the lineage view is unchanged. Slim dividers appear on hover or focus, and less-used commands remain under **⋯ 更多**. Imported dimensions no longer block editing: only the generation size is rounded to multiples of 64 within 64–2048 pixels.
+- **Startup and recovery.** A temporary HTTP server bound only to `127.0.0.1` serves the bundled interface to avoid a blank WebView2 window on large pages. Fixed false workspace-read warnings from local Codex. The assistant repairs stale workspace selections and offers a retry if loading fails.
 
 ### December 14, 2026 · Edit from image metadata and compare research runs
 
@@ -30,7 +41,7 @@ Continuous generation and novel illustration share the assistant’s API or Code
 
 ### December 12, 2026 · A more compact assistant
 
-In standard mode, click **＋ 新建对话** to the right of the conversation name to start a chat. Click the name to switch chats or change the option to remove the previous one. Expand the model summary for connection, preset and skill controls. Completed tasks take one line; expand the status to inspect or copy the result. Compact mode keeps its separate chat controls.
+In standard mode, click **＋ 新建对话** to the right of the conversation name to start a chat. Click the name to switch chats or change the option to remove the previous one. Expand **参数与预设** for model options and presets, or **模型参数** in pure chat for model options. Completed tasks take one line; expand the status to inspect or copy the result. Compact mode keeps its separate chat controls.
 
 ### December 12, 2026 · Larger previews and thumbnails
 
@@ -44,7 +55,7 @@ Click the main image to enlarge it and click again to return. Double-click toggl
 
 - **Top-bar filtering and settings:** “总过滤” controls outbound AI keyword filtering independently; “设置” groups global/per-character four-region rules, minor-protection options, presets and AI review connections. “高级提示词” is now “核心锁定” (Core lock), off by default, without locking ordinary editing.
 - **Large-preview concise mode:** the default left/middle/right split is **19% / 27% / 54%**, still adjustable. Collapse the gallery to focus on the image. Left-side shortcuts include review/release terms, AI only after rejection, generate after applying, artist strings, direct delete, and `＋新窗` / `删窗`. Enable “删旧” to remove old chat windows when starting a new one and reduce subsequent history tokens; images remain intact.
-- **Style and viewpoint changes:** “换风清冲突” is on by default; “换此画风” replaces the old style block, removes conflicts and aligns weight density with the new style. “换视角” changes the viewpoint. General viewpoint/action/multi-character rules remain active in every toggle combination: restore protected terms by numbered return slots without saving slot numbers as identities or mixing appearances; remove close over-shoulder framing for full-body shots and invisible facial details for back/distant views; isolate directional negatives per character and reverse-check all four prompt regions. Camera-conflict hints are read-only.
+- **Style and viewpoint changes:** In prompt mode, “自动清旧冲突” is on by default; “只换画风” replaces the old style block, removes conflicts and aligns weight density with the new style. “换视角” changes the viewpoint. Prompt mode restores protected terms by numbered return slots without saving slot numbers as identities or mixing appearances, removes close over-shoulder framing for full-body shots and invisible facial details for back/distant views, isolates directional negatives per character and checks all four prompt regions. Camera-conflict hints are read-only.
 - **Persistent per-image filters:** generated children receive deep copies of their source image's local rules. Parent, children and siblings stay independent, survive restart, and have their corresponding rules cleaned atomically on deletion.
 - **Two clicks in place to delete:** thumbnails, toolbars, batch/image-viewer deletion, ordinary-chat `×`, custom skills and folders use two consecutive clicks at the same control, without a confirmation dialog or banner. Pending state survives redraw; repeated `Delete` presses coordinate with card highlighting. Direct-delete mode keeps one-click deletion. Image deletion is permanent; folder deletion still preserves images in Uncategorized.
 - **Artist browsing and faster image operations:** click an example for high-resolution zoom/pan/paging; click adjacent text for details and the full prompt. Image activation uses the single-transaction `activate_image_draft`, avoids redundant history snapshots, and uses a 12-image LRU cache with neighbor preloading. Deletion skips redundant writes of the departing image, updates the UI incrementally and synchronizes lineage in the background. The file rollback path supports exFAT with O(1) additional memory per file, not constant total batch time.
@@ -59,7 +70,7 @@ See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the sep
 
 A Windows workspace for images, prompts, AI conversations and NovelAI generation.
 
-**Windows 10 / 11 x64 · 2.0.95-public.1 · Source available for noncommercial use**
+**Windows 10 / 11 x64 · 2.0.107-public.1 · Source available for noncommercial use**
 
 [Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
@@ -77,7 +88,7 @@ Your last confirmed selection follows you across images, the draft and restarts.
 
 QuickTag and community entries can be saved with all scene and character prompts, or as artist tags only. Existing favorites can recover missing fields from unambiguous matches. Expand a reference card to inspect, copy or edit the text, or remove its example image. Adding a card does not send it or put its contents in the instruction library.
 
-Outgoing references follow the positive and negative filters for the scene and each character. **换此画风** (Replace style) asks the model to remove the old artists and style from editable fields while preserving the subject, pose, composition and essential weights. See [Data and privacy](docs/PRIVACY.md).
+Outgoing references follow the positive and negative filters for the scene and each character. **只换画风** (Replace style) asks the model to remove the old artists and style from editable fields while preserving the subject, pose, composition and essential weights. See [Data and privacy](docs/PRIVACY.md).
 
 ## Image-to-prompt and visual comparison
 
@@ -125,7 +136,7 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract the Windows x64 package.
+2. Download and extract [`NovelAI-Desk-2.0.107-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.107-public.1).
 3. Run `NovelAI Desk.exe` and configure your own service connections.
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.

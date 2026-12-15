@@ -79,7 +79,7 @@ STABILITY_CHECKS = r"""
     selected={id:'a',title:'原名',image:pixel};
     aiState={profiles:[{id:'naming',name:'独立命名'}]};
     api={
-      chatgpt_status:async()=>chatState,
+      chatgpt_status:async()=>chatState,ai_chat_mode:async()=>'pure_chat',
       ai_quick_tools:async()=>aiQuickTools,ai_skills:async()=>aiSkills,
       image_organizing_settings:async()=>({scope:'all',repeat:'skip',parallel_count:4,operation:'organize'}),
       character_sort_settings:async()=>({mode:'prompt',auto_generate:true}),
@@ -124,6 +124,9 @@ STABILITY_CHECKS = r"""
     let sends=0;
     renderChatState=showLeftPanel=bindAIIntegrations=()=>{};
     sendChatPrompt=()=>{sends++;};await bindChatGPT();
+    ok(isPureChat()&&$('aiChatMode').lastElementChild.getAttribute('aria-pressed')==='true'&&
+      $('chatInput').placeholder.includes('直接与 AI 对话'),'saved pure chat restored before first input');
+    aiChatMode='prompt';renderAIChatMode();
     for(const props of [{},{repeat:true},{repeat:true},{isComposing:true},{}])key($('chatInput'),'Enter',{ctrlKey:true,...props});
     ok(sends===2,'two presses, not repeats or IME');
 
@@ -546,8 +549,10 @@ RESEARCH_CHECKS = r"""
   const noOverflow=()=>['#reverseResearchDialog','.study-head','.study-tuning','#studyAutomation','.study-runbar'].every(
     sel=>{const el=document.querySelector(sel);return el.scrollWidth<=el.clientWidth+1;});
   try{
-    draft=ensurePromptCores({...prompt('main'),title:'原稿',seed:42,scale:5,count:1,model:'nai-diffusion-5-full',
+    draft=ensurePromptCores({...prompt('main'),title:'原稿',seed:42,scale:5,count:1,width:1080,height:1920,model:'nai-diffusion-5-full',
       precise_references:[{id:'local',name:'本地素材',enabled:true}]});
+    const checkSize=(frame,stage)=>ok(frame.width===1088&&frame.height===1920&&draft.width===1080&&draft.height===1920,
+      stage+' aligns the generation copy only');
     selected={id:'a',title:'目标图'};draftImageId='a';aiState={profiles:[]};
     toast=text=>messages.push(text);scheduleCost=()=>{};queueGalleryRefresh=async()=>{};
     previewStudyPrompt=(source,words)=>{previews.push([source,words.positive]);return true;};
@@ -562,13 +567,15 @@ RESEARCH_CHECKS = r"""
       artist_styles:async()=>[{id:'style',text:'artist:local',name:'本机收藏',category:'v5_adult'},
         {id:'manual',text:'artist:manual',name:'已手动分类',category:'v5_artist',source_restricted:true}],
       artist_categories:async()=>[{id:'v5_adult',label:'受限分类'},{id:'v5_artist',label:'画师'}],
-      account:async()=>({tier:3,active:true,anlas:100}),quote_cost:async()=>quote,
-      reverse_auto_prepare:async spec=>{
+      account:async()=>({tier:3,active:true,anlas:100}),
+      quote_cost:async frame=>{checkSize(frame,'trial quote');return quote;},
+      reverse_auto_prepare:async(spec,base)=>{
+        checkSize(base,'study quote');
         const id='job-'+charges.length;charges.push({...spec,id});
         return {id,quote,folder:'推理/'+id,ai_calls:spec.single?1:8};
       },
       reverse_auto_step:async(id,phase)=>{requests.push([id,phase]);return hold(phase);},
-      reverse_auto_generate:async(id,frame)=>{requests.push([id,'generate',frame.positive]);return hold('generate');},
+      reverse_auto_generate:async(id,frame)=>{checkSize(frame,'study frame');requests.push([id,'generate',frame.positive]);return hold('generate');},
       reverse_auto_steer:async(id,text)=>{requests.push([id,'steer',text]);return hold('steer');},
       reverse_auto_stop:async id=>{stops.push(id);},reverse_auto_close:async id=>{closed.push(id);},
       reverse_research_edit:async(a,b,parent,bundle,window_id)=>{
@@ -711,6 +718,16 @@ RESEARCH_CHECKS = r"""
     ok(stops.length===1&&stops[0]===charges.at(-1).id&&stop.hidden,'one-click stop stays available during steering');
     late.resolve({round:2});await Promise.all([steering,continuing]);await tick();
     ok(!pending.length&&closed.at(-1)===stops[0]&&!field('studySteerStatus').includes('轮起采用'),'late direction cannot resume stopped job');
+    $('studyClean').checked=true;
+    api.reverse_trial_generate=async(source,example,version,frame,price)=>{
+      checkSize(frame,'manual trial');
+      ok(!frame.precise_references.length&&price===quote.per_image,'clean trial keeps the approved price');
+      book.versions[version-1].trials.push('manual');
+      book.results.unshift({id:'manual',title:'手动试图'});
+      return {status:'generated',ids:['manual'],folder:'推理/test'};
+    };
+    await confirmQuote('studyTrial',true);
+    ok($('studyResult').value==='manual'&&draft.precise_references.length===1,'aligned trial saved without modifying the source');
     let activations=0,focus=0;
     activateGalleryImage=async()=>{activations++;};$('chatInput').focus=()=>{focus++;};
     window.FileReader=class{readAsDataURL(){this.result=photo;this.onload();}};
@@ -741,6 +758,130 @@ RESEARCH_CHECKS = r"""
 """
 
 
+SEQUENCE_CHECKS = r"""
+(async()=>{
+  const report={passed:0,overflow:0,errors:window.__galleryErrors};
+  const ok=(value,name)=>{if(!value)throw Error(name);report.passed++;};
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  const fits=el=>{
+    const overflow=el.scrollWidth-el.clientWidth;
+    report.overflow+=Math.max(0,overflow);
+    ok(el.clientWidth>0&&overflow<=0,(el.id||el.className)+' overflow '+overflow+' at '+el.clientWidth);
+  };
+  try{
+    const noop=()=>{},pid='relay',model='vision',account={tier:3,active:true,anlas:30};
+    const cancelled=[],starts=[],sends=[],frames=[];
+    let saved=null,gate,chatGate,state;
+    draft=ensurePromptCores({title:'原画稿',model:'nai-diffusion-5-full',positive:'blue sky',negative:'',
+      characters:[],precise_references:[],count:1,advanced_prompts_enabled:true});
+    aiState={active:pid,profiles:[{id:pid,name:'离线',model}],presets:Object.fromEntries(
+      ['grok','deepseek','claude','responses','compatible'].map(id=>[id,{label:id}]))};
+    aiOptions={pid,model,modes:['default'],speeds:['default'],efforts_by_mode:{default:['default']},
+      selected:{mode:'default',speed:'default',effort:'default'},image_input:true};
+    chatConversations={active:'one',items:[{id:'one',title:'one'},{id:'two',title:'two'}]};
+    chatConversationProvider=pid;chatConversationWorkspace=aiWorkspaceId='image:source';
+    draftImageId='source';
+    $('apiModel').value=model;aiModelCatalog=[{id:model,name:model}];
+    renderAPIModelPicker();renderAIOptionChoices();
+    refreshGalleryTaskOrder=refreshV2WorkspaceTabs=scheduleCost=refreshConciseAuditTerms=noop;
+    flush=rememberSentAIInstruction=refreshChatConversations=queueGalleryRefresh=refreshReversePromptResults=async()=>{};
+    applyChatTargetResult=async()=>{++chatEditorRevision;++draftDirtyRevision;return false;};
+    api={
+      continuous_last:async()=>clone(saved),
+      continuous_quote:async()=>({count:2,total:10,base_per_image:0,per_image:5,max_cost:5,precise_frames:2,
+        balance:30,account,reason:'生图精确参考（上一张成图）2 次 × 5 点',affordable:true}),
+      continuous_resume:async(id,steps,max)=>{
+        starts.push({id,steps,max});state={...clone(saved),status:'ready',steps};return clone(state);
+      },
+      continuous_prompt:async()=>{
+        await gate.promise;
+        return {index:state.completed.length,status:'prepared',source_id:state.completed.at(-1).ids[0],
+          draft:clone(draft),filter:clone(sendFilter),max_cost:5,prompts:{positive:'new frame',negative:'',characters:[]}};
+      },
+      continuous_generate:async id=>{
+        const frame=state.completed.length+1,ids=[id+frame];frames.push(frame);
+        state.completed.push({frame,ids,instruction:state.steps[frame-1]});
+        if(frame===7)state.status='completed';
+        return {status:'generated',ids,character_sorts:[]};
+      },
+      continuous_state:async()=>clone(state),continuous_stop:async id=>cancelled.push(id),
+      cancel_generation:async ids=>cancelled.push(...ids),account:async()=>account,
+      ai_ask:async(...args)=>{sends.push(args);await chatGate.promise;return {prompts:{positive:'chat',negative:'',characters:[]}};},
+      ai_request_status:async()=>null,ai_applied:async(pid,id)=>({...aiRequests.get(id).activity,status:'not_applied'})
+    };
+    bindReversePrompt();await bindContinuousGeneration();showLeftPanel('chat');renderChatState(chatState);
+    for(const mode of ['continuous','novel']){
+      const meta=sequenceMeta(mode),panel=$(meta.panelId),box=$(meta.useImageId),ref=$(mode+'PreciseRef'),resume=$(mode+'Resume');
+      saved=null;aiOptions.image_input=null;
+      setContinuousPanelVisible(true,mode);await sequenceActiveView(mode).loaded;
+      ok(box.checked&&$(meta.usePromptId).checked&&ref.value==='off','defaults '+mode);
+      aiOptions.image_input=false;renderChatState(chatState);
+      ok(!box.checked&&box.disabled&&!$(mode+'ImageHint').hidden,'text only '+mode);
+      aiOptions.image_input=true;renderChatState(chatState);
+      ok(box.checked&&!box.disabled,'vision restored');box.click();
+      setContinuousPanelVisible(false,mode);setContinuousPanelVisible(true,mode);
+      ok(!box.checked&&sequenceReadConfig(mode).use_prompt,'manual opt out');
+      draft.model='nai-diffusion-4-full';ref.value='previous';ref.dispatchEvent(new Event('change'));
+      ok(ref.value==='off'&&$(meta.statusId).textContent.includes('V4.5'),'unsupported model blocked');
+      draft.model='nai-diffusion-5-full';ref.value='initial';ref.dispatchEvent(new Event('change'));
+      ok(sequenceReadConfig(mode).precise_ref_mode==='initial','initial reference available');
+      setContinuousPanelVisible(false,mode);
+      const steps=Array.from({length:7},(_,i)=>'分镜 '+(i+1)),config={...sequenceDefaultConfig(mode),
+        ...(mode==='continuous'?{opening:'天亮',ending:'日落'}:{novel_text:'天亮到日落'}),
+        use_image:false,count:7,precise_ref_mode:'previous'};
+      // Recreate the view as if the application had been restarted.
+      saved={id:'run-'+mode,workspace_id:aiWorkspaceId,pid,model,config,initial_source_id:'source',steps,
+        status:mode==='novel'?'error':'stopped',completed:steps.slice(0,5).map((instruction,i)=>({frame:i+1,instruction,ids:['old-'+i]}))};
+      continuousViews.delete(sequenceActiveView(mode).key);sequenceDisplayKeys[mode]=null;
+      syncContinuousWorkspace();setContinuousPanelVisible(true,mode);
+      const view=sequenceActiveView(mode);await view.loaded;
+      ok(!box.checked&&ref.value==='previous'&&!resume.hidden&&resume.textContent.includes('第 6 张')&&
+        !$(meta.rerunId).hidden,'saved choices and both actions '+mode);
+      selected={id:'old-3',continuous:{frame:4,total:7,mode},continuous_series:{run_id:saved.id,mode,
+        status:saved.status,completed_count:5,count:7,has_steps:true,initial_source_id:'source',initial_source_present:false,
+        frames:saved.completed.map(f=>({id:f.ids[0],frame:f.frame,present:f.frame!==1}))}};
+      renderContinuousViewerBar();
+      const details=$('continuousViewerBar').querySelector('.continuous-viewer-actions button');
+      ok(details?.textContent.includes('继续剩余')&&!$('continuousViewerRerunBtn'),'reachable through surviving frame');
+      selected=null;renderContinuousViewerBar();
+      for(const width of [210,230,340]){
+        panel.style.width=width+'px';fits(panel);fits(ref);fits(resume);fits($(meta.rerunId));
+      }
+      panel.style.removeProperty('width');
+      const sixth=$(meta.stepsId).querySelector('[data-continuous-step="5"]');
+      sixth.value='只修改第六镜';sixth.dispatchEvent(new Event('input',{bubbles:true}));
+      const before=starts.length,decline=resume.onclick();await tick();
+      ok($('sequenceQuoteTitle').textContent.includes('剩余 2 张')&&$('sequenceQuoteCost').textContent.includes('10 点')&&
+        $('sequenceQuoteCost').textContent.includes('2 次 × 5 点')&&$('sequenceQuoteNote').textContent.includes('看图关闭'),
+        'remaining quote with reference');
+      $('sequenceQuoteCancel').click();await decline;
+      ok(starts.length===before&&!view.busy&&!resume.hidden&&sixth.value==='只修改第六镜','cancel retains edits');
+      gate=Promise.withResolvers();chatGate=Promise.withResolvers();
+      const generating=resume.onclick();await tick();$('sequenceQuoteApprove').click();await tick();
+      ok(starts.at(-1)?.max===5&&starts.at(-1)?.steps[5]==='只修改第六镜'&&view.busy&&resume.hidden,'single bound resume');
+      const prior=sends.length,chats=[];
+      for(const cid of ['one','one','two']){
+        chatConversations.active=cid;renderChatState(chatState);
+        ok(!chatActionsBusy()&&!$('chatSend').disabled,'writer does not block chat '+cid);
+        $('chatInput').value='chat '+sends.length;chats.push(sendChatPrompt());await tick();
+      }
+      ok(sends.length===prior+3&&new Set(sends.slice(-3).map(args=>args[6])).size===3,'three concurrent submissions '+$('chatStatus').textContent);
+      ok(sends.slice(-3).map(args=>args[10]).join()==='one,one,two','per-conversation binding');
+      chatGate.resolve();await Promise.all(chats);
+      ok(view.busy&&view.run.id===saved.id&&!cancelled.length,'chat completion does not cancel generation');
+      bindConciseMode(true);ok(panel.offsetWidth===0&&document.documentElement.scrollWidth<=innerWidth,'compact view no overflow');
+      gate.resolve();await generating;bindConciseMode(false);refreshVisibleSequencePanels();
+      ok(view.run.status==='completed'&&view.run.completed.length===7&&frames.slice(-2).join()==='6,7'&&
+        !cancelled.length&&resume.hidden&&!$(meta.rerunId).hidden,'resume exact tail '+view.message);
+      setContinuousPanelVisible(false,mode);
+    }
+    await tick();
+  }catch(error){report.error=error.stack;}
+  const out=document.createElement('pre');out.id='sequence-result';out.textContent=JSON.stringify(report);document.body.append(out);
+})();
+"""
+
+
 def rendered_html():
     captured = {}
     class Event:
@@ -749,13 +890,58 @@ def rendered_html():
     def create_window(title, **options):
         captured.update(options)
         return SimpleNamespace(events=SimpleNamespace(closing=Event()))
-    fake_webview = SimpleNamespace(create_window=create_window, start=lambda **kwargs: None)
+    def start(**kwargs):
+        if 'html' in captured:
+            captured['body'] = captured['html']
+        else:
+            import urllib.request
+            with urllib.request.urlopen(captured['url']) as resp:
+                captured['body'] = resp.read().decode('utf-8')
+    fake_webview = SimpleNamespace(create_window=create_window, start=start)
     with patch.dict(sys.modules, webview=fake_webview), patch.object(app, 'Api', return_value=SimpleNamespace()), patch.object(sys, 'argv', ['app.py']):
         app.main()
-    return captured['html']
+    return captured['body']
+
+
+def new_draft_case(root):
+    """Replay actual offline SQLite responses, not a JS implementation of new_draft."""
+    from test_app import fixture, linked_draft_fixture
+    api = app.Api(root)
+    iid = linked_draft_fixture(api, fixture()[0])
+    case = {'original': api.activate_image_draft(iid), 'ai': api.switch_image_prompt_version(iid, 'ai')}
+    # Use real active-branch, saved-snapshot and image-only references in both layouts.
+    style = dict(app.DEFAULT, positive='1.4::artist:lake::, watercolor', negative='glare, noise',
+                 characters=[dict(name='岚', positive='blue coat, braid', negative='hat, fog'),
+                             dict(name='岸', positive='', negative='glasses')])
+    other = api._store.archive(fixture(False, 'teal')[0], '湖畔', style)
+    plain = api._store.archive(fixture(False)[0], '无词图片')
+    case['references'] = {key: api.ai_gallery_reference(image_id)
+                          for key, image_id in [('a', iid), ('b', other), ('c', plain)]}
+    for mode in ('blank', 'copy'):
+        before = api.activate_image_draft(iid, 'ai')
+        before.update(positive='unsaved meadow', seed='0')
+        case[mode] = api.new_draft(mode, before)
+        case['before'] = api.revision(case[mode]['revision_id'])
+    project = api.create_workflow('故事', case['before'])
+    case['project'] = project
+    case['scene'] = api.new_draft('copy', app.compose_workflow(project, project['active']))
+    return case
 
 
 class GalleryUITests(unittest.TestCase):
+    def check_sequence_dom(self, rendered, page, cmd, theme, width):
+        page.write_text(rendered.replace('</body>', '<script>'+SEQUENCE_CHECKS+'</script></body>'), encoding='utf-8')
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        match = re.search(r'<pre id="sequence-result">(.*?)</pre>', result.stdout, re.S)
+        self.assertIsNotNone(match, 'Sequence checks did not finish: '+result.stderr)
+        data = json.loads(html.unescape(match[1]))
+        self.assertIsNone(data.get('error'), data)
+        self.assertEqual(data['errors'], [])
+        self.assertEqual(data['overflow'], 0)
+        self.assertGreaterEqual(data['passed'], 50)
+        print('DOM: sequence', theme, width, data)
+
     def check_site_dom(self, page, flags):
         from quicktag import INJECT_JS
         script = INJECT_JS + '\n' + SITE_CHECKS
@@ -806,6 +992,8 @@ class GalleryUITests(unittest.TestCase):
 
     def test_actual_rendering_and_offline_dom(self):
         rendered = rendered_html()
+        self.assertIn('<title>NovelAI Desk</title>', rendered)
+        self.assertIn('<strong>NovelAI <span>Desk</span></strong>', rendered)
         self.assertNotIn('api.background_image()', rendered)
         self.assertFalse(hasattr(app.Api, 'background_image'))
         manifest = json.loads((SOURCE/'ui/ui-manifest.json').read_text(encoding='utf-8'))
@@ -839,8 +1027,13 @@ class GalleryUITests(unittest.TestCase):
             frame_width=1080-int(match[1])
             self.check_site_dom(page, [*flags,'--user-data-dir='+str(root/'probe')])
             self.check_stability_dom(rendered, page, [*flags,'--user-data-dir='+str(root/'probe')])
-            gallery_checks=(SOURCE/'test_gallery_ui.js').read_text(encoding='utf-8')
+            bridge = json.dumps(new_draft_case(root), ensure_ascii=False).replace('<', r'\u003c')
+            gallery_checks='window.__newDraftCase='+bridge+';\n'+(SOURCE/'test_gallery_ui.js').read_text(encoding='utf-8')
+            result=subprocess.run(['node','--check','-'],input=gallery_checks,capture_output=True,text=True,encoding='utf-8')
+            self.assertEqual(result.returncode,0,result.stderr)
             result=subprocess.run(['node','--check','-'],input=RESEARCH_CHECKS,capture_output=True,text=True,encoding='utf-8')
+            self.assertEqual(result.returncode,0,result.stderr)
+            result=subprocess.run(['node','--check','-'],input=SEQUENCE_CHECKS,capture_output=True,text=True,encoding='utf-8')
             self.assertEqual(result.returncode,0,result.stderr)
             for theme, width in ((theme, width) for theme in ('light', 'dark') for width in (1080,1440)):
                 themed = rendered
@@ -849,6 +1042,7 @@ class GalleryUITests(unittest.TestCase):
                         themed = themed.replace((SOURCE/'ui'/name).read_text(encoding='utf-8'), '')
                 cmd=[*flags,'--user-data-dir='+str(root/('profile-'+theme+'-'+str(width))),
                      f'--window-size={width+frame_width},900','--virtual-time-budget=15000','--dump-dom',page.as_uri()]
+                self.check_sequence_dom(themed,page,cmd,theme,width)
                 self.check_research_dom(themed,page,cmd,theme,width)
                 page.write_text(themed.replace('</body>','<script>'+gallery_checks+'</script></body>'), encoding='utf-8')
                 result=subprocess.run(cmd,capture_output=True,text=True,encoding='utf-8',timeout=60)
@@ -861,7 +1055,49 @@ class GalleryUITests(unittest.TestCase):
                 self.assertEqual(data['viewport']['width'],width)
                 self.assertEqual(data['errors'],[])
                 self.assertEqual(data['overflow'],0)
+                self.assertEqual(data['quickGrid'], {'cases': 140, 'overflow': 0})
+                self.assertEqual(data['newDraft'], {'cases': 4, 'minimum': 265, 'overflow': 0})
+                self.assertEqual(data['aiDrops'], {'normal': 8, 'concise': 8, 'pure': 10, 'overflow': 0})
+                self.assertGreaterEqual(data['folderSwitch'], 20)
+                self.assertEqual(data['actionMenus'], {'cases': 4, 'items': 18, 'overflow': 0})
+                self.assertEqual(data['pureChat'], {'layouts': 4, 'overflow': 0, 'copies': 5, 'requests': 6, 'jobs': 2})
                 self.assertGreaterEqual(data['passed'],2565)
+
+    def test_frozen_ui_uses_only_bundled_files(self):
+        with patch.object(sys, 'frozen', True, create=True), patch.object(Path, 'is_file', return_value=True):
+            self.assertEqual(app.live_ui_dir(), SOURCE / 'ui')
+
+    def test_main_serves_ui_via_loopback_http_to_avoid_webview2_html_limit(self):
+        import urllib.error
+        import urllib.request
+        captured = {}
+        class Event:
+            def __iadd__(self, fn):
+                return self
+            def __isub__(self, fn):
+                return self
+        def create_window(title, **options):
+            self.assertEqual(title, 'NovelAI Desk')
+            captured.update(options)
+            return SimpleNamespace(events=SimpleNamespace(closing=Event()))
+        def start(**kwargs):
+            self.assertNotIn('icon', kwargs)
+            self.assertNotIn('html', captured)
+            url = captured['url']
+            self.assertTrue(url.startswith('http://127.0.0.1:'))
+            with urllib.request.urlopen(url) as resp:
+                self.assertEqual(resp.status, 200)
+                captured['served'] = resp.read().decode('utf-8')
+            for path in ('missing.js', 'favicon.ico'):
+                with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as missing:
+                    urllib.request.urlopen(url + path)
+                self.assertEqual(missing.exception.code, 404)
+        fake_webview = SimpleNamespace(create_window=create_window, start=start)
+        with patch.dict(sys.modules, webview=fake_webview), patch.object(app, 'Api', return_value=SimpleNamespace()), patch.object(sys, 'argv', ['app.py']):
+            app.main()
+        self.assertEqual(captured['served'], app.render_ui_html())
+        with self.assertRaises(Exception):
+            urllib.request.urlopen(captured['url'], timeout=1)
 
 
 if __name__ == '__main__':

@@ -22,7 +22,7 @@ class AISkillTests(OfflinePromptTests):
         check_ui(self, """
   const options={mode:'standard',effort:'medium',speed:'default'};
   const preset=id=>({id,title:id,instruction:'',selection:{pid:'api',profile_id:null,model:id,options}});
-  const state={active:'api',profiles:{api:{model:'new',options}}};
+  const state={active:'api',profiles:{api:{model:'new',options,profile_id:null}}};
   Object.assign(globalThis,{chatInputRevision:0,stashChatConversationDraft:()=>{},aiOptionsReady:()=>true,
     currentAI:()=>'api',currentAIModel:()=>'old',selectedAIOptions:()=>options,
     aiOptionLabel:(_,value)=>value,chatStatus:message=>messages.push(message)});
@@ -34,6 +34,7 @@ class AISkillTests(OfflinePromptTests):
   await applyAIQuickPreset();
   assert.equal(select.value,'old');assert.match(select.title,/old/);
   assert.match(messages.at(-1),/提交失败.*missing profile/);
+  assert.deepEqual(aiRecentModels,[]);
   assert.ok(!select.disabled&&!$('aiQuickApply').disabled);
   const delayed=Promise.withResolvers();aiWorkspaceSaves.set('draft',delayed.promise);
   select.value='new';const pending=applyAIQuickPreset();
@@ -44,10 +45,11 @@ class AISkillTests(OfflinePromptTests):
   restoreAIWorkspace=async()=>{throw Error('restore failed');};
   await applyAIQuickPreset();await aiQuickPresetChange;
   assert.equal(aiQuickTools.default_preset,'new');assert.equal(aiAssistantChoice.entry.model,'new');
+  assert.deepEqual(aiRecentModels,[{pid:'api',entry:state.profiles.api}]);
   assert.equal(aiWorkspaceStates.get('draft'),state);assert.equal(aiQuickWorkspacePresets.get('draft'),'new');
   assert.match(messages.at(-1),/已提交.*界面恢复失败.*restore failed/);
   assert.ok(!aiQuickApplying&&!select.disabled);
-""", 'ai-workspaces.js', 'ai-quick-tools.js')
+""", 'ai-integrations.js', 'ai-workspaces.js', 'ai-quick-tools.js')
 
     def test_builtin_preserved_and_custom_skill_lifecycle(self):
         initial = self.api.ai_skills()

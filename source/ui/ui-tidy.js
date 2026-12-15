@@ -3,62 +3,16 @@ let reverseThumbKey='',reverseThumbEpoch=0;
 
 function tidyAIPanel(){
   const panel=$('chatPanel');if(!panel||panel.dataset.tidy)return;
-  const sourceRow=panel.querySelector('.ai-source-row'),composer=panel.querySelector('.v2-ai-composer');
-  if(!sourceRow||!composer)return;
+  const composer=panel.querySelector('.v2-ai-composer');
+  if(!composer)return;
   panel.dataset.tidy='1';
-  // 连接卡：平台 / 模型 / 快捷预设与技能 / 更多设置
-  const card=document.createElement('section');card.className='ai-connect-card';card.setAttribute('aria-label','AI 连接与模型');
-  sourceRow.before(card);
-  const label=panel.querySelector('.ai-source-label');if(label)card.append(label);
-  for(const node of [sourceRow,$('apiModelControls'),$('chatModelControls'),$('aiSettingsDetails')]){
-    if(node)card.append(node);
+  // 自动生图和写入目标同排，不再占用附件工具条的第二行。
+  const auto=panel.querySelector('.ai-auto-generation');
+  if(auto){
+    const tools=document.createElement('div');tools.className='ai-prompt-tools';
+    const target=$('v2AITarget');
+    target.before(tools);tools.append(target,auto);
   }
-  const settingsSummary=$('aiSettingsSummary');
-  if(settingsSummary&&!panel.querySelector('.ai-settings-label')){
-    const settingsLabel=document.createElement('span');settingsLabel.className='ai-settings-label';settingsLabel.textContent='连接与模型';
-    settingsLabel.title='切换连接、模型、预设与技能，管理账号和指令';
-    settingsSummary.before(settingsLabel);
-  }
-  // 手填模型 ID 仅对 API 连接显示
-  const settingsBody=$('aiSettingsDetails')?.querySelector('.ai-settings-body');
-  const groupPresets=()=>{
-    $('aiSettingsDetails').before($('aiQuickPresetBar'));
-    const actions=document.createElement('div');actions.className='ai-preset-actions';
-    actions.append($('aiQuickSaveNew'),$('aiQuickLibraryToggle'));
-    settingsBody.append(actions);
-  };
-  if($('aiQuickPresetBar'))groupPresets();
-  else{
-    // 快捷工具也可以在连接卡之后初始化；只等其插入一次。
-    const mounted=new MutationObserver(()=>{
-      if(!$('aiQuickPresetBar'))return;
-      mounted.disconnect();groupPresets();
-    });
-    mounted.observe(card,{childList:true});
-  }
-  if($('apiCustomModel')&&settingsBody&&$('apiModelControls')){
-    settingsBody.prepend($('apiCustomModel'));
-    // 只对 API 连接显示，跟随原模型区的显示状态
-    const sync=()=>{$('apiCustomModel').hidden=$('apiModelControls').hidden||currentAI()==='local_codex';};
-    new MutationObserver(sync).observe($('apiModelControls'),{attributes:true,attributeFilter:['hidden']});sync();
-  }
-  // 当前对话标题与“对话”列表中高亮的一项相同（列表内也有改名），收起这一行节省高度
-  panel.querySelector('.chat-conversation-current')?.classList.add('tidy-collapsed');
-  // 输入工具行：附件 / 固定指令 / 参考当前图片 / AI 填入后生图
-  const controls=composer.querySelector('.chat-controls'),current=composer.querySelector('.prompt-paste-tool-row');
-  if(controls){
-    const tools=document.createElement('div');tools.className='ai-composer-tools';
-    controls.before(tools);
-    tools.append(...controls.children);
-    if(current)tools.append(...current.children);
-    const auto=panel.querySelector('.ai-auto-generation');
-    if(auto&&$('chatFixedPrompt')){
-      const promptTools=document.createElement('div');promptTools.className='ai-prompt-tools';
-      promptTools.append($('chatFixedPrompt'),auto);tools.append(promptTools);
-    }
-    controls.remove();
-  }
-  if(current)current.remove();
   // 反推：缩略图与能力提示
   const drop=$('reversePromptDrop');
   if(drop&&!$('reverseExampleThumb')){

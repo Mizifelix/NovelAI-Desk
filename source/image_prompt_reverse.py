@@ -5,6 +5,7 @@ import re
 
 from ai_providers import _call_with_cancel
 from ai_runtime import AIReplyError
+from app import normalize_generation_size
 from image_lineage import index
 from network_transport import UnsentConnectionError
 
@@ -921,7 +922,8 @@ class ResearchJob:
         self.token = api._token()
         self.guidance = float(draft['scale'])
         # NovelAI quotes at most 50 images per batch; a plan consists of separate single-image calls.
-        self.quote_draft = dict(draft, count=batch)
+        self.quote_draft = normalize_generation_size(draft)
+        self.quote_draft['count'] = batch
         quote = api.quote_cost(self.quote_draft, True, self.token)
         total = quote['per_image'] * count
         self.quote = dict(quote, count=count, total=total, after=quote['balance'] - total,
@@ -1027,6 +1029,7 @@ class ResearchJob:
         if (not self.unlimited and self.generated >= self.quote['count']) or frame['count'] != 1 or 'workflow' in frame:
             raise ValueError('研究张数或目标不符合已确认的计划')
         _study_source(self.api._store, self.source, self.example, self.target, self.version['number'])
+        frame = normalize_generation_size(frame)
         try:
             result = self.api._generate(frame, self.quote['per_image'], self.spec['settings'], {'folder': self.folder},
                                         request_id, self.source, None, self.token, research=True,

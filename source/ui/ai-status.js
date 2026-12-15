@@ -72,7 +72,8 @@ function renderAIActivity(state){
   aiActivity=state;
   const panel=$('aiRequestPanel');panel.hidden=!state;
   renderOutboundDetails('aiOutboundDetails','aiOutboundText',state?.outbound);
-  renderFailureAnalysis(state);
+  const pure=state?.operation==='pure_chat';
+  renderFailureAnalysis(pure?null:state);
   if(!state)return;
   // Only collapse completed work, not a pending action, live generation or failure.
   const complete=state.status==='applied'&&(!state.auto_generation||state.auto_generation.status==='completed');
@@ -83,7 +84,7 @@ function renderAIActivity(state){
   panel.dataset.status=state.status;
   $('aiRequestState').textContent=aiActivityStatusText(state);
   $('aiRequestTime').textContent=Number(state.elapsed).toFixed(1)+' s';
-  $('aiRequestMeta').textContent=state.model+' · '+(state.operation==='character_sort'?'角色归档':state.operation==='workflow_core'?'分镜核心识别':state.operation==='image_name'?'图片命名':state.operation==='paste'?'原文分框':state.operation==='filter'?'筛除':state.operation==='prompt_review'?'AI 深度审查':state.operation==='failure_diagnosis'?'失败分析':'提示词生成')+' · 收到 '+state.received_chars+' 字';
+  $('aiRequestMeta').textContent=state.model+' · '+(pure?'纯净对话':state.operation==='character_sort'?'角色归档':state.operation==='workflow_core'?'分镜核心识别':state.operation==='image_name'?'图片命名':state.operation==='paste'?'原文分框':state.operation==='filter'?'筛除':state.operation==='prompt_review'?'AI 深度审查':state.operation==='failure_diagnosis'?'失败分析':'提示词生成')+' · 收到 '+state.received_chars+' 字';
   const served=[state.service_tier?'档位 '+state.service_tier:'',state.speed?'速度 '+state.speed:''].filter(Boolean);
   if(served.length)$('aiRequestMeta').textContent+=' · 服务端返回：'+served.join(' / ');
   $('aiRequestMessage').textContent=[state.message,state.auto_generation?.message].filter(Boolean).join('\n');
@@ -102,7 +103,9 @@ function aiRequestInputText(task){return task?(task.inputText??task.activity.inp
 function renderAIRequests(){
   const picker=$('aiRequestSelect'),options=new Map([...picker.options].map(node=>[node.value,node]));
   for(const task of aiRequests.values()){
-    const state=task.activity,label=(task.operation==='character_sort'?'角色归档':task.operation==='workflow_core'?'核心识别':task.operation==='image_name'?'命名':task.operation==='paste'?'分框':task.operation==='filter'?'筛除':task.operation==='prompt_review'?'深度审查':task.operation==='failure_diagnosis'?'失败分析':'提示词')+' '+task.sequence+(task.conversationTitle?' · '+task.conversationTitle:'')+(task.workspaceTitle?' · '+task.workspaceTitle:'')+' · '+task.model+' · '+aiActivityStatusText(state);
+    const state=task.activity,label=(task.operation==='pure_chat'?'纯净对话':task.operation==='character_sort'?'角色归档':task.operation==='workflow_core'?'核心识别':task.operation==='image_name'?'命名':task.operation==='paste'?'分框':task.operation==='filter'?'筛除':task.operation==='prompt_review'?'深度审查':task.operation==='failure_diagnosis'?'失败分析':'提示词')+' '+task.sequence+(task.conversationTitle?' · '+task.conversationTitle:'')+(task.workspaceTitle?' · '+task.workspaceTitle:'')+' · '+task.model+' · '+aiActivityStatusText(state);
+    // A conversation failure must never start a second AI call or alter workspace filters.
+    if(task.operation==='pure_chat'&&canAnalyzeFailure(state))failureAutoSeen.add(failureAnalysisKey(state));
     const option=options.get(task.id);
     if(!option)picker.add(new Option(label,task.id));
     else if(option.text!==label)option.text=label;
@@ -112,11 +115,12 @@ function renderAIRequests(){
   picker.value=aiSelectedRequestId;
   const task=selectedAIRequest();
   renderAIActivity(task?task.activity:null);
-  chatPending=task?.operation==='prompt'&&!task.applied?task.result:null;
+  chatPending=task?.operation===aiChatMode&&!task.applied?task.result:null;
   chatPendingFilter=task?.filterSettings||null;chatPendingRequest=chatPending?task:null;
-  $('chatManualApply').hidden=!chatPending;$('chatManualApply').disabled=!!task?.applying;
+  $('chatManualApply').hidden=!chatPending;$('chatManualApply').disabled=!!(task?.applying||task?.running);
   $('aiRequestPaste').hidden=!task?.paste?.result;
-  $('aiRequestCopy').hidden=!task?.result&&!task?.paste?.result&&!task?.activity?.raw_text&&!task?.activity?.preview;
+  $('aiRequestCopy').hidden=!task?.text&&!task?.result&&!task?.paste?.result&&!task?.activity?.raw_text&&!task?.activity?.preview;
+  $('aiRequestInputCopy').textContent=task?.operation==='pure_chat'?'复制我的消息':'复制我的指令';
   $('aiRequestInputCopy').hidden=!aiRequestInputText(task);
   $('aiStatusClear').disabled=!!(task?.running||task?.applying||['submitted','running'].includes(task?.activity.auto_generation?.status));
   maybeAnalyzeFailures();
@@ -132,7 +136,8 @@ function selectAIRequest(id){
   const task=selectedAIRequest();if(task)chatStatus(task.message||task.activity.message,!!task.error);
 }
 function selectCurrentAIRequest(){
-  const tasks=[...aiRequests.values()].filter(task=>task.workspaceId===currentAIWorkspace()&&task.pid===currentAI()&&task.cid===chatConversations.active);
+  const tasks=[...aiRequests.values()].filter(task=>task.workspaceId===currentAIWorkspace()&&task.pid===currentAI()&&task.cid===chatConversations.active&&
+    (isPureChat()?task.operation==='pure_chat':task.operation!=='pure_chat'));
   selectAIRequest(tasks.length?tasks[tasks.length-1].id:'');
 }
 function onlyAIClockChanged(before,after){
@@ -150,6 +155,7 @@ function onlyAIClockChanged(before,after){
   return true;
 }
 function updateAIRequest(request,state){
+  if(request.generationOwner)request=request.generationOwner;
   if(aiRequests.get(request.id)!==request)return;
   const previous=request.activity;
   if(typeof state.updated==='number'&&typeof previous.updated==='number'&&state.updated<previous.updated)return;
@@ -209,7 +215,7 @@ async function loadAIActivity(){
       owned:false,running:AI_LIVE_STATES.has(state.status),watchEpoch:0,activityRevision:0,sequence:++aiRequestSequence};
     aiRequests.set(task.id,task);
     if(task.running)watchAIRequest(task);
-    if(canSelect)selectAIRequest(task.id);else renderAIRequests();
+    if(canSelect)selectCurrentAIRequest();else renderAIRequests();
   }else if(canSelect)selectCurrentAIRequest();
 }
 function beginAIRequest(selection,operation,snapshot={}){
@@ -235,7 +241,19 @@ async function endAIRequest(request,error=null){
 }
 async function recordAIApply(request,applied,message){
   request.applied=applied;request.message=message;
-  if(applied)void maybeAutoGenerateAI(request);
+  if(applied){
+    // The shared generator accepts prompt writes. Keep its status and job ID on the
+    // original request, but never apply its image viewpoint veto to pure replies.
+    const generation=request.operation==='pure_chat'?new Proxy(request,{
+      get(task,key){
+        if(key==='operation')return 'prompt';
+        if(key==='imageInformation')return false;
+        if(key==='generationOwner')return task;
+        return task[key];
+      }
+    }):request;
+    void maybeAutoGenerateAI(generation);
+  }
   try{
     const result=await api.ai_applied(request.pid,request.id,applied,message,request.workspaceId);
     updateAIRequest(request,result);
@@ -245,7 +263,7 @@ function bindAIStatus(){
   $('aiRequestToggle').onclick=()=>setAIRequestOpen($('aiRequestBody').hidden);
   $('aiRequestSelect').onchange=()=>selectAIRequest($('aiRequestSelect').value);
   $('aiRequestPaste').onclick=()=>openAIPasteRequest(selectedAIRequest());
-  $('aiRequestCopy').onclick=()=>{const task=selectedAIRequest();copyText(task.result?chatOutputText(task.result):task.paste?.result?task.paste.result.groups.map(group=>outputAIPasteGroupText(group,task.paste.result)).join('\n\n'):task.activity.raw_text||task.activity.preview);};
+  $('aiRequestCopy').onclick=()=>{const task=selectedAIRequest();copyText(task.text||(task.result?chatOutputText(task.result):task.paste?.result?task.paste.result.groups.map(group=>outputAIPasteGroupText(group,task.paste.result)).join('\n\n'):task.activity.raw_text||task.activity.preview));};
   $('aiRequestInputCopy').onclick=()=>copyText(aiRequestInputText(selectedAIRequest()));
   $('aiStatusClear').onclick=async()=>{
     const task=selectedAIRequest();if(!task||task.running||task.applying)return;

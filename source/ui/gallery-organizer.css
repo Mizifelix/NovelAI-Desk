@@ -1,12 +1,29 @@
 /* Reuse the editor's graphite/paper tokens in both the dock and top layer. */
 #galleryCharacterStrip{
   display:flex;align-items:center;gap:4px;min-width:0;flex:0 0 28px;
-  overflow:auto hidden;scrollbar-width:none;overscroll-behavior-x:contain;user-select:none
+  padding-inline:8px;touch-action:pan-y;overflow:auto hidden;scrollbar-width:none;overscroll-behavior-x:contain;user-select:none
 }
 #galleryCharacterStrip button.quiet{
   flex:none;max-width:155px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
   border-radius:20px;font-size:11px;line-height:20px;height:23px;min-height:0;padding:0 9px
 }
+#galleryCharacterStrip button:focus-visible{outline-offset:-2px}
+#viewerPreview #previewFolderBtn{
+  flex:0 1 auto;min-width:0;max-width:min(42%,155px);padding:0 7px;border-radius:20px;
+  font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+#gallery .thumb-folder-jump{
+  /* 删除按钮宽 25px，右距 5px；两枚按钮之间再留 2px。 */
+  position:absolute;top:4px;left:4px;max-width:calc(100% - 36px);
+  min-width:0;height:22px;padding:0 clamp(0px,50% - 36px,6px);border-radius:999px;font-size:11px;line-height:20px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  background:var(--panel);color:var(--text);border-color:var(--gold-line);box-shadow:0 1px 4px #0005;
+  opacity:0;pointer-events:none
+}
+#gallery .thumb-folder-jump.has-star{left:22px;max-width:calc(100% - 54px)}
+#gallery:not(:has(.dragging)) :is(.thumb-item:hover,.thumb-item:focus-within) .thumb-folder-jump,
+#gallery:not(:has(.dragging)) .thumbnail.active+.thumb-folder-jump{opacity:1;pointer-events:auto}
+#gallery .thumb-folder-jump:is(:hover,:focus-visible){color:var(--gold);border-color:var(--gold)}
 #galleryCharacterStrip button[aria-pressed=true],
 #galleryTheaterDialog :is(button[aria-pressed=true],button.drop-here){
   background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold)

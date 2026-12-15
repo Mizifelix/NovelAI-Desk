@@ -3,11 +3,20 @@
 .workspace26.workspace-v2 .v2-ai-target{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c6b999;font-size:11px;font-weight:500}
 .workspace26.workspace-v2 .v2-ai-quick-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;min-width:0;flex-shrink:0}
 .workspace26.workspace-v2 .v2-ai-quick-actions button{min-width:0;white-space:nowrap;font-size:10px;padding:4px 6px;min-height:28px}
-.workspace26.workspace-v2 .v2-ai-quick-actions [data-v2-ai-action="viewpoint"]{grid-column:1}
-.workspace26.workspace-v2 #v2ReplaceCleanToggle{grid-column:2}
-@container (min-width:420px){
-  .workspace26.workspace-v2 .v2-ai-quick-actions{grid-template-columns:repeat(5,minmax(0,1fr)) max-content}
-  .workspace26.workspace-v2 .v2-ai-quick-actions [data-v2-ai-action="viewpoint"],.workspace26.workspace-v2 #v2ReplaceCleanToggle{grid-column:auto}
+.workspace26.workspace-v2 #v2ReplaceCleanToggle{grid-column:1/-1}
+@container (max-width:139px){
+  .workspace26.workspace-v2 .v2-ai-quick-actions{grid-template-columns:minmax(0,1fr)}
+}
+@container (min-width:210px){
+  .workspace26.workspace-v2 .v2-ai-quick-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@container (min-width:265px) and (width < 500px){
+  .workspace26.workspace-v2 .v2-ai-quick-actions{grid-template-columns:repeat(3,minmax(max-content,1fr)) max-content}
+  .workspace26.workspace-v2 #v2ReplaceCleanToggle{grid-column:4;grid-row:1/span 2}
+}
+@container (min-width:500px){
+  .workspace26.workspace-v2 .v2-ai-quick-actions{grid-template-columns:repeat(6,minmax(max-content,1fr)) max-content}
+  .workspace26.workspace-v2 #v2ReplaceCleanToggle{grid-column:auto}
 }
 .workspace26.workspace-v2 .v2-ai-composer .chat-controls{padding:0;justify-content:space-between}
 .workspace26.workspace-v2 .v2-ai-composer #chatStatus:empty{display:none}

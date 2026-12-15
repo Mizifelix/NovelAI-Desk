@@ -7,6 +7,7 @@ function conciseSilentAuditActive(){return !!conciseModeEnabled&&!!conciseAutoAu
 function conciseFailAutoAIActive(){return conciseSilentAuditActive()&&!!conciseFailAutoAIEnabled;}
 function concisePromptStatus(request){
   const state=request.activity,generation=state.auto_generation;
+  if(request.operation==='pure_chat'&&state.status==='ready'&&!request.result&&!request.target)return '对话完成';
   if(generation){
     if(generation.status==='completed')return Number.isInteger(generation.completed)?`已保存 ${generation.completed} 张`:'生图完成';
     return {submitted:'生图已提交',running:'排队 / 生图中',error:'生图失败',cancelled:'生图已取消',skipped:'已填入 · 未生图'}[generation.status]||'生图处理中';
@@ -29,12 +30,25 @@ function fillConcisePrompt(text){
 }
 function renderConcisePromptFeed(){
   if(!conciseModeEnabled)return;
-  const context=$('draftContextTag').textContent;
+  const pure=isPureChat(),context=$('draftContextTag').textContent;
   if($('concisePromptContext').textContent!==context){
     $('concisePromptContext').textContent=context;$('concisePromptContext').title=context;
   }
   const list=$('concisePromptList'),scope=chatDraftKey(currentAIWorkspace(),currentAI(),chatConversations.active);
-  const requests=[...aiRequests.values()].filter(request=>request.workspaceId===currentAIWorkspace()&&request.pid===currentAI()&&request.cid===chatConversations.active&&request.operation==='prompt').sort((a,b)=>b.sequence-a.sequence);
+  const requests=[...aiRequests.values()].filter(request=>request.workspaceId===currentAIWorkspace()&&request.pid===currentAI()&&request.cid===chatConversations.active&&
+    (request.operation==='pure_chat'||!pure&&request.operation==='prompt')).sort((a,b)=>b.sequence-a.sequence);
+  // aiRequests contains live tasks, whereas history also survives closing and reopening the app.
+  if(scope===visibleChatKey()){
+    const known=new Map(requests.map((task,i)=>[task.id,i]));
+    for(let i=chatHistory.length-1;i>0;i-=2){
+      const answer=chatHistory[i];
+      if(answer.mode!=='pure_chat')continue;
+      const index=known.get(answer.request_id);
+      if(index===undefined)requests.push({id:answer.request_id,operation:'pure_chat',inputText:chatHistory[i-1].content,
+        ...pureChatContent(answer),activity:answer.activity||{operation:'pure_chat',status:'ready'}});
+      else if(!requests[index].owned)requests[index]={...requests[index],...pureChatContent(answer)};
+    }
+  }
   if(requests.length){
     patchChatList(list,scope,requests,request=>request.id,(card,request)=>{
       if(!card){
@@ -42,19 +56,30 @@ function renderConcisePromptFeed(){
         const snippet=document.createElement('p');snippet.className='concise-prompt-snippet';
         const actions=document.createElement('div');actions.className='concise-prompt-actions';
         const status=document.createElement('span');status.className='concise-prompt-status';
-        const refill=document.createElement('button');refill.type='button';refill.textContent='回填';refill.onclick=()=>fillConcisePrompt(snippet.textContent);
-        actions.append(status,refill);card.append(snippet,actions);
+        actions.append(status);card.append(snippet,actions);
+        if(request.operation==='pure_chat'){
+          card.dataset.mode='pure_chat';
+          card.answer=pureChatAnswer(request.id);
+          actions.append(card.answer.copy,card.answer.apply);card.append(card.answer.body);
+        }else{
+          const refill=document.createElement('button');refill.type='button';refill.textContent='回填';refill.onclick=()=>fillConcisePrompt(snippet.textContent);
+          actions.append(refill);
+        }
       }
       const text=aiRequestInputText(request),label=concisePromptStatus(request);
-      const snippet=card.firstElementChild,status=card.lastElementChild.firstElementChild;
+      const [snippet,actions]=card.children,status=actions.firstElementChild;
+      if(card.answer){
+        const content=request.text||request.activity.raw_text||request.activity.preview||'';
+        card.answer.render(content,request.result);
+      }
       if(snippet.textContent!==text){snippet.textContent=text;snippet.title=text;}
       if(status.textContent!==label)status.textContent=label;
       return card;
     });
     return;
   }
-  const recent=aiQuickTools?.instructions.slice(0,3);
-  const label=[conciseAutoAuditEnabled?'平时仅本地规则过滤':'审查过滤已关闭',conciseFailAutoAIActive()?'未过才用 AI':'未过不自动调用 AI',aiAutoGenerateEnabled?'填入后生图':'填入后手动生图'].join(' · ');
+  const recent=pure?[]:aiQuickTools?.instructions.slice(0,3);
+  const label=pure?'直接与 AI 对话，回复后自动填入提示词。':[conciseAutoAuditEnabled?'平时仅本地规则过滤':'审查过滤已关闭',conciseFailAutoAIActive()?'未过才用 AI':'未过不自动调用 AI',aiAutoGenerateEnabled?'填入后生图':'填入后手动生图'].join(' · ');
   const signature=JSON.stringify([label,recent?.map(item=>item.text)]);
   if(list.dataset.scope===scope&&list.firstElementChild?.emptySignature===signature)return;
   const empty=document.createElement('div');empty.className='concise-prompt-empty';
@@ -68,7 +93,7 @@ function renderConcisePromptFeed(){
     }
     empty.append(chips);
   }else{
-    const hint=document.createElement('p');hint.textContent='在下方描述画面。发送后可在这里查看进度，点「回填」修改再发。';empty.append(hint);
+    const hint=document.createElement('p');hint.textContent=pure?'可拖入图片或画师串，随当前画稿一起发送。':'在下方描述画面。发送后可在这里查看进度，点「回填」修改再发。';empty.append(hint);
   }
   patchChatList(list,scope,[empty],()=>'',()=>empty);
 }

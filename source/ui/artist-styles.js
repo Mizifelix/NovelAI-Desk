@@ -53,10 +53,9 @@ function renderArtistResults(){
     (!query||artistSearchText(item).includes(query)));
   if(!shown.length){list.innerHTML='<div class="artist-empty">'+(artistStyles.length?'没有匹配的画师串':'还没有画师串')+'</div>';return;}
   for(const item of shown){
-    const canDrag=!!(item.has_example||item.thumb);
-    const zoomHint=canDrag?'点击放大查看例图（支持拖拽到右侧图库导入）':'无例图 · 点击查看详情';
-    const card=document.createElement('article');card.className='artist-card'+(canDrag?' artist-draggable':'');card.dataset.id=item.id;
-    card.draggable=canDrag;
+    const zoomHint=item.has_example||item.thumb?'点击放大查看例图 · 拖到右侧图库导入或拖到 AI 助手引用':'无例图 · 点击查看详情或拖到 AI 助手引用';
+    const card=document.createElement('article');card.className='artist-card artist-draggable';card.dataset.id=item.id;
+    card.draggable=true;
     card.innerHTML=
       '<button type="button" class="artist-thumb" data-artist-zoom title="'+zoomHint+'" aria-label="'+zoomHint+'">'+(item.thumb?'<img draggable="false" alt="" src="'+item.thumb+'">':'<span>无例图</span>')+'</button>'+
       '<button type="button" class="artist-body" data-artist-preview title="点击查看详情与完整提示词" aria-label="点击查看详情与完整提示词"><strong>'+escapeHTML(artistLabel(item))+'</strong>'+(item.name?'<code>'+escapeHTML(item.text)+'</code>':'')+'</button>'+
@@ -327,7 +326,7 @@ async function previewArtistStyle(id){
   showArtistPanel(false);
   $('artistPreviewImage').hidden=!item.thumb;$('artistPreviewImage').src=item.thumb||'';
   $('artistPreviewImage').draggable=!!(item.has_example||item.thumb);
-  $('artistPreviewImage').title='点击放大观看 · 可拖到右侧图库导入';
+  $('artistPreviewImage').title='点击放大观看 · 拖到右侧图库导入或拖到 AI 助手引用';
   $('artistPreviewImage').alt=artistLabel(item);
   $('artistPreviewPanel').hidden=false;
   $('artistPanel').classList.add('artist-preview-open');
@@ -473,13 +472,14 @@ function clearArtistGalleryDrag(){
   const hint=$('artistGalleryDropHint');if(hint){hint.hidden=true;hint.textContent='';}
 }
 function startArtistGalleryDrag(item,sourceNode,event){
-  if(artistImportingToGallery||!(item.has_example||item.thumb)){event.preventDefault();return;}
-  artistGalleryDrag={id:item.id,label:artistLabel(item),hasPromptData:!!item.prompt_data};
+  if(artistImportingToGallery){event.preventDefault();return;}
+  artistGalleryDrag={id:item.id,label:artistLabel(item),hasPromptData:!!item.prompt_data,hasExample:!!(item.has_example||item.thumb)};
   artistIgnoreClickUntil=Infinity;
   sourceNode.classList.add('dragging');
   event.dataTransfer.effectAllowed='copy';
   event.dataTransfer.setData(ARTIST_DRAG_MIME,item.id);
   event.dataTransfer.setData('text/plain',artistLabel(item));
+  if(!artistGalleryDrag.hasExample)return;
   const viewer=document.querySelector('section.viewer');
   if(viewer)viewer.classList.add('artist-drop-ready');
   const hint=artistViewerDropHint();
@@ -518,7 +518,7 @@ function bindArtistGalleryDrop(){
   }
   if(!viewer||viewer.dataset.artistDropBound)return;
   viewer.dataset.artistDropBound='1';
-  const accepts=event=>!!artistGalleryDrag&&!artistImportingToGallery&&[...(event.dataTransfer?.types||[])].includes(ARTIST_DRAG_MIME);
+  const accepts=event=>artistGalleryDrag?.hasExample&&!artistImportingToGallery&&event.dataTransfer.types.includes(ARTIST_DRAG_MIME);
   const folderAt=target=>{
     const capsule=target?.closest?.('.folder-capsule[data-folder]');
     if(!capsule)return {capsule:null,folder:null};
@@ -608,12 +608,11 @@ function stageArtistReference(title,bundle,parts=null,currentArtist=''){
   $('aiReferenceCards').lastElementChild.scrollIntoView({block:'nearest'});
   return {scope,card};
 }
-async function referFullPromptToAI(title,bundle,image,parts=null,currentArtist=''){
+async function referFullPromptToAI(title,bundle,image,parts=null,currentArtist='',showReceipt=true){
   const {scope,card}=stageArtistReference(title,bundle,parts,currentArtist);
   const active=()=>chatReferenceDrafts.get(scope.key)?.includes(card);
   if(image){
-    card.pending=true;
-    aiAttachmentPending.set(scope.key,(aiAttachmentPending.get(scope.key)||0)+1);
+    startReferenceRead(scope,card);
     renderAIReferenceCards();
     try{
       const src=typeof image==='function'?await image():image;
@@ -630,22 +629,23 @@ async function referFullPromptToAI(title,bundle,image,parts=null,currentArtist='
       if(scope.key===quicktagAIScope())renderAIReferenceCards();
     }
   }
-  if(active()&&scope.key===quicktagAIScope())showReferenceReceipt(card);
+  if(showReceipt&&active()&&scope.key===quicktagAIScope())showReferenceReceipt(card);
 }
 function showReferenceReceipt(card){
   const message=card.attachment?'已填入文字和例图':card.imageNotice?'已填入文字，例图不可用':'已添加引用资料卡';
   const unsupported=card.attachment&&aiOptionsReady()&&aiOptions.image_input===false;
   toast([message,card.notice,card.imageNotice,unsupported&&'当前模型不支持图片，请换模型或移除例图'].filter(Boolean).join('；'),!!card.imageNotice);
 }
-async function referArtistToAI(id){
+function artistAIReference(id){
   const item=artistItem(id),title=artistLabel(item);
-  const image=item.has_example?()=>api.artist_style_example(item.id):null;
   const bundle=artistReference(item);
-  if(bundle){
-    const extra=!item.prompt_data&&item.text!==quicktagArtistTags(bundle)?item.text:'';
-    return referFullPromptToAI(title,{...bundle,site_match:item.site_match},image,null,extra);
-  }
-  return referFullPromptToAI(title,{positive:item.text,negative:'',characters:[],site_match:item.site_match},image);
+  const prompt=bundle?{...bundle,site_match:item.site_match}:{positive:item.text,negative:'',characters:[],site_match:item.site_match};
+  const currentArtist=bundle&&!item.prompt_data&&item.text!==quicktagArtistTags(bundle)?item.text:'';
+  return {title,prompt,currentArtist,ai_image:item.has_example?()=>api.artist_style_example(item.id):null};
+}
+async function referArtistToAI(id){
+  const ref=artistAIReference(id);
+  return referFullPromptToAI(ref.title,ref.prompt,ref.ai_image,null,ref.currentArtist);
 }
 function quicktagAIScope(){
   return !switchingImage&&!chatPendingRestore&&chatConversations.active?aiAttachmentScope().key:null;

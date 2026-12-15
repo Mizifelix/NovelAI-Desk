@@ -5,15 +5,28 @@ import json
 import secrets
 import threading
 
+from PIL import Image
+
 from chat_sessions import workspace_key, validate_workspace
-from ai_attachments import decode_attachment, MAX_BYTES
+from ai_attachments import _clean_image, decode_attachment, MAX_BYTES
+from app import normalize_generation_size
 from chatgpt_client import response_schema, parse_prompt_reply
+from precise_reference import (MAX_REFERENCE_BYTES, REFERENCE_POINTS, ReferenceImages,
+                               supports_precise_reference, validate_references)
 from prompt_core import compose_prompt_cores, validate_core_change
-from send_filter_settings import validate_send_filter, filter_outbound_context, has_outbound_protection, filter_outbound_history, prepare_outbound_payload
+from prompt_tokens import normalize_model_id
+from send_filter_settings import (FILTER_FIELDS, load_send_filter, load_workspace_send_filters, validate_send_filter,
+                                  filter_outbound_context, has_outbound_protection, filter_outbound_history, prepare_outbound_payload)
 
 
 MAX_CONTINUOUS_COUNT = 50
 SOURCE_RUNS_KEY = 'continuous_source_runs_v1'
+ANCHOR_RULES = (
+    '把起点人物的身份、姓名和编号（char1 对应数字 id=1，依此类推）作为全局锚点，不能串角或交换编号。'
+    '逐镜保持发型、发色、瞳色、体型、关键服饰与配色一致；沿用原画师串及权重、画风、媒介、色调与光影基调。'
+    '主要改变动作姿态、神情、机位、景别、构图与场景。禁止无故更换画师、画风、发色、瞳色或主要服饰；'
+    '仅当剧情或分镜明确要求换装、转场等变化时调整对应特征，后续镜头延续变化后的状态。'
+)
 
 
 def clean_initial_draft(draft):
@@ -50,7 +63,11 @@ def validate_config(value):
         raise ValueError('连续出图设置不完整')
     if 'auto_count' in value and type(value['auto_count']) is not bool:
         raise ValueError('AI 决定张数须为开关')
-    keys = set(value) - {'auto_count'}
+    if value.get('precise_ref_mode', 'off') not in ('off', 'previous', 'initial'):
+        raise ValueError('生图精确参考请选择关闭、上一张成图或起点首图')
+    if 'image_auto_disabled' in value and (value['image_auto_disabled'] is not True or value.get('use_image') is not False):
+        raise ValueError('仅纯文本模型暂停看图时可保留看图偏好')
+    keys = set(value) - {'auto_count', 'precise_ref_mode', 'image_auto_disabled'}
     mode = value.get('mode', 'continuous')
     if mode == 'novel':
         fields = {'mode', 'novel_text', 'guidance', 'count', 'use_image', 'use_prompt'}
@@ -114,6 +131,14 @@ class _CodexStopped(ValueError):
     """A requested stop, not a failed plan or frame."""
 
 
+class SourceImageUnavailable(ValueError):
+    """Lineage lookup failed before queuing or submitting a request."""
+
+
+def resumable(run):
+    return run['status'] in ('stopped', 'error') and 0 < len(run.get('completed', [])) < len(run['steps'])
+
+
 class ContinuousGeneration:
     def __init__(self, api):
         self.api = api
@@ -132,13 +157,19 @@ class ContinuousGeneration:
         # The profile snapshot and NovelAI token stay in memory only.
         return {k: copy.deepcopy(run[k]) for k in (
             'id', 'config', 'steps', 'count_reason', 'status', 'completed', 'pending', 'error',
-            'model', 'pid', 'workspace_id', 'outbound', 'initial_source_id', 'initial_draft', 'skills'
+            'model', 'pid', 'workspace_id', 'outbound', 'initial_source_id', 'initial_draft', 'skills', 'notice'
         )}
 
     def _save(self, run):
         public = self._public(run)
         mode = run['config'].get('mode', 'continuous')
-        self.api._store.put('continuous_run:' + run['id'], public)
+        record = public.copy()
+        if resumable(run):
+            # One atomic record for the last committed frame and its original send rules.
+            # Never persist credentials, command paths, pending requests or cost approval.
+            record['_checkpoint'] = dict(draft=clean_initial_draft(run['draft']), filter=run['filter'],
+                                         reasoning=run['options'])
+        self.api._store.put('continuous_run:' + run['id'], record)
         self.api._store.put(workspace_key(self._last_prefix(mode), run['workspace_id'], run['pid']), run['id'])
         if run.get('initial_source_id') and run.get('steps'):
             roots = self.api._store.get(SOURCE_RUNS_KEY, {})
@@ -154,13 +185,13 @@ class ContinuousGeneration:
             self.api._store.put(SOURCE_RUNS_KEY, roots)
         return public
 
-    def _existing_image_titles(self, ids):
+    def _existing_images(self, ids):
         ordered = [iid for iid in dict.fromkeys(ids) if isinstance(iid, str) and iid]
         if not ordered or not hasattr(self.api._store, 'run'):
             return None
         placeholders = ','.join('?' for _ in ordered)
-        rows = self.api._store.run(f'SELECT id, title FROM images WHERE id IN ({placeholders})', tuple(ordered))
-        return {row['id']: row['title'] for row in rows}
+        rows = self.api._store.run(f'SELECT id, title, filename FROM images WHERE id IN ({placeholders})', tuple(ordered))
+        return {row['id']: row for row in rows}
 
     def run_details(self, rid):
         if not isinstance(rid, str) or not rid:
@@ -170,6 +201,7 @@ class ContinuousGeneration:
         public = self.api._store.get('continuous_run:' + rid, None)
         if not isinstance(public, dict):
             return None
+        public.pop('_checkpoint', None)
         public['series'] = self.series_summary(public)
         return public
 
@@ -182,7 +214,7 @@ class ContinuousGeneration:
             ids.append(run['initial_source_id'])
         for entry in run.get('completed', []):
             ids.extend(entry.get('ids', []))
-        existing = self._existing_image_titles(ids)
+        existing = self._existing_images(ids)
         frames = []
         for entry in run.get('completed', []):
             frame_ids = [iid for iid in entry.get('ids', []) if isinstance(iid, str) and iid]
@@ -192,7 +224,7 @@ class ContinuousGeneration:
                 'frame': entry.get('frame'),
                 'id': iid,
                 'present': present,
-                'title': existing.get(iid, '') if existing and iid else '',
+                'title': existing[iid]['title'] if existing and present else '',
                 'instruction': entry.get('instruction', ''),
             })
         root_id = run.get('initial_source_id')
@@ -205,7 +237,7 @@ class ContinuousGeneration:
             'completed_count': len(frames),
             'initial_source_id': root_id,
             'initial_source_present': root_present,
-            'initial_source_title': existing.get(root_id, '') if existing and root_id else '',
+            'initial_source_title': existing[root_id]['title'] if existing and root_present else '',
             'frames': frames,
             'has_steps': bool(run.get('steps')) and len(run.get('steps', [])) == run.get('config', {}).get('count'),
             'error': run.get('error', ''),
@@ -231,9 +263,20 @@ class ContinuousGeneration:
         prefix = self._last_prefix(mode)
         key = prefix[:-1] if workspace_id is None else workspace_key(prefix, workspace_id, pid)
         rid = self.api._store.get(key, None)
-        return self.api._store.get('continuous_run:' + rid, None) if rid else None
+        saved = self.api._store.get('continuous_run:' + rid, None) if rid else None
+        if saved:
+            saved.pop('_checkpoint', None)
+        return saved
 
     def create(self, config, selection, draft, settings, source_id, skills=None):
+        run = self._new_run(config, selection, draft, settings, source_id, skills)
+        if run['config'].get('precise_ref_mode') == 'initial' and not self._image([source_id])[0]:
+            raise ValueError('起点首图不可用，请先选择图库图片或更改生图精确参考')
+        with self.lock:
+            self.runs[run['id']] = run
+            return self._save(run)
+
+    def _new_run(self, config, selection, draft, settings, source_id, skills):
         from ai_skills import normalize_selection
         config = validate_config(config)
         workspace_id = validate_workspace(selection['workspace_id'])
@@ -246,6 +289,12 @@ class ContinuousGeneration:
             raise ValueError('请选择分镜模型')
         if 'workflow' in draft:
             raise ValueError('请在普通图片工作区启动连续出图，原分镜工作流保持独立')
+        if source_id is not None and (not isinstance(source_id, str) or not source_id):
+            raise ValueError('来源图片标识无效')
+        model_id = normalize_model_id(draft['model'])
+        if config.get('precise_ref_mode', 'off') != 'off' and not supports_precise_reference(model_id):
+            raise ValueError('生图精确参考仅支持 NovelAI V4.5 / V5 模型')
+        validate_references(draft.get('precise_references', []), model_id)
         settings = validate_send_filter(settings)
         if config['use_image'] and self.api._ai.image_input_support(selection['pid'], selection['model']) is False:
             label = '接入当前图（看图）' if config.get('mode') == 'novel' else '上一张图片'
@@ -262,16 +311,50 @@ class ContinuousGeneration:
             with self.api._ai.lock:
                 profile = copy.deepcopy(self.api._ai._profile(selection['pid']))
                 options = self.api._ai._selected_options(selection['pid'], selection['model'], selection['reasoning'])
+        draft = normalize_generation_size(draft)
         run = dict(id=secrets.token_hex(16), config=config, steps=[], count_reason='', status='created', completed=[], pending=None, error='',
                    pid=selection['pid'], workspace_id=workspace_id, model=selection['model'], profile=profile, options=copy.deepcopy(options),
                    draft=copy.deepcopy(draft), initial_draft=clean_initial_draft(draft), initial_source_id=source_id,
                    filter=settings, source_id=source_id, skills=skills,
-                   stopped=False, seed=draft['seed'], generation_request=None, outbound=None)
+                   stopped=False, seed=draft['seed'], generation_request=None, outbound=None, notice='')
         if run['pid'] == 'local_codex':
             run['codex_exe'] = exe
+        return run
+
+    def _load_run(self, rid):
         with self.lock:
-            self.runs[run['id']] = run
-            return self._save(run)
+            if rid in self.runs:
+                return self.runs[rid]
+        saved = self.api._store.get('continuous_run:' + rid, None)
+        if not saved or saved['id'] != rid or not resumable(saved):
+            raise ValueError('没有可继续的剩余分镜')
+        checkpoint = saved.pop('_checkpoint', None)
+        if checkpoint is None:
+            # Pre-2.0.103 records have no private draft. Use the last generated
+            # snapshot when available, never another image's current editor.
+            store = self.api._store
+            draft = saved['initial_draft']
+            for entry in reversed(saved['completed']):
+                rows = store.run('SELECT snapshot FROM images WHERE id=?', (entry['ids'][0],))
+                if rows:
+                    frame = json.loads(rows[0]['snapshot'])
+                    if frame.get('continuous_generation', {}).get('run_id') == rid:
+                        draft = clean_initial_draft(frame)
+                        break
+            settings = load_send_filter(store)
+            local = load_workspace_send_filters(store).get(saved['workspace_id'])
+            if settings['enabled'] and local and local['enabled']:
+                for field in FILTER_FIELDS:
+                    settings[field] = '\n'.join(filter(None, (settings[field], local[field])))
+            checkpoint = dict(draft=draft, filter=settings, reasoning={})
+        selection = dict(pid=saved['pid'], model=saved['model'], workspace_id=saved['workspace_id'],
+                         reasoning=checkpoint['reasoning'])
+        # Rebind the saved connection by ID outside the run lock, not the current UI selection.
+        run = self._new_run(saved['config'], selection, saved['initial_draft'], checkpoint['filter'],
+                            saved['initial_source_id'], saved['skills'])
+        run.update(saved, draft=checkpoint['draft'], stopped=True, source_id=saved['completed'][-1]['ids'][0])
+        with self.lock:
+            return self.runs.setdefault(rid, run)
 
     def _transition(self, rid, expected, status):
         run = self.runs[rid]
@@ -288,6 +371,7 @@ class ContinuousGeneration:
 
     def _failed(self, run, error):
         with self.lock:
+            run['generation_request'] = None
             if isinstance(error, _CodexStopped):
                 run['status'] = 'stopped'
             else:
@@ -296,19 +380,61 @@ class ContinuousGeneration:
             run['stopped'] = True
             self._save(run)
 
+    @staticmethod
+    def _sources(run):
+        ids = [iid for frame in reversed(run.get('completed', [])) for iid in frame['ids']]
+        initial = run.get('initial_source_id', run.get('source_id'))
+        if initial:
+            ids.append(initial)
+        return ids
+
+    def _image(self, ids, read=False):
+        if not ids or not ids[0]:
+            return None, None
+        store = self.api._store
+        # A gallery move cannot split the row lookup and file read. Check
+        # headers here, but decode pixels, hash and send outside Store.lock.
+        with store.lock:
+            rows = self._existing_images(ids)
+            if rows is None:
+                return ids[0], None
+            for iid in ids:
+                if iid not in rows:
+                    continue
+                try:
+                    path = store.image_paths(rows[iid])['image.png']
+                    if not path.is_file() or not 0 < path.stat().st_size <= MAX_REFERENCE_BYTES:
+                        continue
+                    with Image.open(path) as image:
+                        if image.format not in ('PNG', 'JPEG', 'WEBP'):
+                            continue
+                        if read:
+                            image.verify()
+                    return iid, path.read_bytes() if read else None
+                except (OSError, SyntaxError, Image.DecompressionBombError):
+                    continue  # Missing, unreadable or damaged original.
+        return None, None
+
+    def _source(self, run, read=False):
+        ids = self._sources(run)
+        source_id, data = self._image(ids, read)
+        run['source_id'] = source_id
+        if ids and source_id != ids[0]:
+            run['notice'] = ('上一张图不可用，已改用最近可用的图片。' if source_id else
+                             '来源图不可用，已跳过附图，按分镜和可用提示词继续。')
+        return data
+
     def _attachments(self, run):
-        if not run['config']['use_image'] or run['source_id'] is None:
+        data = self._source(run, run['config']['use_image'])
+        if data is None:
             return []
-        with self.api._store.lock:
-            rows = self.api._store.run('SELECT id,filename,title FROM images WHERE id=?', (run['source_id'],))
-            if not rows:
-                raise ValueError('上一张图片已删除，连续出图已停止')
-            path = self.api._store.image_paths(rows[0])['image.png']
-            if path.stat().st_size > MAX_BYTES:
-                raise ValueError('上一张图片超过附件大小限制，未发送请求')
-            attachment = decode_attachment(path.name, path.read_bytes())
-        attachment.update(id='continuous-image:' + run['source_id'], name='上一张实际图片')
-        return [attachment]
+        if len(data) > MAX_BYTES:
+            run['notice'] = '上一张图片超过附件大小限制，已跳过看图，按分镜继续。'
+            return []
+        attachment = decode_attachment('frame.png', data)
+        attachment['id'] = 'continuous-image:' + run['source_id']
+        # Gallery PNGs contain the full editor snapshot, not just the selected prompts.
+        return [dict(_clean_image(attachment), name='上一张实际图片')]
 
     def _complete(self, run, instructions, message, schema):
         from ai_skills import instructions as skill_instructions
@@ -345,6 +471,8 @@ class ContinuousGeneration:
         run = self._claim(rid, 'created', 'planning')
         try:
             requirements = run['config'].copy()
+            requirements.pop('precise_ref_mode', None)
+            requirements.pop('image_auto_disabled', None)
             mode = requirements.get('mode', 'continuous')
             automatic = requirements.get('auto_count', False)
             if automatic:
@@ -375,10 +503,10 @@ class ContinuousGeneration:
                     '规划连续图片分镜，总张数包含首尾。首张呈现 opening，按顺序经过 nodes，最后一张才达成 ending。'
                     '承接上一幕的动作和物件状态，以可见的进展连接首尾，不要提前进入结局。'
                 )
-            instructions += count_rule + (
+            instructions += count_rule + ANCHOR_RULES + (
                 '以 starting_context 和所附图片为起点，保持画风、人物编号与外观、空间方向和光线连贯，无名角色不必先确认身份。'
                 'steps 每项是可独立绘制的非空中文短句，只定格一个瞬间：写清场景、人物站位、动作神态和景别视角。'
-                '每镜有明确视觉重点，避免同镜拼接多个时刻、编号或占位符。只返回符合 schema 的 JSON。'
+                '每镜有明确视觉重点，避免同镜拼接多个时刻、镜头序号或占位符。只返回符合 schema 的 JSON。'
             )
             result = self._complete(run, instructions, json.dumps(data, ensure_ascii=False), schema)
             steps = editable_plan(result, maximum, auto_minimum=minimum if automatic else None)
@@ -412,27 +540,93 @@ class ContinuousGeneration:
             raise
 
     def quote(self, rid):
+        run = self._load_run(rid)
         with self.lock:
-            run = self.runs[rid]
-            if run['status'] != 'planned' or run['stopped']:
+            if run['status'] != 'planned' and not resumable(run):
                 raise ValueError('请先生成分镜计划')
-            draft = dict(run['draft'], count=run['config']['count'])
-        return self.api.quote_cost(draft, True)
+            status = run['status']
+            offset, total = len(run['completed']), len(run['steps'])
+            remaining = total - offset
+            draft = dict(run['draft'], count=remaining)
+            mode = run['config'].get('precise_ref_mode', 'off')
+            sources = self._sources(run)
+        token = self.api._token()
+        quote = self.api.quote_cost(draft, True)
+        # The base quote already includes every enabled manual reference. Reserve
+        # exactly one additional slot, and never bill an unreferenced opening frame.
+        ref_from = total
+        if mode == 'previous':
+            ref_from = offset if offset and self._image(sources)[0] else offset + 1
+        elif mode == 'initial' and self._image([run['initial_source_id']])[0]:
+            ref_from = offset
+        if mode != 'off':
+            frames = total - ref_from
+            base = quote['per_image']
+            extra = REFERENCE_POINTS if frames else 0
+            cost = quote['total'] + frames * REFERENCE_POINTS
+            label = '上一张成图' if mode == 'previous' else '起点首图'
+            reason = f'生图精确参考（{label}）{frames} 次 × {REFERENCE_POINTS} 点'
+            if not frames:
+                reason += ' · 本次无可用参考，不加点'
+            quote.update(base_per_image=base, per_image=base + extra, max_cost=base + extra,
+                         precise_frames=frames, count=remaining, total=cost, after=quote['balance'] - cost,
+                         affordable=quote['balance'] >= cost, reason=quote.get('reason', '') + ' · ' + reason)
+            if extra:
+                quote['reference_count'] = quote.get('reference_count', 0) + 1
+                quote['reference_cost_per_image'] = quote.get('reference_cost_per_image', 0) + extra
+                if 'paid_per_image' in quote:
+                    quote['paid_per_image'] += extra
+                if quote.get('mode') in ('free', 'allowance'):
+                    quote['mode'] = 'reference'
+        with self.lock:
+            if run['status'] != status or len(run['completed']) != offset:
+                raise ValueError('任务进度已变化，请重新确认费用')
+            run['approval'] = (token, quote['per_image'], ref_from) if quote['affordable'] else None
+        return quote
 
     def start(self, rid, steps, max_cost):
-        steps = validate_steps(steps, self.runs[rid]['config']['count'])
+        return self._start(self.runs[rid], steps, max_cost, resume=False)
+
+    def resume(self, rid, steps, max_cost):
+        return self._start(self._load_run(rid), steps, max_cost, resume=True)
+
+    def _start(self, run, steps, max_cost, *, resume):
+        steps = validate_steps(steps, run['config']['count'])
         if type(max_cost) not in (int, float) or not 0 <= max_cost < float('inf'):
             raise ValueError('请确认本轮生图费用')
         token = self.api._token()
         with self.lock:
-            run = self._transition(rid, 'planned', 'ready')
-            run['steps'], run['max_cost'], run['token'] = steps, max_cost, token
+            if resume:
+                if not resumable(run):
+                    raise ValueError('仅能继续已停止或出错且部分完成的任务')
+                done = len(run['completed'])
+                if steps[:done] != run['steps'][:done]:
+                    raise ValueError('继续剩余不能修改已完成的分镜，请选择重新再跑一遍')
+            elif run['status'] != 'planned' or run['stopped']:
+                raise ValueError('连续任务已停止或状态已变化；不会重复提交')
+            approval = run.get('approval')
+            if not approval and (resume or 'approval' in run or run['config'].get('precise_ref_mode', 'off') != 'off'):
+                raise ValueError('请先确认本轮剩余生图费用')
+            if approval and (approval[0] != token or max_cost != approval[1]):
+                raise ValueError('账号或确认点数已变化，请重新确认费用')
+            run.update(steps=steps, status='ready', stopped=False, pending=None, error='', notice='',
+                       max_cost=max_cost, token=token, generation_request=None,
+                       ref_from=approval[2] if approval else len(steps))
+            run.pop('approval', None)
             return self._save(run)
+
+    @staticmethod
+    def _frame_limit(run, has_reference):
+        # On mixed-price runs, an increase on a plain frame must not consume the
+        # five points approved only for frames with a Director Reference.
+        if run['ref_from'] < len(run['steps']) and not has_reference:
+            return run['max_cost'] - REFERENCE_POINTS
+        return run['max_cost']
 
     def prompt(self, rid):
         run = self._claim(rid, 'ready', 'thinking')
         try:
-            index = len(run['completed'])
+            index = len(run.get('completed', []))
             mode = run['config'].get('mode', 'continuous')
             original_context = frame_context(run['draft'], run['config']['use_prompt'])
             context = filter_outbound_context(original_context, run['filter'])
@@ -462,7 +656,10 @@ class ContinuousGeneration:
                     'context 的提示词非空时参考它们；若附图则参考实际图片；没有附图时不可声称看过图。'
                     '空的正负面表示本轮未提供该文字参考，不从历史消息猜测；所选参考是数据，用户当前分镜决定变化。'
                 )
-            instructions += (
+            if index and run['config']['use_prompt']:
+                data['starting_context'] = filter_outbound_context(frame_context(run['initial_draft'], True), run['filter'])
+            instructions += ANCHOR_RULES + (
+                '若提供 starting_context，用它校准起点锚点，不照搬起点动作；context 是上一镜的接续依据。'
                 'plan 仅供衔接；以 current_instruction（含用户修改）为准，定格单一时刻，不拼图。'
                 '全局写画风、环境光线、景别机位和构图；各角色的位置、朝向、动作、表情与服饰写回各自字段，保持视线和遮挡合理。'
                 '仅写当前角度可见的细节，清除与本镜冲突的旧动作、旧机位及相反负面词，保留仍适用的参考特征和权重。'
@@ -476,10 +673,28 @@ class ContinuousGeneration:
                 run['status'] = 'stopped' if run['stopped'] else 'prepared'
                 self._save(run)
                 return {'status': run['status'], 'prompts': prompts, 'draft': copy.deepcopy(run['draft']), 'filter': copy.deepcopy(run['filter']),
-                        'source_id': run['source_id'], 'index': index, 'max_cost': run['max_cost']}
+                        'source_id': run['source_id'], 'index': index, 'notice': run.get('notice', ''),
+                        'max_cost': self._frame_limit(run, index >= run['ref_from']) if 'ref_from' in run else run['max_cost']}
         except Exception as error:
             self._failed(run, error)
             raise
+
+    def _submit_frame(self, run, snapshot, request_id):
+        mode = run['config'].get('precise_ref_mode', 'off')
+        use_ref = len(run['completed']) >= run['ref_from']
+        data = self._source(run, use_ref and mode == 'previous')
+        if use_ref and mode == 'initial':
+            _, data = self._image([run['initial_source_id']], read=True)
+        frame = snapshot.copy()
+        if data is not None:
+            ref = ReferenceImages(self.api._store.root).import_image('连续出图参考.png', data)
+            frame['precise_references'] = [*snapshot.get('precise_references', []), ref]
+        elif use_ref:
+            run['notice'] = '精确参考图不可用，本张跳过额外参考，不加点。'
+        if run['stopped']:
+            return {'status': 'cancelled'}
+        return self.api.generate(frame, self._frame_limit(run, data is not None), run['filter'],
+                                 {'folder': snapshot.get('continuous_folder')}, request_id, run['source_id'], None)
 
     def generate(self, rid, draft, request_id):
         run = self._claim(rid, 'prepared', 'generating')
@@ -508,8 +723,17 @@ class ContinuousGeneration:
                     self._save(run)
                     return {'status': 'cancelled'}
                 run['generation_request'] = request_id
-            result = self.api.generate(snapshot, run['max_cost'], run['filter'], {'folder': run['draft'].get('continuous_folder')},
-                                       request_id, run['source_id'], None)
+            # Only a failed pre-queue lineage capture is safe to repeat. Never
+            # replay a payment, transport error or an ambiguous response.
+            while True:
+                try:
+                    result = self._submit_frame(run, snapshot, request_id)
+                    break
+                except SourceImageUnavailable:
+                    missing = run['source_id']
+                    self._source(run)
+                    if run['source_id'] == missing:
+                        raise
             with self.lock:
                 run['generation_request'] = None
                 if result['status'] == 'cancelled':
@@ -524,7 +748,7 @@ class ContinuousGeneration:
                     run['source_id'] = result['ids'][0]
                     run['status'] = 'completed' if len(run['completed']) == len(run['steps']) else 'stopped' if run['stopped'] else 'ready'
                 else:
-                    raise ValueError('生图费用或余额已变化；未生成，请重新确认后创建任务')
+                    raise ValueError('生图费用或余额已变化；本张未生成，请重新确认点数')
                 self._save(run)
                 return result
         except Exception as error:

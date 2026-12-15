@@ -13,7 +13,11 @@ from unittest.mock import Mock, patch
 import zipfile
 
 from PIL import Image, PngImagePlugin, ExifTags
-from app import Api, DEFAULT, Store, build_request, crypt, draft_from_metadata, read_metadata
+from app import Api, DEFAULT, Store, build_request, crypt, draft_from_metadata, estimate_cost, read_metadata
+
+
+IMAGE_SIZES = [((40, 40), (64, 64)), ((720, 1280), (704, 1280)), ((1080, 1920), (1088, 1920)),
+               ((1000, 1500), (1024, 1472)), ((2560, 1440), (2048, 1472)), ((832, 1216), (832, 1216))]
 
 
 def check_ui(case, check, *scripts):
@@ -40,7 +44,7 @@ const document={getElementById:id=>fields[id]??={id,value:'',open:false,close(){
     case.assertEqual(result.stdout.strip(), 'completed')
 
 
-def fixture(metadata=True, color='#334966'):
+def fixture(metadata=True, color='#334966', size=(256, 320)):
     info = PngImagePlugin.PngInfo()
     comment = {'prompt':'watercolor, garden','uc':'blurry, text','seed':42,'steps':28,'scale':5,
                'model':'nai-diffusion-4-5-full','sampler':'k_euler_ancestral',
@@ -54,11 +58,57 @@ def fixture(metadata=True, color='#334966'):
         info.add_text('Source','NovelAI Diffusion V4.5')
         info.add_text('Description','watercolor, garden')
     output=io.BytesIO()
-    Image.new('RGB',(256,320),color).save(output,format='PNG',pnginfo=info)
+    Image.new('RGB',size,color).save(output,format='PNG',pnginfo=info)
     return output.getvalue(),comment
 
 
+def linked_draft_fixture(api, data):
+    """Archived original and a separate AI branch, also replayed by the Chrome test."""
+    iid = api._store.archive(data, '原图')
+    edited = api.activate_image_draft(iid)
+    edited.update(title='编辑版', positive='night garden', negative='rain', model='nai-diffusion-5-full',
+                  width=1152, height=896, steps=34, scale=6.5, seed=0, sampler='k_dpmpp_2m',
+                  noise_schedule='native', cfg_rescale=.35, count=3,
+                  precise_references=[api.precise_reference_from_image(iid)])
+    edited['core'].update(positive='watercolor', positive_locked=True)
+    chunk = dict(id='sky', source_id='saved', name='天空', text='stars', enabled=True, locked=True)
+    edited['prompt_chunks']['positive'].append(chunk)
+    actor = edited['characters'][1]
+    actor.update(name='岚', positive='blue coat', negative='scarf')
+    actor['core'].update(negative='mask', negative_locked=True)
+    actor['prompt_chunks']['negative'].append(dict(chunk, id='hat', name='帽子', text='hat'))
+    api.save_draft(edited, iid, True)
+    return iid
+
+
 class EditorInteractionTests(unittest.TestCase):
+    def test_ai_workspace_startup_follows_latest_image_even_on_late_failure(self):
+        check_ui(self, """
+  const pending=[];
+  Object.assign(globalThis,{chatConversationWorkspace:'',beginChatRestore:id=>pending.push(id)});
+  const state=id=>({active:'local_codex',profiles:{local_codex:{model:id,options:{},profile_id:null}}});
+  for(const fail of [false,true]){
+    const old='image:old-'+fail,latest='image:new-'+fail,slow=Promise.withResolvers();
+    api={ai_workspace_state:async(id,follow)=>{
+      assert.ok(follow);
+      return id===old?slow.promise:state(id);
+    }};
+    const start=initializeAIWorkspace(old);
+    await switchAIWorkspace(latest);
+    if(fail)slow.reject(Error('late failure'));else slow.resolve(state(old));
+    assert.equal(await start,true);
+    assert.equal(currentAIWorkspace(),latest);
+    assert.equal(pending.at(-1),latest);
+    assert.equal(aiAssistantChoice.entry.model,latest);
+    assert.ok(!aiWorkspaceStates.has(old));
+    assert.deepEqual(aiWorkspaceStates.get(latest),state(latest));
+  }
+  api.ai_workspace_state=async()=>{throw Error('storage unavailable');};
+  await assert.rejects(initializeAIWorkspace('draft'),/storage unavailable/);
+  assert.equal(aiWorkspaceStates.has('draft'),false);
+  assert.equal(messages.length,0);
+""", 'ai-workspaces.js')
+
     def test_advanced_quote_only_commits_three_fields_to_unchanged_draft(self):
         check_ui(self, """
   Object.assign(globalThis,{advancedPromptsActive:()=>true,chatEditorRevision:0});
@@ -152,6 +202,345 @@ class AppTests(OfflinePromptTests):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_pure_chat_mode_is_global_validated_and_does_not_delete_turns(self):
+        from continuous_generation import frame_context
+        api = self.api
+        context = dict(frame_context(DEFAULT, True), story=None)
+        self.assertEqual(api.ai_chat_mode(), 'prompt')
+        self.assertEqual(api.bootstrap()['ai_chat_mode'], 'prompt')
+        self.assertEqual(api.bootstrap()['version'], '2.0.107-public.1')
+        self.assertEqual(api.set_ai_chat_mode('pure_chat'), 'pure_chat')
+        for invalid in (True, 0, None, 'pure', 'prompt ', [], {}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, '对话模式'):
+                api.set_ai_chat_mode(invalid)
+        reopened = Api(self.root)
+        self.assertEqual(reopened.ai_chat_mode(), 'pure_chat')
+        self.assertEqual(reopened.bootstrap()['ai_chat_mode'], 'pure_chat')
+        with self.assertRaisesRegex(ValueError, '纯净对话开关'):
+            reopened.ai_ask('chatgpt', 'hi', 'offline', None, {}, [], 'bad', pure_chat='false')
+        for ids in (None, 'photo', [{}]):
+            with self.subTest(ids=ids), self.assertRaisesRegex(ValueError, '附件列表无效'):
+                reopened.ai_ask('chatgpt', 'hi', 'offline', context, {}, ids, 'bad', budget_draft=DEFAULT)
+        with patch.object(reopened._ai, 'ask', return_value={'prompts': {'positive': 'sky'}}) as bridge:
+            self.assertEqual(reopened.chatgpt_ask('hi', 'offline', context, {})['prompts']['positive'], 'sky')
+            self.assertEqual(bridge.call_args.args[3], context)
+            self.assertTrue(bridge.call_args.kwargs['pure_chat'])
+        reopened._ai.config['profiles'] = [dict(id='test', provider='compatible', base_url='https://offline.invalid')]
+        with patch.object(reopened._ai, '_request', return_value='{"reply":"ok","base_positive":"sky","characters":[]}'):
+            result = reopened.ai_ask('test', 'hi', 'offline', context, {}, [], 'pure', budget_draft=DEFAULT)
+        self.assertEqual(result['mode'], 'pure_chat')
+        self.assertEqual(result['prompts']['positive'], 'sky')
+        self.assertEqual(reopened.set_ai_chat_mode('prompt'), 'prompt')
+        self.assertEqual(Api(self.root).ai_chat_mode(), 'prompt')
+        self.assertEqual(reopened.ai_history('test'), result['history'])
+
+    def test_pure_chat_concurrent_activity_stays_with_origin_after_switching(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from continuous_generation import frame_context
+        from threading import Event
+        api, pid = self.api, 'offline'
+        api._ai.config['profiles'] = [dict(id=pid, provider='compatible', base_url='https://offline.invalid')]
+        api.set_ai_chat_mode('pure_chat')
+        first, second = 'image:one', 'image:two'
+        original = api.ai_conversations(pid, first)['active']
+        arrived, release = Event(), Event()
+
+        def transport(profile, path, payload, emit, *, send_filter, pure_chat):
+            self.assertTrue(pure_chat)
+            question = payload['messages'][-1]['content'][0]['text'].split('本次需求：\n')[1]
+            if question == 'slow':
+                emit('text', '收到一半')
+                arrived.set()
+                self.assertTrue(release.wait(8))
+            return json.dumps(dict(reply='答复：' + question, base_positive=question, base_negative='', characters=[]))
+
+        def ask(rid, workspace, cid):
+            return api.ai_ask(pid, rid, 'offline', dict(frame_context(DEFAULT, True), story=None), {}, [], rid,
+                              budget_draft=DEFAULT, workspace_id=workspace, conversation_id=cid)
+
+        with patch.object(api._ai, '_request', side_effect=transport), ThreadPoolExecutor(max_workers=2) as pool:
+            slow = pool.submit(ask, 'slow', first, original)
+            try:
+                self.assertTrue(arrived.wait(5))
+                state = api.ai_request_status(pid, 'slow', first)
+                self.assertEqual((state['status'], state['raw_text'], state['conversation_id']), ('receiving', '收到一半', original))
+                self.assertIsNone(api.ai_request_status(pid, 'slow', second))
+                new = api.ai_new_chat(pid, first)['active']
+                for rid, wid, cid in [('fast', first, new), ('other', second, api.ai_conversations(pid, second)['active'])]:
+                    self.assertEqual(pool.submit(ask, rid, wid, cid).result(timeout=3)['prompts']['reply'], '答复：' + rid)
+                api.set_ai_chat_mode('prompt')
+                self.assertFalse(slow.done())
+            finally:
+                release.set()
+            self.assertEqual(slow.result(timeout=3)['mode'], 'pure_chat')
+        self.assertEqual(api.ai_conversations(pid, first)['active'], new)
+        self.assertEqual(json.loads(api.ai_history(pid, first)[-1]['content'])['reply'], '答复：fast')
+        self.assertEqual(json.loads(api.ai_history(pid, second)[-1]['content'])['reply'], '答复：other')
+        self.assertEqual(json.loads(api.ai_select_chat(pid, original, first)['history'][-1]['content'])['reply'], '答复：slow')
+        reopened = Api(self.root)
+        self.assertEqual(reopened.ai_request_status(pid, '', first)['request_id'], 'fast')
+        for rid, workspace in [('slow', first), ('fast', first), ('other', second)]:
+            state = reopened.ai_request_status(pid, rid, workspace)
+            self.assertEqual((state['operation'], state['status'], json.loads(state['raw_text'])['reply']),
+                             ('pure_chat', 'ready', '答复：' + rid))
+
+    def test_pure_chat_image_filter_and_reference_fill_only_the_origin_ai_version(self):
+        from continuous_generation import frame_context
+        from send_filter_settings import DEFAULT_SEND_FILTER
+        api, store = self.api, self.api._store
+        iid = linked_draft_fixture(api, self.data)
+        source = api.switch_image_prompt_version(iid, 'ai')
+        archived_bytes = Path(api.image(iid)['path']).read_bytes()
+        api.save_ai_auto_generate(True)
+        pid, wid = 'offline', 'image:' + iid
+        api._ai.config['profiles'] = [dict(id=pid, provider='compatible', base_url='https://offline.invalid')]
+        api._ai.models[pid] = [dict(id='visual', image_input=True), dict(id='text', image_input=False)]
+        cid = api.ai_conversations(pid, wid)['active']
+        photo = api.ai_import_attachment_bytes('image.png', base64.b64encode(self.data).decode(), wid, pid, cid)
+        self.assertEqual(photo['mode'], 'info')
+        current = dict(source, advanced_prompts_enabled=True)
+        context = dict(frame_context(current, True), story=None, core=current['core'])
+        before = copy.deepcopy(context)
+        settings = dict(DEFAULT_SEND_FILTER, enabled=True, scene_positive='garden, private', scene_negative='rain',
+                        character_positive='blue coat', character_negative='scarf')
+        card = dict(purpose='full', positive='private, paper', negative='', characters=[], targets=[],
+                    selection=dict(positive=True, negative=True, artist=True, characters=[]))
+        answer = dict(reply='换好了', base_positive='moon', base_negative='haze', core=dict(positive='ignored', negative=None),
+                      characters=[dict(id=n, name='角色 '+str(n), positive='pose '+str(n), negative='hat') for n in (1, 2)])
+        modes = {photo['id']: 'info_image'}
+        version = api.image_prompt_version_state(iid)
+        with (patch.object(api._ai, '_request', return_value=json.dumps(answer)) as wire,
+              patch('ai_skills.normalize_selection', side_effect=AssertionError),
+              patch.object(api._ai, 'ask', wraps=api._ai.ask) as bridge):
+            for files, image, chosen in (([photo['id']], None, modes), ([], iid, {})):
+                with self.assertRaisesRegex(ValueError, '不支持图片'):
+                    api.ai_ask(pid, 'hi', 'text', context, {}, files, 'blocked', image, current, settings, cid,
+                               workspace_id=wid, image_modes=chosen, pure_chat=True)
+            wire.assert_not_called()
+            self.assertEqual(api.ai_pending_attachment_ids(wid, pid, cid), [photo['id']])
+            result = api.ai_ask(pid, '换成夜景', 'visual', context, {}, [photo['id']], 'chat', iid,
+                                current, settings, cid, workspace_id=wid, references=[card], skills=['invalid'],
+                                image_modes=modes, pure_chat=True)
+            self.assertIsNone(bridge.call_args.args[12])
+            self.assertTrue(bridge.call_args.args[8])
+            self.assertEqual(result['workspace_id'], wid)
+            self.assertEqual(result['reference_protection'], [dict(target_id=0, positive='private', negative='')])
+            self.assertEqual(context, before)
+            self.assertFalse(api.ai_pending_attachment_ids(wid, pid, cid))
+            blocks = wire.call_args.args[2]['messages'][-1]['content']
+            self.assertEqual([part['type'] for part in blocks], ['text', 'text', 'image_url', 'image_url', 'text'])
+            editor = json.JSONDecoder().raw_decode(blocks[0]['text'].split('\n', 1)[1])[0]
+            self.assertTrue(editor['core']['positive_locked'])
+            self.assertIn('stars', editor['positive'])
+            self.assertEqual(editor['reference_image']['id'], iid)
+            self.assertIn('watercolor', blocks[1]['text'])
+            self.assertIn('paper', blocks[4]['text'])
+            self.assertNotRegex(' '.join(b['text'] for b in blocks if 'text' in b), r'private|rain|blue coat|scarf')
+            for part in blocks[2:4]:
+                binary = base64.b64decode(part['image_url']['url'].split(',')[1])
+                with Image.open(io.BytesIO(binary)) as picture:
+                    self.assertNotIn('Comment', picture.info)
+                    self.assertNotIn('Description', picture.info)
+        prompts = result['prompts']
+        self.assertEqual((prompts['reply'], prompts['positive'], prompts['negative']), ('换好了', 'moon', 'haze'))
+        self.assertEqual([c['positive'] for c in prompts['characters']], ['pose 1', 'pose 2'])
+        self.assertIsNone(prompts['core']['positive'])
+        self.assertEqual(api.image_prompt_version_state(iid), version)
+        with self.assertRaisesRegex(ValueError, '工作区'):
+            api.ai_applied(pid, 'chat', True, 'write', 'draft')
+        for wrong in ('draft', None):
+            with self.assertRaisesRegex(ValueError, '任务不存在'):
+                api.ai_generation_status(pid, 'chat', 'submitted', '', 1, 0, wrong)
+        updated = copy.deepcopy(current)
+        updated.update(positive=prompts['positive'], negative=prompts['negative'])
+        for owner, change in zip(updated['characters'], prompts['characters']):
+            owner.update(positive=change['positive'], negative=change['negative'])
+        target, plan = dict(kind='image', image_id=iid, draft=current), dict(image_information=True, draft=updated)
+        self.assertTrue(api.ai_apply_target(target, plan))
+        self.assertEqual(api.ai_applied(pid, 'chat', True, 'write', wid)['status'], 'applied')
+        job = api.ai_auto_generation_snapshot(target, plan)['draft']
+        self.assertEqual((job['positive'], job['core'], job['count']), ('moon', source['core'], source['count']))
+        saved = api.ai_generation_status(pid, 'chat', 'submitted', 'offline', 1, 0, wid)
+        self.assertEqual(saved['auto_generation']['status'], 'submitted')
+        self.assertEqual(api.switch_image_prompt_version(iid, 'original')['positive'], self.comment['prompt'])
+        self.assertEqual(api.switch_image_prompt_version(iid, 'ai')['positive'], 'moon')
+        self.assertEqual(Path(api.image(iid)['path']).read_bytes(), archived_bytes)
+
+    def test_pure_chat_reverse_keeps_the_example_without_reverse_writing_instructions(self):
+        from continuous_generation import frame_context
+        from image_prompt_reverse import set_example
+        api = self.api
+        iid = api._store.archive(self.data, '示例')
+        set_example(api._store, iid)
+        api._ai.config['profiles'] = [dict(id='relay', provider='compatible', base_url='https://offline.invalid')]
+        api._ai.models['relay'] = [dict(id='visual', image_input=True)]
+        spec = dict(action='reverse', example_id=iid, result_id=None)
+        draft = dict(DEFAULT, positive='sky')
+        with (patch('image_prompt_reverse.request_text', side_effect=AssertionError),
+              patch.object(api._ai, '_request', return_value='{"reply":"ok","base_positive":"moon","characters":[]}') as wire):
+            reply = api.ai_ask('relay', '改成月夜', 'visual', dict(frame_context(draft, True), story=None), {}, [],
+                               'reverse', budget_draft=draft, workspace_id='image:'+iid, reverse_images=spec, pure_chat=True)
+        text, image = wire.call_args.args[2]['messages'][-1]['content']
+        self.assertEqual(image['type'], 'image_url')
+        context = json.JSONDecoder().raw_decode(text['text'].split('\n', 1)[1])[0]
+        self.assertEqual(context['reference_image'], dict(type='prompt_reverse', **spec))
+        self.assertTrue(text['text'].endswith('本次需求：\n改成月夜'))
+        self.assertEqual(reply['prompts']['positive'], 'moon')
+
+    def test_gallery_reference_active_branch_is_read_only_and_pixels_are_clean(self):
+        api, store = self.api, self.api._store
+        iid = linked_draft_fixture(api, self.data)
+        other = store.archive(fixture(False, 'blue')[0], '正在编辑')
+        api.activate_image_draft(other)
+        path = Path(api.image(iid)['path'])
+        original = path.read_bytes()
+
+        def state():
+            return [store.run('SELECT * FROM ' + table + ' ORDER BY rowid')
+                    for table in ('state', 'images', 'gallery_versions', 'revisions')]
+
+        before = state()
+        ref = api.ai_gallery_reference(iid)
+        self.assertEqual(state(), before)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertFalse(api._attachments.pending)
+        self.assertEqual(set(ref), {'title', 'prompt', 'ai_image', 'image_notice'})
+        self.assertEqual((ref['title'], ref['image_notice']), ('原图', ''))
+        self.assertEqual(ref['prompt'], dict(positive='watercolor,\nstars,\nnight garden', negative='rain',
+            characters=[dict(name='角色 1', positive='black hair, red coat', negative='hat'),
+                        dict(name='岚', positive='blue coat', negative='mask,\nhat,\nscarf')]))
+        self.assertNotRegex(json.dumps(ref), r'locked|core_id|prompt_chunks|precise_references|centers|filename|path')
+        prefix, encoded = ref['ai_image'].split(',', 1)
+        self.assertEqual(prefix, 'data:image/jpeg;base64')
+        clean = base64.b64decode(encoded, validate=True)
+        with Image.open(io.BytesIO(clean)) as image:
+            self.assertEqual((image.mode, image.format, image.size), ('RGB', 'JPEG', (256, 320)))
+            self.assertFalse(image.getexif())
+            self.assertNotIn('comment', image.info)
+        self.assertNotIn(b'NovelAI Desk', clean)
+        api.switch_image_prompt_version(iid, 'original')
+        before = state()
+        source = api.ai_gallery_reference(iid)
+        self.assertEqual(source['prompt']['positive'], self.comment['prompt'])
+        self.assertEqual(source['prompt']['negative'], self.comment['uc'])
+        self.assertEqual(source['prompt']['characters'][1]['negative'], 'glasses')
+        self.assertEqual(source['ai_image'], ref['ai_image'])
+        self.assertEqual(state(), before)
+
+    def test_gallery_reference_explicit_pixels_only_reads_clean_pixels(self):
+        api = self.api
+        iid = linked_draft_fixture(api, self.data)
+        with patch('image_prompt_versions.current', side_effect=AssertionError('unexpected prompt read')):
+            ref = api.ai_gallery_reference(iid, pixels_only=True)
+        self.assertIsNone(ref['prompt'])
+        owner = ('draft', 'chatgpt', 'offline')
+        file = api.ai_import_attachment_bytes('图库例图.jpg', ref['ai_image'].split(',')[1], *owner)
+        self.assertEqual(file['kind'], 'image')
+        self.assertNotIn('image_info', file)
+        picture, = api._attachments.resolve([file['id']], *owner)
+        with Image.open(io.BytesIO(base64.b64decode(picture['data']))) as image:
+            self.assertEqual((image.mode, image.format), ('RGB', 'JPEG'))
+            self.assertFalse(image.getexif())
+            self.assertNotIn('comment', image.info)
+        api.ai_remove_attachment(file['id'], *owner)
+        self.assertTrue(api.ai_gallery_reference(iid)['prompt']['positive'])
+        Path(api.image(iid)['path']).unlink()
+        with self.assertRaisesRegex(ValueError, '原图缺失'):
+            api.ai_gallery_reference(iid, pixels_only=True)
+
+    def test_gallery_reference_plain_image_and_only_last_negative_role(self):
+        store = self.api._store
+        names = [dict(name='角色 ' + str(i), positive=' ', negative='') for i in range(1, 23)]
+        snapshot = dict(DEFAULT, positive='  ', negative='\n', characters=names, core=None,
+                        path='private/source.png', precise_references=[dict(path='private')])
+        plain = store.archive(fixture(False, size=(2560, 1280))[0], '普通图', snapshot)
+        before = store.run('SELECT * FROM state ORDER BY key')
+        ref = self.api.ai_gallery_reference(plain)
+        self.assertIsNone(ref['prompt'])
+        self.assertEqual(store.run('SELECT * FROM state ORDER BY key'), before)
+        owner = ('draft', 'chatgpt', 'offline')
+        file = self.api.ai_import_attachment_bytes('普通图.jpg', ref['ai_image'].split(',')[1], *owner)
+        self.assertEqual(file['kind'], 'image')
+        self.assertNotIn('image_info', file)
+        pixels, = self.api._attachments.resolve([file['id']], *owner)
+        data = base64.b64decode(pixels['data'])
+        self.assertNotIn(b'private', data)
+        with Image.open(io.BytesIO(data)) as image:
+            self.assertEqual(image.size, (2048, 1024))
+        self.api.ai_remove_attachment(file['id'], *owner)
+        names[-1]['negative'] = '1.2::hat::'
+        iid = store.archive(fixture(False, 'green')[0], '只有角色负面', snapshot)
+        ref = self.api.ai_gallery_reference(iid)
+        self.assertEqual(len(ref['prompt']['characters']), 22)
+        self.assertEqual(ref['prompt']['characters'][-1], dict(name='角色 22', positive='', negative='1.2::hat::'))
+        self.assertNotIn('private', json.dumps(ref))
+
+    def test_gallery_reference_missing_or_invalid_image_never_uses_a_client_path(self):
+        api, store = self.api, self.api._store
+        for invalid in (None, '', ['not an id'], '../outside.png', str(store.db)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                api.ai_gallery_reference(invalid)
+        iid = store.archive(self.data, '有词')
+        path = Path(api.image(iid)['path'])
+        path.write_bytes(b'not an image')
+        broken = api.ai_gallery_reference(iid)
+        self.assertIsNone(broken['ai_image'])
+        self.assertIn('净图', broken['image_notice'])
+        path.unlink()
+        missing = api.ai_gallery_reference(iid)
+        self.assertIsNone(missing['ai_image'])
+        self.assertIn('缺失', missing['image_notice'])
+        self.assertEqual(missing['prompt']['positive'], self.comment['prompt'])
+        plain = store.archive(fixture(False)[0], '无词')
+        Path(api.image(plain)['path']).unlink()
+        with self.assertRaisesRegex(ValueError, '暂无保存提示词.*缺失'):
+            api.ai_gallery_reference(plain)
+        store.run('UPDATE images SET filename=? WHERE id=?', ('../library.sqlite3', iid))
+        with self.assertRaises(ValueError):
+            api.ai_gallery_reference(iid)
+
+    def test_gallery_reference_filtered_wire_and_adopted_protection(self):
+        from continuous_generation import frame_context
+        from send_filter_settings import DEFAULT_SEND_FILTER
+        api = self.api
+        snap = dict(DEFAULT, positive='1.4::artist:lake::, watercolor', negative='glare, noise',
+                    characters=[dict(name='岚', positive='blue coat, braid', negative='hat, fog')])
+        ref = api.ai_gallery_reference(api._store.archive(self.data, '资料', snap))
+        current = dict(DEFAULT, positive='garden')
+        context = dict(frame_context(current, True), story=None)
+        rules = dict(DEFAULT_SEND_FILTER, enabled=True, scene_positive='artist:lake', scene_negative='glare',
+                     character_positive='blue coat', character_negative='hat')
+        mask = dict(positive=True, negative=True)
+        owner = ('draft', 'chatgpt', api.ai_conversations('chatgpt', 'draft')['active'])
+        with (patch.object(api, 'ai_prompt_budget', return_value={}),
+              patch.object(api._ai, 'image_input_support', return_value=True),
+              patch.object(api._chatgpt, '_token', return_value='offline'),
+              patch.object(api._chatgpt, '_reasoning', return_value=dict(mode='default', effort='default', speed='default')),
+              patch('chatgpt_client.open_response', side_effect=lambda *a, **k: io.BytesIO()) as wire,
+              patch('chatgpt_client.read_completed_response', return_value=json.dumps(dict(positive='sky', negative='', characters=[])))):
+            for message, purpose in [('只换画风', 'style'), ('只留角色重画', 'style'), ('局部改图', 'full')]:
+                with self.subTest(message=message):
+                    file = api.ai_import_attachment_bytes('图库例图.jpg', ref['ai_image'].split(',')[1], *owner)
+                    card = dict(ref['prompt'], purpose=purpose, image_id=file['id'], adopt=dict(positive=[0], negative=[]),
+                                selection=dict(mask, artist=True, characters=[mask]), targets=[1 if purpose=='full' else None])
+                    reply = api.ai_ask('chatgpt', message, 'offline', context, {}, [file['id']], message,
+                                       budget_draft=current, send_filter=rules, conversation_id=owner[2],
+                                       workspace_id='draft', references=[card])
+                    blocks = json.loads(wire.call_args.args[0].data)['input'][-1]['content']
+                    self.assertEqual([block['type'] for block in blocks], ['input_text', 'input_text', 'input_image'])
+                    self.assertEqual(blocks[2]['image_url'], ref['ai_image'])
+                    self.assertNotIn('watercolor', blocks[0]['text'])
+                    sent = json.loads(blocks[1]['text'].split('\n', 1)[1])
+                    self.assertEqual((sent['positive'], sent['negative']), ('watercolor', 'noise'))
+                    role, = sent['characters']
+                    self.assertEqual((role['positive'], role['negative']), ('braid', 'fog'))
+                    expected = [dict(target_id=0, positive='1.4::artist:lake::', negative='')]
+                    if purpose == 'full':
+                        expected[0]['negative'] = 'glare'
+                        expected.append(dict(target_id=1, name='岚', positive='blue coat', negative='hat'))
+                    self.assertEqual(reply['reference_protection'], expected)
+                    self.assertFalse(api._attachments.pending)
+
     def test_picker_import_reports_partial_success_and_stops_on_first_error(self):
         from unittest.mock import Mock
         paths = [self.root/name for name in ('第一张.png', '损坏.png', '未处理.png')]
@@ -184,10 +573,11 @@ class AppTests(OfflinePromptTests):
         self.assertEqual([self.api.image(i)['title'] for i in ids], ['一', '二'])
         self.assertEqual([self.api.image(i)['folder'] for i in ids], ['原目录', '原目录'])
 
-    def direct_study(self):
+    def direct_study(self, source=None):
         from unittest.mock import Mock
         api = self.api
-        source = api._store.archive(self.data, '目标')
+        if source is None:
+            source = api._store.archive(self.data, '目标')
         api._token = Mock(return_value='offline-A')
         api.account = Mock(return_value=dict(tier=3, active=True, anlas=100, usage=None))
         packet = io.BytesIO()
@@ -200,6 +590,38 @@ class AppTests(OfflinePromptTests):
                          workspace_id='image:'+source, window_id='tab', include_restricted=False)
         return dict(image_id=source, example_id=source, result_id=None, version=None, goal='初始', online=False,
                     rounds=2, batch=1, patience=0, budget=100, settings=None, selection=selection)
+
+    def test_reverse_original_sizes_quote_trial_and_iteration(self):
+        api = self.api
+        for size, expected in IMAGE_SIZES:
+            with self.subTest(size=size):
+                data, _ = fixture(size=size)
+                source = api.image_reverse_import('目标.png', base64.b64encode(data).decode())
+                self.assertEqual(api.image_reverse_state(source)['example_id'], source)
+                spec = self.direct_study(source)
+                spec.update(rounds=1, single=size == (40, 40), unlimited=size == (1080, 1920))
+                # Simulate a window opened before the upgrade, still holding raw pixel dimensions.
+                frame = dict(DEFAULT, width=size[0], height=size[1], positive='garden', seed=0)
+                prepared = api.reverse_auto_prepare(spec, frame)
+                rid = prepared['id']
+                cost = estimate_cost(dict(frame, width=expected[0], height=expected[1]), api.account.return_value)
+                self.assertEqual(prepared['quote']['total'], cost['total'])
+                version = api.reverse_auto_step(rid, 'plan')['version']['number']
+                auto = api.reverse_auto_generate(rid, frame, 'auto-' + rid)
+                if not spec['single']:
+                    api._ai.research_session.return_value.return_value = dict(
+                        composition=20, subject=20, style=20, lighting=20, evidence='构图', fix='光线')
+                    scored = api.reverse_auto_step(rid, 'score')
+                    self.assertEqual(scored['phase'], 'plan' if spec['unlimited'] else 'done')
+                api.reverse_auto_close(rid)
+                trial = api.reverse_trial_generate(source, source, version, frame, cost['per_image'], None, 'trial-' + rid)
+                for result in (auto, trial):
+                    self.assertEqual(result['status'], 'generated')
+                    actual = api.reverse_trial_prompt(source, source, result['ids'][0])
+                    self.assertEqual((actual['width'], actual['height']), expected)
+                    self.assertEqual((actual['seed'], actual['prompt']['positive']), (0, 'garden'))
+                self.assertEqual((frame['width'], frame['height']), size)
+                self.assertEqual(api._request.call_count, 2)
 
     def test_reverse_dequeue_rechecks_pinned_account_stop_and_manual_trial(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -1008,6 +1430,9 @@ class AppTests(OfflinePromptTests):
                        '完全替换可修改区域的旧画师和旧画风', '主体必要权重', '只对冲突或多余的渲染修饰'):
             self.assertIn(phrase, REPLACE_CLEAN_INSTRUCTIONS)
         self.assertTrue({
+            '9d09d2f64278f6fcf6524e6af96d0d0d99da4866a00e5253560ea7617cc20047',
+            'f5ac6b331c81d350b19527331cbcd123af2a5ff7f8fb883adc89a1bb23c0f4e2',
+            '958c027c27f674ef863cb8ffecfe8848cc4ba15c366add5638552902d98930bb',
             '643f4d3d6ea6b3b22de834f8764e3e47f41914f887fbac281dc817566d39f0ba',
             'a59d4818893bef4adca092f072340ece083a22e3b27a2883e6b80d4c7ed7defc',
             '3e5c4e356f50d51fa06bcee1514a3851d33b20a131f55a58f02667471b848593',
@@ -1017,6 +1442,53 @@ class AppTests(OfflinePromptTests):
         self.api._store.put(INSTRUCTIONS_KEY, custom)
         self.assertEqual(instruction_state(self.api._store)['prompt'], custom)
         self.assertEqual(self.api._store.get(INSTRUCTIONS_KEY, None), custom)
+
+    def test_2096_default_migrates_on_read_but_custom_edits_survive_restart(self):
+        from assistant_settings import DEFAULT_INSTRUCTIONS, INSTRUCTIONS_KEY, assistant_instructions
+        previous = ('你是 NovelAI 提示词编辑助手，按本次需求/当前稿输出完整画面及各角色正负面，准确英文标签/简洁自然语言，保留原措辞、权重语法、画师标签。'
+                    '只改涉及部分，其余完整保留，禁“同上”/省略号，不改生成参数；背景/环境/镜头/构图/衣装/动作/表情随需求，不固化旧背景。'
+                    '主体明确、细节完整、动作构图一致，删矛盾/重复/无关质量词。核心遵守当前协议，仅获准精简未锁核心。参考当前图仅用本次图/编辑条件对照差异，禁历史图/参数覆盖。')
+        self.assertNotEqual(previous, DEFAULT_INSTRUCTIONS)
+        for saved in (previous, previous + '\n', previous + '\n保留我的配色。', previous.replace('画师标签', '我的画师标签')):
+            with self.subTest(saved=saved[-16:]):
+                self.api._store.put(INSTRUCTIONS_KEY, saved)
+                reopened = Api(self.root)
+                expected = DEFAULT_INSTRUCTIONS if saved == previous else saved
+                self.assertEqual(reopened.ai_instructions(), {'prompt': expected, 'default_prompt': DEFAULT_INSTRUCTIONS})
+                self.assertTrue(assistant_instructions(reopened._store, skills=[]).startswith(expected + '\n\n'))
+                self.assertEqual(reopened._store.get(INSTRUCTIONS_KEY, None), saved)
+
+    def test_style_removes_incidental_lettering_and_respects_requested_text(self):
+        from assistant_settings import REPLACE_CLEAN_INSTRUCTIONS
+        style = REPLACE_CLEAN_INSTRUCTIONS.split('画风层整块覆写：')[1].splitlines()[0]
+        for term in ('文字、对白、气泡框、拟声词、标题、水印、署名', 'text/english text/japanese text/chinese text',
+                     'speech bubble', 'dialogue', 'sound effects', 'watermark', 'signature', 'logo',
+                     '加权组内标签', '本轮明确要求保留或绘制文字', '参考图带字不算要求'):
+            self.assertIn(term, style)
+        negative = REPLACE_CLEAN_INSTRUCTIONS.split('正负面画风互斥清洗：')[1].splitlines()[0]
+        for term in ('画面 negative 与受影响 characters[*].negative', '水印、署名的冲突负面',
+                     '保留有效防水印限制', '仅对指定文字解除抑制'):
+            self.assertIn(term, negative)
+
+    def test_explicit_whole_draft_rewrite_takes_precedence_over_local_preservation(self):
+        from assistant_settings import DEFAULT_INSTRUCTIONS, REPLACE_CLEAN_INSTRUCTIONS, assistant_instructions
+        for term in ('普通局部修改只改涉及部分，其余完整保留', '保角全换', '只保留角色、其余全换', '整套重画',
+                     '整套按新参考重做', '连背景和文字全部换掉', '优先于局部保留', '不留未提及的旧画风、旧背景或旧文字'):
+            self.assertIn(term, DEFAULT_INSTRUCTIONS)
+        full = REPLACE_CLEAN_INSTRUCTIONS.split('保角全换 / 整套重画：')[1].splitlines()[0]
+        for term in ('仅保留当前角色身份、核心外貌设定', '锁定核心、只读词块和分镜基础', '不换人',
+                     '旧画师串、旧画风、旧文字/对白/气泡/水印', '旧背景场景、环境道具、氛围、旧动作、旧构图及冲突负面',
+                     '从头重建画面及各角色四区正负面', '优先于局部保留和仅换风', '不触发全换'):
+            self.assertIn(term, full)
+        for core in (True, False):
+            for clean in (True, False):
+                self.api.save_ai_replace_clean(clean)
+                policy = assistant_instructions(self.api._store, core, skills=[])
+                self.assertIn('明确整稿重写/全换覆盖全部可修改区，不补回旧词', policy)
+                self.assertIn('普通字段写全，清空给空串', policy)
+                self.assertIn('分镜不增删', policy)
+                self.assertEqual(policy.count(REPLACE_CLEAN_INSTRUCTIONS), int(clean))
+                self.assertEqual('清理相应未锁核心的旧词' in policy, core)
 
     def test_compact_instructions_lengths_and_precompact_defaults(self):
         from assistant_settings import (DEFAULT_INSTRUCTIONS, PROTOCOL_INSTRUCTIONS, CORE_DISABLED_PROTOCOL,
@@ -1129,6 +1601,103 @@ class AppTests(OfflinePromptTests):
         self.api.load_image_draft(iid)
         self.assertEqual(len(self.api._store.run('SELECT * FROM revisions')), revision_count+2)
         self.assertEqual(self.api.switch_image_prompt_version(iid,'original')['positive'], current['positive'])
+
+    def test_new_draft_preserves_parameters_branches_chats_and_undo_snapshot(self):
+        import chat_sessions
+        api, store = self.api, self.api._store
+        api.bootstrap()
+        api.save_ai_auto_generate(True)
+        iid = linked_draft_fixture(api, self.data)
+        workspace = 'image:' + iid
+        api.ai_workspace_state(workspace)
+        selection = dict(model='fixture', profile_id=None, options=dict(mode='standard', effort='high', speed='priority'))
+        api.save_ai_workspace(workspace, dict(active='local_codex', profiles={'local_codex': selection}))
+        chat = api.ai_conversations('local_codex', workspace)
+        chat_sessions.append_turn(store, 'local_codex', chat['active'], 'turn',
+                                  dict(role='user', content='星空'), dict(role='assistant', content='stars'), workspace)
+        history = api.ai_conversations('local_codex', workspace)
+        standalone = api.ai_conversations('local_codex', 'draft')
+        params = ('model', 'width', 'height', 'steps', 'scale', 'seed', 'sampler', 'noise_schedule', 'cfg_rescale', 'count')
+
+        def image_records():
+            return (store.run('SELECT * FROM images'), store.run('SELECT * FROM gallery_versions'),
+                    store.run('SELECT * FROM state WHERE key IN (?,?) ORDER BY key',
+                              ('image_draft:' + iid, 'image_prompt_versions:' + iid)))
+
+        for branch in ('original', 'ai'):
+            for mode in ('blank', 'copy'):
+                with self.subTest(branch=branch, mode=mode):
+                    visible = api.activate_image_draft(iid, branch)
+                    self.assertEqual(visible['positive'], self.comment['prompt'] if branch == 'original' else 'night garden')
+                    before = image_records()
+                    visible.update(positive='not autosaved', seed='0', workflow={'project_id': 'story'},
+                                   continuous_generation={'run_id': 'old'})
+                    captured = copy.deepcopy(visible)
+                    count = len(api.revisions())
+                    receipt = api.new_draft(mode, visible)
+                    result = receipt['draft']
+                    self.assertEqual(visible, captured)
+                    self.assertEqual(len(api.revisions()), count + 1)
+                    self.assertEqual(api.revision(receipt['revision_id']), captured)
+                    self.assertEqual(result['title'], '')
+                    self.assertEqual([result[k] for k in params], [visible[k] for k in params])
+                    self.assertFalse({'prompt_version', 'prompt_revision', 'prompt_digest', 'workflow',
+                                      'continuous_generation'} & result.keys())
+                    if mode == 'blank':
+                        self.assertEqual((result['positive'], result['negative'], result['characters'],
+                                          result['precise_references']), ('', '', [], []))
+                        self.assertEqual(result['core'], dict(positive='', negative='', positive_locked=False, negative_locked=False))
+                        self.assertEqual(result['prompt_chunks'], dict(positive=[], negative=[]))
+                    else:
+                        for key in ('positive', 'negative', 'core', 'prompt_chunks', 'characters', 'precise_references'):
+                            self.assertEqual(result[key], captured[key])
+                    for key in ('draft_image_id', 'detached_draft_image_id'):
+                        self.assertIsNone(store.get(key, 'absent'))
+                    for key in ('ordinary_draft', 'draft'):
+                        self.assertEqual(store.get(key, None), result)
+                    auto = api.ai_auto_generation_snapshot({'kind': 'draft'}, {'draft': result})
+                    self.assertEqual({k: auto['draft'][k] for k in result}, result)
+                    reopened = Api(self.root)
+                    state = reopened.bootstrap()
+                    self.assertIsNone(state['draft_image_id'])
+                    self.assertEqual(state['draft'], result)
+                    choice = reopened.ai_workspace_state('draft', True)
+                    self.assertEqual((choice['active'], choice['profiles']['local_codex']), ('local_codex', selection))
+                    self.assertEqual(reopened.ai_conversations('local_codex', workspace), history)
+                    self.assertEqual(reopened.ai_conversations('local_codex', 'draft'), standalone)
+                    self.assertTrue(api.save_draft(dict(result, positive='new image only'))['saved'])
+                    self.assertEqual(image_records(), before)
+
+    def test_new_draft_transaction_rolls_back_revision_and_all_state(self):
+        import sqlite3
+        store = self.api._store
+        iid = linked_draft_fixture(self.api, self.data)
+        before = store.run('SELECT * FROM state ORDER BY key')
+        history = self.api.revisions()
+        with self.assertRaises(ValueError):
+            self.api.new_draft('other')
+        with self.assertRaises(ValueError):
+            self.api.new_draft('copy', dict(DEFAULT, precise_references=[{}]))
+        store.run("""CREATE TRIGGER fail_detach BEFORE INSERT ON state WHEN NEW.key='draft_image_id'
+                     BEGIN SELECT RAISE(ABORT, 'detach failure'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'detach failure'):
+            self.api.new_draft()
+        self.assertEqual(store.get('draft_image_id', None), iid)
+        self.assertEqual(store.run('SELECT * FROM state ORDER BY key'), before)
+        self.assertEqual(self.api.revisions(), history)
+
+    def test_new_draft_clears_deleted_image_late_save_and_old_ordinary_locks(self):
+        iid = linked_draft_fixture(self.api, self.data)
+        previous = self.api.load_image_draft(iid)
+        self.api.delete_image(iid)
+        store = self.api._store
+        self.assertEqual(store.get('detached_draft_image_id', None), iid)
+        receipt = self.api.new_draft()
+        self.assertEqual(self.api.revision(receipt['revision_id']), previous)
+        self.assertFalse(self.api.save_draft(previous, iid)['saved'])
+        self.assertEqual(store.get('ordinary_draft', None), receipt['draft'])
+        self.assertTrue(self.api.save_draft(dict(receipt['draft'], positive='new'), None, True)['saved'])
+        self.assertEqual(self.api.new_draft('copy')['draft']['positive'], 'new')
 
     def test_activate_image_failure_is_atomic(self):
         iid=self.api._store.archive(self.data, 'A')
@@ -1560,6 +2129,74 @@ class AppTests(OfflinePromptTests):
         d=copy.deepcopy(DEFAULT);d['negative']='old text'
         self.api.checkpoint(d,'切换角色前')
         self.assertEqual(self.api.revision(self.api.revisions()[0]['id']),d)
+
+    def test_import_aligns_generation_only_and_preserves_pixels_and_metadata(self):
+        for size, expected in IMAGE_SIZES:
+            with self.subTest(size=size):
+                data, comment = fixture(size=size)
+                encoded = base64.b64encode(data).decode()
+                info = self.api.ai_import_attachment_bytes('source.png', encoded, 'draft', 'chatgpt', 'active')['image_info']
+                self.assertEqual((info['parameters']['width'], info['parameters']['height']), size)
+                meta, pixels, _ = read_metadata(data)
+                draft = draft_from_metadata(meta, pixels)
+                self.assertEqual((draft['width'], draft['height']), expected)
+                iid = self.api.import_bytes('source.png', encoded)
+                record = self.api.image(iid)
+                self.assertEqual(record['snapshot'], draft)
+                self.assertEqual(record['metadata']['Comment'], comment)
+                archived, original_size, _ = read_metadata(Path(record['path']).read_bytes())
+                self.assertEqual(original_size, size)
+                self.assertEqual(draft_from_metadata(archived, original_size), draft)
+                loaded = self.api.load_image_draft(iid)
+                self.assertEqual((loaded['positive'], loaded['negative']), (comment['prompt'], comment['uc']))
+                self.assertEqual([c['negative'] for c in loaded['characters']], ['hat', 'glasses'])
+                self.assertFalse(estimate_cost(loaded, None)['known'])
+                params = build_request(loaded)['parameters']
+                self.assertEqual((params['width'], params['height']), expected)
+
+    def test_plain_photo_load_and_generate_with_user_prompt(self):
+        photo = io.BytesIO()
+        Image.new('RGB', (1, 3000), 'navy').save(photo, 'JPEG')
+        iid = self.api.import_bytes('photo.jpg', base64.b64encode(photo.getvalue()).decode())
+        draft = self.api.activate_image_draft(iid)
+        self.assertEqual((draft['width'], draft['height'], draft['positive']), (64, 2048, ''))
+        draft.update(positive='blue sky', seed=0)
+        packet = io.BytesIO()
+        with zipfile.ZipFile(packet, 'w') as archive:
+            archive.writestr('result.png', self.data)
+        self.api._token = Mock(return_value='offline')
+        self.api.account = Mock(return_value=dict(tier=3, active=True, anlas=100, usage=None))
+        self.api._request = Mock(return_value=packet.getvalue())
+        quote = self.api.quote_cost(draft, True)
+        result = self.api.generate(draft, quote['per_image'], source_image_id=iid)
+        self.assertEqual(result['status'], 'generated')
+        params = self.api._request.call_args.args[1]['parameters']
+        self.assertEqual((params['width'], params['height'], params['seed']), (64, 2048, 0))
+
+    def test_legacy_desk_and_gallery_branches_align_without_rewriting_snapshot(self):
+        api = self.api
+        legacy = dict(DEFAULT, width=1000, height=1500, positive='old garden', negative='text', seed=0)
+        raw = json.dumps(legacy)
+        draft = draft_from_metadata({'Desk': {'snapshot': legacy}}, (256, 320))
+        self.assertEqual(draft, dict(legacy, width=1024, height=1472))
+        self.assertEqual(json.dumps(legacy), raw)
+        iid = api._store.archive(self.data, 'old')
+        api._store.run('UPDATE images SET snapshot=? WHERE id=?', (raw, iid))
+        for loaded in (api.image(iid)['snapshot'], api.load_image_draft(iid), api.activate_image_draft(iid),
+                       api.switch_image_prompt_version(iid, 'ai')):
+            self.assertEqual((loaded['width'], loaded['height'], loaded['positive']), (1024, 1472, 'old garden'))
+        for row in api._store.run("SELECT value FROM state WHERE key IN ('draft', ?)", ('image_draft:' + iid,)):
+            saved = json.loads(row['value'])
+            self.assertEqual((saved['width'], saved['height']), (1024, 1472))
+        api._store.put('image_draft:' + iid, dict(legacy, width=2560, height=40))
+        api.save_ai_auto_generate(True)
+        current = api.image_prompt_version_state(iid)
+        auto = api.ai_auto_generation_snapshot(dict(kind='image', image_id=iid, draft=current), dict(draft=current))
+        for loaded in (current, auto['draft'], Api(self.root).bootstrap()['draft'],
+                       api.activate_image_draft(iid, None), api.load_image_draft(iid)):
+            self.assertEqual((loaded['width'], loaded['height'], loaded['seed']), (2048, 64, 0))
+        self.assertEqual(api._store.get('draft', None), loaded)
+        self.assertEqual(api._store.run('SELECT snapshot FROM images WHERE id=?', (iid,))[0]['snapshot'], raw)
 
     def test_png_multicharacter_metadata(self):
         meta,size,fmt=read_metadata(self.data)
