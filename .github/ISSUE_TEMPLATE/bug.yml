@@ -1,0 +1,30 @@
+name: Bug report / 问题反馈
+description: Reproducible errors in creative-desk-kit / 可复现的问题
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Do not post credentials, account data, raw logs or private media.
+        反馈公开可见，请勿粘贴密钥、账户信息、原始日志或私人素材。
+  - type: input
+    id: environment
+    attributes:
+      label: Environment / 运行环境
+      description: "Python, OS, package version, Pillow version if used / Python、操作系统、组件和 Pillow 版本"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps / 复现步骤
+      description: "Use a synthetic prompt, a fictional model catalog or a minimal in-memory image. Never attach an original image. / 请提供虚构提示词、模型目录或内存测试图片，不上传原图。"
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected vs. actual / 预期与实际结果
+      description: Include only the redacted error message. / 仅附脱敏后的报错。
+    validations:
+      required: true
