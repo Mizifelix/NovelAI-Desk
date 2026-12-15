@@ -3473,7 +3473,9 @@
       type('promptFind','meadow');type('promptEditorText','meadow, meadow');
       ok(mirror.querySelectorAll('mark').length===2,'expanded live highlighting remains active with a query');
       type('promptFind','');ok(!mirror.hasChildNodes(),'clearing search drops stale marks');
-      $('promptEditorDialog').close();await settle();await flushPendingImageDraft();
+      // The native close event flushes the draft on a rendering frame, not a timer tick.
+      const editorClosed=new Promise(resolve=>$('promptEditorDialog').addEventListener('close',resolve,{once:true}));
+      $('promptEditorDialog').close();await editorClosed;await flushPendingImageDraft();
 
       const project={id:'story',name:'Story',active:'scene',folder:'甲',scenes:[{
         id:'scene',title:'Scene',status:'draft',state:'',locked:true,parameters:clone(draft),
