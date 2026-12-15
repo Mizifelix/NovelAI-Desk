@@ -3473,9 +3473,15 @@
       type('promptFind','meadow');type('promptEditorText','meadow, meadow');
       ok(mirror.querySelectorAll('mark').length===2,'expanded live highlighting remains active with a query');
       type('promptFind','');ok(!mirror.hasChildNodes(),'clearing search drops stale marks');
-      // The native close event flushes the draft on a rendering frame, not a timer tick.
-      const editorClosed=new Promise(resolve=>$('promptEditorDialog').addEventListener('close',resolve,{once:true}));
-      $('promptEditorDialog').close();await editorClosed;await flushPendingImageDraft();
+      // Headless virtual time can expire before the next rendering frame. Deliver close
+      // synchronously, as in closeDeleteDialog, without replaying its queued native twin.
+      const editor=$('promptEditorDialog'),writesAtClose=saveRPCs.length;
+      editor.close();
+      editor.dispatchEvent(new Event('close'));
+      editor.addEventListener('close',event=>event.stopImmediatePropagation(),{capture:true,once:true});
+      await saveChain;
+      ok(!editor.open&&!draftDirty&&saveRPCs.length===writesAtClose+1&&saveRPCs.at(-1).value.positive==='meadow, meadow',
+        'closing the expanded editor saves its last prompt exactly once before other gallery actions');
 
       const project={id:'story',name:'Story',active:'scene',folder:'甲',scenes:[{
         id:'scene',title:'Scene',status:'draft',state:'',locked:true,parameters:clone(draft),
