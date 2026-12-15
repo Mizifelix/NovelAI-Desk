@@ -9,3 +9,9 @@ NovelAI Desk 自有源码采用 [PolyForm Noncommercial License 1.0.0](LICENSE.m
 NovelAI Desk source code is licensed under [PolyForm Noncommercial 1.0.0](LICENSE.md). Noncommercial use, modification and distribution are permitted. Commercial use is not permitted. Include the license and the Required Notice above with distributions.
 
 Third-party components retain their respective licenses.
+
+## 独立组件 / Separate toolkit
+
+仅 [Creative Desk Kit](https://github.com/Mizifelix/creative-desk-kit) 的独立发行内容采用 MIT 许可。该授权不扩展到本仓库的主程序、界面、工作流或其他源码。
+
+The MIT grant in [Creative Desk Kit](https://github.com/Mizifelix/creative-desk-kit/blob/main/LICENSE) covers that separate distribution only. It does not relicense this repository's application, interface, workflows or other source files.

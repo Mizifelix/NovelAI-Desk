@@ -1,0 +1,22 @@
+name: Feature request / 功能建议
+description: Describe a real workflow and the missing behavior / 说明你要完成的操作
+title: "[Feature] "
+body:
+  - type: input
+    id: component
+    attributes:
+      label: Area / 所属模块
+      placeholder: "Editor / Gallery / AI / Storyboards / Research"
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What are you trying to do? / 想完成什么操作？
+      description: Please use fictional examples only. / 仅提供虚构示例。
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example of the expected result / 期望结果举例

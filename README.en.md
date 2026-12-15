@@ -1,78 +1,39 @@
 # NovelAI Desk
 
-## Current release: 2.0.107-public.1
+[简体中文](README.md) · **English**　|　Windows 10 / 11 x64　|　[Noncommercial license](LICENSE.md)　|　[Checks](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
 
-### December 15, 2026 · Start a new draft and resume unfinished shots
+Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
 
-Choose **＋ 新建** for a blank draft or **⋯ 更多 → 带词新建** to keep prompts, characters, locks and references. Both keep your generation and assistant settings without changing the original image or conversation. Drag the preview, one or more gallery images, or an artist card into the assistant to add references. Images without prompts become visual attachments.
+**[Download for Windows](https://github.com/Mizifelix/NovelAI-Desk/releases/latest)** · [Getting started (中文)](docs/GETTING_STARTED.md) · [Feature guide (中文)](docs/FEATURE_GUIDE.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
-- **Switch models** directly at the top of the assistant. The buttons below the highlighted model field restore your last three combinations of connection, model, account, operating mode, reasoning effort and speed. The list persists across restarts and does not store keys.
-- **Change just the style** with **只换画风**, or keep only the characters and protected details with **只留角色重画**. Both shortcuts ask the model to remove old text, speech bubbles, signatures and watermarks unless you request lettering.
-- **Pure chat** (**纯净对话模式**) sends your draft and references without default or custom writing rules, skills, automatic conflict cleanup or camera rules. It still applies structured replies to prompt fields, respecting locks and outbound filters. Each mode follows its own conversation history. Automatic generation after application can still spend NovelAI points.
-- **Plan in the background.** Changing images or models no longer interrupts storyboard planning. Vision models use images by default to help keep characters, clothing and style consistent across shots. This is separate from optional NovelAI V4.5 / V5 precise references: using the previous result or starting image costs 5 extra points per added reference. Other AI tasks can run independently. If the previous image is deleted, the sequence uses the latest available result, the starting image or no image. After a stop or error, edit unfinished shots and select **继续剩余** to confirm only the remaining cost.
-- **Browse and edit.** Switch character folders or jump from the preview or a gallery card to its folder without changing the save destination. Thumbnails omit generation-depth badges; the lineage view is unchanged. Slim dividers appear on hover or focus, and less-used commands remain under **⋯ 更多**. Imported dimensions no longer block editing: only the generation size is rounded to multiples of 64 within 64–2048 pixels.
-- **Startup and recovery.** A temporary HTTP server bound only to `127.0.0.1` serves the bundled interface to avoid a blank WebView2 window on large pages. Fixed false workspace-read warnings from local Codex. The assistant repairs stale workspace selections and offers a retry if loading fails.
+## First session
 
-### December 14, 2026 · Edit from image metadata and compare research runs
+1. Extract the entire `win-x64.zip` to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
+2. The interface is in Chinese. Open **速览 → 从零开始** (Quick guide → Start from scratch) to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
+3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md)
 
-Drop a PNG or WebP into the assistant. It reads NovelAI comments, EXIF, hidden metadata and Desk snapshots locally. **Info only** sends the filtered prompt fields and parameters, not the original file, and works with text models. **Info + clean image** adds a new RGB copy without the original metadata. **Regular attachment** sends the original file, which may contain unfiltered metadata.
+![Offline demo: open the quick guide, choose a first task and preview a watercolor prompt](https://raw.githubusercontent.com/Mizifelix/NovelAI-Desk/main/docs/quick-tour.gif)
 
-Review the outgoing fields before sending. Source settings are suggestions until you click **载入原图参数** (Load original settings). This does not copy locks or the image count. Apply the reply first, or enable automatic generation after applying it. Images without recognized generation data remain ordinary attachments.
+*This 10-second tour uses the public interface with an empty test profile. No model requests are sent.*
 
-### December 12, 2026 · Research tabs and sharper gallery previews
+## Find your workflow
 
-Run separate studies in one view. Each task has its own model, output folder and pause/stop controls. Analysis and scoring can run in parallel; generation is queued per NovelAI account. Both galleries now load previews sized for the display. Clicking an enlarged image returns to the workspace more quickly.
+| Goal | Where to start |
+| --- | --- |
+| Try a style without changing the original | Choose **⋯ 更多 → 带词新建** (copy into a new draft), drop in a reference and choose **只换画风** (style only). |
+| Compare two prompt versions | Switch between **原图提示词** (original) and **AI 编辑版** (AI edit) to see field differences. |
+| Illustrate a story | Use **连续出图** (sequence) or **小说生图** (novel), review shots and confirm costs before generation. |
+| Recover a prompt from a reference | **反推研究** runs one analysis or compares successive trials. Unlimited runs can keep accruing charges after the panel closes. Stop the task explicitly. |
+| Sort the gallery | Browse by folder or character, select a separate naming model and follow each image's lineage. |
 
-### December 12, 2026 · A guided first session
+## For developers
 
-Open **从零开始** (Start from scratch) from **速览** in the top bar or from the empty preview area. Choose a goal and follow the steps to highlight the existing controls. The guide never clicks them, edits prompts, switches modes or sends requests for you. Preview a sample prompt if you want an example.
+Need just the weighted prompt parser, PNG/WebP generation metadata reader or Codex CLI model adapter? Use **[Creative Desk Kit · MIT](https://github.com/Mizifelix/creative-desk-kit)** without installing the desktop app.
 
-Separate tips explain your NovelAI generation account and the assistant API. Image-to-prompt research now includes guidance and shows live totals for planned images and the maximum number of AI calls before you start automatic iteration. Continuous generation and novel illustration show what to do next.
+**Licenses are separate.** MIT applies to the toolkit only. This desktop application, its UI and workflows remain under [PolyForm Noncommercial 1.0.0](LICENSE.md). Commercial use of the desktop application is not permitted. [Contribute](https://github.com/Mizifelix/NovelAI-Desk/blob/main/CONTRIBUTING.md) · [Build](#build)
 
-### Image-to-prompt research and automatic iteration
-
-Open **反推研究**. L1 drafts prompts directly from the image without automatic lookup. L2 drafts first, then checks the result against references. L3 retains separate style and material searches and weight adjustments. In L2 and L3, you can disable online QuickTag search or exclude restricted categories. Drag saved styles into any mode and apply a new direction to the next round.
-
-Choose analysis only, confirm a single image without scoring, or run 1–50 images per round. Compare versions with the same seed and inspect the actual prompts and scores. Set round, point and early-stop limits, or explicitly confirm **∞ 无限迭代** with no cumulative limits. Closing the panel does not stop the task. Stop it or exit the app to prevent further submissions. Only temporary failures known to precede transmission are retried.
-
-Each task can use a vision API or a separately installed, signed-in Codex CLI. Local CLI sessions still send selected images, prompts and references to the model service. AI and Codex usage is separate from NovelAI points. The app no longer cuts off Codex model calls at 180 seconds. Stopping research or storyboard planning, or exiting the app, ends the associated CLI processes.
-
-Continuous generation and novel illustration share the assistant’s API or Codex settings for planning and writing shots. Existing plans keep their settings. Select **AI 决定张数** to review the proposed count, rationale and editable shots before confirming generation costs.
-
-### December 12, 2026 · A more compact assistant
-
-In standard mode, click **＋ 新建对话** to the right of the conversation name to start a chat. Click the name to switch chats or change the option to remove the previous one. Expand **参数与预设** for model options and presets, or **模型参数** in pure chat for model options. Completed tasks take one line; expand the status to inspect or copy the result. Compact mode keeps its separate chat controls.
-
-### December 12, 2026 · Larger previews and thumbnails
-
-Widening the image pane no longer moves the gallery to the right. In standard mode, once the pane is at least **680px** wide, choose **放右侧** (right) or **放下方** (below). Your choice is saved. The default right pane grows from 34% to 40%, with controls sharing a row where space allows. Saved pane widths are kept; double-click a vertical workspace divider to use the new default.
-
-Click the main image to enlarge it and click again to return. Double-click toggles fit and 100%; drag to pan. Gallery thumbnails start at **144px**. Drag the divider up (left in a wide split) or widen the image pane to enlarge them. Selected cards have a visible outline and check mark. The full gallery starts at **240px**. Click a preview to go back without loading it into the editor.
-
-### December 9–11, 2026 updates
-
-- **Universal third-party relay & model auto-detection:** “自动协议 · 中转站 / 合聚 API” (`responses`) now works with any third-party relay base URL rather than a single domain allowlist. `/models` accepts `{data}`, `{models}`, or top-level arrays, normalizes string/empty limits and vision metadata (`input_modalities`, `architecture.input_modalities`, `vision`), routes each model across `/responses`, `/chat/completions`, and `/messages` (`anthropic` with `x-api-key` and fallback limit), safely skips unsupported single-model probes on 404, and links resolved reasoning/mode/speed options; explicit manual providers remain unchanged.
-
-- **Top-bar filtering and settings:** “总过滤” controls outbound AI keyword filtering independently; “设置” groups global/per-character four-region rules, minor-protection options, presets and AI review connections. “高级提示词” is now “核心锁定” (Core lock), off by default, without locking ordinary editing.
-- **Large-preview concise mode:** the default left/middle/right split is **19% / 27% / 54%**, still adjustable. Collapse the gallery to focus on the image. Left-side shortcuts include review/release terms, AI only after rejection, generate after applying, artist strings, direct delete, and `＋新窗` / `删窗`. Enable “删旧” to remove old chat windows when starting a new one and reduce subsequent history tokens; images remain intact.
-- **Style and viewpoint changes:** In prompt mode, “自动清旧冲突” is on by default; “只换画风” replaces the old style block, removes conflicts and aligns weight density with the new style. “换视角” changes the viewpoint. Prompt mode restores protected terms by numbered return slots without saving slot numbers as identities or mixing appearances, removes close over-shoulder framing for full-body shots and invisible facial details for back/distant views, isolates directional negatives per character and checks all four prompt regions. Camera-conflict hints are read-only.
-- **Persistent per-image filters:** generated children receive deep copies of their source image's local rules. Parent, children and siblings stay independent, survive restart, and have their corresponding rules cleaned atomically on deletion.
-- **Two clicks in place to delete:** thumbnails, toolbars, batch/image-viewer deletion, ordinary-chat `×`, custom skills and folders use two consecutive clicks at the same control, without a confirmation dialog or banner. Pending state survives redraw; repeated `Delete` presses coordinate with card highlighting. Direct-delete mode keeps one-click deletion. Image deletion is permanent; folder deletion still preserves images in Uncategorized.
-- **Artist browsing and faster image operations:** click an example for high-resolution zoom/pan/paging; click adjacent text for details and the full prompt. Image activation uses the single-transaction `activate_image_draft`, avoids redundant history snapshots, and uses a 12-image LRU cache with neighbor preloading. Deletion skips redundant writes of the departing image, updates the UI incrementally and synchronizes lineage in the background. The file rollback path supports exFAT with O(1) additional memory per file, not constant total batch time.
-
-- **Custom AI skills:** create, edit, rename in place (including IME input), and delete with two clicks in place; selected skills apply to external APIs, ChatGPT and continuous generation.
-- **Zero-credit multi-character recognition:** learn from existing folders and renamed images, fill all recognized character slots, and archive by the first character. Three primary AI naming/organizing actions, similar-image reference naming, batch unified titles and background naming during generation simplify the workflow.
-- **Searchable quick guide and linked gallery zoom:** a non-modal “?” guide, synchronized gallery height/64–280px thumbnails, two-level folders, character renaming, empty-folder cleanup and first-character reorganization.
-- **Novel-to-image generation:** split prose into 1–50 queued scenes; continuous generation supports 2–50 images. Drag artist cards/reference images into the gallery, with improved QuickTag/community imports.
-- **End-to-end outbound filtering:** scene and character prompts, cores, history, continuous generation and final HTTP checks; optional independent AI review and failure analysis preserve local originals and NovelAI drawing prompts.
-
-See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the separate public data directory, on-demand tokenizers and user-configured model instructions remain unchanged. No private accounts, keys, images or conversations are included. Earlier baseline descriptions below are retained; this section takes precedence where behavior has changed.
-
-A Windows workspace for images, prompts, AI conversations and NovelAI generation.
-
-**Windows 10 / 11 x64 · 2.0.107-public.1 · Source available for noncommercial use**
-
-[Download](https://github.com/Mizifelix/NovelAI-Desk/releases/latest) · [Changelog](CHANGELOG.md) · [中文](README.md)
+<details>
+<summary><strong>Detailed workflows and controls</strong></summary>
 
 ## Workspace
 
@@ -141,6 +102,85 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
 
+</details>
+
+<details>
+<summary><strong>2.0.107-public.1 and recent changes</strong></summary>
+
+## Current release: 2.0.107-public.1
+
+### December 15, 2026 · Start a new draft and resume unfinished shots
+
+Choose **＋ 新建** for a blank draft or **⋯ 更多 → 带词新建** to keep prompts, characters, locks and references. Both keep your generation and assistant settings without changing the original image or conversation. Drag the preview, one or more gallery images, or an artist card into the assistant to add references. Images without prompts become visual attachments.
+
+- **Switch models** directly at the top of the assistant. The buttons below the highlighted model field restore your last three combinations of connection, model, account, operating mode, reasoning effort and speed. The list persists across restarts and does not store keys.
+- **Change just the style** with **只换画风**, or keep only the characters and protected details with **只留角色重画**. Both shortcuts ask the model to remove old text, speech bubbles, signatures and watermarks unless you request lettering.
+- **Pure chat** (**纯净对话模式**) sends your draft and references without default or custom writing rules, skills, automatic conflict cleanup or camera rules. It still applies structured replies to prompt fields, respecting locks and outbound filters. Each mode follows its own conversation history. Automatic generation after application can still spend NovelAI points.
+- **Plan in the background.** Changing images or models no longer interrupts storyboard planning. Vision models use images by default to help keep characters, clothing and style consistent across shots. This is separate from optional NovelAI V4.5 / V5 precise references: using the previous result or starting image costs 5 extra points per added reference. Other AI tasks can run independently. If the previous image is deleted, the sequence uses the latest available result, the starting image or no image. After a stop or error, edit unfinished shots and select **继续剩余** to confirm only the remaining cost.
+- **Browse and edit.** Switch character folders or jump from the preview or a gallery card to its folder without changing the save destination. Thumbnails omit generation-depth badges; the lineage view is unchanged. Slim dividers appear on hover or focus, and less-used commands remain under **⋯ 更多**. Imported dimensions no longer block editing: only the generation size is rounded to multiples of 64 within 64–2048 pixels.
+- **Startup and recovery.** A temporary HTTP server bound only to `127.0.0.1` serves the bundled interface to avoid a blank WebView2 window on large pages. Fixed false workspace-read warnings from local Codex. The assistant repairs stale workspace selections and offers a retry if loading fails.
+
+### December 14, 2026 · Edit from image metadata and compare research runs
+
+Drop a PNG or WebP into the assistant. It reads NovelAI comments, EXIF, hidden metadata and Desk snapshots locally. **Info only** sends the filtered prompt fields and parameters, not the original file, and works with text models. **Info + clean image** adds a new RGB copy without the original metadata. **Regular attachment** sends the original file, which may contain unfiltered metadata.
+
+Review the outgoing fields before sending. Source settings are suggestions until you click **载入原图参数** (Load original settings). This does not copy locks or the image count. Apply the reply first, or enable automatic generation after applying it. Images without recognized generation data remain ordinary attachments.
+
+### December 12, 2026 · Research tabs and sharper gallery previews
+
+Run separate studies in one view. Each task has its own model, output folder and pause/stop controls. Analysis and scoring can run in parallel; generation is queued per NovelAI account. Both galleries now load previews sized for the display. Clicking an enlarged image returns to the workspace more quickly.
+
+### December 12, 2026 · A guided first session
+
+Open **从零开始** (Start from scratch) from **速览** in the top bar or from the empty preview area. Choose a goal and follow the steps to highlight the existing controls. The guide never clicks them, edits prompts, switches modes or sends requests for you. Preview a sample prompt if you want an example.
+
+Separate tips explain your NovelAI generation account and the assistant API. Image-to-prompt research now includes guidance and shows live totals for planned images and the maximum number of AI calls before you start automatic iteration. Continuous generation and novel illustration show what to do next.
+
+### Image-to-prompt research and automatic iteration
+
+Open **反推研究**. L1 drafts prompts directly from the image without automatic lookup. L2 drafts first, then checks the result against references. L3 retains separate style and material searches and weight adjustments. In L2 and L3, you can disable online QuickTag search or exclude restricted categories. Drag saved styles into any mode and apply a new direction to the next round.
+
+Choose analysis only, confirm a single image without scoring, or run 1–50 images per round. Compare versions with the same seed and inspect the actual prompts and scores. Set round, point and early-stop limits, or explicitly confirm **∞ 无限迭代** with no cumulative limits. Closing the panel does not stop the task. Stop it or exit the app to prevent further submissions. Only temporary failures known to precede transmission are retried.
+
+Each task can use a vision API or a separately installed, signed-in Codex CLI. Local CLI sessions still send selected images, prompts and references to the model service. AI and Codex usage is separate from NovelAI points. The app no longer cuts off Codex model calls at 180 seconds. Stopping research or storyboard planning, or exiting the app, ends the associated CLI processes.
+
+Continuous generation and novel illustration share the assistant’s API or Codex settings for planning and writing shots. Existing plans keep their settings. Select **AI 决定张数** to review the proposed count, rationale and editable shots before confirming generation costs.
+
+### December 12, 2026 · A more compact assistant
+
+In standard mode, click **＋ 新建对话** to the right of the conversation name to start a chat. Click the name to switch chats or change the option to remove the previous one. Expand **参数与预设** for model options and presets, or **模型参数** in pure chat for model options. Completed tasks take one line; expand the status to inspect or copy the result. Compact mode keeps its separate chat controls.
+
+### December 12, 2026 · Larger previews and thumbnails
+
+Widening the image pane no longer moves the gallery to the right. In standard mode, once the pane is at least **680px** wide, choose **放右侧** (right) or **放下方** (below). Your choice is saved. The default right pane grows from 34% to 40%, with controls sharing a row where space allows. Saved pane widths are kept; double-click a vertical workspace divider to use the new default.
+
+Click the main image to enlarge it and click again to return. Double-click toggles fit and 100%; drag to pan. Gallery thumbnails start at **144px**. Drag the divider up (left in a wide split) or widen the image pane to enlarge them. Selected cards have a visible outline and check mark. The full gallery starts at **240px**. Click a preview to go back without loading it into the editor.
+
+### December 9–11, 2026 updates
+
+- **Universal third-party relay & model auto-detection:** “自动协议 · 中转站 / 合聚 API” (`responses`) now works with any third-party relay base URL rather than a single domain allowlist. `/models` accepts `{data}`, `{models}`, or top-level arrays, normalizes string/empty limits and vision metadata (`input_modalities`, `architecture.input_modalities`, `vision`), routes each model across `/responses`, `/chat/completions`, and `/messages` (`anthropic` with `x-api-key` and fallback limit), safely skips unsupported single-model probes on 404, and links resolved reasoning/mode/speed options; explicit manual providers remain unchanged.
+
+- **Top-bar filtering and settings:** “总过滤” controls outbound AI keyword filtering independently; “设置” groups global/per-character four-region rules, minor-protection options, presets and AI review connections. “高级提示词” is now “核心锁定” (Core lock), off by default, without locking ordinary editing.
+- **Large-preview concise mode:** the default left/middle/right split is **19% / 27% / 54%**, still adjustable. Collapse the gallery to focus on the image. Left-side shortcuts include review/release terms, AI only after rejection, generate after applying, artist strings, direct delete, and `＋新窗` / `删窗`. Enable “删旧” to remove old chat windows when starting a new one and reduce subsequent history tokens; images remain intact.
+- **Style and viewpoint changes:** In prompt mode, “自动清旧冲突” is on by default; “只换画风” replaces the old style block, removes conflicts and aligns weight density with the new style. “换视角” changes the viewpoint. Prompt mode restores protected terms by numbered return slots without saving slot numbers as identities or mixing appearances, removes close over-shoulder framing for full-body shots and invisible facial details for back/distant views, isolates directional negatives per character and checks all four prompt regions. Camera-conflict hints are read-only.
+- **Persistent per-image filters:** generated children receive deep copies of their source image's local rules. Parent, children and siblings stay independent, survive restart, and have their corresponding rules cleaned atomically on deletion.
+- **Two clicks in place to delete:** thumbnails, toolbars, batch/image-viewer deletion, ordinary-chat `×`, custom skills and folders use two consecutive clicks at the same control, without a confirmation dialog or banner. Pending state survives redraw; repeated `Delete` presses coordinate with card highlighting. Direct-delete mode keeps one-click deletion. Image deletion is permanent; folder deletion still preserves images in Uncategorized.
+- **Artist browsing and faster image operations:** click an example for high-resolution zoom/pan/paging; click adjacent text for details and the full prompt. Image activation uses the single-transaction `activate_image_draft`, avoids redundant history snapshots, and uses a 12-image LRU cache with neighbor preloading. Deletion skips redundant writes of the departing image, updates the UI incrementally and synchronizes lineage in the background. The file rollback path supports exFAT with O(1) additional memory per file, not constant total batch time.
+
+- **Custom AI skills:** create, edit, rename in place (including IME input), and delete with two clicks in place; selected skills apply to external APIs, ChatGPT and continuous generation.
+- **Zero-credit multi-character recognition:** learn from existing folders and renamed images, fill all recognized character slots, and archive by the first character. Three primary AI naming/organizing actions, similar-image reference naming, batch unified titles and background naming during generation simplify the workflow.
+- **Searchable quick guide and linked gallery zoom:** a non-modal “?” guide, synchronized gallery height/64–280px thumbnails, two-level folders, character renaming, empty-folder cleanup and first-character reorganization.
+- **Novel-to-image generation:** split prose into 1–50 queued scenes; continuous generation supports 2–50 images. Drag artist cards/reference images into the gallery, with improved QuickTag/community imports.
+- **End-to-end outbound filtering:** scene and character prompts, cores, history, continuous generation and final HTTP checks; optional independent AI review and failure analysis preserve local originals and NovelAI drawing prompts.
+
+See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the separate public data directory, on-demand tokenizers and user-configured model instructions remain unchanged. No private accounts, keys, images or conversations are included. Earlier baseline descriptions below are retained; this section takes precedence where behavior has changed.
+
+## 2.0.29 update
+
+Heju API connections select Responses or Chat Completions using model endpoint metadata before sending. Model errors remain visible; saved model options remain usable when listing fails. This release also adds the light workspace and artist-style library, parallel gallery reads and clearer reference-preview states. Existing public data isolation and licensing are unchanged.
+
+</details>
+
 ## Build
 
 ```powershell
@@ -155,7 +195,3 @@ py -3.12 -m venv .venv
 [PolyForm Noncommercial 1.0.0](LICENSE.md) permits noncommercial use, modification and distribution. Commercial use is not permitted. Preserve the license and copyright notice when distributing.
 
 [Copyright](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Data and privacy](docs/PRIVACY.md)
-
-## 2.0.29 update
-
-Heju API connections select Responses or Chat Completions using model endpoint metadata before sending. Model errors remain visible; saved model options remain usable when listing fails. This release also adds the light workspace and artist-style library, parallel gallery reads and clearer reference-preview states. Existing public data isolation and licensing are unchanged.

@@ -1,0 +1,30 @@
+name: Bug report / 问题反馈
+description: Reproducible errors in NovelAI-Desk / 可复现的问题
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Do not post credentials, account data, raw logs or private media.
+        反馈公开可见，请勿粘贴密钥、账户信息、原始日志或私人素材。
+  - type: input
+    id: environment
+    attributes:
+      label: Environment / 运行环境
+      description: "Public release, Windows, WebView2, model ID if applicable / 公开版本、Windows、WebView2 与相关模型 ID"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps / 复现步骤
+      description: "Use a new test draft with invented content. If a request was already sent, do not generate again just to reproduce it. / 用虚构内容复现。已发出请求时，无须为反馈再次付费生成。"
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected vs. actual / 预期与实际结果
+      description: Include only the redacted error message. / 仅附脱敏后的报错。
+    validations:
+      required: true

@@ -1,0 +1,36 @@
+name: Desktop checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+      - name: Install public dependencies
+        run: python -m pip install -r source/requirements-ai.txt -r source/requirements-prompt-tokens.txt
+      - name: Test image metadata, prompt cards and model selection offline
+        working-directory: source
+        run: >-
+          python -B -m unittest -v
+          test_app.AppTests.test_png_multicharacter_metadata
+          test_app.AppTests.test_webp_metadata
+          test_app.AppTests.test_stealth_metadata
+          test_app.AppTests.test_no_metadata_is_not_invented
+          test_app.AppTests.test_artist_site_shortcut_keeps_full_ai_reference
+          test_ai_providers.OfflineTests.test_research_codex_declared_model_and_efforts
