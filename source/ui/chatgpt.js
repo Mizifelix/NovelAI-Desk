@@ -149,22 +149,22 @@ async function toggleChatNewReplaceOld() {
   finally{buttons.forEach(button=>button.disabled=false);}
 }
 function appendChatViewWarning(next, viewCleanup=null) {
-  if(/正在发送|生成中|处理中/.test($('chatStatus').textContent))return;
+  if(/正在发送|生成中|处理中/.test(DeskI18n.original($('chatStatus'))))return;
   const cleaned=viewCleanup?.cleaned||[];
   const lines=[];
-  if(cleaned.length&&!$('chatStatus').textContent.includes('已自动清理')){
-    $('chatStatus').textContent+=' · 已按指令清理 '+cleaned.length+' 处冲突';
+  if(cleaned.length&&!DeskI18n.original($('chatStatus')).includes('已自动清理')){
+    $('chatStatus').textContent=DeskI18n.original($('chatStatus'))+' · 已按指令清理 '+cleaned.length+' 处冲突';
     for(const item of cleaned)lines.push('已清理 '+item.path+'「'+item.term+'」');
   }
   const conflicts=detectPromptViewConflicts(next);
-  if(conflicts.length&&!$('chatStatus').textContent.includes('机位冲突')){
-    $('chatStatus').textContent+=' · 机位冲突 '+conflicts.length+' 处（提示词检查可查看，不阻断）';
+  if(conflicts.length&&!DeskI18n.original($('chatStatus')).includes('机位冲突')){
+    $('chatStatus').textContent=DeskI18n.original($('chatStatus'))+' · 机位冲突 '+conflicts.length+' 处（提示词检查可查看，不阻断）';
     for(const item of conflicts)lines.push(formatPromptViewConflict(item));
   }
   if(lines.length){
     $('chatStatus').title=lines.join('\n');
     if(typeof $('chatStatus').onclick!=='function'){
-      $('chatStatus').onclick=()=>{if(($('chatStatus').textContent.includes('机位冲突')||$('chatStatus').textContent.includes('已按指令清理'))&&typeof renderPromptInspector==='function'&&$('promptInspectorDialog')){renderPromptInspector();$('promptInspectorDialog').showModal();}};
+      $('chatStatus').onclick=()=>{if((DeskI18n.original($('chatStatus')).includes('机位冲突')||DeskI18n.original($('chatStatus')).includes('已按指令清理'))&&typeof renderPromptInspector==='function'&&$('promptInspectorDialog')){renderPromptInspector();$('promptInspectorDialog').showModal();}};
     }
   }
 }

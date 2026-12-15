@@ -75,7 +75,7 @@ function aiWorkspaceProfile(pid){
 }
 function stashAIWorkspaceView(){
   aiWorkspaceViews.set(currentAIWorkspace(),{
-    text:$('aiPasteInput').value,model:$('aiPasteModel').textContent,status:$('aiPasteStatus').textContent,
+    text:$('aiPasteInput').value,model:DeskI18n.original($('aiPasteModel')),status:DeskI18n.original($('aiPasteStatus')),
     request:aiPasteRequest,viewId:aiPasteViewId,result:aiPasteResult,target:aiPasteTarget,
     settings:clone(aiFilterSettings),removed:aiFilterRemoved,mode:aiFilterMode,undone:aiFilterUndone,useCurrentImage:$('chatUseCurrentImage').checked
   });

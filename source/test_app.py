@@ -202,13 +202,25 @@ class AppTests(OfflinePromptTests):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_interface_language_survives_reopen_without_changing_the_draft(self):
+        initial = self.api.bootstrap()
+        self.assertEqual(initial['ui_language'], 'zh-CN')
+        for language in ('en', 'ja', 'zh-CN'):
+            with self.subTest(language=language):
+                self.assertEqual(self.api.save_ui_language(language), language)
+                with self.assertRaises(ValueError):
+                    self.api.save_ui_language('invalid')
+                reopened = Api(self.root).bootstrap()
+                self.assertEqual(reopened['ui_language'], language)
+                self.assertEqual(reopened['draft'], initial['draft'])
+
     def test_pure_chat_mode_is_global_validated_and_does_not_delete_turns(self):
         from continuous_generation import frame_context
         api = self.api
         context = dict(frame_context(DEFAULT, True), story=None)
         self.assertEqual(api.ai_chat_mode(), 'prompt')
         self.assertEqual(api.bootstrap()['ai_chat_mode'], 'prompt')
-        self.assertEqual(api.bootstrap()['version'], '2.0.107-public.1')
+        self.assertEqual(api.bootstrap()['version'], '2.0.107-public.2')
         self.assertEqual(api.set_ai_chat_mode('pure_chat'), 'pure_chat')
         for invalid in (True, 0, None, 'pure', 'prompt ', [], {}):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, '对话模式'):

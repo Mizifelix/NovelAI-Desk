@@ -1,0 +1,177 @@
+// UI only. Never translate the payload, option values, editable fields or model output.
+const DeskI18n = (() => {
+  'use strict';
+  const messages = new Map(), patterns = new Map(), variableFirst = [];
+  const attrs = ['title', 'aria-label', 'placeholder', 'alt', 'label'];
+  const sources = new WeakMap();
+  const skip = [
+    'script', 'style', 'pre', 'code', '[contenteditable]', '[translate=no]', '#uiLanguage option',
+    '.chat-message.user', '.pure-chat-text', '.concise-prompt-snippet', '.chat-file', '.chat-request-settings',
+    '.prompt-tag-label', '.prompt-tags-raw', '.prompt-chunk-text',
+    '.thumb-caption', '.thumbnail img', '.v2-workspace-title',
+    '#aiQuickManagedInstruction', '.concise-prompt-chips button', '#aiSavedInstruction option',
+    '#aiQuickManagePreset option', '#aiQuickPreset option:not([value=""])', '.ai-reference-card summary > span',
+    '.ai-image-heading strong', '.concise-audit-term > span', '.send-filter-preset-chips span', '.delete-target',
+    '#previousState', '#basisSummary', '#starterOutput', '#aiResponseText', '.ai-filter-keyword span', '.ai-skill-desc',
+    '#previewTitle', '#promptCompareImage', '#artistPreviewTitle', '#theaterPreviewTitle', '#qtTitle',
+    '.preset-card', '.chunk-label', '.chunk-library-name', '[data-suggest-chunk]',
+    '.artist-body strong', '#galleryFolderContextName', '.gallery-browse-option span', '.folder-drop-name',
+    '[data-view-image] strong', '[data-view-image] small', '#archiveFolder option:not([value="null"]):not([value=\'""\'])',
+    '#chunkCategoryFilter option:not([value="*"]):not([value=""])',
+    '#workflowSelect option', '#basisCharacterSelect option',
+    '#characterPreset option:not([value=""])', '#stylePreset option:not([value=""])',
+    '#apiModelPicker option:not([value=""])', '#chatModel option:not([value=""])',
+    '#studyModel option:not([value=""]):not([value="Codex CLI"])', '#model option', 'datalist'
+  ].join(',');
+  let language = 'zh-CN';
+  const slot = /\{(\d+)\}/g;
+  function add(dictionary) {
+    for (const [key, pair] of Object.entries(dictionary)) {
+      messages.set(key, pair);
+      if (!key.includes('{0}')) continue;
+      const parts = key.split(/\{\d+\}/);
+      const item = {key, parts, weight: parts.join('').length};
+      if (!parts[0]) variableFirst.push(item);
+      else {
+        if (!patterns.has(key[0])) patterns.set(key[0], []);
+        patterns.get(key[0]).push(item);
+      }
+    }
+  }
+
+  // Match complete UI formats in linear scans. Arguments are data, not translation keys.
+  function format(key) {
+    const column = language === 'en' ? 0 : 1;
+    if (messages.has(key)) return messages.get(key)[column];
+    for (const item of patterns.get(key[0]) || variableFirst) {
+      if (key.includes('\n') && !item.key.includes('\n')) continue;
+      if (key.includes(' · ') && !item.key.includes(' · ')) continue;
+      const {parts} = item;
+      if (!key.startsWith(parts[0]) || !key.endsWith(parts.at(-1))) continue;
+      let pos = parts[0].length;
+      const args = [];
+      for (let i = 1; i < parts.length; i++) {
+        const end = i === parts.length - 1 ? key.length - parts[i].length : key.indexOf(parts[i], pos);
+        if (end < pos) break;
+        args.push(key.slice(pos, end));
+        pos = end + parts[i].length;
+      }
+      if (args.length === parts.length - 1) {
+        return messages.get(item.key)[column].replace(slot, (_, i) => args[i]);
+      }
+    }
+    return key;
+  }
+  function translate(raw) {
+    if (language === 'zh-CN' || !/[\u3400-\u9fff]/.test(raw)) return raw;
+    const key = raw.trim();
+    let text = format(key);
+    if (text === key && key.includes('\n')) text = key.split('\n').map(translate).join('\n');
+    if (text === key && key.includes(' · ')) text = key.split(' · ').map(translate).join(' · ');
+    return text === key ? raw : raw.replace(key, () => text);
+  }
+
+  function source(node, attr, value) {
+    const saved = sources.get(node)?.[attr];
+    return saved && saved.shown === value ? saved.raw : value;
+  }
+  function original(el, attr) {
+    if (attr) return source(el, attr, el.getAttribute(attr));
+    return el.childNodes.length === 1 ? source(el.firstChild, 'data', el.textContent) : el.textContent;
+  }
+  function translateQuote(raw) {
+    // Research quotes concatenate multiple sentences, sometimes with a model ID.
+    if (language === 'zh-CN') return raw;
+    return raw.split('\n').map(line => {
+      const whole = translate(line);
+      if (!/[\u3400-\u9fff]/.test(whole) || messages.has(line)) return whole;
+      return line.split(/(?<=。)/).map(sentence => translate(sentence.trim())).join(' ').trim();
+    }).join('\n');
+  }
+  function update(node, attr, value) {
+    if (!value) return;
+    const raw = source(node, attr, value);
+    if (attr === 'data') {
+      const el = node.parentElement;
+      if (el.matches('.ai-skill-title-btn')) return;
+      if (el.matches('[data-char]') && !/^角色 [0-9]+$/.test(raw)) return;
+      if (el.matches('.chat-conversation-name') && raw !== '新对话') return;
+      if (el.id === 'chunkEditTitle' && raw !== '提示词块') return;
+    }
+    const shown = node.parentElement?.id === 'sequenceQuoteNote' ? translateQuote(raw) : translate(raw);
+    if (shown === value) return;
+    if (!sources.has(node)) sources.set(node, {});
+    sources.get(node)[attr] = {raw, shown};
+    if (node.nodeType === Node.TEXT_NODE) node.data = shown;
+    else node.setAttribute(attr, shown);
+  }
+  function visit(node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (sources.has(node) || /[\u3400-\u9fff]/.test(node.data)) update(node, 'data', node.data);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE || node.matches(skip)) return;
+    for (const attr of attrs) update(node, attr, node.getAttribute(attr));
+    if (node.matches('textarea, input, option:not([value])')) return;
+    for (const child of node.childNodes) visit(child);
+  }
+
+  // Newly rendered panels and status labels share the same catalogue. Only visit
+  // changed branches, and do not observe our own writes or replace DOM elements.
+  const observer = new MutationObserver(records => {
+    observer.disconnect();
+    const added = new Set();
+    for (const record of records) {
+      if (!record.target.isConnected) continue;
+      if (record.type === 'childList') {
+        for (const child of record.addedNodes) if (child.isConnected) added.add(child);
+      } else if (record.type === 'characterData') {
+        added.add(record.target);
+      } else if (!record.target.closest(skip)) {
+        update(record.target, record.attributeName, record.target.getAttribute(record.attributeName));
+      }
+    }
+    const parents = new Map();
+    for (const child of added) {
+      const parent = child.parentElement;
+      if (!parent || added.has(parent)) continue;
+      if (!parents.has(parent)) parents.set(parent, !parent.closest(skip + ',textarea,option:not([value])'));
+      if (parents.get(parent)) visit(child);
+    }
+    observe();
+  });
+  function observe() {
+    observer.observe(document.body, {childList: true, subtree: true, characterData: true, attributeFilter: attrs});
+  }
+  function apply(code) {
+    observer.disconnect();
+    language = code;
+    document.documentElement.lang = code;
+    document.getElementById('uiLanguage').value = code;
+    visit(document.body);
+    observe();  // Detached tabs may be reattached after switching back to Chinese.
+  }
+  function init(code, api) {
+    const bySpecificity = (a, b) => b.weight - a.weight;
+    variableFirst.sort(bySpecificity);
+    for (const list of patterns.values()) {
+      list.push(...variableFirst);
+      list.sort(bySpecificity);
+    }
+    const picker = document.getElementById('uiLanguage');
+    if (code !== language || picker.value !== code) apply(code);
+    picker.disabled = false;
+    picker.onchange = async () => {
+      picker.disabled = true;
+      try {
+        apply(await api.save_ui_language(picker.value));
+      } catch (error) {
+        picker.value = language;
+        toast(error.message, true);
+      } finally {
+        picker.disabled = false;
+      }
+    };
+  }
+  return {add, init, original, translate};
+})();

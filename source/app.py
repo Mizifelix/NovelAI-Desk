@@ -37,7 +37,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.107-public.1'
+VERSION = '2.0.107-public.2'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -1241,7 +1241,8 @@ class Api:
                 self._store.put('draft', current(self._store, iid))
         gallery_folder = self._store.get('gallery_folder', None)
         gallery = self.gallery_snapshot('', False, gallery_folder)
-        return {'version': VERSION, 'draft': self._store.get('draft', DEFAULT),
+        return {'version': VERSION, 'ui_language': self._store.get('ui_language', 'zh-CN'),
+                'draft': self._store.get('draft', DEFAULT),
                 'advanced_prompts_enabled': self._store.get('advanced_prompts_enabled', False),
                 'concise_mode': bool(self._store.get('concise_mode_enabled', False)),
                 'concise_workspace_ui': self._store.get('concise_workspace_ui', {'left': 0.19, 'right': 0.54}),
@@ -2266,6 +2267,12 @@ class Api:
         self._store.put('workflow_mode', bool(active))
         self._store.put('workflow_id', pid)
         return True
+
+    def save_ui_language(self, language):
+        if language not in ('zh-CN', 'en', 'ja'):
+            raise ValueError('Unsupported interface language')
+        self._store.put('ui_language', language)
+        return language
 
     def workspace_ui(self):
         return {'order': ['ai', 'editor', 'viewer'],

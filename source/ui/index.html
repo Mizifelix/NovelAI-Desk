@@ -10,7 +10,11 @@
 <body class="workspace26 workspace-v2 ui-polish">
 <header class="topbar">
   <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong></div><nav class="lineage-major-tabs" aria-label="客户端大类"><button id="lineageEditorTab" class="active" aria-pressed="true">编辑工作台</button><button id="lineageBrowseTab" aria-pressed="false">图谱系</button></nav><label class="advanced-prompts-toggle" title="开启后显示画风/角色核心词与🔒锁定、词块、精确参考与完整导出；关闭后原有核心仍参与生图且不受锁定拦截。发送过滤已独立移至「总过滤」"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="核心锁定"><span class="advanced-prompts-track" aria-hidden="true"></span><span>核心锁定</span></label><label class="advanced-prompts-toggle concise-mode-toggle" title="隐藏繁杂工具与高级选项，保留左侧选模型发 AI、中间基础正负面与右侧图片图库；全部原有功能与数据仍在后台完整保留"><input id="conciseModeToggle" type="checkbox" role="switch" aria-label="简洁模式"><span class="advanced-prompts-track" aria-hidden="true"></span><span>简洁模式</span></label><div class="top-send-filter-group"><label class="advanced-prompts-toggle" title="总过滤独立于核心锁定；简洁模式下与左侧审查过滤同步"><input id="topSendFilterToggle" type="checkbox" role="switch" aria-label="总过滤"><span class="advanced-prompts-track" aria-hidden="true"></span><span>总过滤</span></label><button id="topSendFilterSettingsBtn" class="quiet" type="button" aria-controls="sendFilterDialog" aria-expanded="false" hidden>设置</button></div></div>
-  <div class="top-actions" role="group" aria-label="工作台与账号"><button id="toggleAI" class="quiet" type="button" aria-pressed="true">AI 助手</button><button id="workflowToggle" class="accent-btn">分镜工作流</button><button id="importBtn" class="quiet">↥ 导入图片</button><span class="save-status" id="saveStatus">本地工作台</span><button id="appGuideBtn" aria-label="功能速览与从零开始" class="quiet app-guide-btn" type="button" aria-expanded="false" aria-controls="appGuidePopover" title="从零开始 · 分步定位和功能速览">？速览</button><button id="accountBtn" class="account"><i></i><span id="accountLabel">连接账号</span></button></div>
+  <div class="top-actions" role="group" aria-label="工作台与账号"><button id="toggleAI" class="quiet" type="button" aria-pressed="true">AI 助手</button><button id="workflowToggle" class="accent-btn">分镜工作流</button><button id="importBtn" class="quiet">↥ 导入图片</button><span class="save-status" id="saveStatus">本地工作台</span><button id="appGuideBtn" aria-label="功能速览与从零开始" class="quiet app-guide-btn" type="button" aria-expanded="false" aria-controls="appGuidePopover" title="从零开始 · 分步定位和功能速览">？速览</button><select id="uiLanguage" title="界面语言" aria-label="界面语言" disabled>
+    <option lang="zh-CN" value="zh-CN">简体中文</option>
+    <option lang="ja" value="ja">日本語</option>
+    <option lang="en" value="en">English</option>
+  </select><button id="accountBtn" class="account"><i></i><span id="accountLabel">连接账号</span></button></div>
 </header>
 <dialog id="sendFilterDialog" aria-labelledby="sendFilterDialogTitle"><header class="send-filter-dialog-header"><h2 id="sendFilterDialogTitle">总过滤设置</h2><button id="sendFilterDialogClose" type="button" class="quiet" aria-label="关闭过滤设置" autofocus>关闭</button></header><p class="send-filter-role-note">只过滤发给 AI 的副本，不改本地原稿与 NovelAI 生图提示词。设置即时保存，无需开启核心锁定。</p><details id="sendFilterBox" class="send-filter-box" open><summary id="sendFilterSummary"><span class="send-filter-summary-title">总规则与 AI 接口</span><span id="sendFilterBadges" class="send-filter-badges"></span></summary>
 <div class="send-filter-controls"><label><input id="sendFilterEnabled" type="checkbox">启用发送过滤</label><label><input id="sendFilterMinorProtection" type="checkbox" checked>未成年人保护合规增强</label></div>
@@ -491,6 +495,13 @@
     <button id="sortApply" class="primary" disabled>应用所选（0 额度）</button>
   </footer>
 </dialog>
+<script>// LOCALE_JS</script>
+<script>// LOCALE_STATIC_JS</script>
+<script>// LOCALE_WORKSPACE_JS</script>
+<script>// LOCALE_GUIDE_JS</script>
+<script>// LOCALE_ASSISTANT_JS</script>
+<script>// LOCALE_RESEARCH_JS</script>
+<script>// LOCALE_INSPECTOR_JS</script>
 <script>// SEND_FILTER_JS</script>
 <script>// APP_JS</script>
 <script>// WORKFLOW_JS</script>

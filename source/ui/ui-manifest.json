@@ -22,9 +22,38 @@
     "ui-tidy.css",
     "continuous-generation.css",
     "app-guide.css",
-    "gallery-organizer.css"
+    "gallery-organizer.css",
+    "locale.css"
   ],
   "scripts": [
+    [
+      "LOCALE_JS",
+      "locale.js"
+    ],
+    [
+      "LOCALE_STATIC_JS",
+      "locale-static.js"
+    ],
+    [
+      "LOCALE_WORKSPACE_JS",
+      "locale-workspace.js"
+    ],
+    [
+      "LOCALE_GUIDE_JS",
+      "locale-guide.js"
+    ],
+    [
+      "LOCALE_ASSISTANT_JS",
+      "locale-assistant.js"
+    ],
+    [
+      "LOCALE_RESEARCH_JS",
+      "locale-research.js"
+    ],
+    [
+      "LOCALE_INSPECTOR_JS",
+      "locale-inspector.js"
+    ],
     [
       "SEND_FILTER_JS",
       "send-filter.js"

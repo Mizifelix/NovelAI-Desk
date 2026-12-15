@@ -1351,7 +1351,7 @@ function armDeleteButton(button,scope,key,text,title) {
   const confirmed=armedDelete?.button===button&&armedDelete.key===key;
   clearArmedDelete();
   if(confirmed)return true;
-  armedDelete={button,scope,key,text:text===null?null:button.textContent,title:button.getAttribute('title'),label:button.getAttribute('aria-label'),width:button.style.width};
+  armedDelete={button,scope,key,text:text===null?null:DeskI18n.original(button),title:DeskI18n.original(button,'title'),label:DeskI18n.original(button,'aria-label'),width:button.style.width};
   button.style.width=button.getBoundingClientRect().width+'px';
   button.classList.add('is-armed');button.setAttribute('aria-pressed','true');
   button.title=title;button.setAttribute('aria-label',title);
@@ -3186,6 +3186,7 @@ window.addEventListener('pywebviewready',async()=>{
   bindV2InputComposition();
   bindChatDraftInput();
   const initial=await api.bootstrap();
+  DeskI18n.init(initial.ui_language,api);
   loadAIRecentSelections(initial.ai_recent_selections);
   conciseWorkspaceLayout=initial.concise_workspace_ui;
 

@@ -140,7 +140,8 @@ function renderAppGuideList() {
   const visible = APP_GUIDE_ITEMS.filter(item => {
     if (appGuideFilter !== 'all' && item.group !== appGuideFilter) return false;
     if (!query) return true;
-    return (item.title + ' ' + item.where + ' ' + item.text + ' ' + item.groupLabel).toLowerCase().includes(query);
+    return [item.title, item.where, item.text, item.groupLabel].some(text =>
+      text.toLowerCase().includes(query) || DeskI18n.translate(text).toLowerCase().includes(query));
   });
   if (!visible.length) {
     list.innerHTML = '<div class="app-guide-empty">没有找到匹配“' + escapeHTML(query) + '”的功能说明</div>';

@@ -6,10 +6,16 @@ Edit a prompt beside its image, plan a sequence of shots and organize the result
 
 **[Download for Windows](https://github.com/Mizifelix/NovelAI-Desk/releases/latest)** · [Getting started (中文)](docs/GETTING_STARTED.md) · [Feature guide (中文)](docs/FEATURE_GUIDE.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
+## Interface language
+
+Choose **English**, **日本語** or **简体中文** in the top bar next to the account button. The app starts in Simplified Chinese and remembers your choice. Switching languages does not change prompts, conversations, model IDs or generation settings. External messages can appear in their original language.
+
+初回は簡体字中国語です。画面右上のアカウントボタンの隣にある「简体中文」から **日本語** を選択してください。すぐに切り替わり、次回起動時も設定が維持されます。プロンプトや会話、モデル ID、生成設定は変更されません。外部サービスの応答は原文のまま表示される場合があります。
+
 ## First session
 
 1. Extract the entire `win-x64.zip` to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
-2. The interface is in Chinese. Open **速览 → 从零开始** (Quick guide → Start from scratch) to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
+2. Choose **English** from the **简体中文** menu beside the account button. Open **? Tour → First steps** to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
 3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md)
 
 ![Offline demo: open the quick guide, choose a first task and preview a watercolor prompt](https://raw.githubusercontent.com/Mizifelix/NovelAI-Desk/main/docs/quick-tour.gif)
@@ -97,7 +103,7 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract [`NovelAI-Desk-2.0.107-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.107-public.1).
+2. Download and extract [`NovelAI-Desk-2.0.107-public.2-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.107-public.2).
 3. Run `NovelAI Desk.exe` and configure your own service connections.
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
@@ -105,9 +111,11 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 </details>
 
 <details>
-<summary><strong>2.0.107-public.1 and recent changes</strong></summary>
+<summary><strong>2.0.107-public.2 and recent changes</strong></summary>
 
-## Current release: 2.0.107-public.1
+## Current release: 2.0.107-public.2
+
+Live interface switching now includes the editor, gallery, AI assistant, storyboard tools, reverse studies and the quick tour. Earlier notes below use Chinese control names.
 
 ### December 15, 2026 · Start a new draft and resume unfinished shots
 

@@ -6,6 +6,12 @@
 
 **[下载 Windows 版](https://github.com/Mizifelix/NovelAI-Desk/releases/latest)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
+## 界面语言
+
+顶栏右侧的语言菜单可直接选择 **简体中文、日本語、English**，不用重启。首次使用默认简体中文，重启后沿用上次的选择。语言只影响界面，不会改写画稿、对话、提示词、模型 ID 或生成参数。第三方返回的信息可能仍以原文显示。
+
+初回は簡体字中国語です。画面右上のアカウントボタンの隣にある「简体中文」から **日本語** を選択してください。すぐに切り替わり、次回起動時も設定が維持されます。プロンプトや会話、モデル ID、生成設定は変更されません。外部サービスの応答は原文のまま表示される場合があります。
+
 ## 第一次打开
 
 1. 下载最新版的 `win-x64.zip`，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
@@ -158,7 +164,7 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、合聚 API 自动协
 
 ## 开始使用
 
-1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.107-public.1) 下载 `NovelAI-Desk-2.0.107-public.1-win-x64.zip`。
+1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.107-public.2) 下载 `NovelAI-Desk-2.0.107-public.2-win-x64.zip`。
 2. 解压并运行 `NovelAI Desk.exe`；系统需安装 Microsoft Edge WebView2 运行时。
 3. 连接自己的 NovelAI 账号，导入图片或输入提示词。
 4. 配置 AI 接口与模型，保存常用快捷预设。
@@ -172,11 +178,13 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、合聚 API 自动协
 </details>
 
 <details>
-<summary><strong>2.0.107-public.1 与近期更新</strong></summary>
+<summary><strong>2.0.107-public.2 与近期更新</strong></summary>
 
 此前 2.0.50～2.0.70 的更新包括：AI 自定义技能、零额度全角色识别与三按钮整理、？速览与图库联动缩放、小说生图、全链路过滤，以及任意第三方中转站自动识别模型与协议。详见更新记录。
 
-## 当前版本：2.0.107-public.1
+## 当前版本：2.0.107-public.2
+
+新增三语切换，覆盖编辑、图库、助手、分镜、反推研究与入门引导。下方保留历史更新说明。
 
 ### 2026-12-15 · 换画风、另起画稿与分镜续跑
 
