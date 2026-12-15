@@ -1597,10 +1597,12 @@ console.log(JSON.stringify([results,inputs.map(parseViewInstructionIntent)]));
 
     def test_view_warning_format_and_chat_nonblocking(self):
         script = (SOURCE/'ui/prompt-core.js').read_text(encoding='utf-8')
+        # Load the same source-text reader as the desktop, without starting a browser observer.
+        script += '\nclass MutationObserver {}\n' + (SOURCE/'ui/locale.js').read_text(encoding='utf-8')
         chat = (SOURCE/'ui/chatgpt.js').read_text(encoding='utf-8')
         script += '\nfunction appendChatViewWarning' + chat.split('function appendChatViewWarning',1)[1].split('function chatStatus',1)[0]
         script += """
-const status={textContent:'已填入',title:''};const $=()=>status;
+const status={textContent:'已填入',title:'',childNodes:[]};const $=()=>status;
 const draft={positive:'full body, over-the-shoulder framing, rear view, ruby-red irises, character 2',negative:'back of head only',characters:[]};
 const before=JSON.stringify(draft),items=detectPromptViewConflicts(draft);
 const lines=items.map(formatPromptViewConflict);
