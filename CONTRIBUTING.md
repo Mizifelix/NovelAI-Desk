@@ -1,11 +1,11 @@
 # Contributing to NovelAI Desk · 参与贡献
 
-[中文 README](README.md) · [English README](README.en.md) · [Issues](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+[中文 README](README.md) · [English README](README.en.md) · [日本語 README](README.ja.md) · [Issues](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
-## 先选仓库 / Choose a repository
+## 代码与许可 / Code and licenses
 
-- **桌面端 / Desktop** — 界面、工作区、队列、图库和服务接入在这里反馈。本仓库源码公开，仅限非商业使用。 / Use this repository for the UI, workspaces, queues, gallery and connected services. Its source is available under [PolyForm Noncommercial 1.0.0](LICENSE.md).
-- **Python 组件 / Python utilities** — 提示词解析、元数据读取与模型目录工具在 [Creative Desk Kit](https://github.com/Mizifelix/creative-desk-kit)（MIT）。请勿未经授权跨仓库搬运主程序代码。 / The separate package is MIT-licensed. Do not copy desktop code into it without authorization.
+- **桌面端 / Desktop** — 界面、工作区、队列、图库和服务接入在这里反馈。桌面程序源码公开，仅限非商业使用。 / Use the main issue tracker for the UI, workspaces, queues, gallery and connected services. Its source is available under [PolyForm Noncommercial 1.0.0](LICENSE.md).
+- **Python 组件 / Python utilities** — [开发与测试 / Development and tests](packages/creative-desk-kit/CONTRIBUTING.md) · [MIT](packages/creative-desk-kit/LICENSE)。组件与桌面程序共用此仓库和问题区。未经授权不得把桌面程序源码移入 MIT 目录。 / Both use this repository and issue tracker. Do not move desktop code into the MIT directory without separate authorization.
 
 ## 反馈 / Reports
 
@@ -17,13 +17,14 @@ Include the public version, Windows version, minimal steps and expected result. 
 
 1. Fork the repository and create a branch. Set up Python 3.12 on Windows as in the [build instructions](README.en.md#build). / 在独立分支开发，按构建说明准备环境。
 2. Keep changes focused. Preserve image-specific chats, task ownership, fee confirmations and separation of public data. / 保留每图会话、任务归属、费用确认和公开版数据隔离。
-3. Run the relevant checks. From an activated environment at the repository root, the following command matches the offline checks on pull requests. / 激活环境后，在仓库根目录运行以下离线短测：
+3. Run the relevant checks. With Node.js and Chrome installed, from an activated environment at the repository root, the following command matches the offline checks on pull requests. / 安装 Node.js 和 Chrome，激活环境后，在仓库根目录运行以下离线测试：
 
 ```powershell
 cd source
 python -B -m unittest -v test_app.AppTests.test_png_multicharacter_metadata test_app.AppTests.test_webp_metadata test_app.AppTests.test_stealth_metadata test_app.AppTests.test_no_metadata_is_not_invented test_app.AppTests.test_artist_site_shortcut_keeps_full_ai_reference test_ai_providers.OfflineTests.test_research_codex_declared_model_and_efforts
+python -B -m unittest -v test_send_filter.ViewConflictTests.test_view_warning_format_and_chat_nonblocking test_gallery_ui.GalleryUITests.test_actual_rendering_and_offline_dom
 ```
 
-4. Explain what changed and what was tested. Use synthetic samples only. For changes to user-facing behavior update the Chinese and English instructions. / 说明改动与验证范围，只用测试数据，同步双语说明。
+4. Explain what changed and what was tested. Use synthetic samples only. For changes to user-facing behavior update the Chinese, English and Japanese instructions. / 说明改动与验证范围，只用测试数据，同步中英日三语说明。
 
 Only contribute work you may submit under the project's license. Preserve [copyright notices](COPYRIGHT.md) and [third-party terms](THIRD_PARTY_NOTICES.md). / 请仅提交有权按本项目许可发布的内容，保留版权与第三方声明。

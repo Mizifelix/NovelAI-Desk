@@ -1,6 +1,8 @@
 # NovelAI Desk
 
-[简体中文](README.md) · **English**　|　Windows 10 / 11 x64　|　[Noncommercial license](LICENSE.md)　|　[Checks](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
+[简体中文](README.md) · **English** · [日本語](README.ja.md)
+
+Windows 10 / 11 x64　|　[Noncommercial license](LICENSE.md)　|　[Checks](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
 
 Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
 
@@ -9,8 +11,6 @@ Edit a prompt beside its image, plan a sequence of shots and organize the result
 ## Interface language
 
 Choose **English**, **日本語** or **简体中文** in the top bar next to the account button. The app starts in Simplified Chinese and remembers your choice. Switching languages does not change prompts, conversations, model IDs or generation settings. External messages can appear in their original language.
-
-初回は簡体字中国語です。画面右上のアカウントボタンの隣にある「简体中文」から **日本語** を選択してください。すぐに切り替わり、次回起動時も設定が維持されます。プロンプトや会話、モデル ID、生成設定は変更されません。外部サービスの応答は原文のまま表示される場合があります。
 
 ## First session
 
@@ -26,17 +26,17 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 | Goal | Where to start |
 | --- | --- |
-| Try a style without changing the original | Choose **⋯ 更多 → 带词新建** (copy into a new draft), drop in a reference and choose **只换画风** (style only). |
-| Compare two prompt versions | Switch between **原图提示词** (original) and **AI 编辑版** (AI edit) to see field differences. |
-| Illustrate a story | Use **连续出图** (sequence) or **小说生图** (novel), review shots and confirm costs before generation. |
-| Recover a prompt from a reference | **反推研究** runs one analysis or compares successive trials. Unlimited runs can keep accruing charges after the panel closes. Stop the task explicitly. |
+| Try a style without changing the original | Choose **⋯ More → New from prompts**, drop in a reference and choose **Style only**. |
+| Compare two prompt versions | Switch between **Original prompts** and **AI edit** to see field differences. |
+| Illustrate a story | Use **Sequence** or **Novel**, review shots and confirm costs before generation. |
+| Recover a prompt from a reference | **Reverse** runs one analysis or compares successive trials. Unlimited runs can keep accruing charges after the panel closes. Stop the task explicitly. |
 | Sort the gallery | Browse by folder or character, select a separate naming model and follow each image's lineage. |
 
 ## For developers
 
-Need just the weighted prompt parser, PNG/WebP generation metadata reader or Codex CLI model adapter? Use **[Creative Desk Kit · MIT](https://github.com/Mizifelix/creative-desk-kit)** without installing the desktop app.
+Install the [Python utilities](packages/creative-desk-kit/README.md) from this repository to parse weighted prompts, read PNG/WebP metadata or check Codex model capabilities without installing the desktop app.
 
-**Licenses are separate.** MIT applies to the toolkit only. This desktop application, its UI and workflows remain under [PolyForm Noncommercial 1.0.0](LICENSE.md). Commercial use of the desktop application is not permitted. [Contribute](https://github.com/Mizifelix/NovelAI-Desk/blob/main/CONTRIBUTING.md) · [Build](#build)
+Only the [Python utilities directory](packages/creative-desk-kit/LICENSE) uses the MIT license. The desktop app, UI and workflows remain under [PolyForm Noncommercial 1.0.0](LICENSE.md). Commercial use of the desktop app is not permitted. [Contribute](CONTRIBUTING.md) · [Build](#build)
 
 <details>
 <summary><strong>Detailed workflows and controls</strong></summary>

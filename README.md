@@ -1,6 +1,8 @@
 # NovelAI Desk
 
-**简体中文** · [English](README.en.md)　|　Windows 10 / 11 x64　|　[非商业许可](LICENSE.md)　|　[自动检查](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
+**简体中文** · [English](README.en.md) · [日本語](README.ja.md)
+
+Windows 10 / 11 x64　|　[非商业许可](LICENSE.md)　|　[自动检查](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
 
 在同一个窗口里查看图片、改提示词、排分镜和整理图库。每张图保留自己的原稿、AI 编辑版和对话，切换图片不打断已提交的任务。
 
@@ -9,8 +11,6 @@
 ## 界面语言
 
 顶栏右侧的语言菜单可直接选择 **简体中文、日本語、English**，不用重启。首次使用默认简体中文，重启后沿用上次的选择。语言只影响界面，不会改写画稿、对话、提示词、模型 ID 或生成参数。第三方返回的信息可能仍以原文显示。
-
-初回は簡体字中国語です。画面右上のアカウントボタンの隣にある「简体中文」から **日本語** を選択してください。すぐに切り替わり、次回起動時も設定が維持されます。プロンプトや会話、モデル ID、生成設定は変更されません。外部サービスの応答は原文のまま表示される場合があります。
 
 ## 第一次打开
 
@@ -34,9 +34,9 @@
 
 ## 给开发者
 
-如果只需要解析提示词、读取 PNG/WebP 元数据或根据模型目录校验 Codex 档位，请使用 **[Creative Desk Kit · MIT](https://github.com/Mizifelix/creative-desk-kit/blob/main/README.zh-CN.md)**。三个模块都能独立导入，不用安装本工作台。
+[Python 组件](packages/creative-desk-kit/README.zh-CN.md) 随本仓库一起维护。只需解析加权提示词、读取 PNG/WebP 元数据或检查 Codex 模型能力时，可以单独安装组件，无需安装桌面程序。
 
-**许可分开计算。** MIT 只覆盖独立工具库。这里的桌面程序、界面及工作流仍受 [PolyForm Noncommercial 1.0.0](LICENSE.md) 约束，不允许商用。[参与贡献](https://github.com/Mizifelix/NovelAI-Desk/blob/main/CONTRIBUTING.md) · [构建说明](#源码运行与构建)
+只有 [Python 组件目录](packages/creative-desk-kit/LICENSE) 采用 MIT 许可。桌面程序、界面及工作流仍受 [PolyForm Noncommercial 1.0.0](LICENSE.md) 约束，不允许商用。[参与贡献](CONTRIBUTING.md) · [构建说明](#源码运行与构建)
 
 <details>
 <summary><strong>功能详解与操作入口</strong></summary>

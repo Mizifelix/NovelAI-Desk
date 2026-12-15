@@ -11,9 +11,15 @@ import zipfile
 
 from PyInstaller.archive.readers import CArchiveReader
 
-ROOT_FILES = ('.gitattributes', '.gitignore', 'COPYRIGHT.md', 'LICENSE.md', 'CHANGELOG.md', 'README.md', 'README.en.md', 'THIRD_PARTY_NOTICES.md')
+ROOT_FILES = ('.gitattributes', '.gitignore', 'COPYRIGHT.md', 'LICENSE.md', 'CHANGELOG.md', 'README.md', 'README.en.md', 'README.ja.md', 'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md')
 BUILD_FILES = ('.github/workflows/release.yml', 'tools/package_release.py')
 DOCUMENTS = ('docs/GETTING_STARTED.md', 'docs/PRIVACY.md', 'docs/RELEASE_NOTES.md', 'docs/FEATURE_GUIDE.md')
+KIT_FILES = (
+    'LICENSE', 'README.md', 'README.zh-CN.md', 'README.ja.md', 'CONTRIBUTING.md', 'pyproject.toml',
+    'src/creative_desk_kit/__init__.py', 'src/creative_desk_kit/codex.py',
+    'src/creative_desk_kit/metadata.py', 'src/creative_desk_kit/prompts.py',
+    'examples/offline.py', 'test_prompts.py', 'test_metadata.py', 'test_codex.py',
+)
 REQUIREMENTS = ('requirements-build.txt', 'requirements-ai.txt', 'requirements-prompt-tokens.txt')
 
 
@@ -30,6 +36,9 @@ def version_from_source(source):
 def public_files(root):
     source = root / 'source'
     files = {name: root / name for name in ROOT_FILES + BUILD_FILES + DOCUMENTS}
+    for name in KIT_FILES:
+        path = 'packages/creative-desk-kit/' + name
+        files[path] = root / path
     files.update({'source/' + name: source / name for name in REQUIREMENTS})
     for directory, extensions in [('source', {'.py', '.js'}), ('source/ui', {'.js', '.css', '.html'})]:
         base = root / directory
