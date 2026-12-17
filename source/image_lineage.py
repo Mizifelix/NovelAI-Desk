@@ -76,15 +76,14 @@ def capture_parent(store, image_id):
 
 
 def record_generated(store, image_id, parent_id):
-    # Called only for a newly archived image, under the archive's store lock.
-    if parent_id is None:
-        return
+    # Compute under Store.lock; archive commits the mapping with the row and PNG.
     parents = store.get(KEY, {})
-    # Content IDs are reused on reimport; keep their known ancestry instead of creating a cycle.
-    if image_id in parents or image_id in parents.values():
-        return
-    parents[image_id] = parent_id
-    store.put(KEY, parents)
+    if parent_id is not None:
+        if not isinstance(parent_id, str) or not parent_id or image_id == parent_id:
+            raise ValueError('来源图片标识无效')
+        if image_id not in parents and image_id not in parents.values():
+            parents[image_id] = parent_id
+    return parents
 
 
 def changed_parents(store, ids, parent_id):
@@ -108,10 +107,7 @@ def changed_parents(store, ids, parent_id):
 
 
 def set_parent(store, ids, parent_id):
-    with store.lock:
-        parents = changed_parents(store, ids, parent_id)
-        store.put(KEY, parents)
-        return catalog(store)
+    return save_settings(store, ids, parent_id, None)
 
 
 def save_settings(store, ids, parent_id, name):
@@ -127,9 +123,11 @@ def save_settings(store, ids, parent_id, name):
                 labels[ids[0]] = name
             else:
                 labels.pop(ids[0], None)
-        with closing(sqlite3.connect(store.db)) as conn, conn:
+        with store.png_changes() as undo, closing(sqlite3.connect(store.db)) as conn, conn:
             conn.executemany('INSERT OR REPLACE INTO state VALUES (?,?)',
                              [(KEY, json.dumps(parents, ensure_ascii=False)),
                               (LABEL_KEY, json.dumps(labels, ensure_ascii=False))])
             conn.execute('UPDATE gallery_versions SET gallery=gallery+1, lineage=lineage+1')
+            for iid in ids:
+                store.sync_png(conn, undo, iid)
         return catalog(store)

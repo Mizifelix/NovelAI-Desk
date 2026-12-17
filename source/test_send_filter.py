@@ -238,7 +238,7 @@ class SendFilterTests(unittest.TestCase):
         card['adopt'] = dict(positive=[],negative=[])
         self.assertEqual(reference_protection(reference_attachments([card],6),[card],rules),[])
         card['purpose'] = 'full'
-        for target in (None, True, 0, 7):
+        for target in (True, 0, 7):
             with self.assertRaisesRegex(ValueError,'唯一'):
                 reference_attachments([dict(card,targets=[target])],6)
         with self.assertRaisesRegex(ValueError,'字段选择'):
@@ -247,6 +247,16 @@ class SendFilterTests(unittest.TestCase):
             reference_attachments([card]*9,6)
         with self.assertRaisesRegex(ValueError,'同一角色'):
             reference_attachments([dict(card, targets=[1])]*2,6)
+        for invalid in (None, [], 'replace', ['invalid'], [None], ['action_only', 'replace']):
+            with self.subTest(modes=invalid), self.assertRaisesRegex(ValueError, '角色模式'):
+                reference_attachments([dict(card, targets=[1], target_modes=invalid)], 6)
+        legacy = dict(card, targets=[1])
+        replace = dict(legacy, target_modes=['replace'])
+        self.assertEqual(reference_protection(reference_attachments([legacy], 6), [legacy], rules),
+                         reference_protection(reference_attachments([replace], 6), [replace], rules))
+        action = dict(legacy, target_modes=['action_only'])
+        self.assertEqual(reference_protection(reference_attachments([action], 6), [action], settings(enabled=False)),
+                         [dict(target_id=1, target_mode='action_only', positive='', negative='')])
 
     def test_partial_reference_masks_are_authoritative_before_filtering(self):
         from ai_attachments import reference_attachments
@@ -359,7 +369,7 @@ class SendFilterTests(unittest.TestCase):
                                                 send_filter=settings(enabled=False), skills=[])
                             self.assertEqual(captured[-1].count(REPLACE_CLEAN_INSTRUCTIONS), int(enabled))
                             self.assertEqual(captured[-1].count(VIEWPOINT_PROTOCOL_INSTRUCTIONS), 1)
-                            for marker in ('画风层整块覆写', '严禁降权或顺带保留哪怕一个旧画师标签',
+                            for marker in ('画风层整块覆写', '不以降权混留旧画师',
                                            '仅抽取参考的“画风壳”', '完整保留当前图主体与角色设定',
                                            '以新画风权重配方为基准', '全稿权重密度与写法习惯',
                                            '压平旧稿渲染长句', '正负面画风互斥清洗'):
@@ -953,7 +963,10 @@ class SendFilterTests(unittest.TestCase):
         from chatgpt_client import parse_prompt_reply
         context=role_context()
         for i,c in enumerate(context['characters']):c['name']=f'角色 {i+1}'
-        cases=[[(1,'角色 1'),(2,'角色 3')],[(1,'角色 1'),(2,'角色 3'),(3,'狂三')],[(3,'狂三')],[(1,'人物 1'),(2,'Role 2'),(3,'狂三')]]
+        cases=[[(1,'角色 1'),(2,'角色 3')],[(1,'角色 1'),(2,'角色 3'),(3,'狂三')],[(3,'狂三')],[(1,'人物 1'),(2,'Role 2'),(3,'狂三')],
+               [(3,'角色 3'),(1,'角色 1'),(2,'角色 2'),(8,'新增甲'),(5,'新增乙')],
+               [(None,'角色 1'),(None,'人物 1'),(None,'角色 1')],[(1,'同名'),(1,'同名'),(3,'新名')],
+               [(None,''),('1','人物 1'),('3','新名')],[(0,'甲'),(1,'乙'),(2,'丙')]]
         source=(SOURCE/'ui/app.js').read_text(encoding='utf-8')
         script=source[source.index('function replyCharacterName'):source.index('function restoreOutboundResult')]
         script+="\nconst x=JSON.parse(require('fs').readFileSync(0,'utf8'));const out=mapOutboundCharacters(x.roles,x.owners);out.forEach(c=>{if(c.source_index!==null)c.name=replyCharacterName(c.name,x.owners[c.source_index].name);});renumberCharacterNames(out);console.log(JSON.stringify(out.map(({id,name,source_index})=>({id,name,source_index}))));"
@@ -965,6 +978,29 @@ class SendFilterTests(unittest.TestCase):
                 result=run_node(script,input=json.dumps({'roles':data,'owners':context['characters']}),capture_output=True,text=True,encoding='utf-8',timeout=30)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(json.loads(result.stdout),expected)
+
+    def test_reply_slots_reserve_names_ids_and_isolate_cores(self):
+        from chatgpt_client import parse_prompt_reply
+        from ai_runtime import AIReplyError
+        context = role_context()
+        context['characters'][1]['core']['positive_locked'] = False
+        roles = [dict(id=1, name='殇', positive='third', core={'positive':'ignored'}),
+                 dict(name='新面孔', positive=['second','blue coat'], core={'positive':'red hair'}),
+                 dict(id=3, name='芙宁娜', positive='first')]
+        result = parse_prompt_reply({'result': {'characterPrompts': roles}}, context)
+        self.assertEqual([(c['source_index'], c['name'], c['positive'], c['core']['positive'])
+                          for c in result['characters']], [(0,'芙宁娜','first',None),
+                          (1,'新面孔','second, blue coat','red hair'), (2,'殇','third',None)])
+        for names in (('角色 1','角色 1','人物 1'), ('同名','同名','同名'), (None,None,None)):
+            rows = [dict(name=n,positive=str(i)) for i,n in enumerate(names)]
+            out = parse_prompt_reply({'characters':rows}, context)['characters']
+            self.assertEqual([(c['source_index'],c['positive']) for c in out],[(0,'0'),(1,'1'),(2,'2')])
+        out = parse_prompt_reply({'positive':'moonlight'}, context)['characters']
+        self.assertEqual([c['positive'] for c in out], [c['positive'] for c in context['characters']])
+        with self.assertRaises(AIReplyError):
+            parse_prompt_reply({'status':'ok','message':'done'}, context)
+        with self.assertRaises(AIReplyError):
+            parse_prompt_reply({'positive':'','negative':'','characters':[]}, context)
 
     def test_deleted_core_does_not_count_as_surviving_prompt_text(self):
         from chatgpt_client import parse_prompt_reply, prompt_result_has_text
@@ -980,7 +1016,7 @@ class SendFilterTests(unittest.TestCase):
         result=parse_prompt_reply({**owner('',''), 'characters':[]},context)
         self.assertEqual(result['characters'],[])
 
-    def test_story_deletions_and_duplicate_sources_are_rejected(self):
+    def test_story_deletions_rejected_and_duplicate_aliases_use_distinct_ids(self):
         from chatgpt_client import parse_prompt_reply
         context = role_context(); filtered=filter_outbound_context(context,role_settings())
         for keep in ([0,2],[1],[]):
@@ -988,8 +1024,11 @@ class SendFilterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'分镜中请先通过管理角色添加人物'):
                 parse_prompt_reply({**owner('scene',''),'characters':changes},{**filtered,'story':{}},original_context=context)
         changes=[{'id':1,'name':'角色 2',**owner('wave','')},{'id':2,'name':'角色 2',**owner('wave','')}]
-        with self.assertRaisesRegex(ValueError,'对应重复'):
-            parse_prompt_reply({**owner('scene',''),'characters':changes},filtered,original_context=context)
+        result=parse_prompt_reply({**owner('scene',''),'characters':changes},filtered,original_context=context)
+        self.assertEqual([c['source_index'] for c in result['characters']], [0,1])
+        with self.assertRaisesRegex(ValueError,'分镜'):
+            parse_prompt_reply({'characters':changes+[dict(id=5, name='新增', **owner('pose',''))]},
+                               {**filtered,'story':{}},original_context=context)
 
     def test_delete_and_add_roles_keep_source_mapping_and_limits(self):
         from chatgpt_client import parse_prompt_reply
@@ -998,8 +1037,10 @@ class SendFilterTests(unittest.TestCase):
         result=parse_prompt_reply({**owner('scene',''),'characters':changes},filtered,original_context=context)
         self.assertEqual([(c['id'],c['name'],c['source_index']) for c in result['characters']],[(1,'殇',2),(2,'New role',None)])
         changes[1]['id']=5
-        with self.assertRaisesRegex(ValueError,'新增人物编号不连续'):
-            parse_prompt_reply({**owner('scene',''),'characters':changes},filtered)
+        changes.append(dict(id=4,name='Another',**owner('stand','')))
+        added=parse_prompt_reply({**owner('scene',''),'characters':changes},filtered)['characters']
+        self.assertEqual([(c['id'],c['name'],c['source_index']) for c in added],
+                         [(1,'角色 1',2),(2,'New role',None),(3,'Another',None)])
         changes[1]['id']=4
         with self.assertRaisesRegex(ValueError,'数量限制'):
             parse_prompt_reply({**owner('scene',''),'characters':changes},{**filtered,'character_limit':1})
@@ -1017,7 +1058,7 @@ class SendFilterTests(unittest.TestCase):
         self.assertIn('private body 2',restored['characters'][0]['positive'])
         self.assertNotIn('private body 1',restored['characters'][0]['positive'])
 
-    def test_mapped_reference_rejects_ambiguous_positional_guesses_only_for_current_cards(self):
+    def test_mapped_reference_accepts_complete_positional_roles_and_single_bound_target(self):
         from chatgpt_client import parse_prompt_reply
         from ai_attachments import reference_attachments
         context=role_context()
@@ -1029,8 +1070,10 @@ class SendFilterTests(unittest.TestCase):
         files=reference_attachments([card],6)
         value=dict(positive='scene',negative='',characters=[dict(name=name,**owner('pose','')) for name in ('角色 1','同名','同名')])
         self.assertEqual(len(parse_prompt_reply(value,filtered,original_context=context)['characters']),3)
-        with self.assertRaisesRegex(ValueError,'无法确认引用角色对应'):
-            parse_prompt_reply(value,filtered,original_context=context,attachments=files)
+        roles=parse_prompt_reply(value,filtered,original_context=context,attachments=files)['characters']
+        self.assertEqual([c['source_index'] for c in roles],[0,1,2])
+        single=parse_prompt_reply({'characters':[{'positive':'wave'}]},filtered,original_context=context,attachments=files)
+        self.assertEqual(single['characters'][0]['source_index'],2)
         value['characters'][1]['name']='角色 2'
         value['characters'][2]['name']='角色 3'
         result=parse_prompt_reply(value,filtered,original_context=context,attachments=files)
@@ -1943,6 +1986,66 @@ console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0,'utf8')).map(
         script+=chat[chat.index('async function applyPendingChatResult('):chat.index('async function openChatInstructions(')]+'\n'
         return app,chat,script
 
+    def test_full_reference_snapshot_and_action_only_locked_role(self):
+        _, _, script = self.chat_planner_script()
+        ui = (SOURCE/'ui/ai-integrations.js').read_text(encoding='utf-8')
+        script += ui[ui.index('function referenceTarget('):ui.index('function renderReferenceChoices(')]
+        script += r"""
+const assert=require('node:assert/strict');
+const local=ensurePromptCores({model:'nai-diffusion-4-5-full',positive:'sky',negative:'',
+  characters:['A','B'].map(name=>newPromptCharacter(name))});
+const original=local.characters[1];
+original.core={positive:'black hair, blue eyes',negative:'glasses',positive_locked:true,negative_locked:false};
+original.positive='braid, stand';
+const targets=[2,1,3].map(id=>referenceTarget(local.characters,id));
+const card={purpose:'full',targets,excluded:[false,true,false],
+  prompt:{positive:'',negative:'',characters:['C','Hidden','D'].map(name=>({name,positive:name+' pose',negative:''}))},
+  selection:{artist:true,positive:true,negative:true,characters:[
+    {positive:true,negative:false},{positive:true,negative:true},{positive:true,negative:true}]}};
+const snapshot=(text='')=>referenceSnapshot(card,{character_limit:6,story:null},local,{enabled:false},text);
+const sent=snapshot();
+assert.deepEqual(sent.targets,[2,null,3]);
+assert.deepEqual(sent.target_modes,['action_only',null,'replace']);
+assert.equal(snapshot('将角色 2 替换成画师串里的角色').target_modes[0],'replace');
+assert.equal(snapshot('不换角色，只换动作').target_modes[0],'action_only');
+assert.equal(snapshot('把角色 2 改成侧坐').target_modes[0],'action_only');
+const unmapped=referenceSnapshot({...card,targets:[]},{character_limit:6,story:null},local,{enabled:false},'直接新增角色');
+assert.deepEqual(unmapped.targets,[null,null,null]);
+assert.deepEqual(unmapped.target_modes,[null,null,null]);
+assert.equal(unmapped.characters[0].positive,'C pose');
+const gaps={...card,targets:[referenceTarget(local.characters,6),null,referenceTarget(local.characters,4)]};
+assert.deepEqual(referenceSnapshots([gaps],{character_limit:6,story:null},local,{enabled:false},'新增角色')[0].targets,[4,null,3]);
+assert.equal(gaps.targets[0].id,6);
+assert.deepEqual(sent.selection.characters[0],{positive:true,negative:false});
+assert.deepEqual(sent.selection.characters[1],{positive:false,negative:false});
+assert(!JSON.stringify(sent).includes('Hidden'));
+card.excluded[1]=false;
+delete targets[1].mode; // pre-upgrade card
+assert.deepEqual(snapshot().target_modes,['action_only','replace','replace']);
+assert.equal(snapshot().characters[1].name,'Hidden');
+assert.deepEqual(sent.targets,[2,null,3]);
+const prior=clone(local),settings={enabled:true,minor_protection:false,scene_positive:'',scene_negative:'',
+  character_positive:'braid',character_negative:''};
+const reply={positive:'sky',negative:'',characters:[
+  {id:1,source_index:1,name:'C',positive:'wave',negative:'frown',core:{positive:'red hair',negative:'hat'}}]};
+const plan=(mode,enabled,output=reply)=>planChatReplacement(output,local,null,settings,
+  {...local,referenceProtection:[{target_id:2,target_mode:mode,positive:'red hair',negative:'hat'}]},enabled,'');
+for(const enabled of [true,false]){
+  const [role]=plan('action_only',enabled).draft.characters;
+  assert.equal(role.name,'B');assert.equal(role.core_id,original.core_id);
+  assert.deepEqual(role.core,original.core);
+  assert.equal(role.positive,'braid, wave');assert.equal(role.negative,'frown');
+}
+assert.throws(()=>plan('replace',true),/已锁定的角色 2/);
+assert.throws(()=>plan('action_only',true,{...reply,characters:[]}),/唯一对应/);
+assert.deepEqual(local,prior);
+original.core.positive_locked=false;
+const [replaced]=plan('replace',true).draft.characters;
+assert.equal(replaced.name,'C');assert.match(replaced.positive,/red hair/);
+"""
+        result = run_node(script, capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_reference_planner_weights_confirmed_targets_locks_and_budget(self):
         app,_,script=self.chat_planner_script()
         script+=app[app.index('async function applyChatTargetPlan('):app.index('async function applyChatTargetResult(')]+'\n'
@@ -1986,19 +2089,27 @@ assert.throws(()=>plan([style],fixed),/锁定/);
 fixed.core.negative='';fixed.core.positive_locked=true;fixed.core.positive='artist:other';
 assert.throws(()=>plan([style],fixed),/冲突/);
 fixed.core.positive='2::artist:c::';assert.throws(()=>plan([style],fixed),/原权重/);
-fixed.core.positive='full body';assert.throws(()=>plan([],fixed,reply,'改成特写'),/视角要求与锁定/);
+fixed.core.positive='full body';
+const partial=plan([],fixed,reply,'改成特写');
+assert(partial.viewCleanup.skippedLocked);
+assert.equal(partial.draft.core.positive,'full body');
+assert(!partial.draft.positive.includes('full body'));
+assert.match(partial.draft.positive,/close-up/);
 const block=clone(local);block.characters[1].prompt_chunks.negative.push({enabled:true,locked:true,text:'cape'});
 assert.throws(()=>plan([role],block),/锁定/);
 const many={...reply,characters:Array(7).fill(reply.characters[0])};
 assert.throws(()=>plan([style],local,many),/超过当前模型/);
 assert.deepEqual([local,reply],snapshots);
-let draft=clone(local),workflowActive=false,checkpoints=0;
+let draft=clone(local),workflowActive=false,checkpoints=0,activeCharacter=0,sourceIds={},saveChain=Promise.resolve();
 const advancedPromptsActive=()=>true,chatEditorStamp=()=> 'stamp',checkpoint=async()=>{checkpoints++;},
-  api={ai_validate_prompt_budget:async()=>({over_limit:true,message:'Token 超限'})};
+  renderDraft=()=>{},renderPresets=()=>{},flush=async()=>{},appendChatViewWarning=()=>{},
+  applyImagePromptVersion=async()=>true,rememberAIAppliedTarget=async()=>{},
+  api={ai_validate_prompt_budget:()=>assert.fail('填入不应触发预算校验')};
 (async()=>{
-  await assert.rejects(()=>applyChatResult(reply,'stamp',settings,{...local,referenceProtection:[style]},'换此画风'),/超限.*未填入/);
-  await assert.rejects(()=>applyChatTargetPlan({kind:'image'},filled),/超限.*未填入/);
-  assert.equal(checkpoints,0);assert.deepEqual(draft,local);
+  const long={...reply,positive:'garden, '.repeat(2000)+reply.positive};
+  assert(await applyChatResult(long,'stamp',settings,{...local,referenceProtection:[style]},'换此画风'));
+  assert(await applyChatTargetPlan({kind:'image'},filled));
+  assert.equal(checkpoints,1);assert.match(draft.positive,/1.2::artist:c::/);
   console.log('reference fill: OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """

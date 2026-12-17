@@ -61,6 +61,35 @@
   let folderSwitch=0;
   const capsule=name=>[...$('galleryRecentFilters').querySelectorAll('[data-folder]')].find(node=>JSON.parse(node.dataset.folder)===name);
   const moveButton=name=>[...$('moveFolderMatches').querySelectorAll('button')].find(node=>JSON.parse(node.dataset.moveFolder)===name);
+  const contextAt=node=>{
+    const event=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:innerWidth-1,clientY:innerHeight-1});
+    node.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const folderMenu=node=>{
+    const handled=contextAt(node);
+    const menu=$('galleryFolderMenu'),rect=menu.getBoundingClientRect();
+    ok(menu.parentElement===(node.closest('dialog[open],#galleryBrowseDialog')||document.body),'menu stays in active layer');
+    ok(handled&&menu.matches(':popover-open')&&rect.width>0&&rect.left>=0&&rect.top>=0&&
+      rect.right<=innerWidth&&rect.bottom<=innerHeight,'folder menu inside viewport: '+(node.id||node.className));
+  };
+  const openFolderAt=(node,path)=>{
+    const before=countCalls('open'),browse=countCalls('browse');
+    folderMenu(node);
+    ok($('locateFolderImage').hidden&&$('openFolderLocation').textContent==='打开所在文件夹','folder-only actions: '+path);
+    $('openFolderLocation').click();
+    ok(countCalls('open')===before+1&&calls.findLast(c=>c[0]==='open')[1]===path&&countCalls('browse')===browse&&
+      !$('galleryFolderMenu').matches(':popover-open'),'open without browsing: '+path);
+  };
+  const locateAt=async(node,id)=>{
+    const before=countCalls('locate'),active=selected?.id;
+    folderMenu(node);
+    const button=$('locateFolderImage');
+    ok(button.checkVisibility()&&!button.disabled&&button.textContent==='打开所在文件夹并选中图片','locate available: '+id);
+    button.click();await Promise.resolve();
+    ok(countCalls('locate')===before+1&&calls.findLast(c=>c[0]==='locate')[1]===id&&
+      selected?.id===active&&!$('galleryFolderMenu').matches(':popover-open'),'locate displayed image without switching: '+id);
+  };
   const dragStart=id=>{
     const node=imageButton(id),transfer=new DataTransfer();
     node.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:transfer}));
@@ -161,6 +190,12 @@
       },
       delete_folder:async name=>api.merge_folders(name,''),
       open_folder:async name=>calls.push(['open',name]),
+      locate_image:async id=>calls.push(['locate',id]),
+      image_folder:async id=>allImages.find(im=>im.id===id).folder,
+      cleanup_redundant_image_sidecars:async()=>{
+        calls.push(['cleanup-json']);
+        return {checked:3,rewritten:1,removed:2,bytes_freed:900,skipped:1,errors:['内容不一致'],ids:['a']};
+      },
       ai_quick_tools:async()=>({instructions:[],presets:[],default_preset:null}),
       ai_skills:async()=>{calls.push(['ai-skills']);return {items:skillItems.map(x=>({...x})),enabled:[...skillEnabled]};},
       save_ai_skills:async enabled=>{calls.push(['save-ai-skills',[...enabled]]);skillEnabled=[...enabled];return {items:skillItems.map(x=>({...x})),enabled:[...skillEnabled]};},
@@ -220,14 +255,83 @@
     galleryFolderPreferences={pinned:[],sort:'count',stay:true};galleryRecentFilters=[];recentMoveTargets=[];renderFolderCapsules();
     ok($('galleryRecentFilters').hidden,'capsule strip hidden when no pinned or recent items');
     galleryFolderPreferences={pinned:['甲'],sort:'count',stay:true};renderFolderCapsules();
+    openFolderAt(folderChip(null),'');openFolderAt(folderChip(''),'');openFolderAt(folderChip('甲'),'甲');
+    openFolderAt(capsule('甲'),'甲');openFolderAt($('galleryFolderBrowse'),'');openFolderAt($('previewFolderBtn'),'甲');
+    openFolderAt(folderJump('c'),'乙');
+    openFolderAt($('gallery'),'');openFolderAt($('archiveFolder'),'甲');
+    await locateAt(imageButton('c').querySelector('img'),'c');
+    await locateAt(imageButton('b').closest('.thumb-item'),'b');
+    await locateAt($('mainImage'),'a');await locateAt($('imageStage'),'a');
+    {
+      const menu=$('galleryFolderMenu'),label=$('galleryFolderTarget'),open=$('openFolderLocation');
+      const locate=api.locate_image;
+      api.locate_image=async()=>{throw Error('原图不存在，无法定位文件');};
+      folderMenu(imageButton('c'));$('locateFolderImage').click();await Promise.resolve();
+      ok(menu.matches(':popover-open')&&label.textContent==='所属文件夹 · 乙'&&$('galleryFolderNotice').textContent.includes('原图不存在')&&
+        menu.getBoundingClientRect().bottom<=innerHeight,'missing file leaves the correct directory available');
+      open.click();ok(equal(calls.at(-1),['open','乙']),'secondary action opens the image folder, not the current filter');
+      api.locate_image=locate;
+      const saved=selected;selected={folder:''};
+      folderMenu($('mainImage'));
+      ok(label.textContent==='图库根目录 · images'&&$('locateFolderImage').disabled&&!open.disabled,'folder only, missing image ID');
+      open.click();ok(equal(calls.at(-1),['open','']),'root folder is not an unknown folder');
+      selected=saved;
+      const fields=document.createElement('div');
+      fields.innerHTML='<input><textarea></textarea><div contenteditable><span></span></div>';
+      $('gallery').append(fields);
+      for(const field of fields.querySelectorAll('input,textarea,span'))ok(!contextAt(field)&&!menu.matches(':popover-open'),'native editing menu: '+field.tagName);
+      fields.remove();
+      const tabs=document.createElement('div');tabs.id='v2WorkspaceTabs';document.body.append(tabs);
+      const tab=createV2WorkspaceTab('outside'),lookup=api.image_folder,late=Promise.withResolvers();
+      api.image_folder=()=>late.promise;
+      folderMenu(tab.label);ok(open.disabled,'unknown folder never opens root');
+      folderMenu(folderChip('甲'));late.resolve('过期');await tick();
+      ok(label.textContent==='甲'&&$('locateFolderImage').hidden,'late folder lookup does not retarget next menu');
+      api.image_folder=async id=>id==='outside'?'甲/分镜':'';
+      folderMenu(tab.label);await Promise.resolve();open.click();
+      ok(equal(calls.at(-1),['open','甲/分镜']),'task outside current page resolves its own subfolder');
+      api.image_folder=lookup;v2WorkspaceNodes.delete('outside');tabs.remove();
+      workflow=clone(window.__newDraftCase.project);workflowActive=true;
+      const first=workflow.scenes[0];first.image_id='c';
+      workflow.scenes.push({...first,id:'next',image_id:'b'});workflow.active='next';
+      await refreshWorkflowPreviews(true);
+      openFolderAt($('workflowFolder'),workflow.folder);
+      await locateAt($('previousImage'),'c');
+      workflow=null;workflowActive=false;
+    }
+    for(const [event,node] of [[new Event('scroll'),$('gallery')],[new WheelEvent('wheel'),$('imageStage')],[new Event('resize'),window],[new MouseEvent('click',{bubbles:true}),document.body]]){
+      folderMenu(folderChip('甲'));node.dispatchEvent(event);
+      ok(!$('galleryFolderMenu').matches(':popover-open'),'dismiss folder menu on '+event.type);
+    }
+    folderMenu($('previewFolderBtn'));selected=allImages[2];syncPreviewFolder();
+    ok(!$('galleryFolderMenu').matches(':popover-open'),'image switch dismisses folder menu');
+    selected=allImages[0];syncPreviewFolder();
+    {
+      const one=new File(['png'],'one.png'),json=new File(['{}'],'ONE.JSON');
+      const [pair]=droppedGalleryImages([json,one]);
+      ok(pair.file===one&&pair.sidecar===json&&!droppedGalleryImages([one])[0].sidecar,'pair explicit same-name JSON only');
+      for(const files of [[json],[one,one,json],[one,json,json]]){
+        let rejected=false;
+        try{droppedGalleryImages(files);}catch(error){rejected=error.message.includes('无法唯一匹配');}
+        ok(rejected,'reject ambiguous or orphan JSON before importing');
+      }
+    }
     openGalleryBrowse('folder');
     ok(!$('galleryBrowseList').querySelector('.folder-row-actions')&&$('galleryFolderTools').hidden,'default browser has zero management controls');
     ok(getComputedStyle($('galleryBrowseList')).gridTemplateColumns.split(' ').length===2,'default folder browser compact two columns');
     ok($('galleryBrowseList').textContent.includes('0 张 · 空'),'empty folders identified without noise');
+    openFolderAt($('galleryBrowseList').firstChild.firstChild,'');
+    folderMenu($('galleryBrowseList').firstChild);escapeDelete();
+    ok(!$('galleryFolderMenu').matches(':popover-open')&&$('galleryBrowseDialog').open,'first Escape dismisses only folder menu');
     $('galleryBrowseManage').click();
     ok(galleryBrowseManaging&&$('galleryBrowseManage').textContent==='完成'&&!$('galleryFolderTools').hidden,'management explicitly enabled');
     ok($('galleryBrowseList').querySelector('.folder-row-actions').textContent.includes('设为存入目录'),'management keeps inline archive/open actions');
     ok(['置顶','重命名','合并到…','删除分类'].every(label=>$('galleryBrowseList').textContent.includes(label)),'all folder management capabilities retained');
+    openFolderAt($('galleryBrowseList').querySelector('.folder-row-actions'),'');
+    ok(countCalls('cleanup-json')===0,'opening management never cleans files');
+    await $('cleanupImageSidecars').onclick();
+    ok(countCalls('cleanup-json')===1&&!folderOperationBusy&&calls.some(c=>c[0]==='toast'&&c[1].includes('补写 PNG 1 张')&&
+      c[1].includes('900 字节')&&c[1].includes('内容不一致')),'cleanup reports verified counts and skipped reason');
     $('galleryFolderSort').value='name';await $('galleryFolderSort').onchange();
     ok(galleryFolderPreferences.sort==='name'&&countCalls('prefs')>0,'sort preference still persisted');
     $('galleryBrowseManage').click();
@@ -246,6 +350,8 @@
     ok($('moveDialog').open&&$('moveDialog').querySelectorAll('input').length===1&&!$('moveDialog').querySelector('select,input[type="checkbox"]'),'one-input move dialog');
     ok($('moveFolderMatches').querySelectorAll('button').length===folderNames.length,'all folders available, not truncated to first eight');
     ok(getComputedStyle($('moveFolderMatches')).gridTemplateColumns.split(' ').length===2,'move target grid uses two columns');
+    openFolderAt(moveButton('乙').firstChild,'乙');
+    ok($('moveDialog').open&&!countCalls('move'),'move dialog right-click never moves the photo');
     const browseCount=countCalls('browse');moveButton('乙').click();await settle();
     ok(!$('moveDialog').open&&allImages[0].folder==='乙','single click moves and closes without confirmation');
     ok(galleryFolder===null&&countCalls('browse')===browseCount&&calls.filter(c=>c[0]==='move').at(-1)[3]===true,'numbering always on and no view jump despite legacy stay=false');
@@ -411,6 +517,7 @@
     ok(equal(calls.at(-1),['subfolder',false]),'subfolder switch can persist legacy mode');
     openGalleryBrowse('folder');
     const childRow=[...$('galleryBrowseList').querySelectorAll('[data-value]')].find(n=>JSON.parse(n.dataset.value)==='角色1/变种');
+    openFolderAt(childRow.querySelector('span'),'角色1/变种');
     ok(childRow.textContent.includes('└')&&childRow.querySelector('span').title==='角色1 / 变种','browser shows hierarchy with full path title');
     for(const query of ['角色1','变种','角色1/变种']){
       $('galleryBrowseSearch').value=query;$('galleryBrowseSearch').oninput();
@@ -610,6 +717,17 @@
     api.artist_style_import_to_gallery=async (sid,folder=null)=>{artistImports.push({sid,folder});return {id:'a',title:'星夜收藏',folder:folder||'',existed:false};};
     api.load_image_draft=async ()=>ensurePromptCores({model:'nai-diffusion-5-full',positive:'artist:star',negative:'lowres',characters:[]});
     bindArtistStyles();await loadArtistStyles(false);showArtistPanel(false);
+    {
+      const toggle=$('artistAiImageToggle'),saved=[];
+      api.save_artist_ai_image=async on=>{saved.push(on);return on;};
+      ok(artistIncludeExampleForAI()&&toggle.getAttribute('aria-checked')==='true','artist examples default to on');
+      for(const on of [false,true]){
+        await toggle.onclick();
+        ok(artistIncludeExampleForAI()===on&&toggle.getAttribute('aria-checked')===String(on)&&
+          toggle.textContent==='AI 附例图 · '+(on?'开':'关')&&!toggle.disabled,'saved artist example toggle '+on);
+      }
+      ok(equal(saved,[false,true]),'artist example setting saved exactly once per click');
+    }
     const dragCard=$('artistList').querySelector('.artist-card[data-id="'+'a1'.padEnd(24,'0')+'"]');
     const noImgCard=$('artistList').querySelector('.artist-card[data-id="'+'a2'.padEnd(24,'0')+'"]');
     ok(dragCard.draggable&&noImgCard.draggable,'both image and text-only artist cards can be dragged to the assistant');
@@ -658,6 +776,7 @@
     folderRow('角色1').querySelector('span').click();
     let inline=$('galleryBrowseList').querySelector('.folder-inline-name');
     ok(inline&&inline.value==='角色1'&&inline.selectionStart===0&&inline.selectionEnd===3&&!$('folderManageDialog').open,'one click edits folder segment inline with all text selected');
+    ok(!contextAt(inline),'folder inline rename retains native context menu');
     inline.value='殇';inline.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));await settle();
     ok(folderNames.includes('殇/殇 + 变种')&&folderNames.includes('殇/草稿'),'inline parent rename replaces matching child prefix only');
     ok(archiveFolder==='殇/殇 + 变种'&&workflow.folder==='殇/殇 + 变种'&&selected.folder==='殇/殇 + 变种','exact renames map updates archive workflow and selected child');
@@ -780,8 +899,11 @@
     ok(planned.characters[0].name==='private alias'&&planned.characters[0].positive.includes('2::private tag::')&&planned.characters[0].negative==='private neg','AI aliases restore original name and weighted original body areas');
     ok(planned.characters[0].core.positive==='1.5::private core::'&&equal(planned.characters[0].prompt_chunks,draft.characters[0].prompt_chunks),'locked role core and blocks survive reply unchanged');
     ok(equal(draft,unfiltered),'replacement planning does not mutate original local role');
-    let wrongRoleRejected=false;try{planChatReplacement({...returned,characters:[{...returned.characters[0],name:'殇'},returned.characters[1]]},draft,null,effectiveSendFilter());}catch(error){wrongRoleRejected=error.message.includes('人物对应');}
-    ok(wrongRoleRejected,'conflicting existing reply identity is still rejected');
+    const swapped=planChatReplacement({...returned,characters:[{...returned.characters[0],name:'殇',positive:'run'},
+      {...returned.characters[1],name:'private alias',positive:'smile'}]},draft,null,effectiveSendFilter()).draft;
+    ok(swapped.characters[0].name==='private alias'&&swapped.characters[0].positive.includes('smile')&&
+      swapped.characters[0].core.positive==='1.5::private core::'&&swapped.characters[1].positive==='run',
+      'swapped unique names restore protected fields only to their original owners');
     {
       const originalDraft=clone(draft),names=['芙宁娜','Alice','殇'];
       const localRules={enabled:true,minor_protection:false,scene_positive:'',scene_negative:'',character_positive:'',character_negative:'',
@@ -816,10 +938,14 @@
       const scene={basis:clone(original),actions:original.characters.map(c=>({positive:c.positive,negative:c.negative})),positive:'scene',negative:'',parameters:{}};
       let storyRejected=false;try{planChatReplacement({positive:'scene',negative:'',characters:[]},original,scene,localRules);}catch(error){storyRejected=error.message.includes('分镜');}
       ok(storyRejected,'story mode still rejects removal');
-      let duplicateRejected=false;try{planChatReplacement({positive:'scene',negative:'',characters:[1,2].map(id=>({id,name:'角色 2',positive:'wave',negative:''}))},original,null,localRules);}catch(error){duplicateRejected=error.message.includes('人物对应');}
-      ok(duplicateRejected,'duplicate sources are rejected rather than borrowing a deleted slot');
-      let forgedRejected=false;try{planChatReplacement({positive:'scene',negative:'',characters:[{id:1,name:'角色 3',source_index:1,positive:'wave',negative:''}]},original,null,localRules);}catch(error){forgedRejected=error.message.includes('人物对应');}
-      ok(forgedRejected,'contradictory source_index and identity are rejected');
+      const duplicates=planChatReplacement({positive:'scene',negative:'',characters:names.map((_,i)=>({
+        name:'角色 1',positive:'pose '+i,negative:''}))},original,null,localRules).draft.characters;
+      ok(duplicates.every((c,i)=>c.name===names[i]&&c.positive.includes('pose '+i)&&c.positive.includes('private body '+i)),
+        'idless duplicate aliases retain slot-specific names and filtered weights');
+      const additions=mapOutboundCharacters([9,5].map(id=>({id,name:'New '+id,positive:'wave',negative:''})),original.characters);
+      ok(equal(additions.map(c=>[c.id,c.name,c.source_index]),[[1,'New 9',null],[2,'New 5',null]]),'sparse additions preserve reply order');
+      let forgedRejected=false;try{mapOutboundCharacters([{id:1,name:'角色 3',source_index:99,positive:'wave',negative:''}],original.characters);}catch(error){forgedRejected=error.message.includes('人物对应');}
+      ok(forgedRejected,'invalid server source_index cannot borrow protected fields');
       const emptyScene={...original,positive:'',negative:''};
       let emptyRejected=false;try{planChatReplacement({positive:'',negative:'',characters:[]},emptyScene,null,localRules);}catch(error){emptyRejected=error.message.includes('全部为空');}
       ok(emptyRejected,'deleted role protection does not validate a wholly empty scene');
@@ -1500,7 +1626,7 @@
     for(const [node,wasVisible,wasHidden] of beforeVisibility)ok(shown(node)===wasVisible&&node.hidden===wasHidden,'concise restores original visibility '+(node.id||node.className));
     ok($('positive').value==='edited in concise mode'&&$('chatInput').value==='保留此输入'&&advancedPromptsEnabled&&JSON.stringify(draft.core)===coreDataBefore,'concise off preserves edited inputs and advanced core');
     bindConciseMode(true);ok(document.body.classList.contains('concise-mode-on')&&$('conciseModeToggle').checked,'concise bootstrap binding restores saved true');
-    api.ai_validate_prompt_budget=async()=>({});api.checkpoint=async()=>{};
+    api.ai_validate_prompt_budget=async()=>{throw new Error('unexpected token validation');};api.checkpoint=async()=>{};
     const reply={positive:'AI updated scene',negative:'AI updated negative',characters:[{id:1,name:'Alice',positive:'wave',negative:'blur'}]};
     const applied=await applyChatResult(reply,chatEditorStamp());
     ok(applied&&$('positive').value==='AI updated scene'&&$('negative').value==='AI updated negative'&&$('characterPositive').value==='wave','concise real AI apply renders scene and character prompts automatically');
@@ -1622,7 +1748,7 @@
 
     // Use the real platform change handler, with only external API results mocked.
     const connection={id:'fixture-api',name:'Fixture API',provider:'compatible',model:'fixture-model'};
-    api.ai_state=async()=>({active:'chatgpt',profiles:[connection],presets:Object.fromEntries(['grok','deepseek','claude','responses','compatible'].map(key=>[key,{label:key,base_url:'https://fixture.invalid'}]))});
+    api.ai_state=async()=>({active:'chatgpt',profiles:[connection],presets:Object.fromEntries(['gemini','grok','deepseek','claude','responses','compatible'].map(key=>[key,{label:key,base_url:'https://fixture.invalid'}]))});
     api.ai_workspace_state=async()=>({active:'chatgpt',profiles:{chatgpt:{model:'fixture-subscription',options:{},profile_id:'account-two'},'fixture-api':{model:'fixture-model',options:{},profile_id:null}}});
     api.save_ai_workspace=async(id,value)=>{calls.push(['ai-workspace-selection',id,clone(value)]);return value;};
     api.ai_conversations=async()=>({active:'fixture-conversation',items:[{id:'fixture-conversation',title:'Fixture conversation',turns:0}],history:[]});
@@ -1699,6 +1825,7 @@
     ok($('chatInput').value==='最近画面指令 0'&&document.activeElement===$('chatInput'),'recent instruction chip refills and focuses composer');
     aiQuickTools=feedQuickTools;$('chatInput').value=feedInput;renderAIQuickTools();
     api.account=async()=>clone(autoAccount);
+    api.quote_cost=async job=>({known:false,affordable:true,per_image:0,total:0,balance:1000,account:clone(autoAccount)});
     api.remember_ai_instruction=async()=>({instructions:[],presets:[],default_preset:null});
     draft.characters=[0,1,2].map(i=>({...newPromptCharacter('角色 '+(i+1)),positive:'source pose '+i}));
     api.ai_ask=async()=>({prompts:{positive:'concise generated sky',negative:'blur',characters:[{id:1,name:'角色 1',source_index:0,positive:'retained pose',negative:''},{id:2,name:'狂三',source_index:2,positive:'new identity',negative:''}]},conversation_deleted:false});
@@ -1901,6 +2028,8 @@
       const auto=refs.querySelector('input[data-auto-artist]');
       ok(auto&&!auto.checked&&referenceSnapshot(staged,chatContext(),draft,effectiveSendFilter(),$('chatInput').value).adopt.positive.length===0,
         'negative style command does not adopt protected tags');
+      ok(!requestsReferenceStyle('替换成画师串里的角色')&&requestsReferenceStyle('替换成画师串里的角色，同时换画风'),
+        'requesting the example character alone does not adopt protected artists');
       document.querySelector('[data-v2-ai-action="style"]').click();
       ok(auto.checked,'shortcut updates open adoption choices');
       auto.click();
@@ -1962,7 +2091,6 @@
       aiRequests.clear();aiSelectedRequestId='';renderAIRequests();renderDraft();renderConcisePromptFeed();chatStatus('');
     }
     api.ai_auto_generation_snapshot=async(t,plan)=>({draft:{...clone(draft),...clone(plan.draft),count:1},filter:clone(sendFilter),folder:null,advanced_prompts_enabled:false});
-    api.quote_cost=async job=>({known:false,affordable:true,per_image:0,total:0,balance:1000,account:clone(autoAccount)});
     let finishFeedGeneration;
     api.generate=async(frame,approved,flt)=>{calls.push(['concise-auto-gen-run',clone(frame),clone(flt)]);await new Promise(resolve=>{finishFeedGeneration=resolve;});return {status:'generated',ids:[],character_sorts:[]};};
     $('conciseAutoGenToggle').click();await settle();
@@ -2535,13 +2663,15 @@
       within($('chatPanel'),'chat panel '+mode);within(quickBar,'quick bar '+mode);
       if(mode==='normal'){
         setChatConversationListOpen(false);
-        ok(shown($('chatNew'))&&!shown($('chatNewReplaceOldToggle')),'new chat is directly accessible; replacement stays folded');
-        const left=$('chatConversationToggle').getBoundingClientRect(),right=$('chatNew').getBoundingClientRect();
-        const divider=document.querySelector('.chat-conversation-divider').getBoundingClientRect();
-        ok(left.right<divider.left&&divider.right<right.left&&Math.abs(left.top-right.top)<1,'new chat is right of the separated picker');
+        ok(shown($('chatNew'))&&!shown($('chatNewReplaceOldToggle')),'new chat is directly accessible beside send; replacement stays folded');
+        const sendRect=$('chatSend').getBoundingClientRect(),newRect=$('chatNew').getBoundingClientRect();
+        ok(sendRect.right<=newRect.left+1&&Math.abs(sendRect.top-newRect.top)<1&&$('chatNew').closest('.v2-ai-composer'),'new chat sits beside send button in composer');
+        hitVisible($('chatNew'),'new chat beside send');
+        ok($('chatNew').scrollWidth<=$('chatNew').clientWidth+1,'new chat label unclipped beside send');
+        const left=$('chatConversationToggle').getBoundingClientRect();
         const rename=$('chatRename'),badge=rename.getBoundingClientRect();
         ok(!document.querySelector('.chat-conversation-current')&&$('chatCurrentConversationLabel').contains($('chatConversationTitle'))&&
-          badge.left>left.right&&badge.right<divider.left&&Math.abs(left.top-badge.top)<1,'single title row contains rename');
+          badge.left>left.right&&Math.abs(left.top-badge.top)<1,'single title row contains rename');
         hitVisible(rename,'current conversation rename');
         rename.click();
         ok(chatRenameTarget?.id===chatConversations.active&&document.activeElement===chatRenameTarget.input&&
@@ -2553,13 +2683,15 @@
         $('chatConversationToggle').click();
         ok(shown($('chatConversationList'))&&$('chatConversationToggle').getAttribute('aria-expanded')==='true','conversation menu opens actions and history');
       }
-      const newControls=mode==='normal'?['chatNew','chatNewReplaceOldToggle']:['conciseChatPicker','conciseChatNew','conciseChatNewReplaceOldToggle','conciseChatDelete'];
+      const newControls=mode==='normal'?['chatNewReplaceOldToggle']:['conciseChatPicker','conciseChatNew','conciseChatNewReplaceOldToggle','conciseChatDelete'];
       const controls=newControls.map($),boxes=controls.map(node=>node.getBoundingClientRect());
       for(const [i,node] of controls.entries()){
         hitVisible(node,'new window control '+mode+' '+node.id);
         if(node.tagName!=='SELECT')ok(node.scrollWidth<=node.clientWidth+1,'new window label unclipped '+node.id+' '+mode);
         if(i&&mode!=='normal')ok(boxes[i].left>=boxes[i-1].right&&Math.abs(boxes[i].top-boxes[i-1].top)<1,'window controls on one non-overlapping line '+mode+' '+node.id);
-        if(i&&mode==='normal')ok(boxes[i].top>=boxes[i-1].bottom,'replacement setting below the direct action');
+      }
+      if(mode==='normal'){
+        ok($('chatNew').getBoundingClientRect().top>=$('chatNewReplaceOldToggle').getBoundingClientRect().bottom,'direct new-chat action sits below conversation settings beside send');
       }
       const newToggle=controls.find(node=>node.classList.contains('chat-new-replace-toggle'));
       for(const state of [true,false]){
@@ -2645,15 +2777,24 @@
           'edit affects only this reference '+mode);
         const purpose=container.querySelector('select');purpose.value='full';purpose.onchange();await settle();
         const ref=chatReferenceDrafts.get(scope)[0],context={character_limit:22,story:null};
-        let rejected=false;
-        try{referenceSnapshot(ref,context,draft,effectiveSendFilter(),previous);}catch(e){rejected=e.message.includes('唯一');}
-        ok(rejected,'unconfirmed full mapping blocked '+mode);
+        const automatic=referenceSnapshot(ref,context,draft,effectiveSendFilter(),'替换成画师串里的角色');
+        ok(equal(automatic.targets,[null,null])&&equal(automatic.target_modes,[null,null])&&automatic.characters[0].positive==='sky',
+          'unmapped full references retain selected fields '+mode);
+        const actors={characters:['旧甲','旧乙'].map(name=>newPromptCharacter(name))};
+        const mapped={...ref,targets:[1,2].map(id=>referenceTarget(actors.characters,id))};
+        const modes=text=>referenceSnapshot(mapped,context,actors,effectiveSendFilter(),text).target_modes;
+        ok(equal(modes('角色 1 只换动作，角色 2 替换成参考人物'),['action_only','replace'])&&
+           ['不换角色，只换动作','把角色 2 改成侧坐','把角色 2 换成微笑','只换动作，角色 2 不变'].every(text=>
+             equal(modes(text),['action_only','action_only'])),'explicit swaps apply only to the named target for this turn '+mode);
+        const sparse={...ref,targets:[6,4].map(id=>referenceTarget(actors.characters,id))};
+        const [compressed]=referenceSnapshots([sparse],context,actors,effectiveSendFilter(),'新增角色');
+        ok(equal(compressed.targets,[4,3])&&equal(sparse.targets.map(t=>t.id),[6,4]),'only sent copies compact new target numbers '+mode);
         container.querySelector('.reference-choices button').click();
         const wireRef=referenceSnapshot(ref,context,draft,effectiveSendFilter(),previous);
         ok(equal(wireRef.targets,[1,2])&&wireRef.image_id===sample.attachment.id,'explicit mapping keeps slots and image pairing '+mode);
         within(container,'expanded role choices '+mode);
         const [one,two]=container.querySelectorAll('.reference-choices select');
-        two.value='1';two.onchange();rejected=false;
+        two.value='1';two.onchange();let rejected=false;
         try{referenceSnapshot(ref,context,draft,effectiveSendFilter(),previous);}catch(e){rejected=e.message.includes('唯一');}
         ok(rejected,'duplicate target blocked '+mode);
         one.value='2';one.onchange();
@@ -3336,6 +3477,7 @@
       for(const [i,im] of previewFixtures.entries())im.image='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+(1600+200*i)+'" height="'+(1200+120*i)+'"/>');
       invalidateGalleryImages(previewFixtures.map(im=>im.id));
       await activateGalleryImage('nav-50');openImagePreview();await $('previewImage').decode();
+      await locateAt($('previewImage'),'nav-50');
       zoomImagePreview(1.4);
       const viewport=$('previewViewport');viewport.scrollLeft=510;viewport.scrollTop=320;
       const position=previewPosition(),firstFrame=$('previewImage'),decode=HTMLImageElement.prototype.decode;
@@ -3346,7 +3488,10 @@
       const stepping=stepImagePreview(1);await settle();
       $('imagePreviewDialog').dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true,cancelable:true}));
       ok($('previewImage')===firstFrame&&$('previewDelete').disabled&&!armedDelete&&!pendingDelete&&switchingImage,'old frame remains visible and Delete is blocked during decode');
+      await locateAt(firstFrame,'nav-50');
+      folderMenu(firstFrame);
       HTMLImageElement.prototype.decode=decode;unlockDecode();await stepping;
+      ok(!$('galleryFolderMenu').matches(':popover-open'),'decoded replacement dismisses old frame menu');
       await stepImagePreview(1);
       const after=previewPosition();
       ok(selected.id==='nav-52'&&$('previewImage').dataset.galleryId==='nav-52'&&!$('previewDelete').disabled&&previewScale===1.4&&Math.abs(position.px-after.px)<.003&&Math.abs(position.py-after.py)<.003,'consecutive decoded swaps keep zoom and normalized viewport center');
@@ -3387,6 +3532,7 @@
       reverseCompareOpen.add(id);
       reversePromptState={image_id:id,example_id:'nav-38',results:[{id:'nav-39',title:'生成结果'}]};
       await renderReverseComparison();
+      await locateAt($('reverseCompareExample'),'nav-38');await locateAt($('reverseCompareGenerated'),'nav-39');
       ok(imageRPCs.length===reads&&$('reverseCompareExample').src===thumb&&$('reverseCompareGenerated').src===thumb,'reverse comparison uses thumbnail batch, no raw image RPC');
       reverseCompareOpen.delete(id);reversePromptState=null;
     }
@@ -3444,7 +3590,7 @@
       const counter=api.prompt_tokens,requests=[];
       api.prompt_tokens=async(model,texts)=>{
         requests.push({model,texts});
-        return {counts:Object.fromEntries(Object.entries(texts).map(([id,text])=>[id,text.length])),limit:512};
+        return {counts:Object.fromEntries(Object.entries(texts).map(([id,text])=>[id,text.length])),limit:1};
       };
       clearTimeout(promptTokenTimer);promptTokenCache.clear();
       await updatePromptTokens(++promptTokenSerial);
@@ -3464,6 +3610,8 @@
       api.prompt_tokens=counter;promptTokenCache.clear();
 
       openPromptEditor('positive');
+      ok(promptTokenData.total.positive>1&&!document.querySelector('.prompt-meter.over-limit,.prompt-mini-token.over-limit,#promptEditorTokens.over-limit')&&
+        $('promptEditorTokens').textContent.includes('合计 '+promptTokenData.total.positive+' Tokens'),'token totals remain informational in both editors');
       renders=0;renderCharacters=()=>{renders++;renderRoles();};
       const mirror=$('promptEditorHighlights'),observer=new MutationObserver(()=>{});
       observer.observe(mirror,{childList:true});
@@ -4101,6 +4249,7 @@
         none.querySelector('.artist-thumb').getAttribute('aria-label')==='无例图 · 点击查看详情或拖到 AI 助手引用','artist thumbnails expose zoom, drag and fallback hints '+compact);
       deferFull=true;zoomClick(first.querySelector('.artist-thumb'));
       ok($('imagePreviewDialog').open&&previewMode==='artist'&&$('previewImage').src===thumb&&$('artistPreviewPanel').hidden,'thumbnail opens immediate modal without narrow details '+compact);
+      ok(!contextAt($('previewImage')),'unrelated artist sample never locates the last selected gallery image');
       ok($('previewTitle').textContent==='放大甲'&&$('previewDelete').hidden&&$('previewPrevious').disabled&&!$('previewNext').disabled,'artist title and navigation with delete hidden '+compact);
       for(const direct of [false,true]){
         $('seamlessDirectDelete').checked=direct;previewKey('Delete');previewKey('Delete');$('previewDelete').click();await settle();
@@ -4394,6 +4543,9 @@
         await swipe(6);
         ok(galleryFolder==='甲'&&folderChip('甲').getAttribute('aria-pressed')==='true','six pixels still count as an intentional click');
         ok(folderChip('甲').nextElementSibling===folderChip('甲/变种')&&!folderChip('乙/另一套'),'only active parent exposes its children beside it');
+        openFolderAt(folderChip('甲/变种'),'甲/变种');
+        openFolderAt($('galleryFolderContextName'),'甲');
+        openFolderAt(gallery,'甲');
         folderChip('甲/变种').click();await settle();
         ok(galleryFolder==='甲/变种'&&folderChip('甲/变种').getAttribute('aria-pressed')==='true'&&!!folderChip('甲'),'child and parent stay adjacent after entering child');
         folderChip('甲').click();await settle();
@@ -4447,11 +4599,13 @@
           'repeat preview shortcut gently locates the same photo and gives feedback');
         selected={...allImages.at(-1)};syncGalleryActiveSelection();badge.click();await settle();
         ok(galleryFolder===''&&badge.textContent.includes('未分类')&&!!imageButton('unfiled'),'preview maps empty folder to unclassified, not all');
+        await locateAt(imageButton('unfiled'),'unfiled');
         allImages.push(...Array.from({length:150},(_,i)=>({...allImages[0],id:'tail-'+i})));
         selected={...allImages.at(-1),image:thumb};syncGalleryActiveSelection();badge.click();await settle();
         ok(galleryFolder==='甲'&&images.length===150&&!images.some(row=>row.id===selected.id)&&
           gallery.querySelectorAll('[data-image]').length===150&&shown(gallery.querySelector('[data-preview-image="tail-149"]')),
           'preview beyond first page has a visible locator outside the 150 sortable cards');
+        await locateAt($('galleryLocatedPreview').querySelector('img'),'tail-149');
         selected=null;syncGalleryActiveSelection();ok(!shown(badge)||badge.disabled,'no stale folder action when preview clears');
         ok(!gallery.querySelector('[data-preview-image]'),'clearing preview also removes the extra locator');
         ok(archiveFolder==='甲'&&countCalls('archive')===archiveWrites&&generationJobs.get('switch')===job&&!job.cancelled&&
@@ -4507,6 +4661,12 @@
       const theaterBrowse=countCalls('browse');
       folderJump('c').click();
       ok(find('theaterFolders','[data-drop-folder="甲"]').textContent.includes('★')&&find('theaterFolders','[data-drop-folder="甲/新装"]').textContent.includes('└'),'nested folders and pins');
+      openFolderAt(find('theaterFolders','[data-drop-folder="甲/新装"]').firstChild,'甲/新装');
+      openFolderAt(find('theaterQuick','[data-name=uncategorized]'),'');
+      await locateAt(tile('c').querySelector('img'),'c');await locateAt(tile('a').closest('.theater-card'),'a');
+      openFolderAt(tiles,'');
+      find('theaterFolders','[data-drop-folder="甲/新装"]').click();
+      openFolderAt(tiles.querySelector('.empty-small'),'甲/新装');
       find('theaterQuick','[data-name=tasks]').click();ok(tiles.childElementCount===1&&tile('c'),'continuous and active task view');
       find('theaterRoles','button').click();ok(tiles.childElementCount===1&&tile('a'),'live character filter');
       find('theaterQuick','[data-name=favorite]').click();ok(tiles.childElementCount===1&&tile('b'),'favorite-only view');
@@ -4523,6 +4683,7 @@
       input('theaterSize','232');ok(getComputedStyle(tiles).getPropertyValue('--theater-size')==='232px','large gallery size independent of dock');
       tile('b').click();await settle();
       ok($('theaterPreview').open&&!$('theaterLoad').disabled&&selected.id===beforeSelected&&JSON.stringify(draft)===beforeDraft,'zoom only, no draft activation');
+      await locateAt($('theaterPicture'),'b');
       $('theaterPicture').click();await settle();
       ok(!$('theaterPreview').open&&theaterDialog.open&&selected.id===beforeSelected,'clicking preview returns to the same gallery');
       tile('b').click();await settle();$('theaterClosePreview').click();await settle();
@@ -4573,7 +4734,7 @@
       $('aiSettings').click();editAIConnection();
       const templates=[...$('aiConnectionTemplates').querySelectorAll('[data-ai-template]')];
       key.value='form-only';
-      ok(modal.open&&templates.length===6,'six API quick templates');
+      ok(modal.open&&templates.length===7&&templates.some(b=>b.dataset.aiTemplate==='gemini'),'seven API quick templates including Gemini');
       for(const b of templates){
         b.click();
         const p=b.dataset.aiTemplate;
@@ -4960,7 +5121,7 @@
       commit.resolve();await generation;holdCreate=null;await aiWorkspaceRestoring;
       ok(frames.length===1&&frames[0].parent===null&&equal(frames[0].saved,sample.copy.draft)&&frames[0].job.positive===sample.before.positive,
         'manual generation receives saved independent document without an image parent');
-      api.ai_validate_prompt_budget=async()=>({over_limit:false});aiAutoGenerateEnabled=true;
+      api.ai_validate_prompt_budget=async()=>{throw new Error('unexpected token validation');};aiAutoGenerateEnabled=true;
       api.ai_auto_generation_snapshot=async(target,plan)=>({draft:clone(disk),kind:target.kind});
       const target=captureChatTarget(),plan={draft:{...clone(draft),positive:'independent AI edit'}},request={};
       await applyChatTargetPlan(target,plan,request);
@@ -5285,6 +5446,48 @@
         workflowScene().basis.core.positive==='watercolor','scene fill preserves the read-only basis and does not clean viewpoint conflicts');
       pureChat.requests=sent.length;
       pureChat.jobs=jobs.length;
+    }
+    {
+      const picker=$('uiLanguage'),saved=[],input=$('chatInput'),originalInput=input.value;
+      DeskI18n.init('zh-CN',{save_ui_language:async code=>{saved.push(code);return code;}});
+      const host=document.createElement('div'),card={purpose:'full',targets:[{id:1,mode:'action_only'}],
+        selection:{characters:[{positive:true,negative:true}]},prompt:{characters:[{name:'Ruby'}]}};
+      host.hidden=true;document.body.append(host);
+      const labels=[
+        ['＋ 连接 Google Gemini','＋ Connect Google Gemini','＋ Google Gemini に接続'],
+        ['本机 Antigravity · Google 订阅','Local Antigravity · Google subscription','ローカルのAntigravity・Google サブスクリプション'],
+        ['本机 Antigravity · Model · 高 · High','Local Antigravity · Model · High','ローカルのAntigravity・Model・高'],
+        ['本机 Antigravity · Model · 默认','Local Antigravity · Model · Default','ローカルのAntigravity・Model・既定'],
+        ['已自动识别为 Google Gemini API','Google Gemini API detected','Google Gemini API を自動検出しました'],
+        ['AI 附例图 · 关','AI examples · Off','AIに作例を添付・オフ'],
+        ['正在读取附图','Reading attached images','添付画像を読み込み中'],
+        ['Sample · 跑图中','Sample · Generating image','Sample・画像を生成中'],
+        ['Sample · 等待回复','Sample · Awaiting reply','Sample · 返信待ち']
+      ];
+      input.value='清理图库多余 JSON';
+      for(const [index,code] of [[1,'en'],[2,'ja'],[0,'zh-CN']]){
+        picker.value=code;await picker.onchange();
+        ok(document.documentElement.lang===code&&!picker.disabled&&input.value==='清理图库多余 JSON','language switch preserves user input '+code);
+        for(const row of labels)ok(DeskI18n.translate(row[0])===row[index],'translated '+row[0]+' '+code);
+        for(const [id,...values] of [
+          ['artistQuicktag','✦ 法典图鉴 ↗','✦ QuickTag ↗','✦ QuickTag ↗'],
+          ['artistAiImageToggle','AI 附例图 · 开','AI examples · On','AIに作例を添付・オン'],
+          ['cleanupImageSidecars','清理图库多余 JSON','Remove redundant gallery JSON files','ギャラリーの不要な JSON を削除'],
+          ['locateFolderImage','打开所在文件夹并选中图片','Show and select this image in its folder','保存先フォルダーを開いて画像を選択'],
+          ['openFolderLocation','打开所在文件夹','Open containing folder','保存先フォルダーを開く']
+        ])ok($(id).textContent===values[index]&&DeskI18n.original($(id))===values[0],'live control round trip '+id+' '+code);
+        renderReferenceChoices(host,card);await tick();
+        const [pose,replace]=host.querySelectorAll('.reference-modes button');
+        ok(pose.textContent===['只换动作（保当前角色）','Pose only (keep current character)','ポーズのみ変更（現在のキャラを維持）'][index]&&
+          replace.textContent===['替换当前角色','Replace current character','現在のキャラを置き換え'][index]&&
+          host.querySelector('select').value==='1'&&card.targets[0].mode==='action_only','translated full-edit controls preserve the target '+code);
+        for(const key of ['保留当前画稿','六枚快捷按钮','普通模式在底部']){
+          const text=APP_GUIDE_ITEMS.find(item=>item.text.startsWith(key)).text;
+          ok((DeskI18n.translate(text)===text)===(index===0),'translated current guide '+key+' '+code);
+        }
+      }
+      ok(equal(saved,['en','ja','zh-CN']),'language preferences persisted in order');
+      input.value=originalInput;host.remove();
     }
     ok(!errors.length,'filter panel interactions have no uncaught errors');
     const overflow=Math.max(0,document.documentElement.scrollWidth-innerWidth);

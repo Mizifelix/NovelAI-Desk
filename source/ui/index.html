@@ -70,8 +70,6 @@
       </section>
       <section class="chat-conversations" aria-label="独立对话"><div class="chat-conversation-toolbar"><button type="button" id="chatConversationToggle" class="chat-conversation-toggle" aria-expanded="false" aria-controls="chatConversationActions chatConversationList"><span id="chatCurrentConversationLabel"><span id="chatConversationTitle">新对话</span></span><span aria-hidden="true">⌄</span></button>
           <button type="button" id="chatRename" class="text-btn" title="重命名当前对话" aria-controls="chatConversationList">改名</button>
-          <span class="chat-conversation-divider" aria-hidden="true"></span>
-          <button type="button" id="chatNew" class="quiet" title="新建对话" aria-label="新建对话">＋ 新建对话</button>
         </div>
         <div id="chatConversationActions" class="chat-conversation-toolbar" hidden>
           <button type="button" id="chatNewReplaceOldToggle" class="quiet chat-new-replace-toggle" role="switch" aria-checked="false" aria-label="开新窗口自动去掉旧窗口" title="开启后，点「＋」新开窗口会自动去掉上一个旧对话窗口（减少旧历史重复耗 Token）">开新删旧</button>
@@ -122,7 +120,10 @@
       <div id="chatStatus" class="chat-status" role="status" aria-live="polite"></div>
       <button type="button" id="aiWorkspaceRetry" class="quiet" hidden>重试加载 AI 工作区</button>
       <button type="button" id="chatManualApply" class="quiet" hidden>填入对应任务</button>
-      <button type="button" id="chatSend" class="primary" title="Ctrl+Enter" disabled>发送并替换提示词</button>
+      <div class="chat-send-row">
+        <button type="button" id="chatSend" class="primary" title="Ctrl+Enter" disabled>发送并替换提示词</button>
+        <button type="button" id="chatNew" class="quiet" title="新建对话" aria-label="新建对话">＋ 新建对话</button>
+      </div>
     </section>
 
 
@@ -159,9 +160,9 @@
       </div>
     </div>
   <section id="artistPanel" class="artist-panel" hidden>
-    <div class="panel-heading"><h2>画师串 <span id="artistCount" class="counter">0</span></h2><div class="inline-actions"><button type="button" id="artistQuicktag" class="text-btn" title="在法典图鉴里悬停例图点“存入画师串”或按 S">法典图鉴 ↗</button><button type="button" id="artistImportNew" class="text-btn">导入例图</button><button type="button" id="artistBack" class="quiet">返回编辑</button><button type="button" id="artistNew" class="text-btn">＋ 新建</button></div></div>
+    <div class="panel-heading"><h2>画师串 <span id="artistCount" class="counter">0</span></h2><div class="inline-actions"><button type="button" id="artistQuicktag" class="artist-codex-btn" title="打开法典图鉴：悬停例图点“存入画师串”或按 S">✦ 法典图鉴 ↗</button><button type="button" id="artistImportNew" class="text-btn">导入例图</button><button type="button" id="artistBack" class="quiet">返回编辑</button><button type="button" id="artistNew" class="text-btn">＋ 新建</button></div></div>
     <nav id="artistSections" class="artist-sections" aria-label="收藏分区"></nav>
-    <div class="artist-search-row"><input id="artistSearch" class="chunk-search" placeholder="搜索收藏或网页目录" aria-label="搜索收藏"><button type="button" id="artistSyncPrompts" class="text-btn" title="对照网站公开例图，重新核对全部收藏；保留本地编辑">补全提示词</button><button type="button" id="artistClassify" class="text-btn">整理已有</button></div>
+    <div class="artist-search-row"><input id="artistSearch" class="chunk-search" placeholder="搜索收藏或网页目录" aria-label="搜索收藏"><button type="button" id="artistAiImageToggle" class="quiet artist-ai-image-toggle" role="switch" aria-checked="true" title="控制画师串/法典/拖图引用到 AI 时是否附带例图（关闭后不插图，仍完整填入正负面与全部角色提示词）">AI 附例图 · 开</button><button type="button" id="artistSyncPrompts" class="text-btn" title="对照网站公开例图，重新核对全部收藏；保留本地编辑">补全提示词</button><button type="button" id="artistClassify" class="text-btn">整理已有</button></div>
 <section id="artistPreviewPanel" class="artist-preview-panel" hidden aria-label="收藏例图预览">
   <div class="artist-preview-heading"><strong id="artistPreviewTitle"></strong><button type="button" id="artistPreviewClose" class="text-btn" aria-label="返回收藏列表">返回列表</button></div>
   <div class="artist-preview-content"><img id="artistPreviewImage" alt="收藏例图" role="button" tabindex="0" title="点击放大观看 · 可拖到右侧图库导入"><div class="artist-preview-controls">
@@ -271,7 +272,7 @@
     <div class="folder-controls gallery-folder-controls"><label>存入<select id="archiveFolder" aria-label="新图片保存到"></select></label><label class="archive-subfolder-toggle" title="按角色自动存入时，首个角色作父级文件夹、后续/变种作子级文件夹"><input type="checkbox" id="archiveSubfolderMode">子级分层</label><label class="auto-cleanup-toggle archive-subfolder-toggle"><input id="autoCleanupEmptyFolders" type="checkbox" checked>0图自动删夹</label><button id="newFolderBtn" class="quiet" title="新建角色文件夹">＋新建</button><button id="openGalleryFolder" class="icon-btn" title="打开当前浏览文件夹或图库目录" aria-label="打开当前文件夹">↗</button></div>
     <div id="galleryDropHint" class="gallery-drop-hint" role="status" hidden></div>
     <div id="galleryRecentFilters" class="gallery-recent-filters" aria-label="常用和最近文件夹，可拖入图片" hidden></div>
-    <details class="gallery-library-tools"><summary>整理与维护…</summary><div class="library-footer"><button id="trashBtn">清空旧回收站</button><button id="galleryReclassifyBtn" type="button" title="将有角色记录的图片按首个角色重新归类，避免双角色分到各自或多余组合文件夹">按首角色重整</button><button id="folderBtn" title="打开分支图库">▱ 图库 ↗</button></div></details>
+    <details class="gallery-library-tools"><summary>整理与维护…</summary><div class="library-footer"><button id="trashBtn">清空旧回收站</button><button id="galleryReclassifyBtn" type="button" title="将有角色记录的图片按首个角色重新归类，避免双角色分到各自或多余组合文件夹">按首角色重整</button><button id="folderBtn" title="打开分支图库" data-folder-location="">▱ 图库 ↗</button></div></details>
     <div class="gallery-selection-heading"><label class="lineage-picker">谱系筛选<select id="galleryLineage" aria-label="图谱系快速分类"></select></label><button id="showImageLineage" class="quiet" disabled>同系</button><button id="manageImageLineage" class="quiet" disabled>归系</button></div>
     </div>
     <div id="batchBar" class="batch-bar" role="group" aria-label="多选图片与整理" hidden>
@@ -299,8 +300,16 @@
   <div class="dialog-heading"><h2>快速选择</h2><button type="button" id="galleryBrowseManage" class="text-btn" aria-pressed="false">管理</button><button type="button" id="galleryBrowseClose" class="icon-btn" aria-label="关闭快速选择">×</button></div>
   <div class="gallery-browse-tabs" role="group" aria-label="选择类型"><button type="button" id="galleryBrowseCharacters" class="quiet">角色</button><button type="button" id="galleryBrowseFolders" class="quiet">文件夹</button></div>
   <input id="galleryBrowseSearch" type="search" placeholder="搜索角色名" aria-label="搜索角色或文件夹" autocomplete="off">
-  <div id="galleryFolderTools" class="folder-management-tools" hidden><select id="galleryFolderSort" aria-label="文件夹排序"><option value="count">置顶优先 · 图片数从多到少</option><option value="name">置顶优先 · 名称排序</option></select><button type="button" id="cleanupFoldersBtn" class="quiet">清理空夹</button><button type="button" id="reclassifyFirstCharBtn" class="quiet" title="按首个角色重整已有图库并清理空夹">首角色重整</button></div>
+  <div id="galleryFolderTools" class="folder-management-tools" hidden><select id="galleryFolderSort" aria-label="文件夹排序"><option value="count">置顶优先 · 图片数从多到少</option><option value="name">置顶优先 · 名称排序</option></select><button type="button" id="cleanupFoldersBtn" class="quiet">清理空夹</button><button type="button" id="reclassifyFirstCharBtn" class="quiet" title="按首个角色重整已有图库并清理空夹">首角色重整</button>
+    <div class="gallery-json-cleanup"><button type="button" id="cleanupImageSidecars" class="quiet" aria-describedby="cleanupSidecarsNote">清理图库多余 JSON</button><small id="cleanupSidecarsNote">补全 PNG 信息，核验通过后才删除同名 JSON。</small></div>
+  </div>
   <div id="galleryBrowseList" class="gallery-browse-list" aria-label="筛选选项"></div>
+</div>
+<div id="galleryFolderMenu" class="action-menu" popover="auto" role="menu" aria-labelledby="galleryFolderTarget">
+  <small id="galleryFolderTarget"></small>
+  <small id="galleryFolderNotice" role="status"></small>
+  <button id="locateFolderImage" type="button" role="menuitem" hidden>打开所在文件夹并选中图片</button>
+  <button id="openFolderLocation" type="button" role="menuitem">打开所在文件夹</button>
 </div>
 <div id="legacyPromptLibraries" hidden inert aria-hidden="true">
     <section id="chunksPanel" class="chunks-panel">
@@ -388,7 +397,7 @@
 <dialog id="promptEditorDialog" class="prompt-editor-dialog"><div class="prompt-editor-shell">
   <div class="modal-heading"><h2>提示词编辑</h2><span id="promptEditorMode" class="subtle">修改自动保存</span><button id="promptEditorCopyAll" type="button" class="quiet">复制全部提示词</button><button type="button" class="close" data-close="promptEditorDialog" aria-label="收起提示词编辑">×</button></div>
   <div class="prompt-findbar" role="search"><input id="promptFind" type="search" placeholder="查找提示词 · Ctrl+F" aria-label="查找提示词" autocomplete="off"><select id="promptFindScope" aria-label="查找范围"><option value="all">全部提示词</option><option value="current">当前项</option></select><span id="promptFindStatus" role="status">输入关键词</span><button id="promptFindPrev" type="button" title="上一个 · Shift+Enter" aria-label="上一个匹配" disabled>↑</button><button id="promptFindNext" type="button" title="下一个 · Enter" aria-label="下一个匹配" disabled>↓</button><button id="promptFindClear" type="button" title="清空查找" aria-label="清空查找">×</button></div>
-  <div class="prompt-editor-columns"><nav id="promptEditorNav" aria-label="提示词分区"></nav><section class="prompt-editor-main"><div class="prompt-editor-heading"><h3 id="promptEditorTitle"></h3><button id="promptEditorUnlock" type="button" class="quiet" hidden>解锁本镜基础</button></div><div id="expandedChunkStrip" class="prompt-chunk-strip" hidden></div><div class="prompt-edit-surface"><pre id="promptEditorHighlights" aria-hidden="true"></pre><textarea id="promptEditorText" aria-label="展开提示词内容" spellcheck="false"></textarea></div><div class="prompt-editor-footer"><span id="promptEditorTokens">Tokens …</span><progress id="promptEditorTokenBar" max="1471" value="0" aria-label="提示词 Token 用量"></progress></div></section></div>
+  <div class="prompt-editor-columns"><nav id="promptEditorNav" aria-label="提示词分区"></nav><section class="prompt-editor-main"><div class="prompt-editor-heading"><h3 id="promptEditorTitle"></h3><button id="promptEditorUnlock" type="button" class="quiet" hidden>解锁本镜基础</button></div><div id="expandedChunkStrip" class="prompt-chunk-strip" hidden></div><div class="prompt-edit-surface"><pre id="promptEditorHighlights" aria-hidden="true"></pre><textarea id="promptEditorText" aria-label="展开提示词内容" spellcheck="false"></textarea></div><div class="prompt-editor-footer"><span id="promptEditorTokens">Tokens …</span><progress id="promptEditorTokenBar" max="1" value="0" aria-label="本框占同侧合计的 Token 比例"></progress></div></section></div>
 </div></dialog>
 <dialog id="chatFixedPromptDialog" class="chat-prompt-dialog"><div class="modal-content"><div class="modal-heading"><h2>系统提示词</h2><button type="button" id="chatFixedPromptClose" class="close" aria-label="关闭">×</button></div><textarea id="chatFixedPromptText" spellcheck="false" aria-label="固定提示词"></textarea><div id="chatFixedPromptStatus" class="chat-status" role="status" aria-live="polite"></div><div class="inline-actions"><button type="button" id="chatFixedPromptSave" class="primary">保存</button><button type="button" id="chatFixedPromptReset" class="quiet">恢复默认</button><button type="button" id="chatFixedPromptCopy" class="quiet">复制</button></div></div></dialog>
 <dialog id="chatDeleteDialog"><div class="modal-content"><div class="modal-heading"><h2>删除这段对话？</h2></div><strong id="chatDeleteName" class="delete-target"></strong><p id="chatDeleteTurns" class="subtle"></p><p class="subtle">不会删除图库图片或修改当前提示词。</p><div id="chatDeleteStatus" class="chat-status error" role="status"></div><div class="modal-actions"><button type="button" id="chatDeleteCancel" class="quiet">取消</button><button type="button" id="chatDeleteConfirm" class="primary danger-solid">永久删除对话</button></div></div></dialog>
@@ -402,12 +411,12 @@
 <div class="ai-settings-grid"><nav id="aiConnectionList" aria-label="已保存连接"></nav><form id="aiConnectionForm"><fieldset id="aiConnectionFields">
 <p class="starter-connect-note">这里连接写词、看图的 AI，不是生图账号。选择平台，填服务商提供的地址和密钥。测试只读取模型列表，选好模型后记得保存。</p>
 <div id="aiConnectionTemplates" role="group" aria-label="快速模板">
-<button type="button" data-ai-template="responses">中转站 / 自动协议</button><button type="button" data-ai-template="compatible">OpenAI 兼容</button>
+<button type="button" data-ai-template="gemini">Google Gemini</button><button type="button" data-ai-template="responses">中转站 / 自动协议</button><button type="button" data-ai-template="compatible">OpenAI 兼容</button>
 <button type="button" data-ai-template="claude">Claude</button><button type="button" data-ai-template="deepseek">DeepSeek</button>
 <button type="button" data-ai-template="grok">Grok</button><button type="button" data-ai-template="local" title="Ollama 默认端口 11434；vLLM 常用 8000">本机 Ollama/vLLM</button>
 </div>
 <div class="ai-config-pair">
-<label>平台<select id="aiConfigProvider"><option value="grok">Grok</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option><option value="compatible">OpenAI 兼容 · Chat Completions</option><option value="responses">自动协议 · 中转站 / 合聚 API</option></select></label>
+<label>平台<select id="aiConfigProvider"><option value="gemini">Google Gemini</option><option value="grok">Grok</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option><option value="compatible">OpenAI 兼容 · Chat Completions</option><option value="responses">自动协议 · 中转站 / 合聚 API</option></select></label>
 <label>连接名称<input id="aiConfigName" maxlength="80" required></label>
 </div>
 <label>API 地址 · Base URL<input id="aiConfigURL" spellcheck="false" placeholder="https://你的中转站/v1（或 https://www.hejuapi.com/v1，勿填控制台）" required></label>

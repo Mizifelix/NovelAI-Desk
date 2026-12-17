@@ -42,14 +42,18 @@ async function renderReverseComparison(){
   for(const row of state.results)select.add(new Option(row.title,row.id));
   select.value=resultId||'';select.disabled=!state.results.length;
   $('reverseCompareContinue').disabled=!resultId;
-  $('reverseCompareExample').removeAttribute('src');$('reverseCompareGenerated').removeAttribute('src');
+  for(const photo of [$('reverseCompareExample'),$('reverseCompareGenerated')]){
+    photo.removeAttribute('src');delete photo.dataset.galleryId;
+  }
   $('reverseCompareEmpty').hidden=false;$('reverseCompareEmpty').textContent=resultId?'正在载入…':'生成后在这里对比';
   const thumbs=await api.image_lineage_thumbnails(resultId?[state.example_id,resultId]:[state.example_id]);
   if(epoch!==reversePreviewEpoch||reversePromptContext()!==state||!reverseCompareOpen.has(state.image_id))return;
   if(!thumbs[state.example_id])throw new Error('示例图缩略图缺失');
+  $('reverseCompareExample').dataset.galleryId=state.example_id;
   $('reverseCompareExample').src=thumbs[state.example_id];
   if(resultId){
     if(!thumbs[resultId]){$('reverseCompareEmpty').textContent='对比图缩略图缺失';return;}
+    $('reverseCompareGenerated').dataset.galleryId=resultId;
     $('reverseCompareGenerated').src=thumbs[resultId];$('reverseCompareEmpty').hidden=true;
   }
 }
@@ -263,7 +267,8 @@ function bindResearchTask(desk,context){
   panel.className='study-pane';
   const visible=()=>desk.visible(context);
   panel.innerHTML=`<div class="study-head"><h2 id="reverseResearchTitle">反推研究</h2><select id="studyProvider" aria-label="研究接口">
-      <option value="assistant">当前助手 API</option><option value="codex" selected>本机 Codex · 单次看图</option>
+      <option value="assistant">跟随当前助手</option><option value="codex" selected>本机 Codex · 单次看图</option>
+      <option value="local_agy">本机 Antigravity · Google 订阅</option>
     </select>
     <label class="study-model">模型<select id="studyModel" aria-describedby="studyModelIssue studyProviderTip"></select></label>
     <input type="text" id="studyCustom" maxlength="200" placeholder="输入看图模型 ID" aria-label="自定义模型 ID" aria-describedby="studyModelIssue studyProviderTip" hidden>
@@ -343,6 +348,7 @@ function bindResearchTask(desk,context){
         </div>
         <small id="studySiteHelp">参考 V5 和其他非 V4.5 来源，仅取画风。AI 自选检索词、候选串和例图数量，附图越多用量可能越高。例图、目标图、试图和相关提示词发给模型，目标图不传法典。关闭联网只查收藏。研究一次调用两次 AI，不生图。</small>
         <small id="studyCodexInfo" hidden>本机 Codex 使用独立 CLI 请求，不是网页 Chat 或 Work，不读当前聊天。模型与额度以账号为准。</small>
+        <small id="studyAgyInfo" hidden>本机 Antigravity 使用 Google 订阅额度，独立看图，不读当前聊天。NovelAI 负责出图。</small>
         <label class="study-site"><input id="studyClean" type="checkbox"> 试图只用研究词与锁定内容（不带旧角色变量、未锁定词块和精确参考）</label>
       </section>
       <section id="studySavedPicker" class="study-report" aria-label="画师串收藏" hidden>
@@ -948,6 +954,7 @@ function bindResearchTask(desk,context){
     }
     if(v.folder&&v.trials.length){
       const folder=entry(host,'button','打开 '+v.folder);folder.type='button';folder.className='quiet study-folder';
+      folder.dataset.folderLocation=v.folder;
       folder.onclick=()=>api.open_folder(v.folder).catch(error=>status(error.message,true));
     }
     if(v.auto){
@@ -1012,7 +1019,7 @@ function bindResearchTask(desk,context){
     const revision=++selectionRevision,source=$('studySample'),target=$('studyGenerated'),id=result.value;
     const actualBox=$('studyActual'),body=actualBox.querySelector('div'),empty=$('studyNoResult');
     for(const photo of [source,target]){
-      photo.onerror=null;photo.hidden=true;photo.removeAttribute('src');
+      photo.onerror=null;photo.hidden=true;photo.removeAttribute('src');delete photo.dataset.galleryId;
     }
     actualBox.hidden=true;body.replaceChildren();
     empty.hidden=false;empty.classList.remove('error');
@@ -1049,8 +1056,10 @@ function bindResearchTask(desk,context){
       if(!url){failed(el);continue;}
       el.onerror=()=>failed(el);el.src=url;el.hidden=false;
     }
+    source.dataset.galleryId=book.example_id;
     source.onerror=()=>failed(source);source.src=thumbs[book.example_id];source.hidden=false;
     if(id){
+      target.dataset.galleryId=id;
       target.onerror=()=>failed(target);target.src=thumbs[id];target.hidden=false;
       empty.hidden=true;actualBox.hidden=false;
       if(!actual){entry(body,'p','这张图片没有实发记录。');return;}
@@ -1300,7 +1309,7 @@ function bindResearchTask(desk,context){
         model:id===chatState.active?chatState.model:''}))];
   }
   function fillProviders(form){
-    while(provider.options.length>2)provider.remove(2);
+    while(provider.options.length>3)provider.remove(3);
     for(const p of connections())provider.add(new Option(p.label,p.key));
     if(form.choice&&![...provider.options].some(o=>o.value===form.studyProvider))
       provider.add(new Option(form.choice.label+' · 已断开',form.studyProvider));
@@ -1331,28 +1340,31 @@ function bindResearchTask(desk,context){
     }
   }
   async function loadModels(saved,refresh=false){
-    const seq=++revision,key=provider.value,local=key==='codex'||(key==='assistant'&&currentAI()==='local_codex');
+    const seq=++revision,key=provider.value;
     resetModel('正在读取模型…');catalogMessage='';custom.hidden=true;custom.value='';
-    $('studyCodexInfo').hidden=!local;
     model.replaceChildren(new Option('读取中…',''));
     connection=key==='codex'?{pid:'local_codex',account:null,model:'Codex CLI'}:
+      key==='local_agy'?{pid:key,account:null,model:''}:
       key==='assistant'?assistantChoice():connections().find(p=>p.key===key);
+    const codex=connection?.pid==='local_codex',agy=connection?.pid==='local_agy',local=codex||agy;
+    $('studyCodexInfo').hidden=!codex;
+    $('studyAgyInfo').hidden=!agy;
     if(!connection||connection.pid==='chatgpt'&&!connection.account){
       model.replaceChildren(new Option('未连接',''));
-      resetModel('请先在助手连接 API 或登录账号，也可以选本机 Codex。');return;
+      resetModel('请先在助手连接 API 或登录账号，也可以选本机 Codex 或本机 Antigravity。');return;
     }
     const {pid,account}=connection,external=!local&&pid!=='chatgpt';
     const same=saved&&saved.pid===pid&&saved.chatgpt_profile_id===account;
     const wanted=same&&!saved.follow?saved.model:connection.model;
     let rows;
     try{
-      rows=local?[cliDefault,...await api.reverse_codex_models()]:
-        key==='assistant'&&!refresh?connection.catalog:
-        external?await api.ai_models(pid):await api.chatgpt_models(account);
+      rows=codex?[cliDefault,...await api.reverse_codex_models()]:
+        key==='assistant'&&!refresh&&(!agy||connection.catalog.length)?connection.catalog:
+        pid==='chatgpt'?await api.chatgpt_models(account):await api.ai_models(pid);
     }catch(error){
       if(seq!==revision)return;
       catalogMessage=(error.message||String(error))+(external?'；也可以手填模型 ID。':'');
-      rows=local?[cliDefault]:[];
+      rows=codex?[cliDefault]:[];
     }
     if(seq!==revision)return;
     if(refresh)connection.caps=null;
@@ -1367,7 +1379,7 @@ function bindResearchTask(desk,context){
     if(manual)model.add(new Option(wanted+' · 自定义',wanted));
     if(external)model.add(new Option('自定义模型 ID…','__custom__'));
     if(wanted&&(present||manual))model.value=wanted;
-    else if(!wanted&&key!=='assistant'&&catalog.length)model.value=catalog[0].id;
+    else if(!wanted&&(key!=='assistant'||agy)&&catalog.length)model.value=catalog[0].id;
     else if(!wanted&&external&&!catalog.length)model.value='__custom__';
     else{
       model.add(new Option('选择看图模型',''),0);model.value='';
@@ -1553,9 +1565,10 @@ function bindResearchTask(desk,context){
         spec.unlimited?
         '每轮 '+spec.batch+' 张，不限轮数、总张数、总点数，也不因无提升停止。'+choiceLabel(spec.selection)+' 每轮分析和评分 '+ai_calls+' 次，AI 用量无上限。':
         spec.rounds+' 轮 × '+spec.batch+' 张。'+(spec.patience?'连续 '+spec.patience+' 轮无提升即停。':'不因无提升提前停止。')+'NovelAI 上限 '+spec.budget+' 点。'+choiceLabel(spec.selection)+' 分析和评分最多 '+ai_calls+' 次。';
+      const usage=spec.selection.pid==='local_agy'?' 使用本机 Antigravity 订阅额度。':' AI 费用另计。';
       const note=editNotice(current())+context.label+' · '+$('studyStrategy').selectedOptions[0].textContent+
         (spec.selection.saved_styles.length?' · 手选收藏 '+spec.selection.saved_styles.length+' 项，含已存例图与提示词':'')+
-        (spec.selection.material_research&&!spec.selection.direct?' · '+$('studyMaterialLabel').textContent:'')+(single?' · ':' · 确认后直接反推、生成，并逐张对照目标图评分。')+plan+' 保存至 '+folder+'。'+($('studyClean').checked?' 仅使用研究词及锁定内容。':' 合并画稿核心、词块和精确参考。')+' AI 费用另计。临时断线且确认未发出的 NovelAI 请求会自动重连。涨价、余额不足或送达不明时停止。发送目标图、试图、提示词'+(spec.online?'及非 V4.5 法典例图（'+(spec.selection.include_restricted?'含受限分类画风，':'')+'AI 决定张数，用量随附图变化）':'')+'。\n'+
+        (spec.selection.material_research&&!spec.selection.direct?' · '+$('studyMaterialLabel').textContent:'')+(single?' · ':' · 确认后直接反推、生成，并逐张对照目标图评分。')+plan+' 保存至 '+folder+'。'+($('studyClean').checked?' 仅使用研究词及锁定内容。':' 合并画稿核心、词块和精确参考。')+usage+'临时断线且确认未发出的 NovelAI 请求会自动重连。涨价、余额不足或送达不明时停止。发送目标图、试图、提示词'+(spec.online?'及非 V4.5 法典例图（'+(spec.selection.include_restricted?'含受限分类画风，':'')+'AI 决定张数，用量随附图变化）':'')+'。\n'+
         '切换任务、切图或最小化仍在后台计费。「停止当前任务」不影响其他任务，退出软件全部停止。已提交的请求仍可能计费。';
       if(!await confirmSequenceQuote(context.label+(single?' · 反推并生成 1 张':' · 自动研究'),quote.count,null,{...quote,per_round:spec.unlimited},note)){
         status('已取消，未启动研究');return;

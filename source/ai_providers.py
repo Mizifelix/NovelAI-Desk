@@ -1,6 +1,7 @@
 """User-configured AI APIs. ChatGPT's existing subscription login stays separate."""
 import json
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
 from inspect import signature
 from pathlib import Path
@@ -11,6 +12,7 @@ import copy
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 import urllib.error
@@ -19,6 +21,7 @@ import urllib.request
 from ai_attachments import content_blocks, public_history
 import chat_sessions
 from ai_model_options import (DEFAULT, external_capabilities, saved_selection, validate_options, apply_external_options,
+                              GEMINI_HOST, GEMINI_GENERATION, is_gemini_api, is_gemini_model, gemini_non_chat,
                               efforts_by_mode, apply_openai_options, resolve_auto_profile,
                               CLAUDE_ALWAYS_THINKS, CLAUDE_ADAPTIVE_ONLY, _claude_family, _combination_error)
 from ai_paste import (FILTER_INSTRUCTIONS, PASTE_INSTRUCTIONS, filter_input,
@@ -37,14 +40,76 @@ from image_naming import (NAMING_INSTRUCTIONS, title_schema, validate_title,
 from workflow_core import CORE_INSTRUCTIONS, core_schema, validate_cores
 
 RECENT_SELECTIONS = 'ai_recent_selections_v1'
+LOCAL_CLI = ('local_codex', 'local_agy')
+BUILTIN = ('chatgpt', *LOCAL_CLI)
 
 PRESETS = {
+    'gemini': {'label':'Google Gemini','base_url':'https://generativelanguage.googleapis.com/v1beta/openai'},
     'grok': {'label':'Grok','base_url':'https://api.x.ai/v1'},
     'deepseek': {'label':'DeepSeek','base_url':'https://api.deepseek.com'},
     'claude': {'label':'Claude','base_url':'https://api.anthropic.com/v1'},
     'compatible': {'label':'OpenAI 兼容','base_url':''},
     'responses': {'label':'自动协议 · 中转站 / 合聚 API','base_url':'https://www.hejuapi.com/v1'},
 }
+
+
+def _normalize_gemini_url(base_url, provider):
+    parts = urllib.parse.urlsplit(base_url)
+    if (parts.hostname == GEMINI_HOST and parts.port in (None, 443)
+            and re.fullmatch(r'(?:/v1(?:beta)?)?(?:/openai)?(?:/models|/chat/completions)?',
+                             parts.path.rstrip('/'), re.I)):
+        return PRESETS['gemini']['base_url']
+    # A custom Gemini relay may already serve Chat Completions directly under /v1.
+    return base_url
+
+
+def _gemini_rank(row):
+    name = row['id'].rsplit('/', 1)[-1].lower()
+    generation = GEMINI_GENERATION.match(name)
+    if generation:
+        tier = 0 if '-pro' in name else 1 if '-flash' in name else 2
+        return (('4', '3', '2.5').index(generation[1]), tier, name)
+    return (3 if name.startswith('gemini-') else 4, 0, name)
+
+
+def _gemini_error(code, detail):
+    # Only return local messages: upstream responses can reflect a credential.
+    text = detail.lower().replace('_', ' ')
+    if code == 401 or re.search(r'api key (?:is )?(?:not valid|invalid|expired)|invalid api key\b|'
+                                r'^\s*invalid key\b|unauthenticated|key 无效', text):
+        return 'Gemini API Key 无效或已过期，请核对并重新填写 Google AI Studio 的 Key。'
+    if code == 429 or re.search(r'quota|resource exhausted|rate limit', text):
+        return 'Gemini 额度不足或请求频率过高，请检查项目配额和限流，稍后重试。'
+    if re.search(r'user location|unsupported (?:region|country)|region not supported', text):
+        return '所在地区暂不可用，请检查 Gemini 服务支持的地区及系统代理。'
+    if code == 403:
+        return 'Gemini 拒绝访问，请检查 Key 权限、项目是否已启用 API、地区和代理设置。'
+    return None
+
+
+def _relax_gemini_schema(value):
+    if isinstance(value, dict):
+        return {k: _relax_gemini_schema(v) for k, v in value.items() if k != 'additionalProperties'}
+    if isinstance(value, list):
+        return [_relax_gemini_schema(v) for v in value]
+    return value
+
+
+def _gemini_candidates(payload):
+    # Relax only the transport contract. Keep the schema in the prompt for JSON mode.
+    candidates = [payload]
+    schema = payload['response_format']['json_schema']
+    relaxed = _relax_gemini_schema(schema)
+    relaxed.pop('strict', None)
+    if relaxed != schema:
+        payload = {**payload, 'response_format': {'type': 'json_schema', 'json_schema': relaxed}}
+        candidates.append(payload)
+    if 'reasoning_effort' in payload:
+        payload = {k: v for k, v in payload.items() if k != 'reasoning_effort'}
+        candidates.append(payload)
+    candidates.append({**payload, 'response_format': {'type': 'json_object'}})
+    return candidates
+
 
 def is_heju_auto(profile):
     return profile['provider']=='responses' and urllib.parse.urlsplit(profile['base_url']).hostname in (
@@ -55,6 +120,8 @@ model_request_profile = resolve_auto_profile
 
 
 def _protocol_hint(profile, models):
+    if is_gemini_api(profile):
+        return PRESETS['gemini']['label']
     if profile['provider'] != 'responses':
         return PRESETS[profile['provider']]['label']
     labels = {'responses':'Responses', 'compatible':'Chat Completions', 'claude':'Claude'}
@@ -140,10 +207,15 @@ def _apply_low_reasoning_retry(payload, profile, model, provider, info):
         elif 'low' in caps['efforts'] or 'reasoning_effort' in payload:
             payload['reasoning_effort'] = 'low'
         return
-    if provider in ('grok', 'compatible'):
+    if provider in ('grok', 'compatible', 'gemini'):
+        gemini = provider == 'gemini' or provider == 'compatible' and is_gemini_model(model)
+        if gemini and 'reasoning_effort' not in payload:
+            return  # Respect default and never reintroduce a rejected Gemini parameter.
         picked = next((c for c in ('none', 'minimal', 'low') if c in caps['efforts']), None)
         if picked is not None:
             payload['reasoning_effort'] = picked
+        elif gemini:
+            del payload['reasoning_effort']
         elif 'reasoning_effort' in payload:
             payload['reasoning_effort'] = 'low'
         return
@@ -270,6 +342,98 @@ def research_codex_models(exe=None):
     return choices
 
 
+_AGY_LOGIN = '请先在终端运行 agy login 或登录 Antigravity App 后点刷新'
+_AGY_EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+_AGY_ORDER = ('gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator',
+              'claude-opus-5-5', 'claude-sonnet-5-5', 'claude')
+_agy_catalog = None
+_agy_catalog_lock = threading.Lock()
+
+
+def _agy_exe():
+    if local := os.environ.get('LOCALAPPDATA'):
+        exe = Path(local) / 'agy/bin/agy.exe'
+        if exe.is_file():
+            return exe
+    if found := shutil.which('agy'):
+        return Path(found).resolve()
+    exe = Path.home() / '.local/bin/agy'
+    if exe.is_file():
+        return exe
+    raise ValueError('未找到 agy，请安装官方 Antigravity CLI 后刷新')
+
+
+def _agy_env():
+    # Use the CLI's own sign-in, not API keys or provider overrides inherited from the desk.
+    return {k: os.environ[k] for k in ('SYSTEMROOT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE',
+            'PROGRAMDATA', 'TEMP', 'TMP', 'HOME', 'PATH', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY') if k in os.environ}
+
+
+def _agy_query(*args):
+    exe = _agy_exe()
+    try:
+        result = subprocess.run([str(exe), *args], cwd=exe.parent, env=_agy_env(), stdin=subprocess.DEVNULL,
+                                capture_output=True, encoding='utf-8', timeout=15,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as error:
+        raise ValueError('无法读取本机 Antigravity：' + str(error) + '。' + _AGY_LOGIN) from error
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError('本机 Antigravity 查询失败：' + detail + '。' + _AGY_LOGIN)
+    return result.stdout
+
+
+def _agy_models_catalog(force=False):
+    global _agy_catalog
+    with _agy_catalog_lock:
+        if not force and _agy_catalog is not None:
+            return _agy_catalog
+        _agy_catalog = None
+        rows = {}
+        for line in _agy_query('models').splitlines():
+            slug, sep, name = line.strip().partition('\t')
+            if not sep or not name.strip() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}', slug):
+                continue
+            model, dash, suffix = slug.rpartition('-')
+            if dash and suffix in _AGY_EFFORTS:
+                name = re.sub(r'\s*\((?:low|medium|high|xhigh|max)\)$', '', name.strip(), flags=re.I)
+            else:
+                model, suffix = slug, 'default'
+            row = rows.setdefault(model, dict(id=model, name=name.strip(), slugs={}))
+            row['slugs'][suffix] = slug
+        if not rows:
+            raise ValueError('Antigravity 未列出可用模型。' + _AGY_LOGIN)
+        for row in rows.values():
+            slugs = row['slugs']
+            default = next(level for level in ('medium', 'high', 'default', 'low', 'xhigh', 'max') if level in slugs)
+            efforts = ['default', *(level for level in _AGY_EFFORTS if level in slugs)]
+            row.update(protocol='local_agy', image_input=True, modes=['default'], speeds=['default'],
+                       efforts=efforts, efforts_by_mode={'default': efforts}, default_effort=default,
+                       selected=dict(DEFAULT))
+
+        def rank(row):
+            group = next((i for i, prefix in enumerate(_AGY_ORDER) if row['id'].startswith(prefix)), len(_AGY_ORDER))
+            return group, row['id']
+
+        _agy_catalog = sorted(rows.values(), key=rank)
+        return _agy_catalog
+
+
+def _agy_model(model):
+    row = next((m for m in _agy_models_catalog() if m['id'] == model), None)
+    if row is None:
+        raise ValueError('本机 Antigravity 未列出此模型，请刷新并重新选择')
+    return row
+
+
+def _agy_model_slug(model, options):
+    row = _agy_model(model)
+    effort = row['default_effort'] if options['effort'] == 'default' else options['effort']
+    if effort not in row['slugs']:
+        raise ValueError('本机 Antigravity 未列出此思考档位，请刷新并重新选择')
+    return row['slugs'][effort]
+
+
 def _call_with_cancel(complete, *args, cancel_check):
     # Check before dispatch: retrying a TypeError could submit the same request twice.
     if 'cancel_check' in signature(complete).parameters:
@@ -279,14 +443,15 @@ def _call_with_cancel(complete, *args, cancel_check):
 
 # The window can close before a bridge thread reaches its next poll.
 _pending_codex = set()
+_pending_agy = set()
 
 
 def wait_for_codex():
-    for finished in _pending_codex.copy():
+    for finished in _pending_codex | _pending_agy:
         finished.wait()
 
 
-def _wait_codex(proc, cancel_check):
+def _wait_cli(proc, cancel_check):
     try:
         while True:
             try:
@@ -370,24 +535,181 @@ def _research_codex(exe, model, instructions, message, schema, options, cancel_c
 
         # Preserve the caller's exception, even if its check performs I/O.
         if cancel_check is not None:
-            returncode = _wait_codex(proc, cancel_check)
+            returncode = _wait_cli(proc, cancel_check)
             cancel_check()
         if returncode:
             raise ValueError(f'本机 Codex 调用失败（退出码 {returncode}），请检查 CLI 版本、登录、网络与额度；自选强度或速度时可改回默认')
         try:
-            answer = json.loads(output.read_text(encoding='utf-8'))
+            text = output.read_text(encoding='utf-8')
+            answer = decode_reply_json(text) if schema.get('name') == 'novelai_prompts' else json.loads(text)
         except UnicodeDecodeError:
             raise ValueError('本机 Codex 回复不是有效的 UTF-8 文本') from None
         except json.JSONDecodeError:
             raise ValueError('本机 Codex 未返回有效的 JSON 结果') from None
         except OSError:
             raise ValueError(io_error) from None
-    if not isinstance(answer, dict) or answer.keys() != schema['schema']['properties'].keys():
+    if schema.get('name') != 'novelai_prompts' and (not isinstance(answer, dict) or answer.keys() != schema['schema']['properties'].keys()):
         raise ValueError('本机 Codex 返回的分析字段不符合要求')
     return answer
 
 
-def _codex_prompt(model, instructions, messages, options, emit, send_filter, cancel_check=None, *, pure_chat=False):
+def _agy_stream(stdout, emit):
+    result = {}
+    for line in stdout:
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        if not isinstance(item, dict):
+            raise ValueError('本机 Antigravity 返回了无效的 JSON 事件')
+        if item.get('event') == 'step_update':
+            step = item.get('step_update')
+            if not isinstance(step, dict):
+                raise ValueError('本机 Antigravity 步骤格式无效')
+            kind = (step.get('step_type') or '').lower()
+            text = step.get('text_delta')
+            thinking = any(part in ('thinking', 'thought', 'reasoning') for part in kind.split('_'))
+            summary = (step.get('thinking_delta') or step.get('thought_delta') or step.get('reasoning_delta')
+                       or step.get('thinking') or step.get('thought') or step.get('reasoning'))
+            if isinstance(summary, dict):
+                summary = summary.get('text_delta') or summary.get('delta') or summary.get('text')
+            if thinking or summary:
+                emit('thinking')
+            if thinking:
+                summary = text or summary
+            if isinstance(summary, str) and summary:
+                emit('summary', summary)
+            tool = step.get('tool_name') or step.get('tool') or step.get('tool_call') or step.get('name')
+            if isinstance(tool, dict):
+                tool = tool.get('name') or tool.get('tool_name')
+            if kind == 'read_file' or tool == 'read_file' or 'read_file' in step:
+                emit('receiving')
+            if kind == 'agent_response' and text:
+                emit('text_delta', text)
+        elif item.get('event') == 'result':
+            result = item['result']
+            if not isinstance(result, dict):
+                raise ValueError('本机 Antigravity 结果格式无效')
+    return result
+
+
+def _agy_failure(result, stderr, returncode):
+    global _agy_catalog
+    detail = (result.get('error') or result.get('message') or result.get('response') or result.get('result') or stderr
+              or f'未收到成功结果（退出码 {returncode}）')
+    reason = f"{result.get('status')} {result.get('error_code')} {detail} {stderr}".lower().replace('_', ' ')
+    if re.search(r'quota|resource exhausted|rate limit|too many requests|429|额度|配额|限流', reason):
+        hint = '额度耗尽或请求过于频繁，请检查 Google 订阅额度，稍后重试或切换模型'
+    elif re.search(r'login|log in|not logged in|sign in|authenticat|credentials|\b401\b|登录', reason):
+        hint = _AGY_LOGIN
+    elif re.search(r'(unknown|invalid|unsupported|no such) model|model.*(unavailable|not found|not available|'
+                   r'no longer available|not supported|does not exist)|模型不可用|未找到模型|模型不存在', reason):
+        # Refresh on the next selection, never replay the user's prompt automatically.
+        with _agy_catalog_lock:
+            _agy_catalog = None
+        hint = '模型不可用，请刷新模型列表并重新选择模型和思考档位'
+    elif 'permission' in result or re.search(r'permission|forbidden|access denied|\b403\b|权限', reason):
+        hint = '权限不足，请检查 Antigravity 账号权限；看图时请确认允许 read_file 读取所附图片'
+    else:
+        hint = '请检查 Antigravity 登录状态、模型与额度'
+    return ValueError(f'本机 Antigravity 调用失败：{hint}。{detail}')
+
+
+def _run_agy(exe, model_slug, instructions, message, schema, options, emit=ignore_progress, cancel_check=None):
+    with ExitStack() as resources:
+        finished = threading.Event()
+        _pending_agy.add(finished)
+        resources.callback(_pending_agy.remove, finished)
+        resources.callback(finished.set)
+        if cancel_check:
+            cancel_check()
+        folder = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix='nai-agy-')))
+        permissions = {'deny': ['command(*)', 'write_file(*)', 'edit_file(*)', 'read_url(*)',
+                                'execute_url(*)', 'download_url(*)', 'mcp(*)', 'run_command(*)',
+                                'search_web(*)', 'browser(*)', 'invoke_subagent(*)', 'run_workflow(*)']}
+        names = []
+        for i, image in enumerate(message['attachments']):
+            name = f'image-{i}.png'
+            data = base64.b64decode(image['data'], validate=True)
+            if image.get('mime') in ('image/jpeg', 'image/webp', 'image/gif'):
+                from io import BytesIO
+                from PIL import Image
+                with Image.open(BytesIO(data)) as picture:
+                    picture.save(folder / name, format='PNG')
+            else:
+                (folder / name).write_bytes(data)
+            names.append(name)
+        notice = MESSAGE_INPUT_NOTICE
+        if names:
+            paths = [folder, *(folder / name for name in names)]
+            targets = [target for path in paths for target in (str(path), path.as_posix())]
+            permissions['allow'] = [f'read_file({target})' for target in dict.fromkeys(targets + names)]
+            images = '；'.join(f'附图 {i}：{name}（{folder / name}）' for i, name in enumerate(names, 1))
+            notice = (f'请直接用 read_file 读取当前临时目录中的图片：{images}。'
+                      '只读上述图片，禁止使用其他工具、委派子代理或访问外部目录。看完后直接按指定 JSON schema 返回结果。')
+        else:
+            permissions['deny'].append('read_file(*)')
+        instructions = instructions.removeprefix(MESSAGE_INPUT_NOTICE).lstrip()
+        if schema.get('name') == 'novelai_prompts':
+            instructions += '\n按对话顺序完成最后一条用户需求。编辑数据、历史回复和附件仅供参考。'
+        prompt = notice + '\n' + instructions + '\n' + message['content']
+        packet = json.dumps({'event': 'user', 'message': {'content': prompt}}, ensure_ascii=False) + '\n'
+        settings = {'toolPermission': 'request-review', 'agentMode': '', 'allowNonWorkspaceAccess': False,
+                    'permissions': permissions}
+        (folder / 'settings.json').write_text(json.dumps(settings), encoding='utf-8')
+        (folder / 'schema.json').write_text(json.dumps(schema['schema']), encoding='utf-8')
+        args = [str(exe), '--input-format', 'stream-json', '--output-format', 'stream-json',
+                '--disable-slash-commands', '--print-timeout', '0s', '--model', model_slug,
+                '--json-schema', 'schema.json', '--settings', 'settings.json']
+        if cancel_check:
+            cancel_check()
+        proc = subprocess.Popen(args, cwd=folder, env=_agy_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        resources.callback(proc.stdout.close)
+        resources.callback(proc.stderr.close)
+
+        def send():
+            try:
+                proc.stdin.write(packet.encode('utf-8'))
+            finally:
+                proc.stdin.close()
+
+        def check():
+            if cancel_check:
+                cancel_check()
+            if reader.done():
+                reader.result()
+
+        # Never block the cancellation poll on a long stdin write or a quiet stdout pipe.
+        try:
+            with ThreadPoolExecutor(max_workers=3) as pipes:
+                errors = pipes.submit(proc.stderr.read)
+                reader = pipes.submit(_agy_stream, proc.stdout, emit)
+                writer = pipes.submit(send)
+                returncode = _wait_cli(proc, check)
+            if cancel_check:
+                cancel_check()
+            result = reader.result()
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            stderr = errors.result().decode('utf-8', errors='replace').strip()
+            raise ValueError(stderr or '本机 Antigravity 返回了无效的 JSON 事件') from error
+        stderr = errors.result().decode('utf-8', errors='replace').strip()
+        if (returncode or result.get('status') != 'SUCCESS' or result.get('is_error') or result.get('error')
+                or result.get('permission') in (False, 'denied', 'DENIED', 'permission_denied')):
+            raise _agy_failure(result, stderr, returncode)
+        writer.result()
+        answer = result.get('structured_output')
+        if not isinstance(answer, dict):
+            try:
+                text = result.get('response', '')
+                answer = decode_reply_json(text) if schema.get('name') == 'novelai_prompts' and isinstance(text, str) else json.loads(text)
+            except (json.JSONDecodeError, TypeError) as error:
+                raise ValueError(stderr or '本机 Antigravity 未返回有效的 JSON 结果') from error
+        if schema.get('name') != 'novelai_prompts' and (not isinstance(answer, dict) or answer.keys() != schema['schema']['properties'].keys()):
+            raise ValueError('本机 Antigravity 返回的字段不符合要求')
+        return answer
+
+
+def _cli_prompt(model, instructions, messages, options, emit, send_filter, cancel_check, pure_chat, pid):
     # Check each real text block before embedding the turns in CLI JSON. A second pass on
     # the serialized turns would treat the user's editor requirement as ordinary prose.
     blocks = [{'role': m['role'], 'content': content_blocks(m['content'], m.get('attachments', []), 'responses')}
@@ -407,13 +729,29 @@ def _codex_prompt(model, instructions, messages, options, emit, send_filter, can
     audit['payload_sha256'] = hashlib.sha256(content.encode()).hexdigest()
     emit('outbound', {**audit, 'stage': 'prepared'})
     emit('waiting')
-    answer = _research_codex(_research_codex_exe(), model, instructions,
-                             {'content': content, 'attachments': images},
-                             response_schema(pure_chat=pure_chat), options, cancel_check=cancel_check)
+    message = {'content': content, 'attachments': images}
+    schema = response_schema(pure_chat=pure_chat)
+    if pid == 'local_agy':
+        # RequestTrace uses "text" for streaming body chunks.
+        def progress(kind, value=None):
+            emit('text' if kind == 'text_delta' else kind, value)
+        answer = _run_agy(_agy_exe(), _agy_model_slug(model, options), instructions, message,
+                          schema, options, emit=progress, cancel_check=cancel_check)
+    else:
+        answer = _research_codex(_research_codex_exe(), model, instructions, message,
+                                 schema, options, cancel_check=cancel_check)
     emit('outbound', {**audit, 'stage': 'response_received'})
     emit('text_done', json.dumps(answer, ensure_ascii=False))
     emit('validating')
     return answer
+
+
+def _codex_prompt(model, instructions, messages, options, emit, send_filter, cancel_check=None, *, pure_chat=False):
+    return _cli_prompt(model, instructions, messages, options, emit, send_filter, cancel_check, pure_chat, 'local_codex')
+
+
+def _agy_prompt(model, instructions, messages, options, emit, send_filter, cancel_check=None, *, pure_chat=False):
+    return _cli_prompt(model, instructions, messages, options, emit, send_filter, cancel_check, pure_chat, 'local_agy')
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -478,6 +816,8 @@ class AIProviders:
             message = '上次对话未完整结束' if result['operation'] == 'pure_chat' else '上次请求未收到完整结束状态；未确认填入'
             result={**result,'status':'incomplete','message':message}
         if result:
+            if pid == 'local_agy' and result['status'] == 'error' and _agy_catalog is None:
+                result = {**result, 'refresh_models': True}
             generation = self.store.get('ai_generation_status:'+pid+':'+rid, None)
             if generation is not None:
                 if trace is None and generation['status'] in ('submitted', 'running'):
@@ -551,7 +891,7 @@ class AIProviders:
             account = entry.get('profile_id')
             if account is not None and not any(p['client_id'] == account for p in self.chatgpt.state['profiles']):
                 return None  # Never transfer a removed account's choices to another account.
-        elif pid != 'local_codex' and not any(p['id'] == pid for p in self.config['profiles']):
+        elif pid not in LOCAL_CLI and not any(p['id'] == pid for p in self.config['profiles']):
             return None
         options = entry.get('options')
         if not isinstance(options, dict) or options.keys() != DEFAULT.keys() or not all(
@@ -572,7 +912,7 @@ class AIProviders:
         if not isinstance(state, dict):
             state = {}
         active, profiles = state.get('active'), state.get('profiles')
-        if active not in ('chatgpt', 'local_codex') and not any(p['id'] == active for p in self.config['profiles']):
+        if active not in BUILTIN and not any(p['id'] == active for p in self.config['profiles']):
             active = 'chatgpt'
         clean = {}
         if isinstance(profiles, dict):
@@ -582,7 +922,7 @@ class AIProviders:
                     clean[pid] = entry
         return dict(active=active, profiles=clean)
 
-    def workspace_state(self, workspace_id, inherit_preset=True, *, follow_model=False):
+    def workspace_state(self, workspace_id, inherit_preset=True, *, follow_model=False, pin_own_model=False):
         if workspace_id is None:
             raise ValueError('请选择工作区')
         chat_sessions.validate_workspace(workspace_id)
@@ -594,11 +934,13 @@ class AIProviders:
                 migrated = chat_sessions.migrate_workspace(self.store, workspace_id, pids)
                 key = chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id)
                 stored = self.store.get(key, None)
-                image = inherit_preset and workspace_id.startswith('image:')
-                follow = image or (follow_model and workspace_id == 'draft')
+                image = inherit_preset and workspace_id.startswith('image:') and not pin_own_model
+                follow = (image or (follow_model and workspace_id == 'draft')) and not pin_own_model
                 recent = self._workspace_choice(self.store.get('ai_last_image_selection_v1', None)) if follow else None
                 if stored is None:
                     state = {'active': self.store.get('ai_active', 'chatgpt'), 'profiles': {}}
+                    if workspace_id == 'image-naming' and state['active'] in LOCAL_CLI:
+                        state['active'] = 'chatgpt'
                     if migrated:
                         profile_id = self.chatgpt.state['active']
                         model = chat_sessions.selected_chat_model(self.store, profile_id)
@@ -612,7 +954,7 @@ class AIProviders:
                         from ai_shortcuts import workspace_default
                         shortcut = workspace_default(self.store, workspace_id)
                         choice = self._workspace_choice(shortcut['selection']) if shortcut else None
-                        if choice and not (workspace_id.startswith('workflow:') and choice['pid'] == 'local_codex'):
+                        if choice and not (workspace_id.startswith('workflow:') and choice['pid'] in LOCAL_CLI):
                             self._apply_workspace_selection(state, choice)
                             self.store.put('ai_workspace_instruction:' + workspace_id, shortcut['instruction'])
                 else:
@@ -644,7 +986,7 @@ class AIProviders:
             # Signing out leaves the account in the picker, but removes its credentials.
             return any(p['client_id'] == item['profile_id'] and p.get('access_token')
                        for p in self.chatgpt.state['profiles'])
-        return item['pid'] == 'local_codex' or any(p['id'] == item['pid'] for p in self.config['profiles'])
+        return item['pid'] in LOCAL_CLI or any(p['id'] == item['pid'] for p in self.config['profiles'])
 
     def _recent_selections_locked(self):
         items = self.store.get(RECENT_SELECTIONS, [])
@@ -706,7 +1048,7 @@ class AIProviders:
             raise ValueError('连接设置不完整')
         if value['provider'] not in PRESETS or not value['name'].strip():
             raise ValueError('请选择平台并填写连接名称')
-        base = validate_url(value['base_url'])
+        base = _normalize_gemini_url(validate_url(value['base_url']), value['provider'])
         key = value['key'].strip()
         if value['id']:
             old = self._profile(value['id'])
@@ -754,12 +1096,13 @@ class AIProviders:
 
     def select(self,pid):
         with self.lock:
-            if pid!='chatgpt':
+            if pid not in BUILTIN:
                 self._profile(pid)
             self.store.put('ai_active',pid)
             return self.state()
 
     def _request(self,profile,path,payload=None,emit=ignore_progress,*,send_filter=None,probe=None,pure_chat=False):
+        gemini = is_gemini_api(profile) or (path == '/chat/completions' and is_gemini_model(payload['model']))
         headers = {'Authorization':'Bearer '+profile['key'],'Accept':'application/json',
                    'Content-Type':'application/json','User-Agent':'NovelAI-Desk/1.0.28'}
         if profile['provider']=='claude':
@@ -789,7 +1132,7 @@ class AIProviders:
                     emit('outbound', {**audit, 'stage': 'response_received'})
                 if payload is not None and payload.get('stream'):
                     emit('waiting')
-                    if pure_chat and response.headers.get_content_type() == 'application/json':
+                    if (pure_chat or gemini) and response.headers.get_content_type() == 'application/json':
                         return _plain_response(json.load(response), profile['provider'], emit)
                     if response.headers.get_content_type()!='text/event-stream':
                         raise AIReplyError('error','接口未返回事件流：'+response.headers.get_content_type())
@@ -797,10 +1140,18 @@ class AIProviders:
                         return read_completed_response(response, emit)
                     return read_claude_stream(response,emit) if profile['provider']=='claude' else read_chat_stream(response,emit)
                 return json.load(response)
+        except AIReplyError as error:
+            if gemini and error.status == 'error':
+                hint = _gemini_error(None, str(error)) or str(error).replace(profile['key'], '[Key]')
+                raise AIReplyError('error', hint) from error
+            raise
         except urllib.error.HTTPError as error:
             if probe is not None:
-                raise  # Probes report status only, never an upstream error body.
-            body=error.read(16384).decode('utf-8','replace')
+                raise  # Classify the error at the probe boundary; never display its body.
+            with error:
+                body=error.read(16384).decode('utf-8','replace')
+            if gemini and (hint := _gemini_error(error.code, body)):
+                raise AIReplyError('error', f"{profile['name']} HTTP {error.code} · {hint}") from error
             try:
                 detail=json.loads(body)
             except json.JSONDecodeError:
@@ -809,6 +1160,8 @@ class AIProviders:
                 detail=detail.get('error',detail)
                 if isinstance(detail,dict):
                     detail=detail.get('message',json.dumps(detail,ensure_ascii=False))
+            if gemini and error.code in (400, 422):
+                detail='Gemini 不接受本次请求参数，请核对模型 ID 和输入内容。'+str(detail)
             raise ValueError(profile['name']+' '+str(error.code)+': '+str(detail).replace(profile['key'],'[Key]')[:1400]) from error
 
     def _fetch_models(self,profile,*,probe=None):
@@ -837,6 +1190,7 @@ class AIProviders:
             if not isinstance(page,list) or not page:
                 raise ValueError('模型列表分页无效')
             items.extend(page)
+        google = is_gemini_api(profile)
         models=[]
         for item in items:
             if not isinstance(item,dict):
@@ -844,11 +1198,13 @@ class AIProviders:
             model_id=item['id'] if 'id' in item else item.get('name')
             if not isinstance(model_id,str) or not model_id.strip():
                 raise ValueError('模型列表缺少 ID')
-            if 'id' not in item:
+            if 'id' not in item or google:
                 model_id=model_id.removeprefix('models/')
                 if not model_id:
                     raise ValueError('模型列表缺少 ID')
-            limit=_output_limit(item)
+            if google and gemini_non_chat(model_id):
+                continue
+            limit=_output_limit(item,('max_output_tokens','max_tokens','outputTokenLimit'))
             from image_naming import image_input_capability
             modalities=item.get('input_modalities')
             image_input=image_input_capability(item)
@@ -858,15 +1214,26 @@ class AIProviders:
                     modalities=architecture['input_modalities']
                 elif type(item.get('vision')) is bool:
                     image_input=item['vision']
-            models.append({'id':model_id,'name':item.get('display_name') or item.get('name') or model_id,
+            if image_input is None and type(item.get('image_input')) is bool:
+                image_input=item['image_input']
+            if image_input is None and is_gemini_model(model_id):
+                image_input=True
+            models.append({'id':model_id,'name':item.get('display_name') or item.get('displayName') or item.get('name') or model_id,
                            'input_modalities':modalities if isinstance(modalities,list) else None,
                            'image_input':image_input,
                            **{key:item[key] for key in ('effort','capabilities','supported_reasoning_levels','supported_reasoning_modes','service_tiers','supported_endpoint_types','endpoint_types','architecture','supports_image_input') if key in item},
                            **({'vision':item['vision']} if type(item.get('vision')) is bool else {}),
                            **({'max_output_tokens':limit} if limit is not None else {})})
+        if google:
+            models.sort(key=_gemini_rank)
         return models
 
     def list_models(self,pid):
+        if pid == 'local_agy':
+            models = _agy_models_catalog(force=True)
+            with self.lock:
+                self.models[pid] = models
+            return models
         if pid == 'local_codex':
             rows = [{'id': 'Codex CLI', 'name': '跟随 CLI 默认', **_RESEARCH_CODEX_OPTIONS},
                     *research_codex_models()]
@@ -887,10 +1254,27 @@ class AIProviders:
             self.models[pid]=models
         return models
 
+    def test_connection(self, pid):
+        if pid == 'local_agy':
+            _agy_query('login', '--status')
+        return self.list_models(pid)
+
     def ai_test_profile(self, value):
         """Read only the model catalogue, without saving, activating or caching a profile."""
         report = dict(ok=False, http_status=None, latency_ms=0, model_count=0,
                       image_input=False, protocol_hint='', sample_models=[], message='')
+        if isinstance(value, dict) and value.get('id') in LOCAL_CLI:
+            start = time.monotonic()
+            try:
+                models = self.test_connection(value['id'])
+            except ValueError as error:
+                report['message'] = str(error)
+            else:
+                report.update(ok=True, model_count=len(models), image_input=True,
+                              protocol_hint=value['id'], sample_models=[m['id'] for m in models],
+                              message='已读取本机 CLI 看图模型')
+            report['latency_ms'] = round((time.monotonic() - start) * 1000)
+            return report
         try:
             with self.lock:
                 profile = self._validated_profile(value)
@@ -899,12 +1283,15 @@ class AIProviders:
 
         start = time.monotonic()
         probe = {'deadline': start + 8}
+        google = is_gemini_api(profile)
         try:
             models = self._fetch_models(profile, probe=probe)
         except urllib.error.HTTPError as error:
-            error.close()
+            with error:
+                hint = _gemini_error(error.code, error.read(16384).decode('utf-8','replace')) if google else None
             probe['http_status'] = error.code
-            report['message'] = {
+            report['message'] = hint or {
+                400: '请检查 Gemini API Key、服务地区和 API 地址。' if google else '请求无效，请核对 API 地址和 Key。',
                 401: '鉴权失败，请核对 Key 是否正确、过期或与平台不匹配。',
                 403: '访问被拒，请检查 Key 权限、Workspace ID、IP 白名单及代理的 CORS 策略。',
                 404: '找不到 /models，请核对 /v1 和中转站代理路径，勿填控制台网址。',
@@ -917,6 +1304,8 @@ class AIProviders:
                 report['message'] = '获取模型超时，请检查网络及系统代理。'
             elif isinstance(error.__cause__, (json.JSONDecodeError, UnicodeDecodeError)):
                 report['message'] = '未返回有效模型 JSON，请检查 /v1 代理路径，勿填控制台网址。'
+            elif google:
+                report['message'] = '无法连接 Gemini，请检查网络、服务支持的地区、证书和系统代理。'
             else:
                 report['message'] = '无法读取模型，请检查服务地址、端口、证书、系统代理及 CORS 限制。'
         except (ValueError, RecursionError):
@@ -945,6 +1334,8 @@ class AIProviders:
         return True
 
     def model_options(self,pid,model,profile_id=None):
+        if pid == 'local_agy':
+            return copy.deepcopy(_agy_model(model))
         if pid == 'local_codex':
             with self.lock:
                 rows = self.models.get(pid)
@@ -965,7 +1356,10 @@ class AIProviders:
         except ValueError:
             pass  # Keep options available until the send-time protocol check.
         saved=chat_sessions.model_settings(self.store,'ai_model_options:'+pid,model)
-        return {**capabilities,'protocol':profile['provider'],'image_input':metadata.get('image_input'),'selected':saved_selection(capabilities,saved,profile['provider'],model),
+        image_input=metadata.get('image_input')
+        if image_input is None and is_gemini_model(model):
+            image_input=True
+        return {**capabilities,'protocol':profile['provider'],'image_input':image_input,'selected':saved_selection(capabilities,saved,profile['provider'],model),
                 'efforts_by_mode':efforts_by_mode(capabilities,profile['provider'],model)}
 
     def image_input_support(self,pid,model,profile_id=None):
@@ -997,7 +1391,7 @@ class AIProviders:
 
     def conversations(self,pid,workspace_id=None):
         with self.lock:
-            if pid not in ('chatgpt', 'local_codex'):
+            if pid not in BUILTIN:
                 self._profile(pid)
             return chat_sessions.conversations(self.store,pid,workspace_id)
 
@@ -1006,7 +1400,7 @@ class AIProviders:
 
     def _change_chat(self,pid,action,*args,workspace_id=None):
         with self.lock:
-            if pid not in ('chatgpt', 'local_codex'):
+            if pid not in BUILTIN:
                 self._profile(pid)
             return action(self.store,pid,*args,workspace_id=workspace_id)
 
@@ -1024,7 +1418,7 @@ class AIProviders:
 
     def delete_turn(self,pid,index,conversation_id=None,workspace_id=None):
         with self.lock:
-            if pid not in ('chatgpt', 'local_codex'):
+            if pid not in BUILTIN:
                 self._profile(pid)
             return chat_sessions.delete_turn(self.store,pid,index,conversation_id,workspace_id)
 
@@ -1037,7 +1431,7 @@ class AIProviders:
         with self.lock:
             catalog=self.models.get(profile['id'],[])
             info=copy.deepcopy(next((m for m in catalog if m['id']==model),None))
-        automatic=profile['provider']=='responses'
+        automatic=profile['provider']=='responses' and not is_gemini_api(profile)
         probed=False
         if automatic and (not info or 'supported_endpoint_types' not in info and 'endpoint_types' not in info):
             probed=True
@@ -1086,6 +1480,7 @@ class AIProviders:
             raise ValueError('当前模型不支持图片，请换视觉模型或移除图片')
         formatted=[{'role':m['role'],'content':content_blocks(m['content'],m.get('attachments',[]),protocol)
                     if m['role']=='user' else m['content']} for m in messages]
+        gemini_chat = protocol == 'chat' and (is_gemini_api(profile) or provider == 'compatible' and is_gemini_model(model))
         if provider=='responses':
             payload={'model':model,'input':formatted,'stream':True,'store':False,
                      'instructions':instructions,'text':{'format':schema}}
@@ -1100,7 +1495,12 @@ class AIProviders:
             path='/messages'
         else:
             payload={'model':model,'messages':formatted,'stream':True}
-            payload['response_format']={'type':'json_object'} if provider in ('deepseek','compatible') else {'type':'json_schema','json_schema':{k:v for k,v in schema.items() if k!='type'}}
+            if gemini_chat and options['effort'] != 'default':
+                validate_options(external_capabilities(profile, model, info), options, provider, model)
+            if provider in ('deepseek','compatible') and not gemini_chat:
+                payload['response_format']={'type':'json_object'}
+            else:
+                payload['response_format']={'type':'json_schema','json_schema':{k:v for k,v in schema.items() if k!='type'}}
             formatted.insert(0, {'role':'system','content':instructions+'\nReturn JSON matching this schema:\n'+json.dumps(schema['schema'])})
             if output_limit is not None:
                 payload['max_completion_tokens' if provider=='grok' else 'max_tokens']=output_limit
@@ -1114,7 +1514,12 @@ class AIProviders:
             emit(kind,value)
         for attempt in range(2):
             finish=None
-            candidates=[payload] if attempt==0 else _build_incomplete_retry_candidates(profile,model,provider,protocol,info,payload)
+            if attempt:
+                candidates=_build_incomplete_retry_candidates(profile,model,provider,protocol,info,payload)
+            elif gemini_chat:
+                candidates=_gemini_candidates(payload)
+            else:
+                candidates=[payload]
             output=None
             responses_incomplete=None
             for idx, candidate in enumerate(candidates):
@@ -1122,6 +1527,7 @@ class AIProviders:
                 responses_incomplete=None
                 try:
                     output=self._request(profile,path,candidate,progress,send_filter=send_filter,pure_chat=pure_chat)
+                    payload=candidate  # Retry truncation with the accepted format and parameters.
                     break
                 except AIReplyError as error:
                     if provider=='responses' and error.status=='incomplete' and finish in OUTPUT_LIMIT_REASONS:
@@ -1164,7 +1570,7 @@ class AIProviders:
             cancel_check=None, pure_chat=False):
         trace=None
         try:
-            if pid not in ('chatgpt', 'local_codex'):
+            if pid not in BUILTIN:
                 with self.lock:
                     profile=dict(self._profile(pid))
                     selected=self._selected_options(pid,model,reasoning)
@@ -1182,7 +1588,7 @@ class AIProviders:
                                        history=history,profile_id=chatgpt_profile_id,skills=skills,pure_chat=pure_chat)
                 result, turn = reply['prompts'], reply['turn']
             else:
-                if pid == 'local_codex':
+                if pid in LOCAL_CLI:
                     capabilities = self.model_options(pid, model)
                     if capabilities.get('image_input') is False and any(a['kind'] == 'image' for a in attachments):
                         raise ValueError('当前模型不支持图片，请换看图模型或移除图片')
@@ -1192,9 +1598,10 @@ class AIProviders:
                 context, messages = assistant_input(history, message, attachments, context, send_filter, pure_chat)
                 instructions = PURE_CHAT_INSTRUCTIONS if pure_chat else assistant_instructions(
                     self.store, context.get('token_budget', {}).get('advanced_prompts_enabled', True), skills)
-                if pid == 'local_codex':
-                    answer = _codex_prompt(model, instructions, messages, selected, trace.emit, send_filter,
-                                           cancel_check=cancel_check, pure_chat=pure_chat)
+                if pid in LOCAL_CLI:
+                    prompt = _agy_prompt if pid == 'local_agy' else _codex_prompt
+                    answer = prompt(model, instructions, messages, selected, trace.emit, send_filter,
+                                    cancel_check=cancel_check, pure_chat=pure_chat)
                 else:
                     answer = self._complete(profile, model, instructions, messages, response_schema(pure_chat=pure_chat),
                                             selected, trace.emit, send_filter=send_filter, pure_chat=pure_chat)
@@ -1230,7 +1637,10 @@ class AIProviders:
                 raise ValueError('L1 对话直推不支持 Work，请切换到 L2、原自由反推或其他看图模型')
         reasoning = selection['reasoning']
         settings = copy.deepcopy(settings)
-        if pid == 'local_codex':
+        if pid == 'local_agy':
+            options = validate_options(self.model_options(pid, model), DEFAULT if reasoning == {} else reasoning, pid, model)
+            exe, slug = _agy_exe(), _agy_model_slug(model, options)
+        elif pid == 'local_codex':
             exe = _research_codex_exe()
             allowed = _RESEARCH_CODEX_OPTIONS
             if model != 'Codex CLI':
@@ -1262,9 +1672,11 @@ class AIProviders:
                 content = json.dumps(data, ensure_ascii=False)
             history = filter_outbound_history([{'role': 'user', 'content': content,
                                                 'attachments': images}], settings)
-            if pid == 'local_codex':
+            if pid in LOCAL_CLI:
                 active_cancel = cancel_check or default_cancel_check
                 payload, _ = prepare_outbound_payload({'messages': history}, settings)
+                if pid == 'local_agy':
+                    return _run_agy(exe, slug, instructions, payload['messages'][0], schema, options, cancel_check=active_cancel)
                 return _research_codex(exe, model, instructions, payload['messages'][0], schema, options, cancel_check=active_cancel)
             if pid == 'chatgpt':
                 blocks = content_blocks(history[0]['content'], history[0]['attachments'], 'responses')

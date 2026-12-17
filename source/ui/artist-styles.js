@@ -1,5 +1,27 @@
 // 本地完整收藏与例图：中间分区浏览，可完整填入、引用 AI 或直接拖入右侧图片区。
 let artistStyles=[],artistEdit=null,artistBusy=false;
+// The public UI uses a different loopback port on each launch.
+let artistAiImageEnabled=true;
+function artistIncludeExampleForAI(){
+  return artistAiImageEnabled;
+}
+function syncArtistAiImageToggle(){
+  const button=$('artistAiImageToggle');
+  const on=artistIncludeExampleForAI();
+  button.classList.toggle('is-on',on);
+  button.setAttribute('aria-checked',String(on));
+  button.textContent=on?'AI 附例图 · 开':'AI 附例图 · 关';
+  button.title=on?'当前开启：画师串、法典或拖图引用到 AI 时，填入完整正负面、全部角色提示词并附带例图（点此关闭插图）':'当前关闭：不插入例图，仍完整填入画面正负面与全部角色提示词（点此恢复附带例图）';
+}
+async function toggleArtistAiImage(){
+  const button=$('artistAiImageToggle');
+  button.disabled=true;
+  try{
+    artistAiImageEnabled=await api.save_artist_ai_image(!artistAiImageEnabled);
+    syncArtistAiImageToggle();
+  }catch(error){toast(error.message,true);}
+  finally{button.disabled=false;}
+}
 let artistArmedDeleteId=null,artistDeleteArm=null;
 const artistDeletingIds=new Set();
 let artistCategories=[],artistSection='all',artistClassifying=false,artistLoadVersion=0,artistImportViewVersion=0;
@@ -374,6 +396,8 @@ function bindArtistStyles(){
   $('artistImportNew').onclick=()=>{openArtistDialog();$('artistFileInput').click();};
   $('artistQuicktag').hidden=true;
   $('artistQuicktag').onclick=()=>void api.artist_open_quicktag().catch(error=>toast('打开法典图鉴失败：'+error.message,true));
+  $('artistAiImageToggle').onclick=toggleArtistAiImage;
+  syncArtistAiImageToggle();
   $('artistList').onclick=event=>{
     const card=event.target.closest('.artist-card');if(!card)return;
     const id=card.dataset.id;
@@ -632,7 +656,8 @@ async function referFullPromptToAI(title,bundle,image,parts=null,currentArtist='
   if(showReceipt&&active()&&scope.key===quicktagAIScope())showReferenceReceipt(card);
 }
 function showReferenceReceipt(card){
-  const message=card.attachment?'已填入文字和例图':card.imageNotice?'已填入文字，例图不可用':'已添加引用资料卡';
+  const onlyText=!card.attachment&&!card.imageNotice&&!artistIncludeExampleForAI();
+  const message=card.attachment?'已填入文字和例图':card.imageNotice?'已填入文字，例图不可用':onlyText?'已填入完整正负面与全部角色词（未附例图）':'已添加引用资料卡';
   const unsupported=card.attachment&&aiOptionsReady()&&aiOptions.image_input===false;
   toast([message,card.notice,card.imageNotice,unsupported&&'当前模型不支持图片，请换模型或移除例图'].filter(Boolean).join('；'),!!card.imageNotice);
 }
@@ -645,14 +670,20 @@ function artistAIReference(id){
 }
 async function referArtistToAI(id){
   const ref=artistAIReference(id);
-  return referFullPromptToAI(ref.title,ref.prompt,ref.ai_image,null,ref.currentArtist);
+  return referFullPromptToAI(ref.title,ref.prompt,artistIncludeExampleForAI()?ref.ai_image:null,null,ref.currentArtist);
 }
 function quicktagAIScope(){
   return !switchingImage&&!chatPendingRestore&&chatConversations.active?aiAttachmentScope().key:null;
 }
 function receiveQuickTagForAI(entry,scope){
   if(!scope||scope!==quicktagAIScope())return false;
-  const {card}=stageArtistReference(entry.title||'法典图鉴',entry);
+  let staged=entry;
+  if(!artistIncludeExampleForAI()&&entry.attachment){
+    const removed=entry.attachment;
+    staged={...entry,attachment:null};
+    void api.ai_remove_attachment(removed.id,...aiAttachmentScope().workspace).catch(error=>toast(error.message,true));
+  }
+  const {card}=stageArtistReference(staged.title||'法典图鉴',staged);
   if($('quicktagDialog').open)$('quicktagDialog').close();
   closeArtistPanel();
   showReferenceReceipt(card);
@@ -748,7 +779,7 @@ function bindQuickTagEntry(){
   $('qtApplyFull').onclick=()=>{const text=quicktagFullText();$('quicktagDialog').close();closeArtistPanel();openPromptPaste(text);};
   $('qtReferFull').onclick=async()=>{
     const entry=quicktagEntry;$('quicktagDialog').close();closeArtistPanel();
-    try{await referFullPromptToAI(entry.title||'法典图鉴',entry,entry.ai_image);}
+    try{await referFullPromptToAI(entry.title||'法典图鉴',entry,artistIncludeExampleForAI()?entry.ai_image:null);}
     catch(error){toast(error.message||String(error),true);}
   };
   $('qtSaveFull').onclick=async()=>{
@@ -776,7 +807,7 @@ function bindQuickTagEntry(){
     const e=quicktagEntry,picked=quicktagSelected();
     if(picked.length===quicktagParts.length)return $('qtReferFull').onclick();
     $('quicktagDialog').close();
-    try{await referFullPromptToAI(e.title||'法典图鉴',e,e.ai_image,picked);}
+    try{await referFullPromptToAI(e.title||'法典图鉴',e,artistIncludeExampleForAI()?e.ai_image:null,picked);}
     catch(error){toast(error.message||String(error),true);}
   };
   $('qtSaveArtist').onclick=async()=>{

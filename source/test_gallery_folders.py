@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from app import Api, DEFAULT
-from test_app import OfflinePromptTests, fixture
+from test_app import OfflinePromptTests, fixture, legacy_sidecar
 from gallery_folders import archive_destination
 
 
@@ -97,13 +97,14 @@ class FolderTests(OfflinePromptTests):
             self.assertEqual(self.snapshot(), before)
             ((path/'unknown.txt').unlink(), path.rmdir()) if directory else path.unlink()
 
-    def test_missing_pair_refuses_merge(self):
-        Path(self.image()['path']).with_suffix('.json').unlink()
+    def test_missing_png_refuses_merge(self):
+        legacy_sidecar(self.api, self.iid)
+        Path(self.image()['path']).unlink()
         before = self.snapshot()
         with self.assertRaises(FileNotFoundError): self.api.merge_folders('源', '目标')
         self.assertEqual(self.snapshot(), before)
 
-    def test_merge_pair_numbering_and_references(self):
+    def test_merge_png_numbering_and_references(self):
         self.references()
         source = Path(self.image()['path'])
         target = self.root/'images/目标'
@@ -114,7 +115,7 @@ class FolderTests(OfflinePromptTests):
         destination = Path(self.image()['path'])
         self.assertEqual(destination.name, source.stem+'（3）.png')
         self.assertEqual(destination.read_bytes(), original)
-        self.assertTrue(destination.with_suffix('.json').is_file())
+        self.assertFalse(destination.with_suffix('.json').exists())
         self.assertEqual((target/source.name).read_bytes(), b'occupied PNG')
         self.assertEqual((target/(source.stem+'（2）.json')).read_bytes(), b'occupied JSON')
         self.assertFalse((self.root/'images/源').exists())
@@ -147,11 +148,15 @@ class FolderTests(OfflinePromptTests):
         self.assertEqual(self.snapshot(), before)
 
     def test_merge_sidecar_failure_rolls_back(self):
-        before = self.snapshot();rename = Path.rename
-        def failing(source, target):
-            if source.suffix == '.json' and source.parent.name == '源': raise PermissionError('sidecar')
-            return rename(source, target)
-        with patch.object(Path, 'rename', failing), self.assertRaises(PermissionError): self.api.merge_folders('源', '目标')
+        sidecar = legacy_sidecar(self.api, self.iid)
+        before = self.snapshot()
+        unlink = Path.unlink
+        def failing(source, *args, **kwargs):
+            if source == sidecar:
+                raise PermissionError('sidecar')
+            return unlink(source, *args, **kwargs)
+        with patch.object(Path, 'unlink', failing), self.assertRaisesRegex(PermissionError, 'sidecar'):
+            self.api.merge_folders('源', '目标')
         self.assertEqual(self.snapshot(), before)
 
     def test_empty_cleanup_only_removes_actual_empty_and_syncs_multiple_pins(self):
@@ -196,12 +201,13 @@ class FolderTests(OfflinePromptTests):
         self.assertTrue(result['path'].endswith('（2）.png'))
         self.assertEqual((target/source.with_suffix('.json').name).read_bytes(), b'keep')
 
-    def test_batch_move_same_named_images_number_as_pairs(self):
+    def test_batch_move_same_named_images_number_png_only(self):
         self.api.create_folder('另一个');other=self.add('另一个', '#654321')
         self.api.rename_image(self.iid, '相同');self.api.rename_image(other, '相同')
         result=self.api.move_images([self.iid, other], '目标', True)
         self.assertEqual({Path(row['path']).name for row in result}, {'相同.png','相同（2）.png'})
-        self.assertTrue(all(Path(row['path']).with_suffix('.json').exists() for row in result))
+        self.assertTrue(all(Path(row['path']).is_file() for row in result))
+        self.assertFalse(any(Path(row['path']).with_suffix('.json').exists() for row in result))
 
     def test_batch_move_bulk_reads_and_numbering_reserve_missing_records(self):
         self.api.create_folder('另一个')
@@ -211,7 +217,7 @@ class FolderTests(OfflinePromptTests):
             self.api.rename_image(iid, '相同')
         target = Path(self.api.image(missing)['path'])
         target.unlink()
-        target.with_suffix('.json').unlink()
+        self.assertFalse(target.with_suffix('.json').exists())
         (target.parent / '相同（2）.json').write_bytes(b'keep')
         with patch.object(self.store, 'run', wraps=self.store.run) as sql:
             moved = self.api.move_images([other, self.iid], '目标', True, False)
@@ -226,7 +232,7 @@ class FolderTests(OfflinePromptTests):
     def test_move_transaction_failure(self):
         before=self.snapshot();rename=Path.rename
         def failing(source,target):
-            if source.suffix=='.json' and source.parent.name=='源': raise PermissionError('move failed')
+            if source.suffix=='.png' and source.parent.name=='源': raise PermissionError('move failed')
             return rename(source,target)
         with patch.object(Path,'rename',failing),self.assertRaises(PermissionError):self.api.move_images([self.iid],'目标',True)
         self.assertEqual(self.snapshot(),before)
@@ -378,7 +384,7 @@ class FolderTests(OfflinePromptTests):
                 self.api.create_folder(name, parent)
         self.api.create_folder('a'*64+'/'+ 'b'*64)
 
-    def test_move_to_full_length_child_keeps_view_and_file_pair(self):
+    def test_move_to_full_length_child_keeps_view_and_png(self):
         self.api.set_gallery_folder('源')
         path = '父'*64 + '/' + '子'*64
         self.api.create_folder(path)
@@ -387,7 +393,8 @@ class FolderTests(OfflinePromptTests):
         self.assertEqual(self.store.get('gallery_folder', None), '源')
         image = Path(self.image()['path'])
         self.assertEqual(image.parent, self.root/'images'/path)
-        self.assertTrue(image.is_file() and image.with_suffix('.json').is_file())
+        self.assertTrue(image.is_file())
+        self.assertFalse(image.with_suffix('.json').exists())
 
     def test_two_level_precise_counts_and_filter_and_image_folder(self):
         self.api.create_folder('殇/变种');self.api.create_folder('殇/泳装')
@@ -491,10 +498,10 @@ class FolderTests(OfflinePromptTests):
             with self.assertRaises(ValueError):self.api.rename_folder('源','殇')
             self.assertEqual(self.snapshot(),before)
             path.rmdir() if is_dir else path.unlink()
-        sidecar=Path(self.image(child)['path']).with_suffix('.json');saved=sidecar.read_bytes();sidecar.unlink()
+        png=Path(self.image(child)['path']);saved=png.read_bytes();png.unlink()
         before=self.snapshot()
         with self.assertRaises(FileNotFoundError):self.api.rename_folder('源','殇')
-        self.assertEqual(self.snapshot(),before);sidecar.write_bytes(saved)
+        self.assertEqual(self.snapshot(),before);png.write_bytes(saved)
         from gallery_folders import is_link
         with patch('gallery_folders.is_link',side_effect=lambda p:p==directory or is_link(p)):
             before=self.snapshot()
@@ -574,7 +581,7 @@ class FolderTests(OfflinePromptTests):
 
     def test_missing_child_directory_refuses_tree_rename(self):
         self.api.create_folder('源/变种');child=self.add('源/变种','#919191')
-        path=Path(self.image(child)['path']);path.unlink();path.with_suffix('.json').unlink();path.parent.rmdir()
+        path=Path(self.image(child)['path']);path.unlink();path.parent.rmdir()
         before=self.snapshot()
         with self.assertRaises(FileNotFoundError):self.api.rename_folder('源','殇')
         self.assertEqual(self.snapshot(),before)
@@ -592,14 +599,14 @@ class FolderTests(OfflinePromptTests):
         with patch.object(Path,'resolve',lambda p,*args,**kwargs:self.root.parent/'outside' if p==child else resolve(p,*args,**kwargs)):
             with self.assertRaisesRegex(ValueError,'图库内'):self.store.folder_path('源/变种')
 
-    def test_two_level_explicit_archive_overrides_automatic_mode_and_move_keeps_json(self):
+    def test_two_level_explicit_archive_overrides_automatic_mode_and_move_keeps_only_png(self):
         self.api.set_archive_subfolder_mode(True);self.api.create_folder('殇/变种')
         iid=self.store.archive(fixture(color='#929292')[0],'手动',dict(copy.deepcopy(DEFAULT),characters=[{'name':'其他','positive':'','negative':''}]),folder='殇/变种')
         self.assertEqual(self.image(iid)['folder'],'殇/变种')
         before=Path(self.image(iid)['path']).read_bytes()
         self.api.move_images([iid],'目标',True)
         self.assertEqual(Path(self.image(iid)['path']).read_bytes(),before)
-        self.assertTrue(Path(self.image(iid)['path']).with_suffix('.json').is_file())
+        self.assertFalse(Path(self.image(iid)['path']).with_suffix('.json').exists())
 
 
     def test_parent_prefix_rename_maps_disk_db_references_and_retired_children(self):
@@ -726,6 +733,7 @@ class AutoCleanupTests(unittest.TestCase):
         self.assertTrue(Path(self.api.image(self.iid)['path']).is_file())
 
     def test_rmdir_failure_restores_deleted_child_and_image_bytes(self):
+        legacy_sidecar(self.api,self.iid)
         paths=self.store.image_paths(self.store.run('SELECT * FROM images')[0]);before={p:p.read_bytes() for p in paths.values()}
         original=Path.rmdir
         def fail(path):
@@ -834,7 +842,8 @@ class BatchRenameFolderCharacterTests(unittest.TestCase):
         self.iid1 = self.store.archive(fixture(color='#102030')[0], '其一', draft1, folder='殇')
         self.iid2 = self.store.archive(fixture(color='#203040')[0], '其二', draft2, folder='殇/变种')
 
-    def test_batch_rename_folder_character_updates_png_json_and_db_preserving_prompts(self):
+    def test_batch_rename_folder_character_updates_png_and_db_preserving_prompts(self):
+        legacy_sidecar(self.api, self.iid1)
         res = self.api.batch_rename_folder_character('殇')
         self.assertEqual(res['role'], '殇')
         self.assertEqual(res['updated'], 2)
@@ -845,13 +854,14 @@ class BatchRenameFolderCharacterTests(unittest.TestCase):
         self.assertEqual(im1['snapshot']['positive'], 'moon')
         self.assertEqual(im2['snapshot']['characters'][0]['name'], '殇')
         self.assertEqual(im2['snapshot']['positive'], 'sun')
-        reloaded = Api(self.tmp.name).import_bytes('copy.png', __import__('base64').b64encode(Path(im1['path']).read_bytes()).decode())
-        reloaded_img = Api(self.tmp.name).image(reloaded)
+        target = Api(Path(self.tmp.name) / 'second')
+        reloaded = target.import_bytes('copy.png', __import__('base64').b64encode(Path(im1['path']).read_bytes()).decode())
+        reloaded_img = target.image(reloaded)
         self.assertEqual(reloaded_img['snapshot']['characters'][0]['name'], '殇')
         self.assertEqual(reloaded_img['snapshot']['positive'], 'moon')
         self.assertEqual(reloaded_img['snapshot']['characters'][0]['positive'], 'coat')
-        sidecar = json.loads(Path(im1['path']).with_suffix('.json').read_text('utf-8'))
-        self.assertEqual(sidecar['snapshot']['characters'][0]['name'], '殇')
+        for row in (im1, im2, reloaded_img):
+            self.assertFalse(Path(row['path']).with_suffix('.json').exists())
 
     def test_batch_rename_folder_character_validation_and_rollback(self):
         for bad in ('', '   ', 'a\nb', 'x' * 121):

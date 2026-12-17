@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import base64
 import copy
-from contextlib import closing, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 import ctypes
 from ctypes import wintypes
 import gzip
@@ -26,18 +26,19 @@ import urllib.request
 import webbrowser
 import zipfile
 
-from PIL import Image, ExifTags, PngImagePlugin
+from PIL import Image, ExifTags
+import gallery_png
 from send_filter import filter_prompt_tags
 from network_transport import open_response
 from gallery_folders import FOLDER_SQL
 from prompt_tokens import MODEL_ALIASES, normalize_model_id
 from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, load_send_filter,
-                                  filter_outbound_draft, filter_outbound_context,
+                                  filter_outbound_context,
                                   has_outbound_protection, load_workspace_send_filters,
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.107-public.2'
+VERSION = '2.0.118-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -172,7 +173,7 @@ def _restore_image_draft(key, value):
 
 def draft_from_metadata(meta, size):
     if 'Desk' in meta:
-        draft = copy.deepcopy(meta['Desk']['snapshot'])
+        draft = copy.deepcopy(meta['Desk'].get('draft', meta['Desk']['snapshot']))
         draft['model'] = normalize_model_id(draft['model'])
         draft.setdefault('precise_references', [])
         return normalize_generation_size(draft)
@@ -180,7 +181,7 @@ def draft_from_metadata(meta, size):
     draft = copy.deepcopy(DEFAULT)
     draft['positive'] = c.get('prompt', meta.get('Description', ''))
     draft['negative'] = c.get('uc', c.get('negative_prompt', ''))
-    draft['width'], draft['height'] = size
+    draft['width'], draft['height'] = c.get('width', size[0]), c.get('height', size[1])
     for key in ('steps', 'scale', 'seed', 'sampler', 'noise_schedule', 'cfg_rescale'):
         if key in c:
             draft[key] = c[key]
@@ -209,15 +210,30 @@ def draft_from_metadata(meta, size):
 
 
 def image_with_snapshot(data, snapshot, meta, title):
-    original = meta['Desk']['metadata'] if 'Desk' in meta else meta
-    info = PngImagePlugin.PngInfo()
-    for key, value in original.items():
-        info.add_itxt(key, dumps(value) if isinstance(value, dict) else str(value))
-    info.add_itxt('NovelAI Desk', dumps({'version': 1, 'title': title, 'snapshot': snapshot, 'metadata': original}))
-    output = io.BytesIO()
-    with Image.open(io.BytesIO(data)) as im:
-        im.save(output, format='PNG', pnginfo=info)
-    return output.getvalue()
+    desk = dict(meta['Desk']) if 'Desk' in meta else {'metadata': meta}
+    desk.update(version=2, title=title, snapshot=snapshot)
+    return gallery_png.encode(data, desk, DEFAULT)
+
+
+def _encode_record(data, desk):
+    return image_with_snapshot(data, desk['snapshot'], {'Desk': desk}, desk['title'])
+
+
+def _png_record(row):
+    desk = dict(version=2, title=row['title'], sha256=row['id'], snapshot=json.loads(row['snapshot']),
+                metadata=json.loads(row['metadata']), lineage={'parent_id': row['parent_id'], 'label': row['label'] or ''})
+    if row['draft']:
+        desk['draft'] = json.loads(row['draft'])
+        if row['versions']:
+            desk['prompt_versions'] = json.loads(row['versions'])
+    return desk
+
+
+def _validate_legacy(data, raw, desk):
+    meta, _, fmt = read_metadata(data)
+    if fmt != 'PNG':
+        raise ValueError('原图不是 PNG，未清理')
+    gallery_png.reconcile(data, meta.get('Desk'), raw, desk)
 
 
 def prompt_protected_ranges(text):
@@ -267,13 +283,11 @@ def normalize_prompt_tag(value):
 
 def build_request(draft, send_filter=None, reference_root=None):
     from prompt_core import validate_core_output, compose_prompt_cores
-    from assistant_settings import validate_prompt_budget
     enabled = draft.get('advanced_prompts_enabled', True)
     if type(enabled) is not bool:
         raise ValueError('高级提示词开关须为布尔值')
     validate_send_filter(send_filter)
     validate_core_output(draft)
-    validate_prompt_budget(draft)
     draft = compose_prompt_cores(draft)
     draft['model'] = normalize_model_id(draft['model'])
     if draft['model'] not in MODELS:
@@ -385,12 +399,15 @@ class _DraftTransaction:
         self.pending[key] = value
 
     def flush(self):
+        dirty = []
         for key, value in self.pending.items():
             changed = self.conn.execute(
                 'INSERT INTO state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value '
                 'WHERE state.value<>excluded.value', (key, dumps(value))).rowcount
             if changed and key.startswith('image_draft:'):
                 self.conn.execute('UPDATE gallery_versions SET naming=naming+1')
+                dirty.append(key.partition(':')[2])
+        return dirty
 
 
 class Store:
@@ -485,6 +502,8 @@ class Store:
         parts = name.split('/') if name else []
         from gallery_folders import is_link
         raw = self.root / 'images'
+        if not raw.is_dir():
+            raise FileNotFoundError('图库根目录 images 不存在，请检查图库目录')
         if is_link(raw):
             raise ValueError('图库文件夹不能是符号链接或重解析点')
         image_root = raw.resolve()
@@ -518,6 +537,88 @@ class Store:
             return '/'.join(part for part in (clean(primary.split('+', 1)[0]), clean(primary)) if part)
         return clean(primary)
 
+    @contextmanager
+    def png_changes(self):
+        # Keep compensation actions live until *after* SQLite COMMIT.
+        with ExitStack() as undo:
+            yield undo
+            undo.pop_all()
+
+    @contextmanager
+    def draft_transaction(self):
+        with self.lock, self.png_changes() as undo, closing(sqlite3.connect(self.db)) as conn, conn:
+            tx = _DraftTransaction(conn)
+            yield tx
+            for iid in tx.flush():
+                self.sync_png(conn, undo, iid, editing=True)
+
+    def sync_png(self, conn, undo, iid, *, paths=None, snapshot=None, editing=False):
+        """Project this transaction's exact branch and ancestry onto the original pixels."""
+        from image_naming import file_versions, NAMING_SQL
+        cursor = conn.execute(NAMING_SQL + ' WHERE i.id=?', (iid,))
+        cursor.row_factory = sqlite3.Row
+        row = cursor.fetchone()
+        if paths is None:
+            paths = self.image_paths(row)
+        path, sidecar = paths['image.png'], paths['parameters.json']
+        # Missing cards deliberately remain editable from SQLite until the file returns.
+        if editing and not path.exists():
+            return
+        versions = file_versions(paths)
+        data = path.read_bytes()
+        desk = _png_record(row)
+        raw = None
+        if versions[1] is not None:
+            raw = sidecar.read_bytes()
+            _validate_legacy(data, raw, desk)
+        if snapshot is not None:
+            desk['snapshot'].update(snapshot)
+        if (raw is not None or snapshot is not None) and (
+                desk['snapshot'] != json.loads(row['snapshot']) or desk['metadata'] != json.loads(row['metadata'])):
+            conn.execute('UPDATE images SET snapshot=?,metadata=? WHERE id=?',
+                         (dumps(desk['snapshot']), dumps(desk['metadata']), iid))
+        encoded = _encode_record(data, desk)
+        if encoded != data:
+            with gallery_png.staged(path, encoded) as temp:
+                gallery_png.check_png(temp.read_bytes(), desk, DEFAULT, original=data)
+                if file_versions(paths) != versions:
+                    raise ValueError('图片或旧 JSON 已变化，未覆盖')
+                os.replace(temp, path)
+                undo.callback(gallery_png.restore_bytes, path, data)
+        if raw is not None:
+            saved = path.read_bytes()
+            if saved != encoded or sidecar.read_bytes() != raw:
+                raise ValueError('图片或旧 JSON 已变化，未清理')
+            gallery_png.check_png(saved, desk, DEFAULT, original=data)
+            sidecar.unlink()
+            undo.callback(gallery_png.create_file, sidecar, raw)
+        return encoded != data, len(raw) if raw is not None else 0
+
+    def cleanup_redundant_image_sidecars(self):
+        result = dict(checked=0, rewritten=0, removed=0, bytes_freed=0, skipped=0, errors=[], ids=[])
+        with self.lock, closing(sqlite3.connect(self.db)) as conn:
+            rows = conn.execute("SELECT id,filename FROM images WHERE lower(filename) LIKE '%.png'").fetchall()
+            for iid, filename in rows:
+                try:
+                    paths = self.image_paths({'filename': filename, 'id': iid})
+                    if not paths['parameters.json'].is_file():
+                        continue
+                    result['checked'] += 1
+                    with self.png_changes() as undo, conn:
+                        conn.execute('BEGIN IMMEDIATE')
+                        changed, size = self.sync_png(conn, undo, iid, paths=paths)
+                except (OSError, ValueError, SyntaxError, TypeError, KeyError, sqlite3.Error,
+                        Image.DecompressionBombError) as exc:
+                    result['skipped'] += 1
+                    result['errors'].append(f'{filename}：{exc}')
+                    continue
+                if changed:
+                    result['ids'].append(iid)
+                    result['rewritten'] += 1
+                result['removed'] += 1
+                result['bytes_freed'] += size
+        return result
+
     def move_image(self, iid, folder, number_conflicts=False):
         self.move_images([iid], folder, number_conflicts=number_conflicts)
 
@@ -541,40 +642,35 @@ class Store:
             if len(rows) != len(ids):
                 raise ValueError('部分图片记录不存在，请刷新图库')
             reserved = reserved_filenames(self, {folder: destination_dir})[folder.casefold()]
-            plans, result = [], []
+            plans, result, already_there = [], [], []
             for iid in ids:
                 paths = self.image_paths(rows[iid])
-                source, sidecar = paths['image.png'], paths['parameters.json']
-                if not source.is_file() or not sidecar.is_file():
-                    raise FileNotFoundError('图片或参数文件缺失，未移动任何图片')
+                source = paths['image.png']
+                if not source.is_file():
+                    raise FileNotFoundError('图片缺失，未移动任何图片')
                 if source.parent == destination_dir:
+                    if paths['parameters.json'].exists():
+                        already_there.append(iid)
                     result.append({'id': iid, 'folder': folder, 'path': str(source)})
                     continue
                 destination = destination_dir / reserve_pair(source, reserved, number_conflicts)
-                companion = destination.with_suffix('.json')
                 filename = destination.relative_to(image_root).as_posix()
                 result.append({'id': iid, 'folder': folder, 'path': str(destination)})
-                plans.append((iid, filename, source, destination, sidecar, companion))
+                plans.append((iid, filename, source, destination))
             cleanup_empty = self.cleanup_enabled(cleanup_empty)
-            removed = []
-            moved = []
-            try:
-                with closing(sqlite3.connect(self.db)) as conn, conn:
-                    conn.executemany('UPDATE images SET filename=? WHERE id=?',
-                                     [(filename, iid) for iid, filename, *_ in plans])
-                    for _, _, source, destination, sidecar, companion in plans:
-                        for before, after in [(source, destination), (sidecar, companion)]:
-                            before.rename(after)
-                            moved.append((before, after))
-                    if cleanup_empty:
-                        from gallery_folders import cleanup_empty_after_change
-                        removed = cleanup_empty_after_change(self, conn, [p[2].parent.relative_to(image_root).as_posix() for p in plans])
-            except Exception:
-                for name in reversed(removed):
-                    self.folder_path(name).mkdir()
-                for before, after in reversed(moved):
-                    after.rename(before)
-                raise
+            with self.png_changes() as undo, closing(sqlite3.connect(self.db)) as conn, conn:
+                for iid in already_there:
+                    self.sync_png(conn, undo, iid)
+                for iid, filename, source, destination in plans:
+                    self.sync_png(conn, undo, iid)
+                    conn.execute('UPDATE images SET filename=? WHERE id=?', (filename, iid))
+                    source.rename(destination)
+                    undo.callback(destination.rename, source)
+                if cleanup_empty:
+                    from gallery_folders import cleanup_empty_after_change
+                    removed = cleanup_empty_after_change(self, conn, [p[2].parent.relative_to(image_root).as_posix() for p in plans])
+                    for name in removed:
+                        undo.callback(self.folder_path(name).mkdir)
             return result
 
     def rename_image(self, iid, name, folder=None, snapshot=None, *, before=None, changes=(), create_folder=False):
@@ -600,16 +696,16 @@ class Store:
             if destination != source and (destination.exists() or companion.exists()):
                 raise FileExistsError('该文件夹已有同名图片或参数文件，请换个名称')
             filename = destination.relative_to((self.root / 'images').resolve()).as_posix()
-            if 'files' in before and (not source.is_file() or not sidecar.is_file() or file_versions(paths) != before['files']):
+            if 'files' in before and (not source.is_file() or file_versions(paths) != before['files']):
                 raise StaleNamingInput('图片文件或位置已变化；未覆盖你的修改')
             files = file_versions(paths)
             original_png = before['png'] if 'png' in before else source.read_bytes()
-            original_json = sidecar.read_bytes()
-        # PNG decoding/encoding and draft processing must not block other images.
-        saved_snapshot, png, encoded = self._encode_named_pair(before, title, snapshot, original_png, original_json)
+            original_json = sidecar.read_bytes() if files[1] else None
+        # Keep metadata encoding and caller-supplied draft processing outside Store.lock.
         draft = draft_role_edits(before, changes, snapshot) if changes else None
+        desk, png = self._encode_named_png(before, title, snapshot, original_png, original_json, draft)
         with self.lock:
-            if (self.image_paths(before) != paths or not source.is_file() or not sidecar.is_file()
+            if (self.image_paths(before) != paths or not source.is_file()
                     or file_versions(paths) != files):
                 raise StaleNamingInput('图片文件或位置已变化；未覆盖你的修改')
             if folder and removed_category(self, folder):
@@ -617,79 +713,78 @@ class Store:
             if folder is not None and self.folder_path(folder) != destination.parent:
                 raise StaleNamingInput('目标分类已变化；未覆盖你的修改')
             with ensure_target_folder(self, folder) if create_folder else nullcontext():
-                created, staged, unlinked = [], [], []
-                try:
-                    with closing(sqlite3.connect(self.db)) as conn, conn:
-                        self._commit_named_pair(conn, before, title, filename, saved_snapshot, draft)
-                        if destination == source:
-                            # Case-insensitive volumes may silently keep the old directory entry.
-                            # Stage both originals first; rollback never rewrites a linked file.
-                            for old in (source, sidecar):
-                                if not os.access(old, os.W_OK):
-                                    raise PermissionError('图片或参数文件为只读，未修改文件')
-                                temp = old.with_name('_rename_' + secrets.token_hex(12))
-                                old.rename(temp)
-                                staged.append((old, temp))
-                        for path, data in [(destination, png), (companion, encoded)]:
-                            with path.open('xb') as output:
-                                created.append(path)
-                                output.write(data)
-                        if not staged:
-                            for old, data in ((source, original_png), (sidecar, original_json)):
-                                old.unlink()
-                                unlinked.append((old, data))
-                except Exception:
-                    for old, data in unlinked:
-                        with old.open('xb') as output:
-                            output.write(data)
-                    for path in created:
-                        path.unlink(missing_ok=True)
-                    for old, temp in staged:
-                        temp.rename(old)
-                    raise
-                for old, temp in staged:
-                    try:
-                        temp.unlink()
-                    except OSError as error:
-                        raise OSError(f'已完成改名，但旧文件未能清理：{temp}') from error
+                staged = None
+                with self.png_changes() as undo, closing(sqlite3.connect(self.db)) as conn, conn:
+                    self._commit_named_png(conn, before, title, filename, desk, draft)
+                    if destination == source:
+                        # Windows may otherwise keep the old casing. Never overwrite a hard link.
+                        if not os.access(source, os.W_OK):
+                            raise PermissionError('图片为只读，未修改文件')
+                        staged = source.with_name('_rename_' + secrets.token_hex(12))
+                        source.rename(staged)
+                        undo.callback(staged.rename, source)
+                    elif companion.exists():
+                        raise FileExistsError('目标位置已有同名 JSON')
+                    gallery_png.create_file(destination, png)
+                    undo.callback(destination.unlink)
+                    gallery_png.check_png(destination.read_bytes(), desk, DEFAULT, original=original_png)
+                    if not staged:
+                        source.unlink()
+                        undo.callback(gallery_png.create_file, source, original_png)
+                    if original_json is not None:
+                        if sidecar.read_bytes() != original_json:
+                            raise StaleNamingInput('旧 JSON 已变化，未覆盖')
+                        sidecar.unlink()
+                        undo.callback(gallery_png.create_file, sidecar, original_json)
+                if staged:
+                    staged.unlink()
         parent = Path(filename).parent
         return {'id': iid, 'title': title, 'path': str(destination),
                 'folder': '' if parent == Path('.') else parent.as_posix()}
 
     @staticmethod
-    def _encode_named_pair(before, title, snapshot, original_png, original_json):
-        saved_snapshot = before['snapshot'] if snapshot is None else dumps(snapshot)
-        png = image_with_snapshot(original_png, json.loads(saved_snapshot), json.loads(before['metadata']), title)
-        record = json.loads(original_json)
-        record['title'] = title
+    def _encode_named_png(before, title, snapshot, original_png, original_json, draft):
+        desk = _png_record(before)
+        if original_json is not None:
+            _validate_legacy(original_png, original_json, desk)
+        desk['title'] = title
         if snapshot is not None:
-            record['snapshot'] = snapshot
-        return saved_snapshot, png, dumps(record).encode('utf-8')
+            desk['snapshot'].update(snapshot)
+        if draft:
+            desk['draft'] = draft
+            if draft.get('prompt_version') == 'ai' and 'prompt_versions' in desk:
+                desk['prompt_versions']['ai']['characters'] = draft['characters']
+        return desk, _encode_record(original_png, desk)
 
     @staticmethod
-    def _commit_named_pair(conn, before, title, filename, saved_snapshot, draft):
+    def _commit_named_png(conn, before, title, filename, desk, draft):
         from image_naming import StaleNamingInput
         iid = before['id']
         if conn.execute('SELECT id FROM images WHERE filename=? COLLATE NOCASE AND id<>?', (filename, iid)).fetchone():
             raise FileExistsError('该文件夹已有同名图片记录，请换个名称')
-        committed = conn.execute("""UPDATE images SET title=?,filename=?,snapshot=?
+        committed = conn.execute("""UPDATE images SET title=?,filename=?,snapshot=?,metadata=?
             WHERE id=? AND title=? AND filename=? AND snapshot=? AND metadata=?
               AND (SELECT value FROM state WHERE key=?) IS ?""",
-            (title, filename, saved_snapshot, iid, before['title'], before['filename'],
+            (title, filename, dumps(desk['snapshot']), dumps(desk['metadata']), iid, before['title'], before['filename'],
              before['snapshot'], before['metadata'], 'image_draft:' + iid, before['draft']))
         if not committed.rowcount:
             raise StaleNamingInput('图片、角色或提示词版本已变化；未覆盖你的修改')
         if draft:
-            payload = dumps(draft)
-            conn.execute('UPDATE state SET value=? WHERE key=?', (payload, 'image_draft:' + iid))
-            conn.execute('UPDATE gallery_versions SET naming=naming+1')
-            conn.execute("""UPDATE state SET value=? WHERE key='draft'
-                AND (SELECT value FROM state WHERE key='draft_image_id')=? AND value=?""",
-                (payload, dumps(iid), before['draft']))
-            if draft.get('prompt_version') == 'ai':
-                conn.execute("""UPDATE state SET value=json_set(value,'$.ai.characters',json(?))
-                    WHERE key=? AND json_extract(value,'$.revision')=? AND json_extract(value,'$.active')='ai'""",
-                    (dumps(draft['characters']), 'image_prompt_versions:' + iid, draft['prompt_revision']))
+            Store.commit_role_draft(conn, before, draft)
+
+    @staticmethod
+    def commit_role_draft(conn, before, draft):
+        iid = before['id']
+        payload = dumps(draft)
+        conn.execute('UPDATE state SET value=? WHERE key=?', (payload, 'image_draft:' + iid))
+        conn.execute('UPDATE gallery_versions SET naming=naming+1')
+        conn.execute("""UPDATE state SET value=? WHERE key='draft'
+            AND (SELECT value FROM state WHERE key='draft_image_id')=? AND value=?""",
+            (payload, dumps(iid), before['draft']))
+        if draft.get('prompt_version') == 'ai':
+            conn.execute("""UPDATE state SET value=json_set(value,'$.ai.characters',json(?))
+                WHERE key=? AND json_extract(value,'$.revision')=? AND json_extract(value,'$.active')='ai'""",
+                (dumps(draft['characters']), 'image_prompt_versions:' + iid, draft['prompt_revision']))
 
     def _stage_sort_group_image(self, plan, target, reserved, staging):
         from gallery_folders import reserve_pair
@@ -698,12 +793,11 @@ class Store:
         with self.lock:
             paths = self.image_paths(row)
             source, sidecar = paths['image.png'], paths['parameters.json']
-            if not source.is_file() or not sidecar.is_file():
-                raise FileNotFoundError('图片或参数文件缺失，未整理任何图片')
-            if not os.access(source, os.W_OK) or not os.access(sidecar, os.W_OK):
-                raise PermissionError('图片或参数文件为只读，未整理任何图片')
+            if not source.is_file():
+                raise FileNotFoundError('图片缺失，未整理任何图片')
+            if not os.access(source, os.W_OK):
+                raise PermissionError('图片为只读，未整理任何图片')
             plan.update(paths=paths, files=file_versions(paths))
-        # A re-run may reuse this image's own name, never another registered pair.
         own = {source.name.casefold(), sidecar.name.casefold()} if source.parent == target else set()
         reserved.difference_update(own)
         desired = Path(plan['title'] + '.png') if plan['rename'] else source
@@ -711,19 +805,19 @@ class Store:
         reserved.update(own)
         if plan['rename']:
             plan['title'] = destination.stem
-        plan.update(destination=destination, saved=row['snapshot'], draft=None, encoded=None)
         snapshot = plan.pop('snapshot')
-        if not plan['changes'] and plan['title'] == row['title']:
-            if source == destination:
-                plan['destination'] = source
-            return
-        # Bound memory to one PNG; do not hold Store.lock while recompressing.
-        saved, png, record = self._encode_named_pair(row, plan['title'], snapshot,
-                                                    source.read_bytes(), sidecar.read_bytes())
-        pair = staging.with_suffix('.png'), staging.with_suffix('.json')
-        pair[0].write_bytes(png)
-        pair[1].write_bytes(record)
-        plan.update(saved=saved, encoded=pair, draft=draft_role_edits(row, plan['changes'], snapshot))
+        draft = draft_role_edits(row, plan['changes'], snapshot)
+        original = source.read_bytes()
+        legacy = sidecar.read_bytes() if plan['files'][1] else None
+        desk, png = self._encode_named_png(row, plan['title'], snapshot, original, legacy, draft)
+        encoded = None
+        if png != original:
+            encoded = staging.with_suffix('.png')
+            encoded.write_bytes(png)
+            gallery_png.check_png(encoded.read_bytes(), desk, DEFAULT, original=original)
+        elif legacy is not None:
+            gallery_png.check_png(original, desk, DEFAULT)
+        plan.update(destination=destination, desk=desk, draft=draft, encoded=encoded, staging=staging)
 
     def _revive_folders(self, conn, names):
         removed = [n for n in self.get('removed_gallery_folders_v1', []) if n.casefold() not in names]
@@ -760,7 +854,7 @@ class Store:
                         if self.image_paths(row) != paths or file_versions(paths) != plan['files']:
                             raise StaleNamingInput('图片文件或位置已变化；未覆盖你的修改')
                         filename = dest.relative_to(root).as_posix()
-                        self._commit_named_pair(conn, row, plan['title'], filename, plan['saved'], plan['draft'])
+                        self._commit_named_png(conn, row, plan['title'], filename, plan['desk'], plan['draft'])
                         folder = filename.rpartition('/')[0]
                         state = {'status': 'classified', 'character': plan['role'], 'folder': folder,
                                  'message': '已按 ' + plan['role'] + ' 归档到 ' + folder, 'source_mode': 'local',
@@ -769,14 +863,15 @@ class Store:
                                      ('image_character_sort:' + row['id'], dumps(state)))
                         # Same-volume rename preserves original bytes and hard links, including
                         # on exFAT where link() is unavailable. Never rewrite an original in place.
-                        for index, (old, new) in enumerate(((paths['image.png'], dest),
-                                                           (paths['parameters.json'], dest.with_suffix('.json')))):
-                            if plan['encoded']:
-                                staged = plan['encoded'][index]
-                                move(old, staged.with_suffix(staged.suffix + '.old'))
-                                move(staged, new)
-                            elif old != new:
-                                move(old, new)
+                        old = paths['image.png']
+                        if plan['encoded']:
+                            move(old, plan['staging'].with_suffix('.png.old'))
+                            move(plan['encoded'], dest)
+                        elif old != dest:
+                            move(old, dest)
+                        if plan['files'][1]:
+                            gallery_png.check_png(dest.read_bytes(), plan['desk'], DEFAULT)
+                            move(paths['parameters.json'], plan['staging'].with_suffix('.json.old'))
                         moved = paths['image.png'].parent != dest.parent
                         if moved:
                             sources.append(row['filename'].rpartition('/')[0])
@@ -831,20 +926,7 @@ class Store:
         return enabled
 
     def delete_image(self, iid, cleanup_empty=None):
-        if self.cleanup_enabled(cleanup_empty):
-            return self.delete_images([iid], True)
-        with self.lock:
-            rows = self.run('SELECT * FROM images WHERE id=?', (iid,))
-            if not rows:
-                raise ValueError('图片记录不存在')
-            paths = self.image_paths(rows[0])
-            with closing(sqlite3.connect(self.db)) as conn, conn:
-                conn.execute('PRAGMA secure_delete=ON')
-                conn.execute('DELETE FROM images WHERE id=?', (iid,))
-                self._detach_deleted_draft(conn, [iid])
-                prune_workspace_send_filters_in_conn(conn, [iid])
-                for path in paths.values():
-                    path.unlink(missing_ok=True)
+        self.delete_images([iid], cleanup_empty)
 
     def delete_images(self, ids, cleanup_empty=None):
         if not isinstance(ids, list) or not 1 <= len(ids) <= 150 or any(not isinstance(iid, str) for iid in ids):
@@ -856,12 +938,13 @@ class Store:
             rows = self.run(f'SELECT * FROM images WHERE id IN ({placeholders})', ids)
             if len(rows) != len(ids):
                 raise ValueError('部分图片记录不存在，请刷新图库')
-            paths = [path for row in rows for path in self.image_paths(row).values()]
+            files = [(row['id'], self.image_paths(row)) for row in rows]
+            paths = [path for _, item in files for key, path in item.items() if key != 'parameters.json']
             enabled = self.cleanup_enabled(cleanup_empty)
             # Only directories that can become empty need cleanup and its rollback.
             candidates = []
             if enabled:
-                deleting = set(paths)
+                deleting = {path for _, item in files for path in item.values()}
                 for name in dict.fromkeys(Path(row['filename']).parent.as_posix() for row in rows):
                     if name == '.':
                         continue
@@ -869,19 +952,20 @@ class Store:
                     if directory.is_dir() and all(path in deleting for path in directory.iterdir()):
                         candidates.append(name)
             # Hard links retain original bytes in O(1), including when unlink or commit
-            # fails. No PNG decoding/copying and no persistent trash entry.
-            staged = {}
-            staging = None
-            removed = []
-            try:
-                with closing(sqlite3.connect(self.db)) as conn, conn:
-                    conn.execute('PRAGMA secure_delete=ON')
-                    conn.execute(f'DELETE FROM images WHERE id IN ({placeholders})', ids)
-                    self._detach_deleted_draft(conn, ids)
-                    prune_workspace_send_filters_in_conn(conn, ids)
-                    if enabled:
-                        # Unlink can fail even without rmdir (for example a locked
-                        # sidecar). Keep the opt-in transaction atomic in that case too.
+            # fails. PNG-only deletes require no pixel reads or persistent trash entry.
+            with self.png_changes() as undo:
+                staged = {}
+                staging = None
+                removed = []
+                try:
+                    with closing(sqlite3.connect(self.db)) as conn, conn:
+                        conn.execute('PRAGMA secure_delete=ON')
+                        for iid, item in files:
+                            if item['parameters.json'].exists():
+                                self.sync_png(conn, undo, iid, paths=item)
+                        conn.execute(f'DELETE FROM images WHERE id IN ({placeholders})', ids)
+                        self._detach_deleted_draft(conn, ids)
+                        prune_workspace_send_filters_in_conn(conn, ids)
                         import tempfile
                         staging = Path(tempfile.mkdtemp(prefix='.delete-', dir=self.root))
                         for index, path in enumerate(paths):
@@ -895,23 +979,25 @@ class Store:
                                     # exFAT does not support hard links; O(1) rename keeps zero-read rollback.
                                     path.rename(backup)
                                 staged[path] = backup
-                    for path in paths:
-                        path.unlink(missing_ok=True)
-                    if candidates:
-                        from gallery_folders import cleanup_empty_after_change
-                        removed = cleanup_empty_after_change(self, conn, candidates)
-            except Exception:
-                for name in reversed(removed):
-                    self.folder_path(name).mkdir()
-                for path, backup in staged.items():
-                    if not path.exists():
-                        backup.rename(path)
-                raise
-            finally:
-                for backup in staged.values():
-                    backup.unlink(missing_ok=True)
-                if staging is not None:
-                    staging.rmdir()
+                        for path in paths:
+                            path.unlink(missing_ok=True)
+                        if candidates:
+                            from gallery_folders import cleanup_empty_after_change
+                            removed = cleanup_empty_after_change(self, conn, candidates)
+                    # Failure to remove a backup after commit cannot undo the SQLite deletion.
+                    undo.pop_all()
+                except Exception:
+                    for name in reversed(removed):
+                        self.folder_path(name).mkdir()
+                    for path, backup in staged.items():
+                        if not path.exists():
+                            backup.rename(path)
+                    raise
+                finally:
+                    for backup in staged.values():
+                        backup.unlink(missing_ok=True)
+                    if staging is not None:
+                        staging.rmdir()
         return len(ids)
 
     def purge_deleted_image(self, tid):
@@ -945,63 +1031,131 @@ class Store:
             record = json.loads(records[0]['record'])
             row, files = record['row'], record['files']
             paths = self.image_paths(row)
-            directory = self.root / 'trash' / tid
+            from gallery_folders import is_link
+            trash = self.root / 'trash'
+            directory = trash / tid
+            if (Path(tid).name != tid or tid in ('', '.', '..') or is_link(trash)
+                    or not directory.is_dir() or is_link(directory) or directory.resolve().parent != trash.resolve()):
+                raise ValueError('记录不在回收站内')
             if self.run('SELECT id FROM images WHERE id=?', (row['id'],)) or any(path.exists() for path in paths.values()):
                 raise FileExistsError('图库已有同名图片或记录，未覆盖')
-            if any(not (directory / name).is_file() for name in files):
+            if 'image.png' not in files or not set(files) <= paths.keys():
+                raise ValueError('回收站文件记录无效，未恢复')
+            if any(not (directory / name).is_file() or is_link(directory / name)
+                   for name in files if name != 'parameters.json'):
                 raise FileNotFoundError('回收站文件缺失，记录已保留')
+            originals = {name: directory / name for name in paths}
+            sidecar = originals['parameters.json']
+            if sidecar.is_symlink() or sidecar.exists() and is_link(sidecar):
+                raise ValueError('回收站参数文件不能是链接')
             paths['image.png'].parent.mkdir(parents=True, exist_ok=True)
-            moved = []
-            try:
-                with closing(sqlite3.connect(self.db)) as conn, conn:
-                    for name in files:
-                        source, destination = directory / name, paths[name]
-                        source.rename(destination)
-                        moved.append((source, destination))
-                    conn.execute('INSERT INTO images (id,filename,title,snapshot,metadata,favorite,created) VALUES (?,?,?,?,?,?,?)',
-                                 tuple(row[key] for key in ('id','filename','title','snapshot','metadata','favorite','created')))
-                    conn.execute('DELETE FROM deleted_images WHERE id=?', (tid,))
-                    directory.rmdir()
-            except Exception:
-                directory.mkdir(exist_ok=True)
-                for source, destination in reversed(moved):
-                    destination.rename(source)
-                raise
+            with self.png_changes() as undo, closing(sqlite3.connect(self.db)) as conn, conn:
+                conn.execute('INSERT INTO images (id,filename,title,snapshot,metadata,favorite,created) VALUES (?,?,?,?,?,?,?)',
+                             tuple(row[key] for key in ('id','filename','title','snapshot','metadata','favorite','created')))
+                self.sync_png(conn, undo, row['id'], paths=originals)
+                for name in files:
+                    if name != 'parameters.json':
+                        originals[name].rename(paths[name])
+                        undo.callback(paths[name].rename, originals[name])
+                conn.execute('DELETE FROM deleted_images WHERE id=?', (tid,))
+                directory.rmdir()
+                undo.callback(directory.mkdir)
             return row['id']
 
-    def archive(self, data, title, snapshot=None, folder=None, parent_id=None):
+    def archive(self, data, title, snapshot=None, folder=None, parent_id=None, sidecar=None):
+        from gallery_folders import archive_destination, reserve_pair, reserved_filenames
+        from image_lineage import KEY, LABEL_KEY, record_generated
         with self.lock:
-            from gallery_folders import archive_destination
             folder = archive_destination(self, folder)
             meta, size, fmt = read_metadata(data)
-            digest = hashlib.sha256(data).hexdigest()
-            existing = self.run('SELECT id FROM images WHERE id=?', (digest,))
-            if existing:
-                if folder is not None:
-                    self.move_image(digest, folder)
-                return digest
             if fmt not in ('PNG', 'WEBP', 'JPEG'):
                 raise ValueError('请选择 PNG、WebP 或 JPG')
+            digest = hashlib.sha256(data).hexdigest()
+            embedded = meta.get('Desk') if snapshot is None else None
+            if sidecar is not None:
+                extra = gallery_png.parse_sidecar(sidecar)
+                if embedded:
+                    gallery_png.reconcile(data, embedded, sidecar, dict(embedded, sha256=embedded.get(
+                        'sha256', extra.get('sha256', digest))))
+                else:
+                    if extra.get('sha256', digest) != digest:
+                        raise ValueError('外部 JSON 与原图哈希不匹配')
+                    if 'snapshot' in extra:
+                        title = extra.get('title', title)
+                        meta.update(extra.get('metadata', {}))
+                        snapshot = dict(draft_from_metadata(meta, size), **extra['snapshot'])
+                    else:
+                        gallery_png.merge_parameters(meta, extra)
+            existing = self.run('SELECT * FROM images WHERE id=?', (digest,))
+            if existing:
+                if sidecar is not None and not embedded:
+                    expected = snapshot if snapshot is not None else draft_from_metadata(meta, size)
+                    if json.loads(existing[0]['snapshot']) != expected:
+                        raise ValueError('图片已入库，但外部 JSON 与图库快照不同，未覆盖')
+                if folder is not None:
+                    self.move_image(digest, folder)
+                elif self.image_paths(existing[0])['parameters.json'].exists():
+                    with self.png_changes() as undo, closing(sqlite3.connect(self.db)) as conn, conn:
+                        self.sync_png(conn, undo, digest)
+                return digest
+            if embedded:
+                title = embedded['title']
+                snapshot = draft_from_metadata({'Desk': {'snapshot': embedded['snapshot']}}, size)
+            elif snapshot is None and meta.get('Title'):
+                title = meta['Title']
+            if 'Desk' in meta:
+                meta = meta['Desk']['metadata']
             snapshot = (draft_from_metadata(meta, size) if snapshot is None
                         else normalize_generation_size(copy.deepcopy(snapshot)))
-            if 'Desk' in meta:
-                title = meta['Desk']['title']
-                meta = meta['Desk']['metadata']
             folder = archive_destination(self, self.character_folder(snapshot) if folder is None else folder)
             destination = self.folder_path(folder)
             destination.mkdir(parents=True, exist_ok=True)
-            filename = (Path(folder) / (digest + '.png')).as_posix()
-            archived = image_with_snapshot(data, snapshot, meta, title)
-            (self.root / 'images' / filename).write_bytes(archived)
-            record = {'version': 1, 'title': title, 'sha256': digest, 'snapshot': snapshot, 'metadata': meta}
-            (destination / (digest + '.json')).write_text(dumps(record), encoding='utf-8')
-            with Image.open(io.BytesIO(data)) as im:
+            path = destination / (digest + '.png')
+            if (path.exists() or path.with_suffix('.json').exists()
+                    or self.run('SELECT 1 FROM images WHERE filename=? COLLATE NOCASE',
+                                ((Path(folder) / path.name).as_posix(),))):
+                reserved = reserved_filenames(self, {folder: destination})[folder.casefold()]
+                path = destination / reserve_pair(path, reserved)
+            filename = path.relative_to(self.folder_path('')).as_posix()
+            incoming = embedded.get('lineage', {}) if embedded else {}
+            parent_id = incoming.get('parent_id', parent_id)
+            parents = record_generated(self, digest, parent_id)
+            labels = self.get(LABEL_KEY, {})
+            label = incoming.get('label', labels.get(digest, ''))
+            if not isinstance(label, str) or len(label) > 120:
+                raise ValueError('图片分支名称无效')
+            desk = dict(version=2, title=title, sha256=digest, snapshot=snapshot, metadata=meta,
+                        lineage={'parent_id': parents.get(digest), 'label': label})
+            state = {}
+            if parent_id is not None:
+                state[KEY] = parents
+            if label:
+                labels[digest] = label
+                state[LABEL_KEY] = labels
+            for key, prefix in (('draft', 'image_draft:'), ('prompt_versions', 'image_prompt_versions:')):
+                value = embedded.get(key) if embedded else self.get(prefix + digest, None)
+                if value is not None:
+                    if key == 'prompt_versions' and embedded and 'sha256' in embedded:
+                        # Imported PNG bytes get their own content id. Keep the prior slot
+                        # namespace so switching branches doesn't regenerate character ids.
+                        value.setdefault('slot_origin', embedded['sha256'])
+                    desk[key] = value
+                    state[prefix + digest] = value
+            archived = _encode_record(data, desk)
+            with Image.open(io.BytesIO(data)) as im, io.BytesIO() as thumb:
                 im.thumbnail((280, 280))
-                im.convert('RGB').save(self.root / 'thumbs' / (digest + '.jpg'), quality=82)
-            self.run('INSERT INTO images VALUES (?,?,?,?,?,0,?)',
-                     (digest, filename, title, dumps(snapshot), dumps(meta), time.time()))
-            from image_lineage import record_generated
-            record_generated(self, digest, parent_id)
+                im.convert('RGB').save(thumb, format='JPEG', quality=82)
+                thumbnail = thumb.getvalue()
+            thumb_path = self.root / 'thumbs' / (digest + '.jpg')
+            with self.png_changes() as undo, closing(sqlite3.connect(self.db)) as conn, conn:
+                conn.execute('INSERT INTO images VALUES (?,?,?,?,?,0,?)',
+                             (digest, filename, title, dumps(snapshot), dumps(meta), time.time()))
+                conn.executemany('INSERT OR REPLACE INTO state VALUES (?,?)', [(k, dumps(v)) for k, v in state.items()])
+                gallery_png.create_file(path, archived)
+                undo.callback(path.unlink)
+                gallery_png.check_png(path.read_bytes(), desk, DEFAULT, original=data if fmt == 'PNG' else None)
+                gallery_png.create_file(thumb_path, thumbnail)
+                undo.callback(thumb_path.unlink)
             return digest
 
 
@@ -1220,6 +1374,7 @@ class Api:
         self._continuous = ContinuousGeneration(self)
         self._research_jobs = {}
         self._research_closing = False
+        self._agy_requests = {}
 
     def bootstrap(self):
         with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
@@ -1249,6 +1404,7 @@ class Api:
                 'concise_auto_audit': bool(self._store.get('concise_auto_audit_enabled', True)),
                 'concise_fail_auto_ai': bool(self._store.get('concise_fail_auto_ai_enabled', True)),
                 'ai_auto_generate': self._store.get('ai_auto_generate', False),
+                'artist_ai_image': self._store.get('artist_ai_image', True),
                 'ai_chat_mode': self.ai_chat_mode(),
                 'ai_recent_selections': self.ai_recent_selections(),
                 'ai_replace_clean': bool(self._store.get('ai_replace_clean_enabled', True)),
@@ -1401,8 +1557,8 @@ class Api:
     def continuous_run(self, run_id):
         return self._continuous.run_details(run_id)
 
-    def ai_workspace_state(self, workspace_id, follow_model=False):
-        return self._ai.workspace_state(workspace_id, follow_model=follow_model)
+    def ai_workspace_state(self, workspace_id, follow_model=False, pin_own_model=False):
+        return self._ai.workspace_state(workspace_id, follow_model=follow_model, pin_own_model=pin_own_model)
 
     def ai_recent_selections(self):
         return self._ai.recent_selections()
@@ -1529,6 +1685,8 @@ class Api:
         return self._ai.select(pid)
 
     def ai_models(self, pid):
+        if pid == 'local_agy':
+            return self._ai.test_connection(pid)
         return self._ai.list_models(pid)
 
     def ai_set_model(self, pid, model):
@@ -1563,6 +1721,13 @@ class Api:
 
     def ai_request_status(self, pid, request_id='', workspace_id=None):
         return self._ai.request_status(pid,request_id,workspace_id)
+
+    def ai_stop_agy(self, request_id):
+        stop = self._agy_requests.get(request_id)
+        if stop is None:
+            return False
+        stop.set()
+        return True
 
     def ai_clear_status(self, pid, request_id='', workspace_id=None):
         self._ai.clear_status(pid,request_id,workspace_id)
@@ -1628,8 +1793,8 @@ class Api:
                 fold_context_core(owner)
                 owner['core'] = {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}
         allow_empty = has_outbound_protection(compose_prompt_cores(budget_draft), send_filter)
-        budget_draft = filter_outbound_draft(budget_draft, send_filter)
-        context = {**context, 'token_budget': {**self.ai_prompt_budget(budget_draft), 'advanced_prompts_enabled': enabled}}
+        # Token counts are local editor statistics, not instructions to shorten a reply.
+        context = {**context, 'token_budget': {'advanced_prompts_enabled': enabled}}
         if pure_chat:
             skills = None
         else:
@@ -1666,6 +1831,9 @@ class Api:
             context['reference_image'] = {'id': current_image_id, 'name': row['title']}
         cards = reference_attachments(references, context['character_limit']) if references is not None else []
         protection = reference_protection(cards, references, send_filter) if cards else []
+        if any(item.get('target_mode') == 'action_only' and item['target_id'] > len(context['characters'])
+               for item in protection):
+            raise ValueError('只换动作必须选择已有的目标角色，不能用于新增角色')
         if sum(not item.get('with_image') for item in attachments) > 8 or sum(item['size'] for item in attachments + cards) > MAX_TOTAL:
             raise ValueError('当前图片与附件合计最多 8 个、32 MB')
         # Keep each example immediately after its card, even if two reads finished out of order.
@@ -1686,9 +1854,18 @@ class Api:
 
         def check_closing():
             if self._research_closing:
-                raise ValueError('软件正在退出，本机 Codex 已停止')
+                raise ValueError('软件正在退出，本机 AI 已停止')
+            if pid == 'local_agy' and stop.is_set():
+                raise ValueError('本机 Antigravity 已停止')
 
-        with self._attachments.sending(attachment_ids, *owner):
+        with self._attachments.sending(attachment_ids, *owner), ExitStack() as requests:
+            if pid == 'local_agy':
+                stop = threading.Event()
+                with self._ai.lock:
+                    if request_id in self._agy_requests:
+                        raise ValueError('请求标识已存在')
+                    self._agy_requests[request_id] = stop
+                requests.callback(self._agy_requests.pop, request_id)
             reply = self._ai.ask(pid, message, model, context, reasoning, attachments, request_id, send_filter,
                                  allow_empty, conversation_id, chatgpt_profile_id, workspace_id, skills,
                                  cancel_check=check_closing, pure_chat=pure_chat)
@@ -2347,8 +2524,7 @@ class Api:
         from precise_reference import validate_references
         draft.setdefault('precise_references', [])
         validate_references(draft['precise_references'])
-        with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
-            store = _DraftTransaction(conn)
+        with self._store.draft_transaction() as store:
             enabled = store.get('advanced_prompts_enabled', False) if advanced_enabled is None else advanced_enabled
             if image_id is not None and not store.run('SELECT id FROM images WHERE id=?', (image_id,)):
                 active = store.get('draft_image_id', None)
@@ -2369,7 +2545,6 @@ class Api:
             store.put('draft', draft)
             store.put('draft_image_id', image_id)
             store.put('detached_draft_image_id', None)
-            store.flush()
         result = {'saved': True, 'image_id': image_id}
         if image_id is not None:
             result.update(prompt_version=draft['prompt_version'], prompt_revision=draft['prompt_revision'], prompt_digest=draft['prompt_digest'], prompt_changed=prompt_changed, prompt_refreshed=prompt_refreshed)
@@ -2423,20 +2598,18 @@ class Api:
 
     def switch_image_prompt_version(self, image_id, version):
         from image_prompt_versions import switch
-        with self._store.lock:
-            return switch(self._store, image_id, version)
+        with self._store.draft_transaction() as store:
+            return switch(store, image_id, version)
 
     def activate_image_draft(self, iid, version='original'):
         """Browse and activate a prompt branch atomically, without a checkpoint."""
         from image_prompt_versions import current, switch
-        with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
-            store = _DraftTransaction(conn)
+        with self._store.draft_transaction() as store:
             draft = current(store, iid) if version is None else switch(store, iid, version)
             draft.pop('workflow', None)
             store.put('draft', draft)
             store.put('draft_image_id', iid)
             store.put('detached_draft_image_id', None)
-            store.flush()
         return draft
 
     def load_image_draft(self, iid):
@@ -2478,7 +2651,11 @@ class Api:
                         return False
                     if current_image(self._store, target['image_id'])['prompt_version'] != target['draft']['prompt_version']:
                         return False
-                return apply(self._store, target, plan, self.checkpoint)
+                with self._store.draft_transaction() as store:
+                    def checkpoint(draft, label):
+                        store.conn.execute('INSERT INTO revisions (label,payload,created) VALUES (?,?,?)',
+                                           (label, dumps(draft), time.time()))
+                    return apply(store, target, plan, checkpoint)
             if target['kind'] == 'workflow':
                 rows = self._store.run('SELECT payload FROM workflows WHERE id=?', (target['project_id'],))
                 if not rows:
@@ -2515,6 +2692,12 @@ class Api:
             if self._store.get('draft_image_id', None) == iid:
                 self._store.put('draft', updated)
             return True
+
+    def save_artist_ai_image(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('AI 附例图开关须为布尔值')
+        self._store.put('artist_ai_image', enabled)
+        return enabled
 
     def save_ai_auto_generate(self, enabled):
         if type(enabled) is not bool:
@@ -2649,6 +2832,9 @@ class Api:
 
     def empty_folders(self):
         return [row['name'] for row in self.folders() if row['empty']]
+
+    def cleanup_redundant_image_sidecars(self):
+        return self._store.cleanup_redundant_image_sidecars()
 
     def cleanup_empty_folders(self, names=None):
         from gallery_folders import cleanup_empty_folders
@@ -3030,11 +3216,19 @@ class Api:
         return {'updated': len(items), 'title': target_base or (items[0]['title'] if items else ''), 'roles': unified_roles,
                 'archived': archived, 'role_updated': role_updated, 'cleaned_folders': cleaned_all, 'items': items}
 
-    def locate_image(self, iid):
+    def _gallery_image_path(self, iid):
         rows = self._store.run('SELECT id,filename FROM images WHERE id=?', (iid,))
         if not rows:
             raise ValueError('图片记录不存在')
-        path = self._store.image_paths(rows[0])['image.png']
+        return self._store.image_paths(rows[0])['image.png']
+
+    def image_folder(self, iid):
+        """查询列表外图片的所属目录，不读取原图；缺图时仍可打开目录。"""
+        path = self._gallery_image_path(iid)
+        return '/'.join(path.parent.relative_to((self._store.root / 'images').resolve()).parts)
+
+    def locate_image(self, iid):
+        path = self._gallery_image_path(iid)
         if not path.is_file():
             raise FileNotFoundError('原图不存在，无法定位文件')
         subprocess.Popen(['explorer.exe', '/select,', str(path)])
@@ -3571,19 +3765,20 @@ class Api:
                 current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
                 self._workflows.write(project)
             else:
-                if target['kind'] == 'image':
-                    from image_prompt_versions import current as current_image
-                    current = current_image(self._store, target['image_id'])
-                    key = 'image_draft:' + target['image_id']
-                    active = self._store.get('draft_image_id', None) == target['image_id']
-                else:
-                    key = 'ordinary_draft'
-                    active = self._store.get('draft_image_id', None) is None
-                    current = self._store.get(key, self._store.get('draft', DEFAULT) if active else DEFAULT)
-                current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
-                self._store.put(key, current)
-                if active:
-                    self._store.put('draft', current)
+                with self._store.draft_transaction() as store:
+                    if target['kind'] == 'image':
+                        from image_prompt_versions import current as current_image
+                        current = current_image(store, target['image_id'])
+                        key = 'image_draft:' + target['image_id']
+                        active = store.get('draft_image_id', None) == target['image_id']
+                    else:
+                        key = 'ordinary_draft'
+                        active = store.get('draft_image_id', None) is None
+                        current = store.get(key, store.get('draft', DEFAULT) if active else DEFAULT)
+                    current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
+                    store.put(key, current)
+                    if active:
+                        store.put('draft', current)
             return copy.deepcopy(current['precise_references'])
 
     def import_images(self):
@@ -3595,39 +3790,54 @@ class Api:
         folder = self._store.get('archive_folder', None)
         ids = []
         total = len(paths)
+        from gallery_folders import is_link
         for index, path in enumerate(map(Path, paths), 1):
             try:
                 if total > 1:
                     self._window.evaluate_js(f'showImageImportProgress({index}, {total})')
-                ids.append(self._store.archive(path.read_bytes(), path.stem, folder=folder))
+                sidecar = path.with_suffix('.json')
+                raw = sidecar.read_bytes() if sidecar.exists() and not is_link(sidecar) and sidecar.is_file() else None
+                ids.append(self._store.archive(path.read_bytes(), path.stem, folder=folder, sidecar=raw))
             except Exception as error:
                 if total == 1:
                     raise
                 raise ValueError(f'已导入 {len(ids)} 张，文件「{path.name}」导入失败：{error}，未处理 {total - index} 张') from error
         return ids
 
-    def import_bytes(self, filename, encoded):
+    def import_bytes(self, filename, encoded, sidecar_encoded=None):
         data = base64.b64decode(encoded, validate=True)
         if len(data) > 50 * 1024 * 1024:
             raise ValueError('单张图片限 50 MB')
-        return self._store.archive(data, Path(filename).stem, folder=self._store.get('archive_folder', None))
+        sidecar = base64.b64decode(sidecar_encoded, validate=True) if sidecar_encoded is not None else None
+        return self._store.archive(data, Path(filename).stem, folder=self._store.get('archive_folder', None), sidecar=sidecar)
 
     def export_image(self, iid):
         import webview
-        record = self.image(iid)
-        source = Path(record['path'])
+        from image_naming import naming_rows
+        with self._store.lock:
+            row, = naming_rows(self._store, [iid])
+            paths = self._store.image_paths(row)
+            source = paths['image.png']
+            desk = _png_record(row)
+            data = source.read_bytes()
+            if paths['parameters.json'].exists():
+                _validate_legacy(data, paths['parameters.json'].read_bytes(), desk)
         chosen = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=source.name,
                                                 file_types=('PNG (*.png)',))
         if not chosen:
             return False
-        dest = Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
-        dest.with_suffix('.png').write_bytes(source.read_bytes())
+        dest = Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen).with_suffix('.png')
+        if dest.resolve().is_relative_to(self._store.folder_path('')) and (dest.exists() or dest.with_suffix('.json').exists()):
+            raise FileExistsError('图库内已有同名图片或参数文件，请选择其他导出位置')
+        with gallery_png.staged(dest, _encode_record(data, desk)) as temp:
+            gallery_png.check_png(temp.read_bytes(), desk, DEFAULT, original=data)
+            os.replace(temp, dest)
         return True
 
     def open_folder(self, folder=None):
         path = self._store.folder_path('' if folder is None else folder)
         if not path.is_dir():
-            raise FileNotFoundError('文件夹不存在')
+            raise FileNotFoundError('文件夹不存在，可能尚未创建或已被清理，请刷新图库')
         os.startfile(path)
 
     def token_page(self):

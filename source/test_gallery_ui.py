@@ -686,6 +686,8 @@ RESEARCH_CHECKS = r"""
     ok(versions.value==='2'&&$('studyResult').value==='new','following latest trial');
     await change('reverseResearchVersions','1');
     const held=openEdit(),oldImage=$('studyGenerated').src;
+    ok(galleryMenuImage($('studySample')).id==='a'&&galleryMenuImage($('studyGenerated')).id==='old',
+       'research context targets follow the displayed sample and chosen trial');
     const best={version:2,score:96,marks:[24,24,24,24],seed:42,image_id:'new'};
     book.versions[1].auto.reviews.push(best);
     score.resolve({phase:'plan',round:1,version:clone(book.versions[1]),best,generated:1});
@@ -775,7 +777,7 @@ SEQUENCE_CHECKS = r"""
     draft=ensurePromptCores({title:'原画稿',model:'nai-diffusion-5-full',positive:'blue sky',negative:'',
       characters:[],precise_references:[],count:1,advanced_prompts_enabled:true});
     aiState={active:pid,profiles:[{id:pid,name:'离线',model}],presets:Object.fromEntries(
-      ['grok','deepseek','claude','responses','compatible'].map(id=>[id,{label:id}]))};
+      ['gemini','grok','deepseek','claude','responses','compatible'].map(id=>[id,{label:id}]))};
     aiOptions={pid,model,modes:['default'],speeds:['default'],efforts_by_mode:{default:['default']},
       selected:{mode:'default',speed:'default',effort:'default'},image_input:true};
     chatConversations={active:'one',items:[{id:'one',title:'one'},{id:'two',title:'two'}]};
@@ -835,6 +837,8 @@ SEQUENCE_CHECKS = r"""
       continuousViews.delete(sequenceActiveView(mode).key);sequenceDisplayKeys[mode]=null;
       syncContinuousWorkspace();setContinuousPanelVisible(true,mode);
       const view=sequenceActiveView(mode);await view.loaded;
+      const result=$(meta.resultsId).querySelector('[data-continuous-result-id="old-2"]');
+      ok(galleryMenuImage(result.querySelector('span')).id==='old-2','result badge targets its own image '+mode);
       ok(!box.checked&&ref.value==='previous'&&!resume.hidden&&resume.textContent.includes('第 6 张')&&
         !$(meta.rerunId).hidden,'saved choices and both actions '+mode);
       selected={id:'old-3',continuous:{frame:4,total:7,mode},continuous_series:{run_id:saved.id,mode,

@@ -377,6 +377,11 @@ def reference_protection(attachments, cards, settings):
         for index, owner in enumerate([scene, *(reference['characters'] if full else [])]):
             if index and 'target_id' not in owner:
                 continue
+            if owner.get('target_mode') == 'action_only':
+                # Keep the binding even with filtering off, but never import the reference identity or tags.
+                result.append({'target_id': owner['target_id'], 'target_mode': 'action_only',
+                               'positive': '', 'negative': ''})
+                continue
             local = character_filter_settings(settings, index - 1) if index else settings
             scope = 'character' if index else 'scene'
             entry = {'target_id': owner.get('target_id', 0)}

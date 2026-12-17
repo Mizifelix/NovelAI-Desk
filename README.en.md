@@ -27,9 +27,11 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 | Goal | Where to start |
 | --- | --- |
 | Try a style without changing the original | Choose **⋯ More → New from prompts**, drop in a reference and choose **Style only**. |
+| Borrow a pose without changing the character | Drag a reference into the assistant, choose **Full edit**, select the source character and map it to an existing one. Keep the pose-only option selected. |
 | Compare two prompt versions | Switch between **Original prompts** and **AI edit** to see field differences. |
 | Illustrate a story | Use **Sequence** or **Novel**, review shots and confirm costs before generation. |
 | Recover a prompt from a reference | **Reverse** runs one analysis or compares successive trials. Unlimited runs can keep accruing charges after the panel closes. Stop the task explicitly. |
+| Find the image on disk | Right-click the preview, thumbnail or task tab and choose the option to select the image in File Explorer. |
 | Sort the gallery | Browse by folder or character, select a separate naming model and follow each image's lineage. |
 
 ## For developers
@@ -49,9 +51,9 @@ Each image keeps its own prompt versions, conversations, draft input and task ta
 
 ## AI editing and presets
 
-Connect a ChatGPT account, DeepSeek, Claude, Grok, an OpenAI-compatible endpoint or **本机 Codex · 提示词** (local Codex CLI). Save the model, account and supported reasoning options as a named preset, optionally including the instruction.
+Connect a ChatGPT account, DeepSeek, Claude, Grok, the Google Gemini API or an OpenAI-compatible endpoint. To use a Google subscription instead of an API key, install and sign in to the Antigravity CLI (`agy`) and choose Local Antigravity. Local Codex is also available. Both CLIs send selected inputs to the model service. NovelAI generates the images. Save the model, account and supported reasoning options as a named preset, optionally including the instruction.
 
-Your last confirmed selection follows you across images, the draft and restarts. Manually changing the model takes precedence over a default preset. Reapply the preset to restore it. Running requests retain their settings. Naming and classification use independent models.
+Idle workspaces use your last confirmed selection, even after a restart. Manually changing the model takes precedence over a default preset. Reapply the preset to restore it. Switching to a running task shows its own model and settings without changing your last selection. Naming and classification use independent models.
 
 QuickTag and community entries can be saved with all scene and character prompts, or as artist tags only. Existing favorites can recover missing fields from unambiguous matches. Expand a reference card to inspect, copy or edit the text, or remove its example image. Adding a card does not send it or put its contents in the instruction library.
 
@@ -71,7 +73,7 @@ The task panel also lets you copy the exact submitted instruction after success 
 - Scene and character positives/negatives, character positions and locked style/character cores.
 - Text/tag editing, search, multi-selection, sorting, reusable prompt blocks and duplicate inspection.
 - Style, character and complete prompt presets with click-to-apply and click-again-to-restore behavior.
-- NovelAI models, dimensions, steps, guidance, seeds, samplers, schedules, token counts and cost estimates.
+- NovelAI models, dimensions, steps, guidance, seeds, samplers, schedules, token counts and cost estimates. Prompt token counts are for reference only. The app no longer blocks edits or generation based on a token budget; service limits still apply.
 - Per-task generation snapshots, an account queue, incremental image saving and failed-item retry.
 - Optional generation after successful AI prompt application, disabled by default.
 - Model-specific precise references, with independent enable/disable and strength settings.
@@ -103,7 +105,7 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract [`NovelAI-Desk-2.0.107-public.2-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.107-public.2).
+2. Download and extract [`NovelAI-Desk-2.0.118-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.118-public.1).
 3. Run `NovelAI Desk.exe` and configure your own service connections.
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
@@ -111,11 +113,16 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 </details>
 
 <details>
-<summary><strong>2.0.107-public.2 and recent changes</strong></summary>
+<summary><strong>2.0.118-public.1 and recent changes</strong></summary>
 
-## Current release: 2.0.107-public.2
+## Current release: 2.0.118-public.1
 
-Live interface switching now includes the editor, gallery, AI assistant, storyboard tools, reverse studies and the quick tour. Earlier notes below use Chinese control names.
+- **Google connections.** Desk recognizes official Gemini URLs and API keys. It can retry HTTP 400/422 parameter errors with fewer options, but not authentication or quota errors. Antigravity shows image-reading progress and streams reasoning summaries when available.
+- **Reference cards.** In **Full edit**, borrow a pose or replace a character, individually or in bulk. You can also add a character. Camera changes and responses with skipped numbers or duplicate names are handled more reliably, with fewer unnecessary follow-up questions. The artist panel highlights QuickTag and lets you include or omit example images in new references.
+- **Chats and tasks.** Start a new chat next to Send. A gray dot means the task is waiting for a reply or a plan; green means NovelAI is generating. Fixed false point-limit warnings after AI edits. A real price increase still requires confirmation.
+- **Gallery.** Each PNG carries its prompts, characters, seed, settings, draft, AI edits and lineage. Back up first, then use folder management to remove legacy JSON sidecars only after Desk verifies the PNGs. Right-click images and folders to locate them in File Explorer. Check embedded metadata before sharing.
+
+Switch between English, Japanese and Simplified Chinese in the top bar. Earlier notes below use Chinese control names.
 
 ### December 15, 2026 · Start a new draft and resume unfinished shots
 
@@ -150,13 +157,13 @@ Open **反推研究**. L1 drafts prompts directly from the image without automat
 
 Choose analysis only, confirm a single image without scoring, or run 1–50 images per round. Compare versions with the same seed and inspect the actual prompts and scores. Set round, point and early-stop limits, or explicitly confirm **∞ 无限迭代** with no cumulative limits. Closing the panel does not stop the task. Stop it or exit the app to prevent further submissions. Only temporary failures known to precede transmission are retried.
 
-Each task can use a vision API or a separately installed, signed-in Codex CLI. Local CLI sessions still send selected images, prompts and references to the model service. AI and Codex usage is separate from NovelAI points. The app no longer cuts off Codex model calls at 180 seconds. Stopping research or storyboard planning, or exiting the app, ends the associated CLI processes.
+Each task can use a vision API or a separately installed, signed-in Codex or Antigravity CLI. Local CLI sessions still send selected images, prompts and references to the model service. AI usage is metered separately from NovelAI points. The app no longer cuts off Codex model calls at 180 seconds. Stopping research or storyboard planning, or exiting the app, ends the associated CLI processes.
 
-Continuous generation and novel illustration share the assistant’s API or Codex settings for planning and writing shots. Existing plans keep their settings. Select **AI 决定张数** to review the proposed count, rationale and editable shots before confirming generation costs.
+Continuous generation and novel illustration share the assistant’s API, Codex or Antigravity settings for planning and writing shots. Existing plans keep their settings. Select **AI 决定张数** to review the proposed count, rationale and editable shots before confirming generation costs.
 
 ### December 12, 2026 · A more compact assistant
 
-In standard mode, click **＋ 新建对话** to the right of the conversation name to start a chat. Click the name to switch chats or change the option to remove the previous one. Expand **参数与预设** for model options and presets, or **模型参数** in pure chat for model options. Completed tasks take one line; expand the status to inspect or copy the result. Compact mode keeps its separate chat controls.
+In standard mode, click **＋ 新建对话** next to Send to start a chat. Click the name to switch chats or change the option to remove the previous one. Expand **参数与预设** for model options and presets, or **模型参数** in pure chat for model options. Completed tasks take one line; expand the status to inspect or copy the result. Compact mode keeps its separate chat controls.
 
 ### December 12, 2026 · Larger previews and thumbnails
 

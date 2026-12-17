@@ -30,7 +30,7 @@ def image_information(data):
     comment = meta['Comment']
     source = meta.get('Source', '')
     if 'Desk' in meta:
-        raw = meta['Desk']['snapshot']
+        raw = meta['Desk'].get('draft', meta['Desk']['snapshot'])
         for owner in [raw, *raw['characters']]:
             if owner.get('core') is None:
                 owner.pop('core', None)
@@ -208,10 +208,21 @@ def content_blocks(text, attachments, protocol):
             reference = item['reference']
             if reference['purpose'] == 'image_info':
                 usage = '本轮图片信息，角色 id 是原图槽位；按本轮需求取用，原图参数仅供参考，不改当前画稿参数'
-            elif reference['purpose'] == 'style':
-                usage = '仅参考画风，不移植人物、场景或构图'
             else:
-                usage = '按所选字段改图，角色 id 是资料原编号，target_id 才是编辑器目标编号'
+                usage = ('画风参考：默认换画风，保留当前主体。' if reference['purpose'] == 'style'
+                         else '完整改图：按所选字段取用。角色 id 是资料原编号，target_id 是编辑器目标编号。')
+                usage += ('以用户本轮意图为准，即使没有 target_id，也可自由判定替换角色、新增角色，'
+                          '或同时借用画师串、资料和例图中的动作、服饰、构图、视角与场景。'
+                          '缺少设定时按画面氛围原创补齐，直接以 status="ok" 填入。锁定核心与只读词块保持不变。')
+                for role in reference['characters']:
+                    if 'target_id' not in role:
+                        continue
+                    source, target = role['id'], role['target_id']
+                    if role.get('target_mode') == 'action_only':
+                        usage += (f'目标角色 {target} 默认只借用参考角色 {source} 的动作、姿势、肢体位置、互动与表情配合，'
+                                  '保留当前姓名、身份、外貌、服装与核心；本轮文字明确要求换角时按要求更新可编辑部分。')
+                    else:
+                        usage += f'目标角色 {target} 可直接采用参考角色 {source} 的身份、外貌、服装与动作（新槽则新增该角色），遵守已锁定限制。'
             if 'current_artist' in reference and reference['purpose'] == 'style':
                 usage += '；画师串以 current_artist 为准，其他字段为保留的原参考'
             if item.get('with_image'):

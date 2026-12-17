@@ -208,13 +208,13 @@ const sequenceAIFields=[
 function sequenceAILabel(pid,model,options){
   const tiers=options?['mode','effort','speed'].filter(k=>options[k]&&options[k]!=='default')
     .map(k=>aiOptionLabel(k,options[k],pid)):[];
-  return [pid==='local_codex'?'本机 Codex':'API',model,...tiers].filter(Boolean).join(' · ');
+  return [pid==='local_codex'?'本机 Codex':pid==='local_agy'?'本机 Antigravity':'API',model,...tiers].filter(Boolean).join(' · ');
 }
 function syncSequenceAI(view){
   if(!view?.open)return;
   const base=view.mode+'Ai',pid=currentAI(),subscription=pid==='chatgpt';
   const ready=aiOptionsReady()&&!aiOptions.invalid;
-  const label=subscription?'请选择本机 Codex 或 API':sequenceAILabel(pid,currentAIModel(),ready?selectedAIOptions():null);
+  const label=subscription?'请选择本机 Codex、本机 Antigravity 或 API':sequenceAILabel(pid,currentAIModel(),ready?selectedAIOptions():null);
   $(base+'Summary').textContent='跟随 AI 助手 · '+label;
   const active=view.pendingRun?.model?view.pendingRun:view.run,locked=$(base+'Locked');
   locked.hidden=!(active&&(view.busy||active.status==='planned'));
@@ -229,7 +229,8 @@ function syncSequenceAI(view){
   $(view.mode+'ImageHint').hidden=!textOnly||view.busy;
   for(const [key,,id] of sequenceAIFields){
     const select=$(base+key),owner=$(id);
-    select.parentElement.hidden=key!=='Provider'&&(subscription||key==='Mode'&&owner.options.length<2);
+    const tier=key!=='Provider'&&key!=='Model';
+    select.parentElement.hidden=subscription?key!=='Provider':tier&&(key==='Mode'||pid==='local_agy')&&owner.options.length<2;
     if(select.parentElement.hidden)continue;
     if(select.innerHTML!==owner.innerHTML)select.innerHTML=owner.innerHTML;
     select.value=owner.value;select.disabled=owner.disabled;
@@ -306,7 +307,7 @@ function sequenceNextText(view){
     const field=missing==='continuousEnding'?'结尾':config.ending.trim()?'开头':'开头和结尾';
     return '填写'+field+'，再点「规划分镜」。AI 规划可能收费。';
   }
-  if(view.pid==='chatgpt')return '请展开「跟随 AI 助手」选择本机 Codex 或已保存的 API。分镜不使用 ChatGPT 订阅。';
+  if(view.pid==='chatgpt')return '请展开「跟随 AI 助手」选择本机 Codex、本机 Antigravity 或已保存的 API。分镜不使用 ChatGPT 订阅。';
   if(!steps.length)return '点「规划分镜」调用 AI，可能收费。确认点数后才出图。';
   const ready=run?.status==='planned';
   if(steps.length!==config.count||!!config.auto_count!==!!(run||view.results).config?.auto_count||
@@ -523,7 +524,7 @@ function resolveSequenceDestination(mode,selection,config,sourceView){
 async function prepareSequence(view,config,steps=null,source=null){
   const mode=view.mode,isRerun=steps!==null,initialEditRevision=view.editRevision;
   const selection=clone(aiRequestSelection()),workspace=editorAIWorkspace();
-  if(selection.pid==='chatgpt')throw new Error('分镜请选择本机 Codex 或已保存的 API');
+  if(selection.pid==='chatgpt')throw new Error('分镜请选择本机 Codex、本机 Antigravity 或已保存的 API');
   if((aiWorkspaceReady&&selection.workspace_id!==workspace)||view.pid!==selection.pid)throw new Error('AI 工作区已切换，请重新选择分镜');
   const following=view.workspace!==workspace;
   if(following){
@@ -708,7 +709,8 @@ async function startSequenceGeneration(mode='continuous', options={}){
     if(!quote.affordable)throw new Error(`点数不足：预计 ${quote.total} 点，余额 ${quote.balance} 点`);
     if(run.stopping||view.stopRequested||!stillCurrent())return;
     const actionName=resume?`从第 ${done+1} 张继续剩余`:options.isRerun?(mode==='novel'?'按本轮分镜重新小说生图':'按本轮分镜重新连续生成'):(mode==='novel'?'小说生图':'连续生成');
-    const writer=run.pid==='local_codex'?'逐张用 '+sequenceAILabel(run.pid,run.model,run.options)+' 写提示词，消耗 Codex 额度。图片由 NovelAI 生成，不调用角色识别或自动归档。':
+    const subscription=run.pid==='local_codex'?'Codex':run.pid==='local_agy'?'Antigravity 订阅':'';
+    const writer=subscription?'逐张用 '+sequenceAILabel(run.pid,run.model,run.options)+' 写提示词，消耗 '+subscription+' 额度。图片由 NovelAI 生成，不调用角色识别或自动归档。':
       resume?`逐张用 ${run.model} 写提示词，AI API 费用另计。`:undefined;
     const note=resume?`保留前 ${done} 张，只采用剩余分镜的修改。沿用原设置：AI 看图${run.config.use_image?'开启（会发送可用图片）':'关闭'}，提示词参考${run.config.use_prompt?'开启':'关闭'}。\n${writer}`:writer;
     const approved=await confirmSequenceQuote(actionName,remaining,run.model,quote,note);

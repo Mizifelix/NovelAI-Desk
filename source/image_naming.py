@@ -352,13 +352,19 @@ def _title_roles_hint(title):
     return roles
 
 
+NAMING_SQL = """SELECT i.id,i.title,i.filename,i.snapshot,i.metadata,d.value AS draft,
+    (SELECT value FROM state WHERE key='image_prompt_versions:'||i.id) AS versions,
+    (SELECT json_extract(value,'$.slot_origin') FROM state WHERE key='image_prompt_versions:'||i.id) AS slot_origin,
+    (SELECT json_extract(value,'$."'||i.id||'"') FROM state WHERE key='image_lineage_v1') AS parent_id,
+    (SELECT json_extract(value,'$."'||i.id||'"') FROM state WHERE key='image_lineage_labels_v1') AS label
+    FROM images i LEFT JOIN state d ON d.key='image_draft:' || i.id"""
+
+
 def naming_rows(store, ids=None, *, for_index=False):
-    # One indexed state lookup per image inside SQLite, not one connection per draft.
-    columns = "i.id,i.title,i.filename,i.snapshot,d.value AS draft"
-    if not for_index:
-        columns += ",i.metadata"
-    sql = f"""SELECT {columns} FROM images i
-              LEFT JOIN state d ON d.key='image_draft:' || i.id"""
+    sql = ("""SELECT i.id,i.title,i.filename,i.snapshot,d.value AS draft,
+              (SELECT json_extract(value,'$.slot_origin') FROM state WHERE key='image_prompt_versions:'||i.id) AS slot_origin
+              FROM images i
+              LEFT JOIN state d ON d.key='image_draft:' || i.id""" if for_index else NAMING_SQL)
     if ids is None:
         return store.run(sql + ('' if for_index else ' ORDER BY i.created,i.id'))
     return store.run(sql + ' WHERE i.id IN (SELECT value FROM json_each(?))', (json.dumps(ids),))
@@ -374,10 +380,11 @@ def effective_image_snapshot(row):
     if not row['draft']:
         return snapshot
     draft = json.loads(row['draft'])
-    names = {slot_id(row['id'], idx, ch): ch['name'].strip()
+    origin = row.get('slot_origin') or row['id']
+    names = {slot_id(origin, idx, ch): ch['name'].strip()
              for idx, ch in enumerate(draft.get('characters', []))}
     for idx, ch in enumerate(snapshot.get('characters', [])):
-        name = names.get(slot_id(row['id'], idx, ch))
+        name = names.get(slot_id(origin, idx, ch))
         if name and not is_placeholder_character_name(name) and (
                 not ch.get('name') or is_placeholder_character_name(ch['name'])):
             ch['name'] = name
@@ -392,13 +399,14 @@ def file_versions(paths):
     def version(path):
         info = path.stat()
         return info.st_ino, info.st_size, info.st_mtime_ns
-    return version(paths['image.png']), version(paths['parameters.json'])
+    sidecar = paths['parameters.json']
+    return version(paths['image.png']), version(sidecar) if sidecar.exists() else None
 
 
 def draft_role_edits(row, changes, updated):
-    """Prepare a guarded draft patch; commit it with the image and its sidecar."""
+    """Prepare a guarded draft patch; commit it with the embedded PNG snapshot."""
     from image_prompt_versions import digest
-    iid = row['id']
+    iid = row.get('slot_origin') or row['id']
     draft = json.loads(row['draft']) if row['draft'] else None
     positions = {slot_id(iid, i, ch): i for i, ch in enumerate(draft['characters'])} if draft else {}
     changed = False

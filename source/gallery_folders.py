@@ -94,6 +94,8 @@ def registered_contents(store, name, allow_children=False, grouped=None):
     for row in rows:
         paths = store.image_paths(row)
         for path in (paths['image.png'], paths['parameters.json']):
+            if path == paths['parameters.json'] and not path.exists():
+                continue
             if not path.is_file():
                 raise FileNotFoundError('图片或参数文件缺失，未修改分类')
             if is_link(path) or path.parent != folder:
@@ -179,31 +181,27 @@ def rename_folder(store, old_name, new_name):
         if len({name.casefold() for name in renames.values()}) != len(renames):
             raise FileExistsError('子级改名后发生同名冲突，未修改任何文件夹')
         intermediate = root / ('_rename_' + secrets.token_hex(12))
-        moved = []
-        try:
-            with closing(sqlite3.connect(store.db)) as conn, conn:
-                conn.executemany('UPDATE images SET filename=? WHERE id=?',
-                                 [((Path(renamed_folder_path(Path(row['filename']).parent.as_posix(), old_name, new_name)) / Path(row['filename']).name).as_posix(), row['id']) for row in rows])
-                folder.rename(intermediate)
-                moved.append((folder, intermediate))
-                child_moves = []
-                for child in children:
-                    leaf = Path(renames[old_name + '/' + child]).name
-                    if child != leaf:
-                        before, temporary = intermediate / child, intermediate / ('_rename_' + secrets.token_hex(12))
-                        before.rename(temporary)
-                        moved.append((before, temporary))
-                        child_moves.append((temporary, intermediate / leaf))
-                for before, after in child_moves:
-                    before.rename(after)
-                    moved.append((before, after))
-                intermediate.rename(destination)
-                moved.append((intermediate, destination))
-                sync_references(store, conn, old_name, new_name, subtree='/' not in old_name and '/' not in new_name, renames=renames)
-        except Exception:
-            for before, after in reversed(moved):
-                after.rename(before)
-            raise
+        with store.png_changes() as undo, closing(sqlite3.connect(store.db)) as conn, conn:
+            for row in rows:
+                store.sync_png(conn, undo, row['id'])
+            conn.executemany('UPDATE images SET filename=? WHERE id=?',
+                             [((Path(renamed_folder_path(Path(row['filename']).parent.as_posix(), old_name, new_name)) / Path(row['filename']).name).as_posix(), row['id']) for row in rows])
+            folder.rename(intermediate)
+            undo.callback(intermediate.rename, folder)
+            child_moves = []
+            for child in children:
+                leaf = Path(renames[old_name + '/' + child]).name
+                if child != leaf:
+                    before, temporary = intermediate / child, intermediate / ('_rename_' + secrets.token_hex(12))
+                    before.rename(temporary)
+                    undo.callback(temporary.rename, before)
+                    child_moves.append((temporary, intermediate / leaf))
+            for before, after in child_moves:
+                before.rename(after)
+                undo.callback(after.rename, before)
+            intermediate.rename(destination)
+            undo.callback(destination.rename, intermediate)
+            sync_references(store, conn, old_name, new_name, subtree='/' not in old_name and '/' not in new_name, renames=renames)
         return {'ids': [r['id'] for r in rows], 'count': len(rows), 'folder': old_name, 'target': new_name, 'renames': renames}
 
 
@@ -218,7 +216,6 @@ def reserved_filenames(store, targets, rows=None):
         key = parent.casefold()
         if key in reserved:
             reserved[key].add(name.casefold())
-            reserved[key].add(Path(name).with_suffix('.json').name.casefold())
     return reserved
 
 
@@ -230,7 +227,7 @@ def reserve_pair(source, reserved, number_conflicts=True):
         number += 1
         tail = f'（{number}）'
         filename = source.stem[:120-len(tail)].rstrip(' .') + tail + source.suffix
-    reserved.update((filename.casefold(), Path(filename).with_suffix('.json').name.casefold()))
+    reserved.add(filename.casefold())
     return filename
 
 
@@ -245,27 +242,19 @@ def merge_folders(store, source_name, target_name):
         plans = []
         for row in rows:
             paths = store.image_paths(row)
-            source, sidecar = paths['image.png'], paths['parameters.json']
+            source = paths['image.png']
             filename = reserve_pair(source, reserved)
             destination = target / filename
-            plans.append((row['id'], destination.relative_to(root).as_posix(), source, destination, sidecar, destination.with_suffix('.json')))
-        moved, removed = [], False
-        try:
-            with closing(sqlite3.connect(store.db)) as conn, conn:
-                conn.executemany('UPDATE images SET filename=? WHERE id=?', [(filename, iid) for iid, filename, *_ in plans])
-                for _, _, source, destination, sidecar, companion in plans:
-                    for before, after in ((source, destination), (sidecar, companion)):
-                        before.rename(after)
-                        moved.append((before, after))
-                folder.rmdir()
-                removed = True
-                sync_references(store, conn, source_name, target_name)
-        except Exception:
-            if removed:
-                folder.mkdir()
-            for before, after in reversed(moved):
-                after.rename(before)
-            raise
+            plans.append((row['id'], destination.relative_to(root).as_posix(), source, destination))
+        with store.png_changes() as undo, closing(sqlite3.connect(store.db)) as conn, conn:
+            for iid, filename, source, destination in plans:
+                store.sync_png(conn, undo, iid)
+                conn.execute('UPDATE images SET filename=? WHERE id=?', (filename, iid))
+                source.rename(destination)
+                undo.callback(destination.rename, source)
+            folder.rmdir()
+            undo.callback(folder.mkdir)
+            sync_references(store, conn, source_name, target_name)
         return {'ids': [r['id'] for r in rows], 'count': len(rows), 'folder': source_name, 'target': target_name}
 
 
@@ -454,16 +443,16 @@ def reclassify_by_first_character(store, cleanup_empty=True):
         image_root = (store.root / 'images').resolve()
         targets = {name: store.folder_path(name) for name in {item['target'] for item in moves}}
         reserved_by_dir = reserved_filenames(store, targets, rows)
-        plans, created_dirs, moved_files, removed_dirs = [], [], [], []
+        plans, created_dirs, removed_dirs = [], [], []
         old_sources = []
         for item in moves:
             row, target = item['row'], item['target']
             paths = store.image_paths(row)
-            source, sidecar = paths['image.png'], paths['parameters.json']
-            if not source.is_file() or not sidecar.is_file() or is_link(source) or is_link(sidecar):
+            source = paths['image.png']
+            if not source.is_file() or is_link(source):
                 raise FileNotFoundError('图片或参数文件缺失或含链接，未重新整理任何图片')
             destination = targets[target] / reserve_pair(source, reserved_by_dir[target.casefold()])
-            plans.append((row['id'], destination.relative_to(image_root).as_posix(), source, destination, sidecar, destination.with_suffix('.json'), target))
+            plans.append((row['id'], destination.relative_to(image_root).as_posix(), source, destination, target))
             old_sources.append(item['source'])
         try:
             for target in sorted(targets, key=lambda n: (n.count('/'), n.casefold())):
@@ -474,25 +463,23 @@ def reclassify_by_first_character(store, cleanup_empty=True):
                 if not dest_dir.exists():
                     dest_dir.mkdir()
                     created_dirs.append(dest_dir)
-            revived = {n.casefold() for p in plans for n in (p[6], p[6].split('/')[0])}
-            with closing(sqlite3.connect(store.db)) as conn, conn:
-                conn.executemany('UPDATE images SET filename=? WHERE id=?', [(fname, iid) for iid, fname, *_ in plans])
+            revived = {n.casefold() for p in plans for n in (p[4], p[4].split('/')[0])}
+            with store.png_changes() as undo, closing(sqlite3.connect(store.db)) as conn, conn:
                 deleted = [n for n in store.get('removed_gallery_folders_v1', []) if n.casefold() not in revived]
                 redirects = {k: v for k, v in store.get('gallery_folder_redirects_v1', {}).items() if k.casefold() not in revived}
                 conn.executemany('INSERT OR REPLACE INTO state VALUES (?,?)',
                                  [('removed_gallery_folders_v1', json.dumps(deleted, ensure_ascii=False)),
                                   ('gallery_folder_redirects_v1', json.dumps(redirects, ensure_ascii=False))])
-                for _, _, source, destination, sidecar, companion, _ in plans:
-                    for before, after in ((source, destination), (sidecar, companion)):
-                        before.rename(after)
-                        moved_files.append((before, after))
+                for iid, filename, source, destination, _ in plans:
+                    store.sync_png(conn, undo, iid)
+                    conn.execute('UPDATE images SET filename=? WHERE id=?', (filename, iid))
+                    source.rename(destination)
+                    undo.callback(destination.rename, source)
                 if cleanup_empty:
                     removed_dirs = cleanup_empty_after_change(store, conn, old_sources)
+                    for name in removed_dirs:
+                        undo.callback(store.folder_path(name).mkdir)
         except Exception:
-            for name in reversed(removed_dirs):
-                store.folder_path(name).mkdir()
-            for before, after in reversed(moved_files):
-                after.rename(before)
             for directory in reversed(created_dirs):
                 if directory.exists() and not any(directory.iterdir()):
                     directory.rmdir()
@@ -518,38 +505,19 @@ def batch_rename_folder_character(store, folder, role_name=None):
                if row['folder'].casefold() == key or (subtree and row['folder'].casefold().startswith(key + '/'))]
         if not ids:
             return {'folder': folder, 'role': target, 'updated': 0, 'ids': []}
-        from app import image_with_snapshot, dumps
-        rows = store.run("""SELECT id,filename,title,snapshot,metadata FROM images
-                            WHERE id IN (SELECT value FROM json_each(?)) ORDER BY created,id""", (dumps(ids),))
-        plans = []
-        for row in rows:
-            paths = store.image_paths(row)
-            png_path, sidecar_path = paths['image.png'], paths['parameters.json']
-            if not png_path.is_file() or not sidecar_path.is_file():
-                raise FileNotFoundError('图片或参数文件缺失，未修改任何角色名')
-            snapshot = json.loads(row['snapshot'])
-            if snapshot.get('characters'):
-                snapshot['characters'][0]['name'] = target
-            else:
-                snapshot['characters'] = [{'name': target, 'positive': '', 'negative': '', 'centers': []}]
-            original_png = png_path.read_bytes()
-            original_json = sidecar_path.read_bytes()
-            updated_png = image_with_snapshot(original_png, snapshot, json.loads(row['metadata']), row['title'])
-            record = json.loads(original_json)
-            record['snapshot'] = snapshot
-            updated_json = dumps(record).encode('utf-8')
-            plans.append((row['id'], dumps(snapshot), png_path, sidecar_path, original_png, original_json, updated_png, updated_json))
-        written = []
-        try:
-            with closing(sqlite3.connect(store.db)) as conn, conn:
-                conn.executemany('UPDATE images SET snapshot=? WHERE id=?', [(snap, iid) for iid, snap, *_ in plans])
-                for iid, _, png_path, sidecar_path, original_png, original_json, updated_png, updated_json in plans:
-                    written.append((png_path, sidecar_path, original_png, original_json))
-                    png_path.write_bytes(updated_png)
-                    sidecar_path.write_bytes(updated_json)
-        except Exception:
-            for png_path, sidecar_path, original_png, original_json in reversed(written):
-                png_path.write_bytes(original_png)
-                sidecar_path.write_bytes(original_json)
-            raise
-        return {'folder': folder, 'role': target, 'updated': len(plans), 'ids': [p[0] for p in plans]}
+        from image_naming import draft_role_edits, naming_rows
+        rows = naming_rows(store, ids)
+        with store.png_changes() as undo, closing(sqlite3.connect(store.db)) as conn, conn:
+            for row in rows:
+                snapshot = json.loads(row['snapshot'])
+                previous = snapshot['characters'][0]['name'] if snapshot.get('characters') else ''
+                if snapshot.get('characters'):
+                    snapshot['characters'][0]['name'] = target
+                else:
+                    snapshot['characters'] = [{'name': target, 'positive': '', 'negative': '', 'centers': []}]
+                changes = [dict(index=0, before=previous.strip(), after=target)]
+                draft = draft_role_edits(row, changes, snapshot)
+                if draft:
+                    store.commit_role_draft(conn, row, draft)
+                store.sync_png(conn, undo, row['id'], snapshot=snapshot)
+        return {'folder': folder, 'role': target, 'updated': len(ids), 'ids': ids}

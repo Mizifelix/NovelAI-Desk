@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from app import Api, DEFAULT, build_request
-from test_app import OfflinePromptTests, fixture
+from test_app import OfflinePromptTests, fixture, legacy_sidecar
 
 
 class GalleryToolsTests(OfflinePromptTests):
@@ -23,11 +23,15 @@ class GalleryToolsTests(OfflinePromptTests):
                     for i, color in enumerate(['#123456', '#234567', '#345678'])]
         self.paths = {iid: self.api._store.image_paths(self.api._store.run('SELECT * FROM images WHERE id=?',(iid,))[0])
                       for iid in self.ids}
+        for paths in self.paths.values():
+            self.assertFalse(paths.pop('parameters.json').exists())
 
     def tearDown(self):
         self.temp.cleanup()
 
     def test_batch_deletes_only_selected_png_json_thumbnails(self):
+        for iid in self.ids[1:]:
+            self.paths[iid]['parameters.json'] = legacy_sidecar(self.api, iid)
         keep = {name: path.read_bytes() for name, path in self.paths[self.ids[2]].items()}
         self.assertEqual(self.api.delete_images(self.ids[:2]), 2)
         self.assertEqual([im['id'] for im in self.api.images('', False)], self.ids[2:])
@@ -35,8 +39,14 @@ class GalleryToolsTests(OfflinePromptTests):
         for name, path in self.paths[self.ids[2]].items(): self.assertEqual(path.read_bytes(), keep[name])
 
     def test_batch_has_no_recycle_copy_or_move(self):
-        with patch.object(Path, 'rename', side_effect=AssertionError('No recycle moves')):
+        rename = Path.rename
+        def check(source, dest):
+            self.assertEqual(dest.parent.parent, self.root)
+            self.assertTrue(dest.parent.name.startswith('.delete-'))
+            return rename(source, dest)
+        with patch.object(Path, 'rename', check):
             self.api.delete_images(self.ids)
+        self.assertFalse(list(self.root.glob('.delete-*')))
         self.assertEqual(self.api.deleted_images(), [])
         self.assertEqual(list((self.root/'trash').iterdir()), [])
 
@@ -76,11 +86,12 @@ class GalleryToolsTests(OfflinePromptTests):
 
     def test_missing_files_are_cleaned(self):
         self.paths[self.ids[0]]['image.png'].unlink()
-        self.paths[self.ids[1]]['parameters.json'].unlink()
+        self.paths[self.ids[1]]['thumbnail.jpg'].unlink()
         self.api.delete_images(self.ids[:2])
         self.assertTrue(all(not p.exists() for iid in self.ids[:2] for p in self.paths[iid].values()))
 
     def test_io_error_is_reported_and_retry_completes(self):
+        sidecar = legacy_sidecar(self.api, self.ids[1])
         unlink = Path.unlink
         def failing(path, *args, **kwargs):
             if path.suffix == '.json': raise PermissionError('fixture denied')
@@ -88,7 +99,10 @@ class GalleryToolsTests(OfflinePromptTests):
         with patch.object(Path, 'unlink', failing):
             with self.assertRaisesRegex(PermissionError, 'fixture denied'): self.api.delete_images(self.ids[:2])
         self.assertEqual(len(self.api.images('', False)), 3)
+        self.assertTrue(sidecar.exists())
+        self.assertTrue(all(p.exists() for paths in self.paths.values() for p in paths.values()))
         self.api.delete_images(self.ids[:2])
+        self.assertFalse(sidecar.exists())
         self.assertEqual(len(self.api.images('', False)), 1)
 
     def test_story_references_show_missing_without_changing_locked_basis(self):
@@ -229,7 +243,7 @@ class GalleryToolsTests(OfflinePromptTests):
         self.assertTrue(result['renamed']);self.assertEqual(result['title'],'殇（3）')
         after=self.api.image(iid);expected=copy.deepcopy(snapshot);expected['characters'][0]['name']='殇'
         self.assertEqual(after['snapshot'],expected)
-        path=Path(after['path']);self.assertEqual(json.loads(path.with_suffix('.json').read_text(encoding='utf-8'))['snapshot'],expected)
+        path=Path(after['path']);self.assertFalse(path.with_suffix('.json').exists())
         with Image.open(path) as image:self.assertEqual(json.loads(image.info['NovelAI Desk'])['snapshot'],expected)
         self.assertEqual((target/'殇.png').read_bytes(),b'keep png');self.assertEqual((target/'殇（2）.json').read_bytes(),b'keep json')
 
@@ -250,7 +264,8 @@ class GalleryToolsTests(OfflinePromptTests):
 
     def test_character_automatic_rename_io_and_db_failure_is_atomic(self):
         iid,snapshot=self.named_fixture('角色 1');self.api.create_folder('殇/殇 + 变种')
-        before=self.api.image(iid);path=Path(before['path']);png=path.read_bytes();sidecar=path.with_suffix('.json').resolve();data=sidecar.read_bytes();unlink=Path.unlink
+        before=self.api.image(iid);path=Path(before['path']);png=path.read_bytes()
+        sidecar=legacy_sidecar(self.api,iid);data=sidecar.read_bytes();unlink=Path.unlink
         def fail(p,*args,**kwargs):
             if p==sidecar:raise PermissionError('original sidecar failure')
             return unlink(p,*args,**kwargs)
@@ -413,9 +428,9 @@ class GalleryToolsTests(OfflinePromptTests):
         import app
         store = self.api._store
         original_encode = app.image_with_snapshot
-        def encode(*args):
+        def encode(*args, **kwargs):
             self.assertFalse(store.lock._is_owned())
-            return original_encode(*args)
+            return original_encode(*args, **kwargs)
         with patch.object(self.api, 'image', side_effect=AssertionError('No Base64 result readback')), \
              patch.object(app, 'image_with_snapshot', side_effect=encode), \
              patch.object(store, 'run', wraps=store.run) as queries:
@@ -449,12 +464,12 @@ class GalleryToolsTests(OfflinePromptTests):
     def test_pending_naming_rechecks_file_after_unlocked_encoding(self):
         import app
         iid = self.ids[0]
-        sidecar = self.paths[iid]['parameters.json']
+        sidecar = self.paths[iid]['image.png'].with_suffix('.json')
         original = app.image_with_snapshot
-        def encode(*args):
+        def encode(*args, **kwargs):
             self.assertFalse(self.api._store.lock._is_owned())
             sidecar.write_bytes(b'concurrent edit')
-            return original(*args)
+            return original(*args, **kwargs)
         with patch.object(app, 'image_with_snapshot', side_effect=encode):
             result, _ = self.run_ai('name', iid, '')
         self.assertFalse(result['renamed'])
@@ -788,10 +803,9 @@ class GalleryToolsTests(OfflinePromptTests):
             path = Path(item['path'])
             with Image.open(path) as png:
                 meta = json.loads(png.info['NovelAI Desk'])
-            sidecar = json.loads(path.with_suffix('.json').read_text('utf-8'))
-            self.assertEqual(sidecar['sha256'], iid)
+            self.assertFalse(path.with_suffix('.json').exists())
+            self.assertEqual(meta['sha256'], iid)
             for key in ('snapshot', 'title'):
-                self.assertEqual(image[key], sidecar[key])
                 self.assertEqual(image[key], meta[key])
         repeated = self.api.apply_character_sort_groups(groups)
         self.assertEqual([item['path'] for item in repeated['items']], [item['path'] for item in result['items']])
@@ -859,12 +873,12 @@ class GalleryToolsTests(OfflinePromptTests):
         versions = store.gallery_versions()
         rename = Path.rename
         def fail(source, dest):
-            if dest.parent.name == '乙' and dest.suffix == '.json':
-                raise PermissionError('offline sidecar denied')
+            if dest.parent.name == '乙' and dest.suffix == '.png':
+                raise PermissionError('offline PNG denied')
             return rename(source, dest)
         with patch.object(Path, 'rename', fail), patch.object(Path, 'write_bytes', check_write), \
              patch('os.link', side_effect=OSError('exFAT')), \
-             self.assertRaisesRegex(PermissionError, 'sidecar denied'):
+             self.assertRaisesRegex(PermissionError, 'PNG denied'):
             self.api.apply_character_sort_groups(groups, True)
         self.assertEqual({path: path.read_bytes() for path in before}, before)
         store.run("""CREATE TRIGGER fail_second BEFORE UPDATE OF title ON images WHEN OLD.title='图1'
@@ -882,11 +896,11 @@ class GalleryToolsTests(OfflinePromptTests):
     def test_smart_sort_rechecks_sidecar_after_unlocked_encoding(self):
         import app
         original = app.image_with_snapshot
-        target = self.paths[self.ids[-1]]['parameters.json']
-        def encode(*args):
+        target = legacy_sidecar(self.api, self.ids[-1])
+        def encode(*args, **kwargs):
             self.assertFalse(self.api._store.lock._is_owned())
-            result = original(*args)
-            if args[-1].endswith('（3）'):
+            result = original(*args, **kwargs)
+            if args[3].endswith('（3）'):
                 target.write_bytes(b'manual change')
             return result
         group = dict(role_name='甲', target_folder='甲', image_ids=self.ids, create_folder=True)

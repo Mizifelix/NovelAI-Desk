@@ -318,7 +318,7 @@ body.workspace26.workspace-v2.ui-polish{
 body.concise-mode-on:not(.workflow-on) :is(
   #leftSidebar .sidebar-tabs,#workflowPanel,
   #chatPanel .ai-source-label,#aiSettings,#apiRefreshModels,#apiCustomModel,
-  #aiSettingsDetails,#aiQuickPresetBar,#imagePromptVersions,.chat-conversations,
+  #aiSettingsDetails,#aiQuickPresetBar,#imagePromptVersions,.chat-conversations,#chatNew,
   #aiRequestPanel,.chat-conversation-current,#chatEmptyState,#chatMessages,#aiAttachments,
   .v2-ai-target,.ai-composer-tools,#chatPanel .chat-controls,
   #chatPanel .prompt-paste-tool-row,.ai-prompt-tools,#chatManualApply,#reversePromptPanel,.ai-auto-generation,

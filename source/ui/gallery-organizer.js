@@ -18,7 +18,8 @@ function renderCharacterStrip(){
       const b=document.createElement('button');
       b.type='button';b.className='quiet';b.textContent=label;
       b.dataset.kind='folder';b.dataset.value=JSON.stringify(name);
-      b.title=name===null?'浏览全部文件夹':'浏览或拖入图片移至：'+folderLabel(name);
+      b.dataset.folderLocation=name??'';
+      b.title=(name===null?'浏览全部文件夹':'浏览或拖入图片移至：'+folderLabel(name))+' · 右键打开所在文件夹';
       if(name!==null)bindFolderDropTarget(b,()=>name);
       return b;
     };
@@ -69,13 +70,14 @@ function syncGalleryFolderJump({image,jump}){
   if(jump.hidden!==hidden)jump.hidden=hidden;
 }
 function syncPreviewFolder(){
+  closeGalleryFolderMenu();
   const button=$('previewFolderBtn'),locator=$('galleryLocatedPreview');
   button.hidden=!selected||selected.missing;
   if(locator&&(locator.dataset.previewImage!==selected?.id||!inImageFolder(selected.folder)||galleryCards.has(selected.id)||!galleryHasMore))locator.remove();
   if(!selected)return;
   const name=folderLabel(selected.folder);
   button.textContent='📁 '+name;
-  button.title='切入所属文件夹并定位当前图片：'+name;
+  button.title='切入所属文件夹并定位当前图片：'+name+' · 右键打开所在文件夹';
   button.setAttribute('aria-label','所属文件夹：'+name);
 }
 
@@ -371,13 +373,17 @@ function renderTheaterNavigation(state){
   const quick=$('theaterQuick'),roles=$('theaterRoles'),tree=$('theaterFolders');
   quick.replaceChildren();roles.replaceChildren();tree.replaceChildren();
   const tasks=galleryTaskImageIds();
-  theaterNav(quick,'quick','all','全部图片',theater.rows.length);
-  theaterNav(quick,'quick','uncategorized','未分类',theater.rows.filter(r=>!r.folder).length);
+  theaterNav(quick,'quick','all','全部图片',theater.rows.length).dataset.folderLocation='';
+  theaterNav(quick,'quick','uncategorized','未分类',theater.rows.filter(r=>!r.folder).length).dataset.folderLocation='';
   theaterNav(quick,'quick','favorite','★ 已收藏',theater.rows.filter(r=>r.favorite).length);
   theaterNav(quick,'quick','tasks','连续生图 / 有任务',theater.rows.filter(r=>theaterHasTask(r,tasks)).length);
-  for(const {name,count} of state.characters)theaterNav(roles,'role',name,name,count);
+  const folderNames=new Set(state.folders.map(f=>f.name));
+  for(const {name,count} of state.characters){
+    const role=theaterNav(roles,'role',name,name,count);
+    if(folderNames.has(name))role.dataset.folderLocation=name;
+  }
   for(const {name,count} of sortedGalleryFolders(state.folders)){
-    const line=document.createElement('div');line.className='theater-folder';
+    const line=document.createElement('div');line.className='theater-folder';line.dataset.folderLocation=name;
     const label=(galleryFolderPreferences.pinned.includes(name)?'★ ':'')+folderLabel(name,true);
     const b=theaterNav(line,'folder',name,label,count);
     b.dataset.dropFolder=name;b.title=folderLabel(name)+' · 拖入图片移动';
@@ -408,6 +414,7 @@ function appendTheaterCards(){
     b.querySelector('strong').textContent=row.title;
     const [names,family]=b.querySelectorAll('small');
     names.textContent=names.title=row.character_names.join('、')||folderLabel(row.folder);
+    names.dataset.folderLocation=row.folder;
     family.textContent=imageLineageLabel(row.lineage);
     star.dataset.star=row.id;paintTheaterStar(star,row.favorite);
     grid.append(card);theaterThumbs.observe(b.firstChild,row.id);
@@ -460,6 +467,7 @@ async function openTheater(){
   await refreshTheater();
 }
 async function theaterZoom(id){
+  closeGalleryFolderMenu();
   const dialog=$('theaterPreview'),index=theater.visible.findIndex(r=>r.id===id);
   theater.zoom=id;
   $('theaterPrev').disabled=index===0;$('theaterNext').disabled=index===theater.visible.length-1;

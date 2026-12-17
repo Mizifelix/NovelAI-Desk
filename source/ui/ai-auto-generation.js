@@ -1,12 +1,30 @@
 'use strict';
 let aiAutoGenerateEnabled=false;
 const aiAutoGenerationRequests=new Set();
+// The target survives background completion and paste -> filter handoff.
+// Keep its pending quote out of the target serialized to the Python bridge.
+const aiAutoGenerationCosts=new WeakMap();
+function aiTargetWorkspace(target){
+  return target.kind==='image'?'image:'+target.image_id:target.kind==='workflow'?`workflow:${target.project_id}:${target.scene_id}`:'draft';
+}
+async function quoteAIAutoGeneration(target){
+  const workspace=aiTargetWorkspace(target),job=costDraft(target.draft,workspace);
+  if(displayedCost&&displayedCost.key===costKey(job,workspace)&&displayedCost.count===job.count)
+    return {maxCost:displayedCost.unit};
+  try{
+    const quote=await api.quote_cost(job,false);
+    // An unknown account can authorize free frames only.
+    return {maxCost:quote.known?quote.per_image:0};
+  }catch(error){return {error:'提交报价读取失败：'+(error.message||String(error))};}
+}
 async function rememberAIAppliedTarget(target,plan,applied,request=null){
   if(!request)return;
-  const sourceWorkspace=target.kind==='image'?'image:'+target.image_id:target.kind==='workflow'?`workflow:${target.project_id}:${target.scene_id}`:'draft';
+  const sourceWorkspace=aiTargetWorkspace(target);
   const receipt=applied?{enabled:aiAutoGenerateEnabled,...captureWorkspaceSendFilter(sourceWorkspace),snapshot:null,error:null}:null;
   request.autoGenerationReceipt=receipt;
   if(!receipt?.enabled)return;
+  Object.assign(receipt,await (aiAutoGenerationCosts.get(target)??quoteAIAutoGeneration(target)));
+  if(receipt.error)return;
   try{receipt.snapshot=await api.ai_auto_generation_snapshot(target,plan);}
   catch(error){receipt.error=error.message||String(error);}
 }
@@ -60,11 +78,11 @@ function publishAIGenerationStatus(request,status,message,task=null){
 }
 async function maybeAutoGenerateAI(request){
   const receipt=request.autoGenerationReceipt;
-  if(!request.applied||!request.owned||!request.dispatched||!['prompt','paste','filter'].includes(request.operation)
+  if(!request.applied||!request.owned||!request.dispatched||!['prompt','pure_chat','paste','filter'].includes(request.operation)
     ||!receipt?.enabled||aiAutoGenerationRequests.has(request.id))return;
   aiAutoGenerationRequests.add(request.id);
   if(!aiAutoGenerateEnabled){void publishAIGenerationStatus(request,'cancelled','开关已关闭，未提交生图');return;}
-  if(request.imageInformation&&receipt.snapshot&&detectPromptViewConflicts(receipt.snapshot.draft).length){
+  if(request.operation!=='pure_chat'&&request.imageInformation&&receipt.snapshot&&detectPromptViewConflicts(receipt.snapshot.draft).length){
     request.autoGenerationSkipped=true;
     void publishAIGenerationStatus(request,'skipped','AI 已填入；仍有机位冲突，未自动生图');return;
   }
@@ -78,6 +96,7 @@ async function maybeAutoGenerateAI(request){
   let task=null;
   try{
     const job={...clone(snapshot.draft),advanced_prompts_enabled:snapshot.advanced_prompts_enabled},count=Number(job.count);
+    if(request.target.kind==='image')alignGenerationSize(job);
     if(!Number.isInteger(count)||count<1||count>50)throw new Error('张数范围 1–50');
     const frames=Array.from({length:count},(_,index)=>{
       const frame=clone(job);frame.count=1;
@@ -85,6 +104,7 @@ async function maybeAutoGenerateAI(request){
       return frame;
     });
     task={id:++generationJobSerial,imageId:request.target.kind==='image'?request.target.image_id:null,
+      autoGeneration:true,maxCost:receipt.maxCost??0,
       sourceWorkspace:receipt.sourceWorkspace,sourceLocalFilter:clone(receipt.sourceLocalFilter),
       job,filter:mergeWorkspaceSendFilter(snapshot.filter,receipt.sourceLocalFilter),frames,folder:snapshot.folder,count,started:0,completed:0,cancelled:false,pending:new Set(),states:{},failed:[]};
     request.autoGenerationTaskId=task.id;

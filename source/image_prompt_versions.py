@@ -1,4 +1,4 @@
-"""Per-image original/AI prompt branches without changing archived images."""
+"""Original and AI prompt branches; the archived source snapshot stays immutable."""
 import copy
 import json
 import hashlib
@@ -35,13 +35,14 @@ def read(store, image_id):
     rows = store.run('SELECT snapshot FROM images WHERE id=?', (image_id,))
     if not rows:
         raise ValueError('图片记录不存在')
-    original = normalized(json.loads(rows[0]['snapshot']), image_id)
+    state = store.get('image_prompt_versions:' + image_id, None)
+    origin = state.get('slot_origin', image_id) if state else image_id
+    original = normalized(json.loads(rows[0]['snapshot']), origin)
     working = normalized(store.get('image_draft:' + image_id, original), image_id)
     if original.get('advanced_prompts_enabled') is False and original.get('core_layout_version') != 1:
         for owner in [original] + original['characters']:
             owner['core'] = {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}
     working.pop('workflow', None)
-    state = store.get('image_prompt_versions:' + image_id, None)
     if state is None:
         state = {'active': 'ai', 'ai': fields(working), 'revision': 0}
         store.put('image_prompt_versions:' + image_id, state)

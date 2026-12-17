@@ -62,6 +62,16 @@ def fixture(metadata=True, color='#334966', size=(256, 320)):
     return output.getvalue(),comment
 
 
+def legacy_sidecar(api, iid):
+    """Recreate the historical v1 file from its archived row, not the active draft."""
+    row = api._store.run('SELECT * FROM images WHERE id=?', (iid,))[0]
+    path = api._store.image_paths(row)['parameters.json']
+    record = dict(version=1, title=row['title'], sha256=iid, snapshot=json.loads(row['snapshot']),
+                  metadata=json.loads(row['metadata']))
+    path.write_text(json.dumps(record, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    return path
+
+
 def linked_draft_fixture(api, data):
     """Archived original and a separate AI branch, also replayed by the Chrome test."""
     iid = api._store.archive(data, '原图')
@@ -82,6 +92,119 @@ def linked_draft_fixture(api, data):
 
 
 class EditorInteractionTests(unittest.TestCase):
+    def test_ai_auto_generation_freezes_target_price_and_retries_only_after_confirmation(self):
+        check_ui(self, """
+  const quotes=[],sent=[],noop=()=>{};
+  let live=29,preview=29,serial=0;
+  aiAutoGenerateEnabled=true;
+  setAccount=renderGenerationJobs=watchGenerationStatus=scheduleCost=noop;
+  queueGalleryRefresh=flush=async()=>{};
+  Object.assign(globalThis,{currentCoreReviewDraft:()=>draft,advancedPromptsActive:()=>true,
+    captureWorkspaceSendFilter:(sourceWorkspace=editorAIWorkspace())=>({sourceWorkspace,sourceLocalFilter:null}),
+    mergeWorkspaceSendFilter:()=>({}),effectiveSendFilter:()=>({}),captureGeneratedCharacterSort:async()=>null,
+    newPromptCoreId:()=>String(++serial),inheritWorkspaceSendFilter:noop,queueGeneratedCharacterSort:noop,
+    refreshConciseAuditTerms:noop,refreshReversePromptResults:async()=>{},imagePromptVersionBusy:false,lineageBrowserOpen:false});
+  $('accountBtn').classList={contains:()=>true};
+  $('costPanel').classList={toggle:noop};
+  $('generationRetryDialog').showModal=function(){this.open=true;};
+  const price=(job,unit)=>({known:true,per_image:unit,count:job.count,total:unit*job.count,
+    affordable:true,model:job.model,account:{usage:null}});
+  api={quote_cost:async(job,refresh)=>{
+      quotes.push([refresh,job.width,job.height,job.steps,job.count]);
+      return refresh?price(job,live):preview===null?{known:false}:price(job,preview);
+    },
+    ai_auto_generation_snapshot:async(target,plan)=>({draft:plan.draft,filter:{},advanced_prompts_enabled:true}),
+    ai_generation_status:async()=>({}),ai_applied:async()=>({}),account:async()=>({}),
+    generate:async(frame,cap,filter,folder,id,parent)=>{
+      sent.push([parent,frame.seed,cap]);return {status:'generated',ids:[]};
+    }};
+  async function finish(target,operation,changes,direct=false){
+    const request={id:String(++serial),target,operation,applied:true,owned:true,dispatched:true,
+      imageInformation:operation==='pure_chat',workspaceId:aiTargetWorkspace(target)};
+    await rememberAIAppliedTarget(target,{draft:{...target.draft,...changes}},true,request);
+    if(direct)await maybeAutoGenerateAI(request);else await recordAIApply(request,true,'applied');
+    await new Promise(resolve=>setImmediate(resolve));await request.autoGenerationStatusSave;
+    return request;
+  }
+
+  // The debounce has not fired. Quote A now, even if the UI switches to B before the reply.
+  draftImageId='A';draft={width:1000,height:1500,steps:28,count:1,model:'nai-diffusion-4-5-full',seed:7};
+  const first=captureChatTarget();
+  assert.deepEqual(quotes,[[false,1024,1472,28,1]]);
+  assert.equal(first.draft.width,1000);
+  draftImageId='B';renderCost(price(draft,0));
+  const result=await finish(first,'prompt',{width:1024,height:1472,count:2});
+  assert.equal(result.autoGenerationError,undefined);
+  assert.deepEqual(quotes.at(-1),[true,1024,1472,28,2]);
+  assert.deepEqual(sent,[['A',7,29],['A',8,29]]);
+
+  // A matching displayed single-image quote stays valid for a different snapshot count.
+  renderCost(price(draft,29));
+  draft.width=1024;draft.height=1472;
+  const pure=captureChatTarget();
+  displayedCost=null;
+  await finish(pure,'pure_chat',{count:2},true);
+  assert.equal(quotes.length,3);
+  assert.deepEqual(sent.splice(2),[['B',7,29],['B',8,29]]);
+
+  // A later foreground quote cannot upgrade a previously free V5 request.
+  draftImageId=null;draft={...draft,width:832,height:1216,model:'nai-diffusion-5-full',count:2};
+  renderCost(price(draft,0));
+  const free=captureChatTarget();
+  renderCost(price(draft,live));
+  const blocked=await finish(free,'pure_chat',{});
+  assert.match(blocked.autoGenerationError,/重新确认/);
+  assert.equal(sent.length,2);
+  assert.deepEqual(failedGenerationJobs.get(blocked.autoGenerationTaskId).frames.map(f=>f.seed),[7,8]);
+  await openGenerationRetry(blocked.autoGenerationTaskId);
+  assert.equal(sent.length,2);
+  await confirmGenerationRetry();
+  assert.deepEqual(sent.slice(2),[[null,7,29],[null,8,29]]);
+  assert.equal(failedGenerationJobs.size,0);
+
+  // A new reference invalidates the old quote. More expensive parameters still require approval.
+  draft.precise_references=[{enabled:true},{enabled:false}];
+  preview=5;
+  const changed=captureChatTarget();
+  assert.equal(quotes.at(-1)[0],false);
+  const raised=await finish(changed,'filter',{steps:50});
+  assert.equal(raised.autoGenerationReceipt.maxCost,5);
+  assert.match(raised.autoGenerationError,/重新确认/);
+  displayedCost=null;preview=null;
+  assert.match((await finish(captureChatTarget(),'paste',{})).autoGenerationError,/重新确认/);
+  renderCost(price({...draft,count:1},live));
+  await assert.rejects(generate(2),/重新确认/);
+  assert.equal(sent.length,4);
+""", 'ai-auto-generation.js', 'ai-status.js', 'precise-reference.js')
+
+    def test_ai_auto_generation_binds_unsaved_scene_settings_before_switch(self):
+        check_ui(self, """
+  const late=Promise.withResolvers(),jobs=[];
+  Object.assign(globalThis,{ensurePromptCores:()=>{},currentCoreReviewDraft:composeWorkflowDraft,
+    advancedPromptsActive:()=>true,captureWorkspaceSendFilter:sourceWorkspace=>({sourceWorkspace,sourceLocalFilter:null})});
+  aiAutoGenerateEnabled=workflowActive=true;
+  const scene={id:'one',parameters:{width:832,height:1216,model:'nai-diffusion-5-full',steps:20,count:1},
+    basis:{positive:'',negative:'',characters:[],core:{},prompt_chunks:{}},positive:'',negative:''};
+  workflow={id:'story',active:'one',scenes:[scene]};
+  draft=composeWorkflowDraft();
+  api={quote_cost:(job,refresh)=>{
+      assert.equal(refresh,false);jobs.push(job);
+      return jobs.length===1?late.promise:Promise.resolve({known:true,per_image:34});
+    },ai_auto_generation_snapshot:async target=>({draft:target.draft})};
+  const old=updateDisplayedCost(++costSerial);
+  draft.steps=35;draft.count=3;
+  const target=captureChatTarget(),request={};
+  workflow.active='two';
+  draft={...draft,steps:20,count:1};
+  late.resolve({known:true,per_image:0,count:1,total:0});
+  await old;
+  assert.equal(displayedCost,null);
+  await rememberAIAppliedTarget(target,{},true,request);
+  assert.deepEqual(jobs.map(j=>[j.steps,j.count]),[[20,1],[35,3]]);
+  assert.equal(request.autoGenerationReceipt.sourceWorkspace,'workflow:story:one');
+  assert.equal(request.autoGenerationReceipt.maxCost,34);
+""", 'ai-auto-generation.js', 'workflow.js', 'precise-reference.js')
+
     def test_ai_workspace_startup_follows_latest_image_even_on_late_failure(self):
         check_ui(self, """
   const pending=[];
@@ -214,13 +337,21 @@ class AppTests(OfflinePromptTests):
                 self.assertEqual(reopened['ui_language'], language)
                 self.assertEqual(reopened['draft'], initial['draft'])
 
+    def test_artist_ai_image_toggle_survives_reopen(self):
+        self.assertIs(self.api.bootstrap()['artist_ai_image'], True)
+        for enabled in (False, True):
+            self.assertIs(self.api.save_artist_ai_image(enabled), enabled)
+            with self.assertRaises(ValueError):
+                self.api.save_artist_ai_image('false')
+            self.assertIs(Api(self.root).bootstrap()['artist_ai_image'], enabled)
+
     def test_pure_chat_mode_is_global_validated_and_does_not_delete_turns(self):
         from continuous_generation import frame_context
         api = self.api
         context = dict(frame_context(DEFAULT, True), story=None)
         self.assertEqual(api.ai_chat_mode(), 'prompt')
         self.assertEqual(api.bootstrap()['ai_chat_mode'], 'prompt')
-        self.assertEqual(api.bootstrap()['version'], '2.0.107-public.2')
+        self.assertEqual(api.bootstrap()['version'], '2.0.118-public.1')
         self.assertEqual(api.set_ai_chat_mode('pure_chat'), 'pure_chat')
         for invalid in (True, 0, None, 'pure', 'prompt ', [], {}):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, '对话模式'):
@@ -376,7 +507,13 @@ class AppTests(OfflinePromptTests):
         self.assertEqual(saved['auto_generation']['status'], 'submitted')
         self.assertEqual(api.switch_image_prompt_version(iid, 'original')['positive'], self.comment['prompt'])
         self.assertEqual(api.switch_image_prompt_version(iid, 'ai')['positive'], 'moon')
-        self.assertEqual(Path(api.image(iid)['path']).read_bytes(), archived_bytes)
+        path = Path(api.image(iid)['path'])
+        with Image.open(path) as edited, Image.open(io.BytesIO(archived_bytes)) as original:
+            self.assertEqual(edited.tobytes(), original.tobytes())
+            desk = json.loads(edited.info['NovelAI Desk'])
+            self.assertEqual(desk['snapshot'], json.loads(original.info['NovelAI Desk'])['snapshot'])
+            self.assertEqual(desk['draft']['positive'], 'moon')
+        self.assertFalse(path.with_suffix('.json').exists())
 
     def test_pure_chat_reverse_keeps_the_example_without_reverse_writing_instructions(self):
         from continuous_generation import frame_context
@@ -552,6 +689,71 @@ class AppTests(OfflinePromptTests):
                         expected.append(dict(target_id=1, name='岚', positive='blue coat', negative='hat'))
                     self.assertEqual(reply['reference_protection'], expected)
                     self.assertFalse(api._attachments.pending)
+
+    def test_reference_intent_overrides_default_purpose_without_target(self):
+        from ai_attachments import content_blocks, reference_attachments
+        from send_filter_settings import reference_protection, DEFAULT_SEND_FILTER
+        mask = dict(positive=True, negative=True)
+        for purpose in ('style', 'full'):
+            card = dict(purpose=purpose, positive='artist:lake', negative='', targets=[None], target_modes=[None],
+                        characters=[dict(name='岚', positive='coat, waving', negative='hat')],
+                        selection=dict(mask, artist=True, characters=[mask]), adopt=dict(positive=[],negative=[]))
+            files = reference_attachments([card], 6)
+            self.assertEqual(reference_protection(files, [card], DEFAULT_SEND_FILTER), [])
+            for protocol in ('responses','claude','chat'):
+                with self.subTest(purpose=purpose, protocol=protocol):
+                    block = content_blocks('换成画师串里的角色', files, protocol)[1]['text']
+                    usage, body = block.split('\n', 1)
+                    for term in ('本轮意图', '没有 target_id', '自由判定替换角色、新增角色', '原创补齐',
+                                 '动作、服饰、构图', 'status="ok"', '锁定核心与只读词块'):
+                        self.assertIn(term, usage)
+                    self.assertNotRegex(usage, '严禁|不得|禁止|仅作为画风参考|needs_input')
+                    role, = json.loads(body)['characters']
+                    self.assertNotIn('target_id',role)
+                    self.assertEqual(role['positive'],'coat, waving')
+
+    def test_full_reference_modes_on_wire_and_new_slot_guard(self):
+        from continuous_generation import frame_context
+        from send_filter_settings import DEFAULT_SEND_FILTER
+        api = self.api
+        current = dict(DEFAULT, positive='garden', characters=[dict(name='原角色', positive='black hair', negative='')])
+        context = dict(frame_context(current, True), story=None)
+        rules = dict(DEFAULT_SEND_FILTER, enabled=True, character_positive='red hair, cape', character_negative='hat')
+        mask = dict(positive=True, negative=True)
+        card = dict(purpose='full', positive='', negative='', targets=[2, None, 1],
+                    target_modes=['replace', None, 'action_only'],
+                    selection=dict(mask, artist=True, characters=[mask, dict(positive=False, negative=False), mask]),
+                    characters=[dict(name='新增', positive='1.5::cape::, jump', negative='hat'),
+                                dict(name='忽略', positive='hidden', negative='hidden'),
+                                dict(name='借动作', positive='red hair, wave', negative='hat')])
+        cid = api.ai_conversations('chatgpt', 'draft')['active']
+        def submit(ref):
+            return api.ai_ask('chatgpt', '完整改图', 'offline', context, {}, [], 'modes',
+                              budget_draft=current, send_filter=rules, conversation_id=cid,
+                              workspace_id='draft', references=[ref])
+        with (patch.object(api, 'ai_prompt_budget', return_value={}),
+              patch.object(api._chatgpt, '_token', return_value='offline'),
+              patch.object(api._chatgpt, '_reasoning', return_value=dict(mode='default', effort='default', speed='default')),
+              patch('chatgpt_client.open_response', return_value=io.BytesIO()) as wire,
+              patch('chatgpt_client.read_completed_response', return_value=json.dumps(dict(positive='garden', characters=[
+                  dict(id=1, positive='wave'), dict(id=2, positive='jump')])))):
+            with self.assertRaisesRegex(ValueError, '已有的目标角色'):
+                submit(dict(card, targets=[1, None, 2]))
+            wire.assert_not_called()
+            reply = submit(card)
+        text = json.loads(wire.call_args.args[0].data)['input'][-1]['content'][1]['text']
+        usage, data = text.split('\n', 1)
+        for term in ('目标角色 2 可直接采用参考角色 1', '目标角色 1 默认只借用参考角色 3 的动作、姿势、肢体位置、互动与表情配合',
+                     '保留当前姓名、身份、外貌、服装与核心', '本轮文字明确要求换角时按要求更新可编辑部分'):
+            self.assertIn(term, usage)
+        self.assertNotRegex(text, '忽略|hidden|借动作|red hair|cape|hat')
+        self.assertEqual(json.loads(data)['characters'], [
+            dict(id=1, name='角色 1', positive='jump', negative='', target_id=2, target_mode='replace'),
+            dict(id=2, positive='', negative=''),
+            dict(id=3, name='角色 3', positive='wave', negative='', target_id=1, target_mode='action_only')])
+        self.assertEqual(reply['reference_protection'], [
+            dict(target_id=2, name='新增', positive='1.5::cape::', negative='hat'),
+            dict(target_id=1, target_mode='action_only', positive='', negative='')])
 
     def test_picker_import_reports_partial_success_and_stops_on_first_error(self):
         from unittest.mock import Mock
@@ -1324,20 +1526,21 @@ class AppTests(OfflinePromptTests):
             self.assertIn('input_image', [block['type'] for block in review.call_args.args[0]])
         self.assertEqual(self.api.reverse_research_state(iid)['versions'], [])
 
-    def test_case_change_sidecar_failure_preserves_original_pair_and_spelling(self):
+    def test_case_change_png_failure_preserves_original_pair_and_spelling(self):
         iid = self.api._store.archive(self.data, 'Sample')
         self.api.rename_image(iid, 'Sample')
+        legacy_sidecar(self.api, iid)
         before = self.api.image(iid)
         folder = Path(before['path']).parent
         original = {path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()}
         real_open = Path.open
 
-        def deny_new_json(path, mode='r', *args, **kwargs):
-            if path.name == 'SAMPLE.json' and mode == 'xb':
+        def deny_new_png(path, mode='r', *args, **kwargs):
+            if path.name == 'SAMPLE.png' and mode == 'xb':
                 raise PermissionError('case change denied')
             return real_open(path, mode, *args, **kwargs)
 
-        with patch.object(Path, 'open', deny_new_json), self.assertRaisesRegex(PermissionError, 'case change denied'):
+        with patch.object(Path, 'open', deny_new_png), self.assertRaisesRegex(PermissionError, 'case change denied'):
             self.api.rename_image(iid, 'SAMPLE')
         self.assertEqual(self.api.image(iid), before)
         self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}, original)
@@ -1397,15 +1600,13 @@ class AppTests(OfflinePromptTests):
         from assistant_settings import (REPLACE_CLEAN_INSTRUCTIONS, VIEWPOINT_PROTOCOL_INSTRUCTIONS,
             _LEGACY_VIEWPOINT_INSTRUCTIONS, DEFAULT_INSTRUCTIONS,
             PROTOCOL_INSTRUCTIONS, CORE_DISABLED_PROTOCOL, INSTRUCTIONS_KEY, instruction_state, assistant_instructions)
-        markers = ['五要素拆分约束', '摄影机位置 / 角色身体朝向 / 头部朝向 / 视线目标 / 镜头可见部位',
-                   '背后、过肩、跟随不等于回头', '未明示不反转、不补侧脸或眼神', '看镜头≠回头',
-                   '虹膜渐变', '多角色朝向负面严格按角色隔离', '四区负面反向自检',
-                   '对调观察者与目标', '新观察者退隐', '被看者面向镜头', '非分镜、未锁核心',
-                   '第二人称清同角背向', '明确背向/回头/过肩除外', '第三人称旁观',
-                   '正背侧斜互斥、俯仰互清', '平视清高低及倾斜', '远全/中近/特写互清',
-                   '纯背、遮挡或远景删不可见五官', '清阻断目标人称、方位、景别、距离及动作',
-                   '正负面禁槽位编号', '匿名槽原位返回', '不绕过核心锁定、发送过滤或readonly',
-                   '禁止只做加法不删旧负面']
+        markers = ['五要素拆分', '摄影机位置 / 角色身体朝向 / 头部朝向 / 视线目标 / 镜头可见部位',
+                   '背后、过肩、跟随不等于回头', '未明示不补侧脸或眼神', '看镜头≠回头',
+                   '多角色朝向负面严格按角色隔离', '四区负面反向自检',
+                   '对调观察者与目标', '新观察者退隐', '被看者面向镜头',
+                   '第二人称清背向与回避对视（明示除外）', '第三人称清主观肢体残留',
+                   '纯背、遮挡或远景删不可见五官', '清除阻断目标机位、透视、景别、视线及动作',
+                   '正负面禁槽位编号', '匿名槽原位返回', '不绕过核心锁定、发送过滤或 readonly']
         for marker in markers:
             self.assertIn(marker, VIEWPOINT_PROTOCOL_INSTRUCTIONS)
             self.assertNotIn(marker, REPLACE_CLEAN_INSTRUCTIONS)
@@ -1422,7 +1623,7 @@ class AppTests(OfflinePromptTests):
                         self.api.save_ai_replace_clean(clean)
                         text = assistant_instructions(self.api._store, core, skills=[])
                         self.assertEqual(text.count(VIEWPOINT_PROTOCOL_INSTRUCTIONS), 1)
-                        self.assertEqual(text.count('五要素拆分约束'), 1)
+                        self.assertEqual(text.count('五要素拆分'), 1)
                         self.assertEqual(text.count(REPLACE_CLEAN_INSTRUCTIONS), int(clean))
                         expected = custom + '\n\n' + protocol + '\n\n' + VIEWPOINT_PROTOCOL_INSTRUCTIONS
                         self.assertEqual(text, expected + ('\n\n' + REPLACE_CLEAN_INSTRUCTIONS if clean else ''))
@@ -1430,6 +1631,20 @@ class AppTests(OfflinePromptTests):
                        REPLACE_CLEAN_INSTRUCTIONS, REPLACE_CLEAN_INSTRUCTIONS+'\n'+_LEGACY_VIEWPOINT_INSTRUCTIONS):
             self.api._store.put(INSTRUCTIONS_KEY, DEFAULT_INSTRUCTIONS+'\n'+legacy)
             self.assertEqual(instruction_state(self.api._store)['prompt'], DEFAULT_INSTRUCTIONS)
+        for marker in ('换视角/机位优先于局部保留与参考原构图', '长句与加权组中冲突的旧机位',
+                       '强加权置于 positive 和对应 characters[*].positive 最前面', '重写背景地平线',
+                       '未指明角度时选明显不同的新机位', '不影响本轮换角、换风等其他要求'):
+            self.assertIn(marker, VIEWPOINT_PROTOCOL_INSTRUCTIONS)
+        self.assertIn('换视角/机位/景别优先彻底重写新机位与透视', DEFAULT_INSTRUCTIONS)
+        prev_20108 = ('你是NovelAI提示词助手。用英文标签/简洁自然语言写全画面及各角色正负面，禁省略、改参数或沿用历史图。普通局部修改只改涉及部分，其余完整保留原词、权重和画师。\n'
+                      '保角全换、“只保留角色、其余全换”、整套重画、整套按新参考重做、连背景和文字全部换掉等整稿重写优先于局部保留。仅留当前角色设定及锁定、只读内容，按本轮参考与需求重建，不留未提及的旧画风、旧背景或旧文字。')
+        self.api._store.put(INSTRUCTIONS_KEY, prev_20108)
+        self.assertEqual(instruction_state(self.api._store)['prompt'], DEFAULT_INSTRUCTIONS)
+        prev_20115 = prev_20108.replace('和画师。', '和画师；换视角/机位/景别优先彻底重写新机位与透视，不因局部保留沿用原角度。')
+        self.api._store.put(INSTRUCTIONS_KEY, prev_20115)
+        self.assertEqual(instruction_state(self.api._store)['prompt'], DEFAULT_INSTRUCTIONS)
+        self.api._store.put(INSTRUCTIONS_KEY, prev_20115 + '\n保留配色')
+        self.assertEqual(instruction_state(self.api._store)['prompt'], prev_20115 + '\n保留配色')
         custom='自定义：'+REPLACE_CLEAN_INSTRUCTIONS
         self.api._store.put(INSTRUCTIONS_KEY, custom)
         self.assertEqual(instruction_state(self.api._store)['prompt'], custom)
@@ -1438,7 +1653,7 @@ class AppTests(OfflinePromptTests):
         from assistant_settings import (REPLACE_CLEAN_INSTRUCTIONS, DEFAULT_INSTRUCTIONS, INSTRUCTIONS_KEY,
                                         _PRECOMPACT_DEFAULT_HASHES, instruction_state)
         for phrase in ('仅在本轮要求变更的范围内', '本轮决定修改目标，当前稿提供未修改基线', '关联示例仅作核对参考',
-                       '经验风险提示', 'token_budget.limit', '1471 仅为 V5 Full 示例',
+                       '经验风险提示', '保留有效权重组',
                        '完全替换可修改区域的旧画师和旧画风', '主体必要权重', '只对冲突或多余的渲染修饰'):
             self.assertIn(phrase, REPLACE_CLEAN_INSTRUCTIONS)
         self.assertTrue({
@@ -1488,7 +1703,7 @@ class AppTests(OfflinePromptTests):
                      '整套按新参考重做', '连背景和文字全部换掉', '优先于局部保留', '不留未提及的旧画风、旧背景或旧文字'):
             self.assertIn(term, DEFAULT_INSTRUCTIONS)
         full = REPLACE_CLEAN_INSTRUCTIONS.split('保角全换 / 整套重画：')[1].splitlines()[0]
-        for term in ('仅保留当前角色身份、核心外貌设定', '锁定核心、只读词块和分镜基础', '不换人',
+        for term in ('保角时保留当前角色身份、核心外貌设定', '锁定核心、只读词块和分镜基础', '另有换角或新增要求则一并执行',
                      '旧画师串、旧画风、旧文字/对白/气泡/水印', '旧背景场景、环境道具、氛围、旧动作、旧构图及冲突负面',
                      '从头重建画面及各角色四区正负面', '优先于局部保留和仅换风', '不触发全换'):
             self.assertIn(term, full)
@@ -1560,12 +1775,16 @@ class AppTests(OfflinePromptTests):
         iid = store.archive(self.data, 'A')
         draft = self.api.activate_image_draft(iid)
         before = store.run('SELECT * FROM state ORDER BY key')
+        path = Path(self.api.image(iid)['path'])
+        before_png = path.read_bytes()
         store.run("""CREATE TRIGGER fail_save BEFORE UPDATE ON state WHEN NEW.key='draft'
                      BEGIN SELECT RAISE(ABORT, 'test write failure'); END""")
         draft['positive'] = 'not committed'
         with self.assertRaisesRegex(sqlite3.IntegrityError, 'test write failure'):
             self.api.save_draft(draft, iid)
         self.assertEqual(store.run('SELECT * FROM state ORDER BY key'), before)
+        self.assertEqual(path.read_bytes(), before_png)
+        self.assertFalse(path.with_suffix('.json').exists())
 
     def test_batch1_input_cost_and_required_semantics(self):
         from assistant_settings import (assistant_instructions, VIEWPOINT_PROTOCOL_INSTRUCTIONS,
@@ -1580,7 +1799,7 @@ class AppTests(OfflinePromptTests):
         for core, protocol, before in ((False, CORE_DISABLED_PROTOCOL, 3894), (True, PROTOCOL_INSTRUCTIONS, 4252)):
             text = assistant_instructions(self.api._store, core, skills=[])
             self.assertLess(len(text), before * .75)
-            for marker in ('优先于历史', '分镜不增删', 'token_budget', '本地只提示不阻断', '禁因超限拒回'):
+            for marker in ('优先于历史', '分镜不增删', 'Token 计数仅供参考', '不因长度压缩、截断或拒答'):
                 self.assertIn(marker, protocol)
         self.assertIn('positive_locked/negative_locked=true给null', PROTOCOL_INSTRUCTIONS)
         self.assertIn('core.positive / core.negative全为null', CORE_DISABLED_PROTOCOL)
@@ -1810,6 +2029,7 @@ class AppTests(OfflinePromptTests):
                 for iid in ids:
                     api.save_workspace_send_filter('image:'+iid, rule)
                 before = load_workspace_send_filters(api._store)
+                legacy_sidecar(api, ids[0])
                 paths = api._store.image_paths(api._store.run('SELECT * FROM images WHERE id=?', (ids[0],))[0])
                 original = {path:path.read_bytes() for path in paths.values()}
                 unlink = Path.unlink
@@ -1836,6 +2056,7 @@ class AppTests(OfflinePromptTests):
         rule = dict(validate_workspace_send_filter(None), scene_positive='A')
         self.api.save_workspace_send_filter('image:'+iid, rule)
         paths = self.api._store.image_paths(self.api._store.run('SELECT * FROM images WHERE id=?', (iid,))[0])
+        self.assertFalse(paths.pop('parameters.json').exists())
         before = {path:path.read_bytes() for path in paths.values()}
         self.api._store.run("CREATE TRIGGER deny_filter_cleanup BEFORE INSERT ON state BEGIN SELECT RAISE(ABORT,'fixture late rollback'); END")
         with patch('app.os.link', side_effect=OSError(errno.EINVAL, 'exFAT')), patch.object(Path, 'read_bytes', side_effect=AssertionError('no rollback reads')):
@@ -1854,15 +2075,10 @@ class AppTests(OfflinePromptTests):
         from assistant_settings import (assistant_instructions, DEFAULT_INSTRUCTIONS,
                                         PROTOCOL_INSTRUCTIONS, CORE_DISABLED_PROTOCOL, INSTRUCTIONS_KEY,
                                         REPLACE_CLEAN_INSTRUCTIONS)
-        markers = ['无需启用技能或点击快捷按钮', '跨四区', 'positive / negative',
-                   'characters[*].positive / characters[*].negative', '旧姿势', '旧手脚摆放',
-                   '旧负面限制', '侧坐扶座', '双手握车把', '双脚踩踏板',
-                   '负面按与目标的实际冲突取舍',
-                   '保持当前统一姿势不变', '禁止根据旧对话或历史参考图编造新姿势',
-                   '本轮输入及本轮新附图片为唯一改写依据', '不混入历史旧参考图',
-                   '角色身份、服装、背景主体', '核心与只读规则', 'token_budget', '1471',
-                   '主动去重、合并同义修饰', '冗余质量词', '碎片化整句加权',
-                   '不破坏权重组', '允许完整返回、不拒回', '不阻断提交与生成']
+        markers = ['无需开技能或按钮', '跨四区查positive/negative与characters正负面',
+                   '旧风格、姿势、手脚及冲突旧负面', '未涉及的姿势默认保留',
+                   '本轮输入与新附图片改写，不混历史图', '保未涉及角色、服装与背景主体',
+                   '核心锁定与只读规则', '保留有效权重组']
         for marker in markers:
             self.assertIn(marker, REPLACE_CLEAN_INSTRUCTIONS)
         for protocol in (DEFAULT_INSTRUCTIONS, PROTOCOL_INSTRUCTIONS, CORE_DISABLED_PROTOCOL):
@@ -1885,46 +2101,27 @@ class AppTests(OfflinePromptTests):
             INSTRUCTIONS_KEY)
         markers = [
             '画风层整块覆写',
-            '换成这个画风',
-            '只换画风',
-            'positive 及受影响 characters[*].positive',
-            '旧 artist:... 标签',
-            '旧渲染媒介、线条、上色、光影、色调、质感、年份及旧画质模板词',
-            '含着色、笔触、配色及颗粒效果',
-            '完整采用新画风',
-            '严禁降权或顺带保留哪怕一个旧画师标签',
-            '低权重也不混搭',
-            '不是只替换顶部几词',
+            '只换画风/换此画风/按画师串换风',
+            '完全替换可修改区域的旧画师和旧画风',
+            '旧artist:...、旧媒介、线条、上色、光影、质感、年份与画质模板词',
+            '不以降权混留旧画师',
             '仅抽取参考的“画风壳”',
-            '完整提示词、参考 JSON 或画师串示例',
-            '仅取画师、媒介',
-            '线条笔触、光影质感、色彩对比度',
-            '配套画风正负面规则',
-            '除非用户本次明确要求同时更改人物、外貌、服装、动作或背景',
-            '禁止照抄参考中原有的人物身份、发色瞳色、体态服饰、姿势或具体景物道具',
+            '画师、媒介、线条、光影、配色与配套正负面',
+            '本轮另有要求时同步采用参考人物、服饰、动作、构图或场景',
             '完整保留当前图主体与角色设定',
-            '权重结构与尺度按新画风统一调整',
             '以新画风权重配方为基准',
-            '新画师比例权重、画风关键权重与画风配套负权重分布',
-            '权重配比和表达节奏',
-            '不擅自用旧图权重去覆盖或拼凑',
-            '旧草稿权重尺度适配/降噪',
-            '主体、环境、氛围句',
-            '高权重长句',
-            '保留主体内容与必要关系',
-            '拆平、降权或合并精简',
+            '新画师与画风正负权重配比',
+            '主体必要权重',
+            '只对冲突或多余的渲染修饰拆平降噪',
             '全稿权重密度与写法习惯',
-            '轻权/稀疏权重',
             '压平旧稿渲染长句',
-            '无论是否接近 Token 上限都要协调',
-            '旧重权长句 × 新多画师加权',
-            'NovelAI 5 数值共振、崩图或乱码图风险',
+            '旧重权长句叠新多画师加权',
             '正负面画风互斥清洗',
             '画面 negative 与受影响 characters[*].negative',
-            '同步移除抑制目标媒介、线条或肤质的同义及关联词',
+            '同步移除抑制目标媒介、线条或肤质的冲突词',
             '写实含摄影', '黑描线含粗线', '油亮含光泽',
-            '仅清理直接冲突项，保留其他有效负面',
-            '上述覆写、提取与权重调整均遵守本次协议的核心与只读规则，不绕过锁定',
+            '留无关负面',
+            '以上均遵守核心锁定与只读规则',
         ]
         for marker in markers:
             self.assertIn(marker, REPLACE_CLEAN_INSTRUCTIONS)
@@ -1942,19 +2139,75 @@ class AppTests(OfflinePromptTests):
                             self.assertEqual(text.count(marker), int(enabled))
                         self.assertEqual(self.api._store.get(INSTRUCTIONS_KEY, ''), custom)
 
+    def test_creative_fill_policy_across_core_modes_cleanup_and_pure_chat(self):
+        from assistant_settings import PURE_CHAT_INSTRUCTIONS, assistant_instructions, viewpoint_turn_reminder
+        policies = [PURE_CHAT_INSTRUCTIONS]
+        for clean in (False, True):
+            self.api.save_ai_replace_clean(clean)
+            for core in (False, True):
+                policy = assistant_instructions(self.api._store, core, skills=[])
+                self.assertIn('换角/改名沿用原 id', policy)
+                self.assertIn('分镜不增删角色', policy)
+                policies.append(policy)
+        for text in policies:
+            for term in ('以用户本轮意图为先', '替换角色、新增角色', '画师串、引用资料卡或例图',
+                         '未指定 target_id 也可自由判定', '原创角色、外貌、服饰与构图',
+                         '直接返回 status="ok"', '不为此用 needs_input 追问', 'Token 计数仅供参考'):
+                self.assertIn(term, text)
+            self.assertNotRegex(text, r'1471|token_budget\.limit|禁新增|禁编新姿势|仅作为画风参考|请补充')
+        reminder = viewpoint_turn_reminder('换视角，并改用画师串里的角色和动作')
+        self.assertIn('兼顾本轮其他要求', reminder)
+        self.assertNotIn('仅作角色外貌', reminder)
+
     def test_over_budget_remains_informational_without_mutation(self):
-        from assistant_settings import validate_prompt_budget
+        from assistant_settings import prompt_budget, validate_prompt_budget
         draft = copy.deepcopy(DEFAULT)
         draft['positive'] = '1.2::watercolor, garden::'
+        draft['negative'] = 'noise'
+        draft['characters'] = [dict(name='岚', positive='red hair', negative='hat')]
         original = copy.deepcopy(draft)
         def count(model, texts):
             return {'limit': 1471, 'counts': {key: 1600 if value else 0 for key, value in texts.items()}}
         with patch('assistant_settings.count_prompt_tokens', side_effect=count):
-            result = validate_prompt_budget(draft)
-        self.assertTrue(result['over_limit'])
-        self.assertEqual(result['limit'], 1471)
-        self.assertGreater(result['total']['positive'], 1471)
+            for report in (prompt_budget, validate_prompt_budget, self.api.ai_prompt_budget, self.api.ai_validate_prompt_budget):
+                with self.subTest(report=report.__name__):
+                    result = report(draft)
+                    self.assertIs(result['over_limit'], False)
+                    self.assertEqual(result['message'], '')
+                    self.assertEqual(result['limit'], 1471)
+                    self.assertEqual(result['total'], dict(positive=3200, negative=3200))
         self.assertEqual(draft, original)
+
+    def test_prompt_long_text_is_counted_locally_but_not_sent_as_a_limit(self):
+        from continuous_generation import frame_context
+        draft = dict(DEFAULT, model='nai-diffusion-5-full', positive='sky, ' * 2100 + 'sunset', seed=42)
+        report = self.api.ai_validate_prompt_budget(draft)
+        self.assertGreater(report['total']['positive'], 1471)
+        self.assertEqual((report['over_limit'], report['message']), (False, ''))
+        with (patch('assistant_settings.count_prompt_tokens', side_effect=AssertionError('local counter only')),
+              patch.object(self.api._ai, 'ask', return_value={}) as ask):
+            self.assertEqual(build_request(draft)['input'], draft['positive'])
+            self.api.ai_ask('compatible', '换画风', 'offline', dict(frame_context(draft, True), story=None),
+                            {}, [], 'long', budget_draft=draft)
+        self.assertEqual(ask.call_args.args[3]['token_budget'], {'advanced_prompts_enabled': True})
+
+    def test_prompt_token_labels_only_show_counts_in_both_editors(self):
+        check_ui(self, r"""
+          const meter={dataset:{tokenField:'positive'},style:{setProperty:(key,value)=>assert.equal(value,'0%')}},
+            mini={},nav={},entry={id:'p',side:'positive',field:'positive'};
+          document.querySelectorAll=()=>[meter];
+          document.querySelector=s=>s.includes('mini')?mini:s.includes('count')?nav:meter;
+          $('promptEditorDialog').open=true;
+          for(const node of [meter,mini,$('promptEditorTokens')])
+            node.classList={remove:name=>assert.equal(name,'over-limit')};
+          promptEntries=()=>[entry];promptEntry=()=>entry;promptToolsReady=true;
+          promptTokenData={counts:{p:4210},total:{positive:4900},limit:1471};
+          renderPromptTokenLabels();
+          assert.equal(meter.innerHTML.replace(/<[^>]+>/g,''),'本框 4210 · 合计 4900 Tokens');
+          assert.equal($('promptEditorTokens').textContent,'本框 4210 · 合计 4900 Tokens');
+          assert.equal($('promptEditorTokenBar').max,4900);
+          assert.equal(mini.textContent,4210);
+        """)
 
     def test_empty_bootstrap(self):
         state=self.api.bootstrap()
@@ -2479,13 +2732,14 @@ class AppTests(OfflinePromptTests):
         d=draft_from_metadata(meta,size)
         self.assertEqual(d['positive'],'');self.assertEqual(d['negative'],'');self.assertEqual(d['characters'],[])
 
-    def test_import_preserves_original_and_sidecar(self):
+    def test_import_preserves_original_and_embeds_snapshot_without_sidecar(self):
         iid=self.api.import_bytes('测试图片.png',base64.b64encode(self.data).decode())
         row=self.api.image(iid)
         with Image.open(row['path']) as saved, Image.open(io.BytesIO(self.data)) as original:
             self.assertEqual(saved.tobytes(),original.tobytes())
+            self.assertEqual(json.loads(saved.info['NovelAI Desk'])['snapshot'],row['snapshot'])
         self.assertEqual(iid,hashlib.sha256(self.data).hexdigest())
-        self.assertEqual(json.loads(Path(row['path']).with_suffix('.json').read_text('utf-8'))['snapshot'],row['snapshot'])
+        self.assertFalse(Path(row['path']).with_suffix('.json').exists())
         self.assertTrue(self.api.images('black hair',False))
 
     def test_duplicate_image_deduplicates(self):
@@ -2583,14 +2837,14 @@ class AppTests(OfflinePromptTests):
         store = self.api._store
         iid = store.archive(buf.getvalue(), 'existing')
         paths = store.image_paths(store.run('SELECT id,filename FROM images WHERE id=?', (iid,))[0])
-        before = {p: p.read_bytes() for p in paths.values()}
+        before = {p: p.read_bytes() for p in paths.values() if p.exists()}
         values = self.api.gallery_previews([iid, iid, 'absent'], 768)
         self.assertIsNone(values['absent'])
         with Image.open(io.BytesIO(base64.b64decode(values[iid].split(',')[1]))) as im:
             self.assertEqual(im.size, (576, 768))
         with patch.object(Path, 'read_bytes', side_effect=AssertionError('cache missed')):
             self.assertEqual(self.api.gallery_previews([iid], 768)[iid], values[iid])
-        self.assertEqual(before, {p: p.read_bytes() for p in paths.values()})
+        self.assertEqual(before, {p: p.read_bytes() for p in paths.values() if p.exists()})
         for ids, edge in [([iid]*5, 512), ([iid], 99999), ([None], 512)]:
             with self.assertRaises(ValueError):
                 self.api.gallery_previews(ids, edge)
@@ -2773,7 +3027,8 @@ class AppTests(OfflinePromptTests):
         iid=self.api._store.archive(self.data,'甲',draft)
         path=Path(self.api.image(iid)['path'])
         self.assertEqual(path.parent,self.root/'images/角色甲')
-        self.assertTrue(path.with_suffix('.json').is_file())
+        self.assertTrue(path.is_file())
+        self.assertFalse(path.with_suffix('.json').exists())
         self.assertEqual(self.api.image(iid)['snapshot'],draft)
 
     def test_multiple_characters_get_first_character_folder(self):
@@ -2794,19 +3049,20 @@ class AppTests(OfflinePromptTests):
         self.assertEqual(state['images'][0]['id'],iid)
         self.assertEqual(state['folders'],[{'name':'','count':0,'empty':False},{'name':'我的角色','count':1,'empty':False}])
 
-    def test_move_preserves_png_sidecar_and_favorite(self):
+    def test_move_preserves_png_and_favorite_without_sidecar(self):
         iid=self.api._store.archive(self.data,'测试')
         self.api.favorite(iid,True)
         before=self.api.image(iid)
         source=Path(before['path'])
-        png,sidecar=source.read_bytes(),source.with_suffix('.json').read_bytes()
+        png=source.read_bytes()
+        self.assertFalse(source.with_suffix('.json').exists())
         self.api.create_folder('自定义')
         moved=self.api.move_image(iid,'自定义')
         destination=Path(moved['path'])
         self.assertFalse(source.exists())
         self.assertFalse(source.with_suffix('.json').exists())
         self.assertEqual(destination.read_bytes(),png)
-        self.assertEqual(destination.with_suffix('.json').read_bytes(),sidecar)
+        self.assertFalse(destination.with_suffix('.json').exists())
         self.assertEqual(moved['snapshot'],before['snapshot'])
         self.assertEqual(moved['favorite'],1)
         self.assertEqual(self.api.images('',True,'自定义')[0]['id'],iid)
@@ -2878,11 +3134,68 @@ class AppTests(OfflinePromptTests):
             iid=self.api.generate(draft)['ids'][0]
         self.assertEqual(self.api.image(iid)['folder'],'生成角色')
 
+    def test_locate_image_at_root_and_in_nested_folder(self):
+        self.api.create_folder('角色A/子夹')
+        for folder, color in [('', 'red'), ('角色A/子夹', 'blue')]:
+            with self.subTest(folder=folder), patch('app.subprocess.Popen') as launch, patch('app.os.startfile') as start:
+                iid = self.api._store.archive(fixture(color=color)[0], '试图', folder=folder)
+                directory = (self.root / 'images' / folder).resolve()
+                path = next(directory.glob('*.png'))
+                self.assertEqual(self.api.locate_image(iid), str(path))
+                launch.assert_called_once_with(['explorer.exe', '/select,', str(path)])
+                path.unlink()
+                with self.assertRaisesRegex(FileNotFoundError, '原图不存在'):
+                    self.api.locate_image(iid)
+                launch.assert_called_once()
+                self.assertEqual(self.api.image_folder(iid), folder)
+                self.api.open_folder(self.api.image_folder(iid))
+                start.assert_called_once_with(directory)
+
+    def test_locate_image_rejects_unknown_and_unsafe_paths(self):
+        store = self.api._store
+        iid = store.archive(self.data, '试图', folder='')
+        path = next((self.root / 'images').glob('*.png'))
+        with patch('app.subprocess.Popen') as launch:
+            for action in (self.api.locate_image, self.api.image_folder):
+                with self.assertRaisesRegex(ValueError, '图片记录不存在'):
+                    action('../outside')
+                with patch('gallery_folders.is_link', side_effect=lambda p: p == path):
+                    with self.assertRaisesRegex(ValueError, '重解析点'):
+                        action(iid)
+            store.run('UPDATE images SET filename=? WHERE id=?', ('../outside.png', iid))
+            for action in (self.api.locate_image, self.api.image_folder):
+                with self.assertRaisesRegex(ValueError, '图库内'):
+                    action(iid)
+            launch.assert_not_called()
+
+    def test_open_folder_missing_gallery_root(self):
+        (self.root / 'images').rmdir()
+        with patch('app.os.startfile') as start, self.assertRaisesRegex(FileNotFoundError, '图库根目录'):
+            self.api.open_folder()
+        start.assert_not_called()
+
     def test_open_folder_uses_selected_directory(self):
-        self.api.create_folder('文件夹')
+        self.api.create_folder('文件夹/子目录')
+        for folder in (None, '', '文件夹', '文件夹/子目录'):
+            with self.subTest(folder=folder), patch('app.os.startfile') as startfile:
+                self.api.open_folder(folder)
+                startfile.assert_called_once_with((self.root / 'images' / (folder or '')).resolve())
+
+    def test_open_folder_rejects_invalid_missing_and_reparse_paths(self):
+        self.api.create_folder('归档/子目录')
+        folder = self.root / 'images/归档/子目录'
         with patch('app.os.startfile') as startfile:
-            self.api.open_folder('文件夹')
-        startfile.assert_called_once_with((self.root/'images/文件夹').resolve())
+            for invalid in ('../outside', '..', 'a/b/c', '归档/..', r'C:\outside', 'CON', '/absolute'):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    self.api.open_folder(invalid)
+            with patch('gallery_folders.is_link', side_effect=lambda path: path == folder.parent):
+                with self.assertRaisesRegex(ValueError, '重解析点'):
+                    self.api.open_folder('归档/子目录')
+            folder.rmdir()
+            with self.assertRaisesRegex(FileNotFoundError, '目录|文件夹'):
+                self.api.open_folder('归档/子目录')
+            self.assertFalse(folder.exists())
+            startfile.assert_not_called()
 
     def test_folder_selection_errors_do_not_change_setting(self):
         self.api.create_folder('保留')

@@ -127,6 +127,353 @@ class OfflineTests(OfflinePromptTests):
         self.assertEqual(json.loads(result['history'][-1]['content']), prompts)
         self.assertIn('validating', [step['status'] for step in result['history'][-1]['activity']['timeline']])
 
+    def agy_mocks(self):
+        self.enterContext(patch('ai_providers._agy_catalog', None))
+        self.enterContext(patch('ai_providers._agy_exe', return_value=Path('offline/agy.exe')))
+        rows = ('other\tOther\nclaude-opus-5-5-high\tClaude Opus (High)\n'
+                'gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n'
+                'gemini-4-hydrogen-max\tGemini 4 Hydrogen (Max)\n'
+                'gemini-4-carbon-high\tGemini 4 Carbon (High)\n'
+                'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n'
+                'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+                'gemini-4-neon-medium\tGemini 4 Neon (Medium)\n'
+                'gemini-4-neon-low\tGemini 4 Neon (Low)\n')
+        run = self.enterContext(patch('ai_providers.subprocess.run', return_value=subprocess.CompletedProcess([], 0, rows, '')))
+        launch = self.enterContext(patch('ai_providers.subprocess.Popen', side_effect=AssertionError('unexpected AI request')))
+        return run, launch
+
+    @staticmethod
+    def agy_process(result, stderr=b'', code=0):
+        events = [dict(event='step_update', step_update=dict(step_type='agent_response', text_delta='片段')),
+                  dict(event='result', result=result)]
+        proc = Mock(stdout=io.BytesIO(b''.join(json.dumps(e).encode() + b'\n' for e in events)), stderr=io.BytesIO(stderr))
+        proc.wait.return_value = code
+        return proc
+
+    def test_local_agy_catalog_login_cache_and_slugs(self):
+        from ai_providers import _agy_models_catalog, _agy_model_slug
+        run, launch = self.agy_mocks()
+        rows = self.api.list_models('local_agy')
+        self.assertEqual(run.call_args.args[0], [str(Path('offline/agy.exe')), 'models'])
+        self.assertEqual([r['id'] for r in rows], ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen',
+                         'gemini-pro-orchestrator-neon', 'claude-opus-5-5', 'other'])
+        self.assertTrue(all(r['image_input'] for r in rows))
+        self.assertTrue(self.api.image_input_support('local_agy', 'gemini-4-neon'))
+        self.assertEqual(rows[0]['name'], 'Gemini 4 Neon')
+        self.assertEqual(rows[0]['efforts'], ['default', 'low', 'medium', 'high', 'xhigh'])
+        self.assertEqual(rows[3]['efforts'], ['default'])
+        self.assertEqual([_agy_model_slug(r['id'], DEFAULT) for r in rows],
+                         ['gemini-4-neon-medium', 'gemini-4-carbon-high', 'gemini-4-hydrogen-max',
+                          'gemini-pro-orchestrator-neon', 'claude-opus-5-5-high', 'other'])
+        self.assertEqual(_agy_model_slug(rows[0]['id'], dict(DEFAULT, effort='xhigh')), 'gemini-4-neon-xhigh')
+        with self.assertRaisesRegex(ValueError, '档位'):
+            _agy_model_slug(rows[3]['id'], dict(DEFAULT, effort='high'))
+        self.assertEqual(run.call_count, 1)
+        run.return_value.stdout = 'new-high\tNew (High)\n'
+        self.assertEqual(_agy_models_catalog(force=True)[0]['id'], 'new')
+        with self.assertRaisesRegex(ValueError, '刷新'):
+            self.api.model_options('local_agy', 'gemini-4-neon')
+        run.return_value.stdout = ''
+        with self.assertRaisesRegex(ValueError, 'agy login'):
+            _agy_models_catalog(force=True)
+        run.return_value = subprocess.CompletedProcess([], 1, '', 'not logged in')
+        report = self.api.ai_test_profile({'id': 'local_agy'})
+        self.assertFalse(report['ok'])
+        self.assertIn('agy login', report['message'])
+        self.assertEqual(run.call_args.args[0][1:], ['login', '--status'])
+        launch.assert_not_called()
+
+    def test_local_agy_stream_prompt_pure_chat_and_permissions(self):
+        import base64
+        from test_app import fixture
+        from ai_providers import _pending_agy
+        _, launch = self.agy_mocks()
+        image = fixture(False)[0]
+        photo = dict(kind='image', id='pic', mime='image/png', data=base64.b64encode(image).decode(),
+                     size=len(image), preview='', name='original.png')
+        reply = dict(status='ok', message='', positive='teal sky', negative='rain', characters=[],
+                     core=dict(positive=None, negative=None))
+        context = dict(positive='sky', negative='', characters=[], readonly={}, story=None, character_limit=6)
+        folders = []
+        for pure in (False, True):
+            question = '改夜景。' if pure else '云' * 36000
+            result = dict(status='SUCCESS', structured_output=PURE_ANSWER if pure else reply, response='not JSON')
+            proc = self.agy_process(result)
+
+            def start(args, *, cwd, **kwargs):
+                folders.append(cwd)
+                self.assertTrue(cwd.name.startswith('nai-agy-'))
+                self.assertTrue(_pending_agy)
+                self.assertNotIn(question, str(args))
+                self.assertIn('--disable-slash-commands', args)
+                for flag, value in [('--input-format', 'stream-json'), ('--output-format', 'stream-json'),
+                                    ('--model', 'gemini-4-neon-xhigh'), ('--print-timeout', '0s')]:
+                    self.assertEqual(args[args.index(flag)+1], value)
+                self.assertEqual(kwargs['stdin'], subprocess.PIPE)
+                self.assertNotIn('GOOGLE_API_KEY', kwargs['env'])
+                schema = json.loads((cwd / args[args.index('--json-schema')+1]).read_text(encoding='utf-8'))
+                self.assertEqual(schema, response_schema(pure_chat=pure)['schema'])
+                settings = json.loads((cwd / args[args.index('--settings')+1]).read_text(encoding='utf-8'))
+                self.assertEqual(settings['toolPermission'], 'request-review')
+                self.assertEqual(settings['agentMode'], '')
+                self.assertIs(settings['allowNonWorkspaceAccess'], False)
+                permissions = settings['permissions']
+                self.assertTrue({'command(*)', 'write_file(*)', 'edit_file(*)', 'read_url(*)', 'execute_url(*)',
+                                 'download_url(*)', 'mcp(*)', 'invoke_subagent(*)', 'run_workflow(*)',
+                                 'run_command(*)', 'search_web(*)', 'browser(*)'} <= set(permissions['deny']))
+                if pure:
+                    self.assertNotIn('read_file(*)', permissions['deny'])
+                    expected = {f'read_file({cwd})', f'read_file({cwd.as_posix()})'}
+                    for name in ('image-0.png', 'image-1.png'):
+                        path = cwd / name
+                        self.assertEqual(path.read_bytes(), image)
+                        expected.update((f'read_file({name})', f'read_file({path})', f'read_file({path.as_posix()})'))
+                    self.assertCountEqual(permissions['allow'], expected)
+                else:
+                    self.assertFalse(list(cwd.glob('*.png')))
+                    self.assertFalse(permissions.get('allow'))
+                    self.assertIn('read_file(*)', permissions['deny'])
+                return proc
+
+            launch.side_effect = start
+            answer = self.api.ask('local_agy', question, 'gemini-4-neon', PURE_CONTEXT if pure else context,
+                                  dict(DEFAULT, effort='xhigh'), [PURE_CARD, photo, dict(photo, id='pic2')] if pure else [], str(pure),
+                                  PURE_FILTER if pure else DEFAULT_SEND_FILTER, pure_chat=pure)
+            raw, = proc.stdin.write.call_args.args
+            self.assertEqual(raw.count(b'\n'), 1)
+            self.assertTrue(raw.endswith(b'\n'))
+            proc.stdin.close.assert_called_once()
+            packet = json.loads(raw)
+            self.assertEqual(packet['event'], 'user')
+            content = packet['message']['content']
+            self.assertIn(question, content)
+            if pure:
+                self.assert_pure_result(answer)
+                for term in ('read_file', '附图 1：image-0.png', '附图 2：image-1.png',
+                             str(folders[-1] / 'image-0.png'), str(folders[-1] / 'image-1.png'), 'base_positive', 'card stars'):
+                    self.assertIn(term, content)
+                self.assertNotIn(MESSAGE_INPUT_NOTICE, content)
+                self.assertNotIn('hidden1', content)
+            else:
+                self.assertTrue(content.startswith(MESSAGE_INPUT_NOTICE))
+                self.assertEqual(answer['prompts']['positive'], 'teal sky')
+            self.assertFalse(folders[-1].exists())
+            self.assertFalse(_pending_agy)
+
+    def test_prompt_cli_forwards_wrapped_partial_json_to_shared_parser(self):
+        from ai_providers import _research_codex, _run_agy
+        from chatgpt_client import parse_prompt_reply
+        raw = '```json\n{"data":{"prompt":"sky","characters":[{"id":5,"positive":"wave"}]}}\n```'
+        args = ('offline', '编辑', dict(content='换角', attachments=[]), response_schema(), DEFAULT)
+        with (patch('ai_providers.subprocess.run', return_value=SimpleNamespace(returncode=0)),
+              patch.object(Path, 'read_text', return_value=raw)):
+            codex = _research_codex(Path('codex.exe'), *args)
+        _, launch = self.agy_mocks()
+        launch.return_value = self.agy_process(dict(status='SUCCESS', response=raw))
+        launch.side_effect = None
+        agy = _run_agy(Path('agy.exe'), *args)
+        for answer in (codex, agy):
+            parsed = parse_prompt_reply(answer, dict(positive='',negative='',characters=[],character_limit=6))
+            self.assertEqual(parsed['positive'], 'sky')
+            self.assertEqual(parsed['characters'][0]['id'], 1)
+
+    def test_local_agy_response_errors_and_delta(self):
+        from ai_providers import _run_agy
+        _, launch = self.agy_mocks()
+        emit = Mock()
+        args = (Path('agy.exe'), 'other', '分析', dict(content='材料', attachments=[]),
+                dict(schema=dict(properties={'answer': {}})), DEFAULT, emit)
+        launch.side_effect = [
+            self.agy_process(dict(status='SUCCESS', response='{"answer":1}')),
+            self.agy_process(dict(status='SUCCESS', structured_output={'wrong': 1})),
+            self.agy_process(dict(status='ERROR', error='模型不可用'), b'detail', 1),
+            self.agy_process(dict(status='ERROR'), b'quota exceeded', 1)]
+        self.assertEqual(_run_agy(*args), {'answer': 1})
+        emit.assert_called_once_with('text_delta', '片段')
+        for error in ('字段', '模型不可用', 'quota exceeded'):
+            with self.assertRaisesRegex(ValueError, error):
+                _run_agy(*args)
+
+    def test_local_agy_thoughts_and_read_file_progress_are_not_body(self):
+        _, launch = self.agy_mocks()
+        steps = [{'step_type': 'thinking'}, {'step_type': 'agent_thought', 'text_delta': '构图'},
+                 {'thinking': '、光线'}, {'thought': {'text_delta': '、色彩'}},
+                 {'step_type': 'tool_call', 'tool': {'name': 'read_file'}, 'text_delta': 'image-0.png'},
+                 {'reasoning': '、背景'}, {'step_type': 'reasoning', 'text_delta': '。'}]
+        proc = self.agy_process(dict(status='SUCCESS', structured_output=PURE_ANSWER))
+        events = [dict(event='step_update', step_update=step) for step in steps]
+        proc.stdout = io.BytesIO(b''.join(json.dumps(e).encode() + b'\n' for e in events) + proc.stdout.getvalue())
+        launch.side_effect = [proc]
+        result = self.api.ask('local_agy', '改夜景', 'gemini-4-neon', PURE_CONTEXT, DEFAULT,
+                              [], 'progress', DEFAULT_SEND_FILTER, pure_chat=True)
+        activity = result['history'][-1]['activity']
+        self.assertEqual(activity['summary'], '构图、光线、色彩、背景。')
+        self.assertEqual([s['status'] for s in activity['timeline']],
+                         ['sending', 'waiting', 'thinking', 'receiving', 'thinking', 'receiving', 'validating', 'ready'])
+        self.assertEqual(json.loads(activity['raw_text']), PURE_ANSWER)
+
+    def test_local_agy_error_hints_and_catalog_invalidation(self):
+        from ai_providers import _agy_model_slug, _run_agy
+        run, launch = self.agy_mocks()
+        model = 'gemini-4-neon'
+        slug = _agy_model_slug(model, DEFAULT)
+        run.return_value.stdout = model + '-high\tNeon (High)\n'
+        for result, hint in [
+                (dict(status='SUCCESS', is_error=True, response='permission denied'), '权限.*read_file'),
+                (dict(status='SUCCESS', permission='denied'), '权限'),
+                (dict(status='UNAUTHENTICATED'), 'agy login'),
+                (dict(status='ERROR', error='not logged in'), '登录'),
+                (dict(status='ERROR', error={'code': 'RESOURCE_EXHAUSTED'}), '额度'),
+                (dict(status='SUCCESS', is_error=True, response='model not found'), '模型不可用.*刷新')]:
+            launch.side_effect = [self.agy_process(result)]
+            with self.subTest(result=result), self.assertRaisesRegex(ValueError, hint):
+                _run_agy(Path('agy.exe'), slug, '分析', dict(content='材料', attachments=[]), response_schema(), DEFAULT)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(_agy_model_slug(model, DEFAULT), model + '-high')
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(launch.call_count, 6)
+
+    def test_local_agy_default_slug_is_independent_of_cli_order(self):
+        from ai_providers import _agy_model_slug
+        run, _ = self.agy_mocks()
+        rows = ['claude-sonnet-5-5-low\tSonnet 5.5 (Low)', 'claude-sonnet-5-5\tSonnet 5.5',
+                'claude-opus-5-5-max\tOpus 5.5 (Max)', 'claude-opus-5-5-high\tOpus 5.5 (High)',
+                'gemini-pro-orchestrator-neon\tOrchestrator (Neon)', 'gemini-pro-orchestrator\tOrchestrator',
+                'gemini-4-neon-high\tNeon (High)', 'gemini-4-neon-medium\tNeon (Medium)']
+        for order in (rows, rows[::-1]):
+            run.return_value.stdout = '\n'.join(order)
+            models = self.api.list_models('local_agy')
+            self.assertEqual([m['name'] for m in models],
+                             ['Neon', 'Orchestrator', 'Orchestrator (Neon)', 'Opus 5.5', 'Sonnet 5.5'])
+            self.assertEqual([_agy_model_slug(m['id'], DEFAULT) for m in models],
+                             ['gemini-4-neon-medium', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon',
+                              'claude-opus-5-5-high', 'claude-sonnet-5-5'])
+
+    def test_local_agy_refresh_signal_after_removed_model(self):
+        run, launch = self.agy_mocks()
+        self.api.list_models('local_agy')
+        launch.side_effect = [self.agy_process(dict(status='ERROR', error_code='MODEL_NOT_FOUND'))]
+        with self.assertRaisesRegex(ValueError, '刷新'):
+            self.api.ask('local_agy', '改夜景', 'gemini-4-neon', PURE_CONTEXT, DEFAULT, [], 'removed',
+                         DEFAULT_SEND_FILTER, pure_chat=True)
+        self.assertTrue(self.api.request_status('local_agy', 'removed')['refresh_models'])
+        run.return_value.stdout = 'new-high\tNew (High)\n'
+        self.assertEqual(self.api.test_connection('local_agy')[0]['id'], 'new')
+        self.assertNotIn('refresh_models', self.api.request_status('local_agy', 'removed'))
+        launch.assert_called_once()
+
+    def test_local_agy_stop_and_close_reap_child(self):
+        from ai_providers import _pending_agy
+        from app import Api, DEFAULT as draft
+        _, launch = self.agy_mocks()
+        api = Api(self.api.store.root)
+        for rid in ('manual', 'close'):
+            proc = self.agy_process({})
+            launch.side_effect = [proc]
+
+            def wait(timeout=None):
+                if proc.wait.call_count == 1:
+                    if rid == 'manual':
+                        self.assertTrue(api.ai_stop_agy(rid))
+                    else:
+                        api._research_closing = True
+                    raise subprocess.TimeoutExpired('agy', timeout)
+                if timeout == 1:
+                    raise subprocess.TimeoutExpired('agy', timeout)
+                return -1
+
+            proc.wait.side_effect = wait
+            with self.assertRaisesRegex(ValueError, '已停止'):
+                api.ai_ask('local_agy', '改夜景', 'gemini-4-neon', PURE_CONTEXT, DEFAULT, [], rid,
+                           budget_draft=draft, pure_chat=True)
+            proc.terminate.assert_called_once()
+            proc.kill.assert_called_once()
+            self.assertFalse(api.ai_stop_agy(rid))
+            self.assertFalse(_pending_agy)
+            self.assertFalse(launch.call_args.kwargs['cwd'].exists())
+            self.assertFalse(api.ai_history('local_agy'))
+
+    def test_local_agy_workspace_recent_and_shortcut(self):
+        from app import Api
+        run, launch = self.agy_mocks()
+        api = Api(self.api.store.root)
+        pid = 'local_agy'
+        self.assertEqual(api.ai_models(pid)[0]['id'], 'gemini-4-neon')
+        self.assertEqual([query.args[0][1:] for query in run.call_args_list], [['login', '--status'], ['models']])
+        api.ai_select(pid)
+        self.assertEqual(api.ai_workspace_state('image-naming')['active'], 'chatgpt')
+        for effort in ('low', 'medium', 'high', 'xhigh'):
+            entry = dict(model='gemini-4-neon', profile_id=None, options=dict(DEFAULT, effort=effort))
+            state = dict(active=pid, profiles={pid: entry})
+            api.save_ai_workspace('draft', state)
+        selection = dict(entry, pid=pid)
+        preset = api.save_ai_shortcut('订阅', selection, '改夜景')['presets'][0]
+        reopened = Api(self.api.store.root)
+        self.assertEqual(reopened.ai_workspace_state('draft'), state)
+        self.assertEqual(reopened.ai_workspace_state('image:new')['profiles'][pid], entry)
+        self.assertEqual(reopened.apply_ai_shortcut(preset['id'], 'draft')['state'], state)
+        recent = reopened.ai_recent_selections()
+        self.assertEqual([x['options']['effort'] for x in recent], ['xhigh', 'high', 'medium'])
+        self.assertEqual(recent[0], selection)
+        self.assertFalse(reopened._ai.path.exists())
+        launch.assert_not_called()
+
+    def test_local_agy_continuous_and_novel(self):
+        from app import Api, DEFAULT as draft
+        _, launch = self.agy_mocks()
+        api = Api(self.api.store.root)
+        api._token = Mock(return_value='offline')
+        api.generate = Mock(side_effect=AssertionError('no image generation'))
+        runner = api._continuous
+        selection = dict(pid='local_agy', model='gemini-4-neon', workspace_id='draft', reasoning=dict(DEFAULT, effort='high'))
+        for mode in ('continuous', 'novel'):
+            config = dict(mode=mode, count=2, use_image=False, use_prompt=True)
+            config.update(dict(novel_text='出发后抵达', guidance='') if mode == 'novel'
+                          else dict(opening='出发', ending='抵达', nodes=''))
+            reply = dict(status='ok', message='', positive='sky', negative='rain', characters=[],
+                         core=dict(positive=None, negative=None))
+            launch.side_effect = [self.agy_process(dict(status='SUCCESS', structured_output=output))
+                                  for output in (dict(steps=['出发', '抵达']), reply)]
+            rid = runner.create(config, selection, draft, DEFAULT_SEND_FILTER, None)['id']
+            runner.start(rid, runner.plan(rid)['steps'], 5)
+            self.assertEqual(runner.prompt(rid)['prompts']['positive'], 'sky')
+            self.assertNotIn('cli_exe', runner.last('draft', 'local_agy', mode))
+            runner.stop(rid)
+        self.assertEqual(launch.call_count, 4)
+        for event in launch.call_args_list:
+            self.assertIn('gemini-4-neon-high', event.args[0])
+        api.generate.assert_not_called()
+
+    def test_local_agy_reverse_plan_score_and_next_round(self):
+        from app import Api, DEFAULT as draft
+        from test_app import fixture
+        _, launch = self.agy_mocks()
+        api = Api(self.api.store.root)
+        source = api._store.archive(fixture()[0], '目标')
+        trial = api._store.archive(fixture(color='#112233')[0], '样张', parent_id=source)
+        api._token = Mock(return_value='offline')
+        api.quote_cost = Mock(return_value=dict(balance=100, per_image=1))
+        api._generate = Mock(return_value=dict(status='generated', ids=[trial], folder='研究'))
+        selection = dict(pid='local_agy', model='claude-opus-5-5', reasoning=DEFAULT, chatgpt_profile_id=None,
+                         workspace_id='image:'+source, direct=True, direct_command='看图写词')
+        spec = dict(image_id=source, example_id=source, result_id=None, version=None, goal='光照', online=False,
+                    selection=selection, rounds=2, batch=1, patience=0, budget=10, settings=DEFAULT_SEND_FILTER)
+        prompt = dict(positive_prompt='sunset', negative_prompt='rain', characters=[])
+        score = dict(composition=20, subject=20, style=20, lighting=20, evidence='构图', fix='补光')
+        children = [self.agy_process(dict(status='SUCCESS', structured_output=value)) for value in (prompt, score, prompt)]
+        launch.side_effect = children
+        rid = api.reverse_auto_prepare(spec, draft)['id']
+        self.assertEqual(api.reverse_auto_step(rid, 'plan')['version']['prompt']['positive'], 'sunset')
+        api.reverse_auto_generate(rid, dict(draft, positive='sunset', seed=10), 'mock')
+        self.assertEqual(api.reverse_auto_step(rid, 'score')['best']['score'], 80)
+        self.assertEqual(api.reverse_auto_step(rid, 'plan')['round'], 2)
+        api.reverse_auto_close(rid)
+        for i, child in enumerate(children):
+            self.assertIn('claude-opus-5-5-high', launch.call_args_list[i].args[0])
+            content = json.loads(child.stdin.write.call_args.args[0])['message']['content']
+            self.assertIn('image-0.png', content)
+            self.assertEqual('image-1.png' in content, i > 0)
+
     def test_pure_chat_codex_stdin_images_and_stop_are_isolated(self):
         import base64
         from test_app import fixture
@@ -1038,6 +1385,181 @@ class OfflineTests(OfflinePromptTests):
                                         {'name':'plain'}, {'id':'id','display_name':'Label'}]})
         self.assertEqual([m['id'] for m in result], ['foo','models/bar','plain','id'])
         self.assertEqual(result[-1]['name'], 'Label')
+
+    def test_gemini_urls_and_read_only_model_probe(self):
+        from ai_providers import _normalize_gemini_url
+        origin = 'https://generativelanguage.googleapis.com'
+        canonical = origin + '/v1beta/openai'
+        self.assertEqual(PRESETS['gemini']['base_url'], canonical)
+        for path in ('', '/v1', '/v1beta', '/v1/models', '/v1beta/models', '/v1/openai/models',
+                     '/v1beta/openai', '/v1beta/openai/models', '/v1beta/openai/chat/completions/'):
+            form = dict(PROFILE, id='', provider='gemini', base_url=origin + path)
+            body = io.BytesIO(b'{"models":[{"name":"models/gemma-3"},{"id":"models/gemini-3-pro"},{"id":"aqa"}]}')
+            with self.subTest(path=path), patch('ai_providers.open_response', return_value=body) as opened:
+                self.assertEqual(_normalize_gemini_url(origin + path, 'gemini'), canonical)
+                report = self.api.ai_test_profile(form)
+                opened.assert_called_once()
+                request = opened.call_args.args[0]
+                self.assertEqual((request.get_method(), request.full_url), ('GET', canonical + '/models'))
+                self.assertTrue(report['ok'] and report['image_input'])
+                self.assertEqual(report['sample_models'], ['gemini-3-pro', 'gemma-3'])
+                self.assertEqual(report['model_count'], 2)
+        self.assertEqual(self.api.models, {})
+        self.assertFalse(self.api.path.exists())
+        for base in (PROFILE['base_url'], origin + '.invalid/v1'):
+            self.assertEqual(self.api._validated_profile(dict(PROFILE, provider='gemini', base_url=base))['base_url'], base)
+
+    def test_gemini_catalog_filter_order_and_explicit_vision(self):
+        rejected = ['embedding-001', 'text-embedding-004', 'gemini-embedding-001', 'aqa', 'imagen-4',
+                    'veo-3.1', 'lyria-2', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-flash-native-audio',
+                    'chirp-3', 'learnlm-1.5-pro-experimental']
+        items = [{'id': 'models/' + name} for name in rejected] + [
+            {'id': 'models/gemma-3'}, {'name': 'models/gemini-2.0-flash', 'vision': False},
+            {'id': 'models/gemini-2.5-pro', 'outputTokenLimit': 8192},
+            {'id': 'models/gemini-3-flash'}, {'id': 'models/gemini-4-flash'},
+            {'id': 'models/gemini-4-pro', 'displayName': 'Gemini 4 Pro'},
+            {'id': 'models/gemini-3-pro', 'input_modalities': ['text']},
+            {'id': 'models/gemma-4', 'supports_image_input': True}]
+        for provider, url in [('gemini', PROFILE['base_url']), ('compatible', PRESETS['gemini']['base_url'])]:
+            with self.subTest(provider=provider):
+                self.profile.update(provider=provider, base_url=url)
+                rows = self.catalog({'data': items})
+                self.assertEqual([m['id'] for m in rows], ['gemini-4-pro', 'gemini-4-flash', 'gemini-3-pro',
+                                 'gemini-3-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemma-3', 'gemma-4'])
+                self.assertEqual(rows[0]['name'], 'Gemini 4 Pro')
+                self.assertEqual(rows[4]['max_output_tokens'], 8192)
+                self.assertEqual([m['image_input'] for m in rows], [True, True, False, True, True, False, None, True])
+        self.profile.update(provider='compatible', base_url='https://generativelanguage.googleapis.com.invalid/v1')
+        rows = self.catalog([{'id': 'models/bar'}, {'id': 'embedding-001'}, {'id': 'google/gemini-3-pro'}])
+        self.assertEqual([m['id'] for m in rows], ['models/bar', 'embedding-001', 'google/gemini-3-pro'])
+        self.assertTrue(rows[-1]['image_input'])
+
+    def test_gemini_thinking_levels_and_default_payload(self):
+        for provider, model in [('gemini', 'gemini-2.5-flash'), ('gemini', 'gemini-3.1-pro-preview'),
+                                ('gemini', 'gemini-4-pro'), ('gemini', 'gemini-2.0-flash-thinking-exp'),
+                                ('compatible', 'google/gemini-3-flash')]:
+            profile = dict(PROFILE, provider=provider)
+            with self.subTest(model=model):
+                self.assertEqual(external_capabilities(profile, model, {})['efforts'], ['default','low','medium','high'])
+                for levels in ([], ['low', 'high']):
+                    caps = external_capabilities(profile, model, {'supported_reasoning_levels': levels})
+                    self.assertEqual(caps['efforts'], ['default', *levels])
+                with patch('ai_providers.open_response', side_effect=[
+                        reply_stream('chat', '{"cut":', 'length'), reply_stream('chat', '{"ok":true}', 'stop')]) as opened:
+                    self.api._complete(profile, model, 'system', [{'role':'user','content':'test'}], response_schema(), DEFAULT)
+                self.assertEqual(opened.call_count, 2)
+                for sent in opened.call_args_list:
+                    self.assertNotIn('reasoning_effort', json.loads(sent.args[0].data))
+        self.profile.update(provider='gemini')
+        for model in ('gemma-3', 'gemini-2.0-flash', 'gemini-30-pro', 'gemini-2.50', 'gemini-2.5-flash-tts', 'other'):
+            with self.subTest(model=model):
+                self.assertEqual(self.api.model_options('relay', model)['efforts'], ['default'])
+                with self.assertRaisesRegex(ValueError, '思考强度'):
+                    self.api._selected_options('relay', model, dict(DEFAULT, effort='high'))
+
+    def test_gemini_official_auto_uses_chat_and_respects_explicit_levels(self):
+        self.profile['base_url'] = PRESETS['gemini']['base_url']
+        model = 'gemini-3-pro'
+        self.assertTrue(self.api.image_input_support('relay', model))
+        self.assertIsNone(self.api.image_input_support('relay', 'gemma-3'))
+        self.catalog([{'id':'models/' + model, 'supported_reasoning_levels':['high']}])
+        options = self.api.model_options('relay', model)
+        self.assertEqual((options['protocol'], options['efforts']), ('gemini', ['default','high']))
+        with patch('ai_providers.open_response', side_effect=[
+                reply_stream('chat', '{"cut":', 'length'), reply_stream('chat', '{}', 'stop')]) as opened:
+            self.api._complete(self.profile, model, 'system', [{'role':'user','content':'test'}],
+                               response_schema(), dict(DEFAULT, effort='high'))
+        requests = [c.args[0] for c in opened.call_args_list]
+        self.assertEqual([r.full_url for r in requests], [self.profile['base_url'] + '/chat/completions'] * 2)
+        self.assertEqual([json.loads(r.data).get('reasoning_effort') for r in requests], ['high', None])
+
+    def test_gemini_chat_schema_fallback_on_official_and_relay_preserves_image(self):
+        schema = response_schema()
+        messages = [dict(role='user', content='看图', attachments=[dict(kind='image', mime='image/png', data='YWJj')])]
+        before = copy.deepcopy((schema, messages))
+        for provider, model in [('gemini', 'gemini-4-pro'), ('compatible', 'google/gemini-3-flash'),
+                                ('responses', 'models/gemini-2.5-pro')]:
+            profile = dict(PROFILE, provider=provider)
+            if provider == 'gemini':
+                profile['base_url'] = PRESETS['gemini']['base_url']
+            self.api.models['relay'] = [dict(id=model, endpoint_types=['openai'], max_output_tokens=8192)]
+            failures = [urllib.error.HTTPError(profile['base_url'], code, 'invalid', {}, io.BytesIO(msg))
+                        for code, msg in [(400, b'strict'), (422, b'reasoning_effort'), (400, b'json_schema')]]
+            stream = event_stream({'choices':[{'delta': {'reasoning_content': '观察'}}]},
+                                  {'choices':[{'delta': {'content':'{"ok":true}'}, 'finish_reason':'stop'}]})
+            events = []
+            with self.subTest(provider=provider), patch('ai_providers.open_response', side_effect=[*failures, stream]) as opened:
+                answer = self.api._complete(profile, model, 'system', messages, schema, dict(DEFAULT, effort='high'),
+                                            lambda *item: events.append(item), send_filter=DEFAULT_SEND_FILTER)
+                self.assertEqual(answer, {'ok': True})
+                self.assertIn(('summary', '观察'), events)
+                requests = [c.args[0] for c in opened.call_args_list]
+                self.assertEqual([r.full_url for r in requests], [profile['base_url'] + '/chat/completions'] * 4)
+                sent = [json.loads(r.data) for r in requests]
+                formats = [p['response_format'] for p in sent]
+                self.assertEqual(formats[0]['json_schema'], {k:v for k,v in schema.items() if k!='type'})
+                self.assertTrue(formats[0]['json_schema']['strict'])
+                self.assertEqual(formats[1]['type'], 'json_schema')
+                self.assertNotIn('strict', formats[1]['json_schema'])
+                self.assertNotIn('additionalProperties', json.dumps(formats[1]))
+                self.assertEqual(formats[1], formats[2])
+                self.assertEqual(formats[3], {'type':'json_object'})
+                self.assertEqual([p.get('reasoning_effort') for p in sent], ['high', 'high', None, None])
+                for payload in sent:
+                    self.assertEqual((payload['model'], payload['max_tokens'], payload['stream']), (model, 8192, True))
+                    self.assertEqual(payload['messages'], sent[0]['messages'])
+                    image = payload['messages'][1]['content'][1]
+                    self.assertEqual(image['image_url']['url'], 'data:image/png;base64,YWJj')
+                self.assertEqual((schema, messages), before)
+
+    def test_gemini_no_duplicate_fallback_or_reintroduced_options(self):
+        profile = dict(PROFILE, provider='gemini')
+        errors = [urllib.error.HTTPError(profile['base_url'], 422, 'invalid', {}, io.BytesIO(b'rejected'))
+                  for _ in range(2)]
+        plain = io.BytesIO(b'{"choices":[{"message":{"content":"{}"},"finish_reason":"stop"}]}')
+        plain.headers = Message()
+        plain.headers['Content-Type'] = 'application/json'
+        with patch('ai_providers.open_response', side_effect=[
+                *errors, reply_stream('chat', '{"ok":', 'length'), plain]) as opened:
+            answer = self.api._complete(profile, 'gemini-3-pro', 'system', [{'role':'user','content':'test'}],
+                                        response_schema(), DEFAULT)
+        self.assertEqual(answer, {})
+        sent = [json.loads(c.args[0].data) for c in opened.call_args_list]
+        self.assertEqual([p['response_format']['type'] for p in sent],
+                         ['json_schema', 'json_schema', 'json_object', 'json_object'])
+        self.assertTrue(all('reasoning_effort' not in p for p in sent))
+
+    def test_gemini_probe_and_chat_diagnostics_no_credential_echo_or_retry(self):
+        profile = dict(PROFILE, provider='gemini', base_url=PRESETS['gemini']['base_url'])
+        for code, detail, expected in [(400,'API_KEY_INVALID','Key 无效'), (401,'Unauthorized','Key'),
+                                       (400,'User location is not supported','地区'), (403,'Forbidden','权限'),
+                                       (429,'RESOURCE_EXHAUSTED','额度')]:
+            body = json.dumps({'error':{'message':detail + ' ' + profile['key']}}).encode()
+            errors = [urllib.error.HTTPError(profile['base_url'], code, 'error', {}, io.BytesIO(body)) for _ in range(2)]
+            with self.subTest(code=code, detail=detail), patch('ai_providers.open_response', side_effect=errors) as opened:
+                report = self.api.ai_test_profile(profile)
+                self.assertFalse(report['ok'])
+                self.assertEqual(report['http_status'], code)
+                self.assertIn(expected, report['message'])
+                self.assertNotIn(profile['key'], json.dumps(report))
+                with self.assertRaisesRegex(ValueError, expected) as caught:
+                    self.api._complete(profile, 'gemini-4-pro', 'system', [], response_schema(), DEFAULT)
+                self.assertNotIn(profile['key'], str(caught.exception))
+                self.assertEqual(opened.call_count, 2)
+        with patch('ai_providers.open_response', side_effect=urllib.error.URLError('offline-key')):
+            report = self.api.ai_test_profile(profile)
+        self.assertIn('代理', report['message'])
+        self.assertNotIn(profile['key'], report['message'])
+        error = {'error': {'message': 'unexpected ' + profile['key']}}
+        plain = io.BytesIO(json.dumps(error).encode())
+        plain.headers = Message()
+        plain.headers['Content-Type'] = 'application/json'
+        for response in (plain, event_stream(error)):
+            with patch('ai_providers.open_response', return_value=response) as opened:
+                with self.assertRaisesRegex(AIReplyError, r'\[Key\]') as caught:
+                    self.api._complete(profile, 'gemini-3-pro', 'system', [], response_schema(), DEFAULT)
+                self.assertNotIn(profile['key'], str(caught.exception))
+                opened.assert_called_once()
 
     def test_bad_catalogs_fail_clearly(self):
         for response in (None, 'html', {}, {'data':{}}, [None], [{}], [{'id':None,'name':'fallback'}],
@@ -1993,6 +2515,74 @@ class OfflineTests(OfflinePromptTests):
             saved = self.api.save_profile(dict(self.api._profile(pid),key=''))
             self.assertEqual(saved['active'],pid)
             self.assertNotIn(pid,self.api.models)
+
+    def test_ui_gemini_detection_probe_picker_and_agy_progress(self):
+        script = r'''
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const elements=new Map();
+function element(){return {value:'',dataset:{},children:[],setAttribute(){},reportValidity(){return true;},
+  append(child){this.children.push(child);},get childElementCount(){return this.children.length;},
+  replaceChildren(fragment){this.children=fragment.children||[];}};}
+global.$=id=>{if(!elements.has(id))elements.set(id,element());return elements.get(id);};
+global.document={createElement:element,createDocumentFragment:element};
+global.renderFailureAnalysis=()=>{};
+for(const file of ['ai-integrations.js','ai-status.js'])
+  vm.runInThisContext(fs.readFileSync(process.argv[2]+'/'+file,'utf8'));
+const presets=JSON.parse(process.argv[3]),base=presets.gemini.base_url;
+aiState={active:'relay',presets,profiles:[]};
+const url=$('aiConfigURL'),key=$('aiConfigKey'),provider=$('aiConfigProvider'),name=$('aiConfigName');
+for(const suffix of ['', '/v1','/v1beta','/v1beta/models','/v1beta/openai/models','/v1beta/openai/chat/completions/']){
+  url.value='https://generativelanguage.googleapis.com'+suffix;
+  provider.value='grok';name.value='Grok';autoDetectGoogleAPI('url');
+  assert.equal(provider.value,'gemini');assert.equal(url.value,base);assert.equal(name.value,'Google Gemini');
+}
+provider.value='grok';url.value='https://generativelanguage.googleapis.com.invalid/v1';
+key.value='sk-offline';autoDetectGoogleAPI('url');autoDetectGoogleAPI('key');assert.equal(provider.value,'grok');
+key.value='AIza'+'offline';
+for(const [id,old,oldName,expectedName] of [['','','','Google Gemini'],['relay',presets.grok.base_url+'/','Grok','Google Gemini'],
+                                           ['relay',presets.grok.base_url,'我的连接','我的连接']]){
+  aiConfigId=id;provider.value='grok';url.value=old;name.value=oldName;autoDetectGoogleAPI('key');
+  assert.equal(provider.value,'gemini');assert.equal(url.value,base);assert.equal(name.value,expectedName);
+}
+provider.value='compatible';url.value='https://custom.invalid/v1';name.value='测试中转';autoDetectGoogleAPI('key');
+assert.equal(provider.value,'gemini');assert.equal(name.value,'测试中转');assert.equal(url.value,'https://custom.invalid/v1');
+url.value=base+'/models';$('aiSettingsDialog').open=true;
+const ids=['gemini-4-pro','gemini-3-flash'];
+global.api={ai_test_profile:async v=>{
+  assert.equal(v.base_url,base);assert.equal(v.provider,'gemini');
+  return {ok:true,latency_ms:8,model_count:2,sample_models:ids,protocol_hint:'Google Gemini',message:'支持图片输入'};
+}};
+(async()=>{
+  await testAIConnection();
+  assert.deepEqual($('aiConfigModels').children.map(b=>b.dataset.aiModel),ids);
+  assert.equal($('aiTestConnection').disabled,false);
+  assert.equal($('aiConnectionTestStatus').dataset.level,'ok');
+  const stale=testAIConnection();resetAIConnectionTest();await stale;
+  assert.equal($('aiConfigModelPicker').hidden,true);
+  const state={pid:'local_agy',status:'thinking',summary:'查看光线',received_chars:0,timeline:[],usage:{}};
+  renderAIActivity(state);
+  assert.equal($('aiRequestBrief').textContent,state.summary);
+  assert.equal($('aiResponseText').textContent,'尚未收到正文');
+  renderAIActivity({...state,status:'receiving'});
+  assert.equal($('aiRequestState').textContent,'正在读取附图');
+  renderAIActivity({...state,status:'receiving',received_chars:2,raw_text:'正文'});
+  assert.equal($('aiResponseText').textContent,'正文');assert.equal($('aiRequestBrief').textContent,'');
+  aiState.active='local_agy';aiModelCatalogs.set('local_agy',[{id:'removed'}]);
+  const cacheKey=JSON.stringify(['local_agy',null,'removed']);aiOptionCatalogs.set(cacheKey,{});
+  const task={pid:'local_agy',id:'removed',running:true,activity:{},watchEpoch:1};
+  api.ai_request_status=async()=>({status:'error',refresh_models:true});
+  updateAIRequest=(request,state)=>{request.activity=state;};renderAIRequests=()=>{};
+  let refreshes=0;refreshAPIModels=async()=>{refreshes++;};
+  await endAIRequest(task,new Error('removed'));
+  assert.equal(refreshes,1);assert(!aiModelCatalogs.has('local_agy'));assert(!aiOptionCatalogs.has(cacheKey));
+})().catch(error=>{console.error(error);process.exitCode=1;});
+'''
+        with tempfile.TemporaryDirectory(prefix='google_ui_') as directory:
+            path = Path(directory) / 'check.js'
+            path.write_text(script, encoding='utf-8')
+            for command in (['node', '--check', str(path)], ['node', str(path), str(SOURCE/'ui'), json.dumps(PRESETS)]):
+                result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_ui_labels_and_refresh_flow(self):
         page = (SOURCE/'ui/index.html').read_text(encoding='utf-8')

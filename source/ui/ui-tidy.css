@@ -140,10 +140,17 @@ body.workspace26.workspace-v2.concise-mode-on #chatPanel[data-chat-mode=pure_cha
 #chatCurrentConversationLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #chatConversationActions[hidden]{display:none}
 #chatConversationActions{justify-content:flex-end}
-#chatPanel .chat-conversation-divider{flex:0 0 1px;height:18px;background:var(--line);margin-inline:3px}
-#chatPanel .chat-conversation-toolbar>#chatNew{flex:none;justify-content:center;white-space:nowrap;font-size:12px;padding:0 9px}
 #chatPanel .chat-conversation-toolbar>#chatRename{flex:none;white-space:nowrap;font-size:11px;padding:0 3px}
-#chatPanel .chat-conversation-toolbar>#chatNew.is-replacing{background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold)}
+.chat-send-row{display:flex;align-items:stretch;gap:5px;min-width:0}
+.workspace26.workspace-v2 .v2-ai-composer .chat-send-row #chatSend{
+  flex:1 1 0;min-width:0;width:auto;height:auto;min-height:40px;
+  padding:4px 6px;line-height:1.25;white-space:normal;text-wrap:balance
+}
+.workspace26.workspace-v2 .v2-ai-composer .chat-send-row #chatNew{
+  flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
+  min-height:40px;padding:0 8px;border-radius:10px;font-size:11.5px;white-space:nowrap
+}
+#chatPanel #chatNew.is-replacing{background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold)}
 .chat-conversation-list[hidden]{display:none!important}
 .chat-panel .chat-conversation-list{max-height:160px;margin-top:6px;overflow:auto}
 .chat-conversation-row .chat-conversation-rename,.chat-conversation-row .chat-conversation-delete{opacity:0}
@@ -194,9 +201,16 @@ body.workspace26.workspace-v2.ui-polish .generate-bar>#generateBtn span{opacity:
 body.workspace26.workspace-v2.ui-polish :is(.primary:not(.danger-solid),#chatSend,.generate-bar>#generateBtn):not(:disabled):hover{
   box-shadow:inset 0 0 0 2px color-mix(in srgb,currentColor 38%,transparent),var(--shadow-1)
 }
-body.workspace26.workspace-v2.ui-polish :is(.app-guide-popover,.concise-audit-popover,#galleryBrowseDialog.gallery-browse-popover,#featureHelpPopup,.chunk-suggest){
+body.workspace26.workspace-v2.ui-polish :is(.app-guide-popover,.concise-audit-popover,#galleryBrowseDialog.gallery-browse-popover,#galleryFolderMenu,#featureHelpPopup,.chunk-suggest){
   color:var(--text);background:var(--overlay);border-color:var(--line);box-shadow:var(--lift)
 }
+#galleryFolderMenu{min-width:0;width:min(226px,calc(100vw - 12px));max-height:calc(100vh - 12px);grid-template-columns:minmax(0,1fr)}
+#galleryFolderTarget,#galleryFolderNotice{padding:3px 10px;overflow-wrap:anywhere;line-height:1.45;color:var(--muted)}
+#galleryFolderNotice:empty{display:none}
+#galleryFolderNotice{color:var(--text)}
+#galleryFolderMenu #locateFolderImage:not(:disabled){font-weight:600;color:var(--gold)}
+.gallery-json-cleanup{display:flex;flex:1 0 100%;align-items:center;gap:6px;color:var(--muted)}
+.gallery-json-cleanup small{line-height:1.35}
 body.workspace26.workspace-v2.ui-polish :is(dialog,#sendFilterDialog){
   color:var(--text);background:var(--overlay);border:1px solid var(--line);border-radius:16px;
   box-shadow:var(--lift);overscroll-behavior:contain
@@ -266,7 +280,7 @@ body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar .ai-quick-row>*{min-wi
 body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar #aiQuickPreset{width:100%}
 body.workspace26.workspace-v2.ui-polish #aiQuickPresetBar #aiSkillToggle{display:flex;align-items:center;justify-content:center}
 #chatPanel .chat-conversation-toolbar{gap:4px}
-#chatPanel .chat-conversation-toolbar>:is(#chatConversationToggle,#chatRename,#chatNew,#chatNewReplaceOldToggle){
+#chatPanel .chat-conversation-toolbar>:is(#chatConversationToggle,#chatRename,#chatNewReplaceOldToggle){
   height:29px;min-height:29px;display:flex;align-items:center
 }
 #chatPanel .chat-conversation-toolbar #chatConversationToggle{background:var(--field);color:var(--text);padding-inline:7px}
@@ -339,6 +353,20 @@ body.workspace26.workspace-v2.ui-polish.concise-mode-on :is(.concise-prompt-card
   body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{column-gap:2px}
   body.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions :is(button,#v2ReplaceCleanToggle){font-size:10.5px;padding-inline:1px}
 }
+/* 完整改图：窄栏内映射和策略均可独立换行。 */
+#aiReferenceCards :is(.reference-mapping-tools,.reference-mapping,.reference-modes){
+  display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0
+}
+#aiReferenceCards :is(.reference-mapping-tools,.reference-mapping){padding:4px 7px}
+#aiReferenceCards .reference-mapping{border-top:1px solid var(--line)}
+#aiReferenceCards .reference-mapping label{flex:1 1 80px;flex-wrap:nowrap;min-width:0;padding:0;cursor:pointer}
+#aiReferenceCards .reference-mapping label span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#aiReferenceCards .reference-mapping select{background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:6px}
+#aiReferenceCards .reference-modes{flex-basis:100%;font-size:11px;color:var(--muted)}
+#aiReferenceCards .reference-modes:empty{display:none}
+#aiReferenceCards .reference-modes button.quiet{flex:auto;height:auto;padding:2px;line-height:1.25;white-space:normal}
+#aiReferenceCards [data-ref-remove]{line-height:1}
+#aiReferenceCards .reference-modes [aria-pressed=true]{background:var(--field);color:var(--gold);box-shadow:inset 0 0 0 1px currentColor}
 /* 最窄简洁栏有最近设置或图片时，给发送按钮留出一行。 */
 @container (min-width:160px) and (width < 210px){
   body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card,#aiRecentModels:not([hidden])) .v2-ai-quick-actions{
@@ -349,12 +377,18 @@ body.workspace26.workspace-v2.ui-polish.concise-mode-on :is(.concise-prompt-card
   }
 }
 /* 低高度下给常驻的模式切换留出空间，附件区单独滚动。 */
+@container (max-width:280px){
+  .workspace26.workspace-v2 .v2-ai-composer .chat-send-row{gap:4px}
+  .workspace26.workspace-v2 .v2-ai-composer .chat-send-row #chatNew{padding:0 6px;font-size:11px}
+  .workspace26.workspace-v2 .v2-ai-composer .chat-send-row #chatSend{font-size:11px;padding:3px 4px}
+}
 @media(max-height:790px){
   body.workspace26.workspace-v2.ui-polish:not(.workflow-on) #chatPanel{gap:5px}
   body.workspace26.workspace-v2.ui-polish #chatPanel .v2-ai-composer{gap:3px;padding-top:4px}
   body.workspace26.workspace-v2.ui-polish #chatPanel .v2-ai-quick-actions{row-gap:2px}
   body.workspace26.workspace-v2.ui-polish:not(.concise-mode-on) #chatPanel #chatInput{height:74px;min-height:68px}
-  body.workspace26.workspace-v2.ui-polish #chatPanel #chatSend{height:36px;min-height:36px}
+  body.workspace26.workspace-v2.ui-polish #chatPanel #chatSend{height:auto;min-height:36px}
+  body.workspace26.workspace-v2.ui-polish #chatPanel .chat-send-row #chatNew{min-height:36px}
   body.workspace26.workspace-v2.concise-mode-on:not(.workflow-on) #chatPanel{gap:4px}
   body.workspace26.workspace-v2.concise-mode-on #aiConnectCard{padding-block:3px}
   body.workspace26.workspace-v2.concise-mode-on #aiConnectCard:has(#aiRecentModels:not([hidden])){gap:3px}
@@ -363,4 +397,25 @@ body.workspace26.workspace-v2.ui-polish.concise-mode-on :is(.concise-prompt-card
   body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(#aiRecentModels:not([hidden])){--recent-row:26px}
   body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card) #aiReferenceCards{max-height:calc(24vh - 10px - var(--recent-row,0px))}
   body.workspace26.workspace-v2.concise-mode-on #chatPanel:has(.ai-image-card):has(#aiAttachments:not([hidden])) #aiReferenceCards{max-height:calc(24vh - 54px - var(--recent-row,0px))}
+}
+/* 画师串：高对比法典图鉴入口与「AI 附例图 · 开/关」快捷开关 */
+.artist-codex-btn{
+  display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:0 11px;border-radius:999px;
+  font-size:12px;font-weight:700;letter-spacing:.2px;white-space:nowrap;cursor:pointer;
+  background:#1f5f78!important;color:#ffffff!important;
+  border:1px solid #16495d!important;box-shadow:0 1px 4px rgba(22,73,93,.24);
+}
+.artist-codex-btn:hover{background:#184f65!important;box-shadow:0 2px 7px rgba(22,73,93,.34)}
+body:not(.theme-light) .artist-codex-btn{
+  background:#2b7a98!important;color:#ffffff!important;border-color:#4ba3c3!important;
+}
+body:not(.theme-light) .artist-codex-btn:hover{background:#348db0!important}
+.artist-ai-image-toggle{
+  flex:0 0 auto;min-height:28px;padding:0 9px;border-radius:999px;font-size:11.5px;white-space:nowrap;
+}
+.artist-ai-image-toggle.is-on{
+  border-color:#1f8a4c!important;background:#e6f5ec!important;color:#145c32!important;font-weight:600;
+}
+body:not(.theme-light) .artist-ai-image-toggle.is-on{
+  border-color:#34d378!important;background:rgba(34,165,89,.22)!important;color:#c2f7d7!important;
 }

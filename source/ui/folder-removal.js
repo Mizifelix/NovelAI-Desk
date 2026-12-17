@@ -7,6 +7,143 @@ function folderLabel(name,indented=false){
   const parts=name.split('/');
   return parts.length===1?name:indented?'　└ '+parts[1]:parts.join(' / ');
 }
+// A blank path opens images/. Undefined means this isn't a physical folder.
+function galleryFolderLocation(target){
+  if(target.closest('#galleryFolderBrowse,#galleryBrowseFolders,#galleryFolderContextBar,#openGalleryFolder'))return galleryFolder??'';
+  if(target.closest('#previewFolderBtn'))return selected?.folder;
+  if(target.closest('#workflowFolder'))return workflow?.folder;
+  if(target.closest('#folderManageText'))return folderManagementAction?.name??undefined;
+  if(target.closest('#removeFolderText'))return removeFolderTarget;
+  const option=target.closest('option');
+  const dropdown=target.closest('#archiveFolder,#folderMergeTarget');
+  if(dropdown&&(option||dropdown).value)return JSON.parse((option||dropdown).value)??undefined;
+  const parent=target.closest('#folderParent,#folderRenameParent');
+  if(parent)return (option||parent).value;
+  return target.closest('[data-folder-location]')?.dataset.folderLocation;
+}
+function galleryMenuImage(target){
+  if(target.matches('#mainImage,#imageStage')||target.closest('#imageEmpty'))return selected;
+  const card=target.closest('.theater-card');
+  if(card||target.id==='theaterPicture'){
+    const id=card?card.querySelector('[data-view-image]').dataset.viewImage:theater.zoom;
+    return theater.visible.find(row=>row.id===id);
+  }
+  const thumb=target.closest('.thumb-item');
+  if(thumb&&!thumb.dataset.previewImage)return galleryCards.get(thumb.querySelector('[data-image]').dataset.image).image;
+  // Use the displayed frame's ID, not the draft (preview decoding may still be pending).
+  const data=target.closest('[data-gallery-id],[data-preview-image],[data-workspace-image],[data-continuous-result-id],'+
+    'img[data-trial],img[data-thumb],[data-lineage-thumb],.lineage-picture-card,[data-lineage-image]')?.dataset;
+  if(!data)return;
+  const id=data.galleryId||data.previewImage||data.workspaceImage||data.continuousResultId||
+    data.trial||data.thumb||data.lineageThumb||data.lineageEnter||data.lineageImage;
+  if(id)return selected?.id===id?selected:galleryCards.get(id)?.image||{id};
+}
+function closeGalleryFolderMenu(){
+  const menu=$('galleryFolderMenu');
+  if(menu.matches(':popover-open'))menu.hidePopover();
+}
+function bindGalleryFolderMenu(){
+  const menu=$('galleryFolderMenu'),label=$('galleryFolderTarget'),open=$('openFolderLocation');
+  const locate=$('locateFolderImage'),notice=$('galleryFolderNotice');
+  let returnFocus,serial=0;
+  menu.addEventListener('toggle',event=>{
+    if(event.newState==='closed'&&menu.parentElement!==document.body)document.body.append(menu);
+  });
+  document.addEventListener('contextmenu',async event=>{
+    closeGalleryFolderMenu();
+    const target=event.target;
+    if(target.closest('input,textarea,[contenteditable]')||galleryDrag||theater.drag||artistGalleryDrag||previewDrag)return;
+    // An explicit folder chip wins over its surrounding image; empty grids come last.
+    let folder=galleryFolderLocation(target);
+    const image=folder===undefined?galleryMenuImage(target):null;
+    if(image)folder=image.folder;
+    else if(folder===undefined){
+      if(target.closest('#gallery'))folder=galleryFolder??'';
+      else if(target.closest('#theaterGrid'))folder=theater.kind==='folder'?theater.name:'';
+      else return;
+    }
+    event.preventDefault();
+    const ticket=++serial,id=image?.id;
+    const active=()=>ticket===serial&&menu.matches(':popover-open');
+    returnFocus=target.closest('button,select,[tabindex]')||document.activeElement;
+    // The browser panel must count the menu as inside; modal dialogs make the body inert.
+    const host=target.closest('dialog[open],#galleryBrowseDialog')||document.body;
+    host.append(menu);
+    const position=()=>{
+      menu.style.left=Math.max(6,Math.min(event.clientX,innerWidth-menu.offsetWidth-6))+'px';
+      menu.style.top=Math.max(6,Math.min(event.clientY,innerHeight-menu.offsetHeight-6))+'px';
+    };
+    const showFolder=()=>{
+      open.disabled=folder===undefined;
+      label.textContent=label.title=open.disabled?'正在读取所属文件夹…':folder?
+        (image?'所属文件夹 · ':'')+folderLabel(folder):'图库根目录 · images';
+    };
+    showFolder();
+    locate.hidden=!image;
+    locate.disabled=!id||image.missing;
+    notice.textContent=image&&locate.disabled?'原图暂不可用，可直接打开所在文件夹。':'';
+    locate.onclick=async()=>{
+      locate.disabled=true;
+      try{
+        await api.locate_image(id);
+        if(active())closeGalleryFolderMenu();
+      }catch(error){
+        if(!active())return;
+        notice.textContent=error.message;
+        position();open.focus({preventScroll:true});
+      }
+    };
+    open.onclick=async()=>{
+      closeGalleryFolderMenu();
+      try{await api.open_folder(folder);}
+      catch(error){toast(error.message,true);}
+    };
+    menu.showPopover();
+    position();
+    (locate.disabled?open:locate).focus({preventScroll:true});
+    // Results and task tabs may be outside the filtered/paged gallery.
+    if(folder===undefined){
+      try{
+        folder=await api.image_folder(id);
+        if(!active())return;
+        showFolder();
+      }catch(error){
+        if(!active())return;
+        label.textContent=label.title=error.message;
+      }
+      position();
+    }
+  });
+  document.addEventListener('click',event=>{if(!menu.contains(event.target))closeGalleryFolderMenu();},true);
+  window.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.isComposing||!menu.matches(':popover-open'))return;
+    event.preventDefault();event.stopImmediatePropagation();closeGalleryFolderMenu();
+    returnFocus.focus({preventScroll:true});
+  },true);
+  window.addEventListener('scroll',closeGalleryFolderMenu,true);
+  window.addEventListener('wheel',closeGalleryFolderMenu,{capture:true,passive:true});
+  window.addEventListener('resize',closeGalleryFolderMenu);
+  window.addEventListener('blur',closeGalleryFolderMenu);
+  document.addEventListener('close',closeGalleryFolderMenu,true);
+}
+async function cleanupImageSidecars(){
+  if(folderOperationBusy||movingImages||deletingImage)return;
+  const button=$('cleanupImageSidecars');
+  folderOperationBusy=button.disabled=true;
+  button.textContent='正在核验 PNG…';
+  try{
+    await flushPendingImageDraft();
+    const {checked,rewritten,removed,bytes_freed,skipped,errors}=await api.cleanup_redundant_image_sidecars();
+    const summary=`检查 ${checked} 张，补写 PNG ${rewritten} 张，清理 JSON ${removed} 个，释放 ${bytes_freed.toLocaleString('zh-CN')} 字节，跳过 ${skipped} 张。`;
+    button.title=summary+(errors.length?'首个原因：'+errors[0]:'');
+    toast(button.title,skipped>0);
+  }catch(error){toast('图库清理失败：'+error.message,true);}
+  finally{
+    folderOperationBusy=button.disabled=false;
+    button.textContent='清理图库多余 JSON';
+    renderGalleryNavigation();
+  }
+}
 function hierarchicalFolders(items,compare){
   const roots=items.filter(item=>!item.name.includes('/')).sort(compare);
   return roots.flatMap(root=>[root,...items.filter(item=>item.name.startsWith(root.name+'/')).sort(compare)]);
@@ -235,6 +372,7 @@ function renderMoveTargets(){
   const list=$('moveFolderMatches');list.replaceChildren();
   for(const item of matches){
     const button=document.createElement('button');button.type='button';button.className='gallery-browse-option';button.dataset.moveFolder=JSON.stringify(item.name);
+    button.dataset.folderLocation=item.name;
     const name=document.createElement('span');name.textContent=(galleryFolderPreferences.pinned.includes(item.name)?'★ ':'')+folderLabel(item.name);name.title=name.textContent;button.classList.toggle('folder-child-option',item.name.includes('/'));
     const count=document.createElement('small');count.textContent=item.count+' 张'+(item.empty?' · 空':'');
     button.append(name,count);button.onclick=()=>moveImage(item.name);list.append(button);
@@ -293,6 +431,7 @@ function renderFolderCapsules(){
   for(const name of names){
     const info=folders.find(item=>item.name===name);
     const button=document.createElement('button');button.type='button';button.className='quiet folder-capsule'+(dragging?' folder-drop-card':'');button.dataset.folder=JSON.stringify(name);
+    button.dataset.folderLocation=name;
     if(dragging){
       const title=document.createElement('span');title.className='folder-drop-name';title.textContent=(pins.includes(name)?'★ ':'📁 ')+folderLabel(name);
       const count=document.createElement('small');count.className='folder-drop-count';count.textContent=(info?info.count:0)+' 张';
@@ -351,7 +490,7 @@ function openFolderManagement(kind,name,names=[],summary=''){
   folderManagementAction={kind,name,names};
   const rename=kind==='rename',merge=kind==='merge',reclassify=kind==='reclassify';
   $('folderManageTitle').textContent=rename?'重命名文件夹':merge?'合并文件夹':reclassify?'按首角色重新整理图库':'清理空文件夹';
-  $('folderManageText').textContent=rename?'重命名“'+name+'”，同步图库和任务目录引用。':merge?'将“'+name+'”的全部图片合并到目标，成对自动编号避免覆盖，完成后删除源空目录。':reclassify?summary:'仅清理以下真正空文件夹（确认时会重新检查）：\n'+names.join('\n');
+  $('folderManageText').textContent=rename?'重命名“'+name+'”，同步图库和任务目录引用。':merge?'将“'+name+'”的全部图片合并到目标，重名时自动编号避免覆盖，完成后删除源空目录。':reclassify?summary:'仅清理以下真正空文件夹（确认时会重新检查）：\n'+names.join('\n');
   $('folderRenameRow').hidden=!rename;$('folderMergeRow').hidden=!merge;
   $('folderRenameInput').value=rename?name.split('/').at(-1):'';
   $('folderRenameParentRow').hidden=!rename;
@@ -402,6 +541,7 @@ function setFolderManagementBusy(busy){
 }
 function bindFolderManagement(){
   bindFolderHierarchy();bindArchiveFolders();
+  $('cleanupImageSidecars').onclick=cleanupImageSidecars;
   $('moveImageBtn').onclick=()=>openMoveDialog();
   $('moveBatchBtn').onclick=()=>openMoveDialog([...batchSelection]);
   $('moveDialogClose').onclick=()=>{if(!movingImages)$('moveDialog').close();};

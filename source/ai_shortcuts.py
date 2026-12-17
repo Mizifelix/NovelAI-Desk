@@ -39,6 +39,7 @@ def validate_selection(ai, value):
         raise ValueError('快捷预设模型设置无效')
     pid, model = text(value['pid'], 'AI 连接'), text(value['model'], '模型')
     from ai_model_options import validate_options
+    from ai_providers import LOCAL_CLI
     if pid == 'chatgpt':
         if not isinstance(value['profile_id'], str) or not value['profile_id']:
             raise ValueError('请选择 ChatGPT 账号')
@@ -48,7 +49,7 @@ def validate_selection(ai, value):
     else:
         if value['profile_id'] is not None:
             raise ValueError('外部 AI 连接不能附带 ChatGPT 账号')
-        if pid == 'local_codex':
+        if pid in LOCAL_CLI:
             provider = pid
         else:
             with ai.lock:

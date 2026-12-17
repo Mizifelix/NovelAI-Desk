@@ -53,8 +53,9 @@ function galleryCacheAPI(bridge){
   const firstID=new Set(['favorite','rename_image','move_image','delete_image','auto_name_image_from_prompt','image_reverse_use','generated_character_sort_result']);
   const firstIDs=new Set(['move_images','delete_images','batch_auto_name_from_prompt','batch_unify_name_images','save_image_lineage_settings','set_image_parent']);
   const secondID=new Set(['ai_name_image','ai_organize_image','ai_sort_image_by_character','save_draft']);
+  const imageTargets=new Set(['ai_apply_target','append_precise_references']);
   const folderChanges=new Set(['rename_folder','merge_folders','delete_folder','batch_rename_folder_character']);
-  const resultChanges=new Set(['generate','reverse_auto_generate','reverse_trial_generate','continuous_generate','import_images','import_bytes','image_reverse_import','artist_style_import_to_gallery','restore_image','unify_naming_from_reference','reclassify_by_first_character','apply_character_sort_groups']);
+  const resultChanges=new Set(['generate','reverse_auto_generate','reverse_trial_generate','continuous_generate','import_images','import_bytes','image_reverse_import','artist_style_import_to_gallery','restore_image','unify_naming_from_reference','reclassify_by_first_character','apply_character_sort_groups','cleanup_redundant_image_sidecars']);
   const originalLoad=bridge.load_image_draft,originalSwitch=bridge.switch_image_prompt_version;
   return new Proxy(bridge,{get(target,name){
     if(name==='activate_image_draft'&&(target.load_image_draft!==originalLoad||target.switch_image_prompt_version!==originalSwitch))return undefined;
@@ -81,9 +82,9 @@ function galleryCacheAPI(bridge){
       await flushSendFilterWrites();
       return method.apply(target,args);
     };
-    if(!firstID.has(name)&&!firstIDs.has(name)&&!secondID.has(name)&&!folderChanges.has(name)&&!resultChanges.has(name)&&name!=='ai_apply_target')return method;
+    if(!firstID.has(name)&&!firstIDs.has(name)&&!secondID.has(name)&&!folderChanges.has(name)&&!resultChanges.has(name)&&!imageTargets.has(name))return method;
     return async(...args)=>{
-      const ids=firstID.has(name)?[args[0]]:firstIDs.has(name)?args[0]:secondID.has(name)?[args[1]]:name==='ai_apply_target'?[args[0].image_id]:folderChanges.has(name)?[...galleryImageCache].filter(([,entry])=>entry.image&&(entry.image.folder===args[0]||entry.image.folder.startsWith(args[0]+'/'))).map(([id])=>id):[];
+      const ids=firstID.has(name)?[args[0]]:firstIDs.has(name)?args[0]:secondID.has(name)?[args[1]]:imageTargets.has(name)?[args[0].image_id]:folderChanges.has(name)?[...galleryImageCache].filter(([,entry])=>entry.image&&(entry.image.folder===args[0]||entry.image.folder.startsWith(args[0]+'/'))).map(([id])=>id):[];
       invalidateGalleryImages(ids);
       try{
         const result=await method.apply(target,args);
@@ -225,40 +226,53 @@ function renumberCharacterNames(characters) {
   characters.forEach((c,i)=>{if(!c.name.trim()||/^角色\s*[1-9][0-9]*$/.test(c.name))c.name='角色 '+(i+1);});
 }
 function mapOutboundCharacters(characters,owners) {
-  const sourceMatches=characters.map(c=>{
-    if(!Number.isInteger(c.id)||c.id<1||typeof c.name!=='string'||typeof c.positive!=='string'||typeof c.negative!=='string')throw new Error('人物对应不一致，未替换');
-    const placeholder=/^(?:角色|人物|Role)\s*([1-9][0-9]*)$/i.exec(c.name);
-    return owners.flatMap((owner,i)=>c.name===owner.name||(placeholder&&Number(placeholder[1])===i+1)?[i]:[]);
+  const roles=characters.map(c=>{
+    if(typeof (c.name??'')!=='string'||typeof c.positive!=='string'||typeof c.negative!=='string')
+      throw new Error('人物提示词格式无效，未替换');
+    return {...c,name:(c.name??'').trim()};
   });
-  const named=sourceMatches.flatMap((matches,pos)=>matches.length===1?[[pos,matches[0]]]:[]);
-  const compact=characters.every((c,i)=>c.id===i+1)&&named.every(([pos,index],i)=>index>=pos&&(!i||index>=named[i-1][1]))&&named.some(([pos,index])=>index>pos);
-  const lastNamed=named.length?named.at(-1)[0]:-1,used=new Set(),ids=new Set(),added=[];
-  const mapped=characters.map((c,pos)=>{
-    if(ids.has(c.id))throw new Error('人物对应重复，未替换');
-    ids.add(c.id);
-    const matches=sourceMatches[pos];
-    let index;
-    if(c.source_index!==undefined){
-      index=c.source_index;
-      // Server-normalized placeholders describe final positions; source_index still
-      // describes the original owner. Reject other contradictory source identities.
-      const finalAlias=c.id===pos+1&&/^角色\s*[1-9][0-9]*$/.test(c.name)&&Number(c.name.replace(/\D/g,''))===c.id;
-      if(index!==null&&matches.length&&!matches.includes(index)&&!finalAlias)throw new Error('人物对应不一致，未替换');
-    }else{
-      index=c.id-1;
-      if(matches.length===1&&matches[0]!==index){
-        if(!compact)throw new Error('人物对应不一致，未替换');
-        index=matches[0];
-      }else if(compact&&!matches.length&&pos>lastNamed)index=null;
-      if(index!==null&&index>=owners.length){added.push(index);index=null;}
+  const slots=roles.map(c=>c.source_index),used=new Set();
+  if(slots.some(index=>index!==undefined)){
+    // The server has already resolved aliases and renumbered final ids. Never rematch by name.
+    for(const index of slots){
+      if(index===null)continue;
+      if(!Number.isInteger(index)||index<0||index>=owners.length||used.has(index))
+        throw new Error('人物对应重复或无效，未替换');
+      used.add(index);
     }
-    if(index!==null&&(!Number.isInteger(index)||index<0||index>=owners.length||used.has(index)))throw new Error('人物对应重复或无效，未替换');
-    if(index!==null)used.add(index);
-    return {...c,source_index:index};
-  });
-  added.sort((a,b)=>a-b);
-  if(added.some((index,i)=>index!==owners.length+i))throw new Error('新增人物编号不连续，未替换');
-  return mapped.sort((a,b)=>(a.source_index??owners.length+a.id)-(b.source_index??owners.length+b.id)).map((c,i)=>({...c,id:i+1}));
+  }else{
+    // Older/raw results follow the same precedence as _reply_slots in chatgpt_client.py.
+    const ids=roles.map(c=>typeof c.id==='string'&&/^\d+$/.test(c.id.trim())?Number(c.id):c.id);
+    const zeroBased=ids.length>=owners.length&&ids.every((_,i)=>ids.includes(i));
+    const aliases=roles.map(c=>/^(?:角色|人物|Role)\s*([1-9][0-9]*)$/i.exec(c.name));
+    const matches=roles.map((c,pos)=>{
+      const id=ids[pos];
+      ids[pos]=zeroBased?id+1:Number.isInteger(id)&&id>0?id:null;
+      return owners.flatMap((owner,i)=>(aliases[pos]?Number(aliases[pos][1])===i+1:c.name&&c.name===owner.name)?[i]:[]);
+    });
+    const unique=matches.map(m=>m.length===1?m[0]:null);
+    const named=unique.flatMap((i,p)=>i!==null&&unique.indexOf(i)===unique.lastIndexOf(i)?[[p,i]]:[]);
+    const compact=ids.every((id,p)=>id===p+1)&&named.every(([p,i],n)=>i>=p&&(!n||i>=named[n-1][1]))&&named.some(([p,i])=>i>p);
+    for(const [pos,index] of named){
+      if(compact||!aliases[pos]||ids[pos]===null){slots[pos]=index;used.add(index);}
+    }
+    ids.forEach((id,pos)=>{
+      if(slots[pos]!==undefined)return;
+      if((compact&&pos>named.at(-1)[0]&&!matches[pos].length)||id>owners.length)slots[pos]=null;
+      else if(id!==null&&!used.has(id-1)){slots[pos]=id-1;used.add(id-1);}
+    });
+    matches.forEach((candidates,pos)=>{
+      if(slots[pos]!==undefined)return;
+      const free=owners.flatMap((_,i)=>used.has(i)?[]:[i]);
+      const matching=aliases[pos]?[]:free.filter(i=>candidates.includes(i));
+      const available=matching.length?matching:free;
+      slots[pos]=available.includes(pos)?pos:available[0]??null;
+      if(slots[pos]!==null)used.add(slots[pos]);
+    });
+  }
+  return roles.map((c,p)=>({...c,source_index:slots[p],name:slots[p]===null?replyCharacterName(c.name,''):c.name}))
+    .sort((a,b)=>(a.source_index??owners.length)-(b.source_index??owners.length))
+    .map((c,i)=>({...c,id:i+1}));
 }
 function restoreOutboundResult(result,current,settings=sendFilter,coreSource=current) {
   const next=clone(result);
@@ -295,7 +309,18 @@ function restoreChatReferences(result,protection,before,enabled){
     if(id){
       // Reply IDs are compacted after deletions. New targets follow the original editor slots.
       owner=original?result.characters.find(c=>c.source_index===id-1):added[id-before.characters.length-1];
-      if(!owner||slots.has(id))throw new Error('引用角色「'+ref.name+'」未能唯一对应目标角色 '+id+'，未填入');
+      if(!owner||slots.has(id)){
+        const role=ref.target_mode==='action_only'?'只换动作的引用角色':'引用角色「'+ref.name+'」';
+        throw new Error(role+'未能唯一对应目标角色 '+id+'，未填入');
+      }
+      if(ref.target_mode==='action_only'){
+        if(!original)throw new Error('只换动作必须选择已有的目标角色，未填入');
+        owner.name=original.name;
+        // In ordinary mode the editor folds the original core into the editable text.
+        owner.core=enabled?undefined:original.core;
+        slots.set(id,{owner,original,positive:[],negative:[]});
+        continue;
+      }
       if(!original)owner.name=replyCharacterName(owner.name,ref.name);
     }
     if(!slots.has(id))slots.set(id,{owner,original,positive:[],negative:[]});
@@ -481,9 +506,12 @@ function chatTargetContent(current,scene=null) {
   return JSON.stringify(Object.fromEntries(['positive','negative','core','prompt_chunks','characters','model'].map(key=>[key,current[key]])));
 }
 function captureChatTarget() {
+  if(aiAutoGenerateEnabled&&workflowActive)syncWorkflowDraft();
   const current={...clone(currentCoreReviewDraft()),advanced_prompts_enabled:advancedPromptsActive()},scene=workflowActive?clone(workflowScene()):null;
-  return {kind:scene?'workflow':draftImageId?'image':'draft',image_id:scene?null:draftImageId,
+  const target={kind:scene?'workflow':draftImageId?'image':'draft',image_id:scene?null:draftImageId,
     project_id:scene?workflow.id:null,scene_id:scene?scene.id:null,draft:current,scene};
+  if(aiAutoGenerateEnabled)aiAutoGenerationCosts.set(target,quoteAIAutoGeneration(target));
+  return target;
 }
 function localChatTarget(target) {
   if(target.kind==='workflow') {
@@ -498,8 +526,6 @@ function chatTargetMatches(target,current) {
   return chatTargetContent(current.draft,current.scene)===chatTargetContent(target.draft,target.scene);
 }
 async function applyChatTargetPlan(target,plan,request=null) {
-  const budget=await api.ai_validate_prompt_budget(plan.draft);
-  if(plan.referenced&&budget.over_limit)throw new Error(budget.message+'；引用资料未填入');
   if(request?.imageInformation)plan.image_information=true;
   // Only the short local commit is serialized; AI network requests stay independent.
   const commit=async()=>{
@@ -1020,7 +1046,8 @@ function patchGalleryCard(image,task=galleryTaskImageIds().has(image.id)){
   if(card.loaded&&card.image.thumb)image.thumb=card.image.thumb;
   card.image=image;card.task=task;
   const folderTitle='切入所属文件夹：'+(image.folder||'未分类');
-  if(jump.title!==folderTitle){
+  if(jump.dataset.folderLocation!==image.folder){
+    jump.dataset.folderLocation=image.folder;
     jump.title=folderTitle;
     jump.textContent='📁 '+folderLabel(image.folder,true).replace(/^　└ /,'');
   }
@@ -1787,6 +1814,7 @@ async function updateImagePreview() {
     }
     if(cancelled||revision!==gallerySelectionRevision||selected?.id!==id||previewMode!=='gallery'||!$('imagePreviewDialog').open||!image.isConnected)return;
     const position=previewPosition();
+    closeGalleryFolderMenu();
     image.replaceWith(next);image=next;bindPreviewImage(image);
     if(previewFit)fitImagePreview();else applyPreviewScale(previewScale,position);
   }else if(!image.dataset.galleryId||!$('imagePreviewDialog').open){
@@ -2070,12 +2098,40 @@ async function renameImage() {
     const row=images.find(im=>im.id===imageId);
     if(row){row.title=renamed.title;patchGalleryCard(row);}
     await refreshImages('view');
-    toast('图片和参数文件已同步命名');
+    toast('已更新 PNG 文件名和内嵌标题');
   } finally { renamingImage = false; $('renameImageBtn').disabled = !selected || selected.missing; }
 }
 function showImageImportProgress(index,total) {
   toast(`正在导入 ${index}/${total}`);
   clearTimeout(toastTimer);
+}
+function droppedGalleryImages(files){
+  // Only pair explicitly dropped files. Never infer a local path from an untrusted filename.
+  const key=file=>(file.webkitRelativePath||file.name).toLowerCase().replace(/\.[^.]+$/,'');
+  const images=[],pngs=new Map(),sidecars=[];
+  for(const file of files){
+    if(/\.json$/i.test(file.name)){sidecars.push(file);continue;}
+    const item={file};
+    images.push(item);
+    if(/\.png$/i.test(file.name)){
+      const name=key(file);
+      pngs.set(name,pngs.has(name)?null:item);
+    }
+  }
+  for(const json of sidecars){
+    const item=pngs.get(key(json));
+    if(!item||item.sidecar)throw new Error('「'+json.name+'」无法唯一匹配同名 PNG，请分组拖入');
+    item.sidecar=json;
+  }
+  return images;
+}
+function readDroppedFile(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result.split(',')[1]);
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }
 async function showImageImportFailure(message) {
   try { await refreshImages(); }
@@ -2138,11 +2194,17 @@ function setAccount(account) {
   $('accountBtn').classList.add('connected');
   $('freePreset').hidden = !(account.active && account.tier >= 3) || preciseReferences().some(reference=>reference.enabled);
 }
+function costDraft(job, workspace) {
+  const copy={...job};
+  if(workspace.startsWith('image:'))alignGenerationSize(copy);
+  return copy;
+}
 function costKey(job, workspace) {
-  return JSON.stringify([workspace, job.model, job.width, job.height, job.steps, preciseReferences(job).filter(ref=>ref.enabled).length]);
+  const {model,width,height,steps}=costDraft(job,workspace);
+  return JSON.stringify([workspace,canonicalImageModel(model),width,height,steps,preciseReferences(job).filter(ref=>ref.enabled).length]);
 }
 function renderCost(quote) {
-  displayedCost = quote.known ? {key:costKey(draft,editorAIWorkspace()), unit:quote.per_image, total:quote.total} : null;
+  displayedCost = quote.known ? {key:costKey(draft,editorAIWorkspace()), unit:quote.per_image, total:quote.total, count:quote.count} : null;
   $('costPanel').classList.toggle('paid', quote.known && quote.total > 0);
   if (!quote.known) {
     $('costTotal').textContent = '连接后显示预计点数';
@@ -2159,14 +2221,18 @@ function renderCost(quote) {
     ? ` · V5 额度 ${usage.percent}%${usage.purchasedPercent ? ` + ${usage.purchasedPercent}%` : ''}` : '';
   $('costBalance').textContent = `余额 ${quote.balance} → 预计剩余 ${quote.after}${quote.affordable ? '' : ' · 点数不足'}${allowance}`;
 }
+async function updateDisplayedCost(serial) {
+  const workspace=editorAIWorkspace(),job=costDraft(clone(draft),workspace);
+  const quote=await api.quote_cost(job,false);
+  if(serial===costSerial&&job.count===draft.count&&costKey(job,workspace)===costKey(draft,editorAIWorkspace()))renderCost(quote);
+}
 function scheduleCost() {
   clearTimeout(costTimer);
   if(displayedCost&&displayedCost.key!==costKey(draft,editorAIWorkspace()))displayedCost=null;
   const serial = ++costSerial;
   costTimer = setTimeout(async () => {
     try {
-      const quote = await api.quote_cost(clone(draft), false);
-      if (serial === costSerial) renderCost(quote);
+      await updateDisplayedCost(serial);
     } catch (error) {
       if (serial === costSerial) {
         displayedCost = null;
@@ -2181,9 +2247,7 @@ async function refreshBalance() {
   $('refreshBalance').disabled = true;
   try {
     setAccount(await api.account());
-    const serial = ++costSerial;
-    const quote = await api.quote_cost(clone(draft), false);
-    if (serial === costSerial) renderCost(quote);
+    await updateDisplayedCost(++costSerial);
     toast('余额已刷新');
   } catch (error) {
     accountInfo = null;
@@ -2327,10 +2391,10 @@ function generationSavedText(task) {
   return `已保存 ${task.completed} 张`+(task.balanceError?'，余额刷新失败：'+task.balanceError:'');
 }
 async function runGenerationTask(task,saveDraft) {
-  // Freeze the displayed per-image and total ceilings before any await. Retry
-  // and sequence tasks carry an explicit approval from their own confirmation.
+  // Manual generation is bound to the displayed unit AND total. AI, retries
+  // and sequences already carry their own per-image ceiling.
   const explicit = Object.hasOwn(task,'maxCost');
-  const ceiling = explicit ? task.maxCost : displayedCost?.key === costKey(task.job,task.sourceWorkspace)
+  const ceiling = explicit ? task.maxCost : displayedCost && displayedCost.key === costKey(task.job,task.sourceWorkspace)
     ? Math.min(displayedCost.unit, displayedCost.total / task.count) : 0;
   const characterSorting=Object.hasOwn(task,'characterSortOptions')?Promise.resolve(task.characterSortOptions):captureGeneratedCharacterSort();
   const job = task.job, projectId = job.workflow ? job.workflow.project_id : null;
@@ -2347,12 +2411,11 @@ async function runGenerationTask(task,saveDraft) {
       else await flushSendFilterWrites();
       const quote = await api.quote_cost({...clone(job),count:task.count}, true);
       setAccount(quote.account);
+      const withinLimit=quote.per_image<=ceiling;
+      if(!saveDraft&&(!explicit||task.autoGeneration)&&!withinLimit)task.failed.push(...task.frames.map(clone));
       if (!quote.affordable) throw new Error(`点数不足：预计 ${quote.total} 点，余额 ${quote.balance} 点`);
-      if (!(quote.per_image <= ceiling)) {
-        if(!saveDraft && !explicit)task.failed.push(...task.frames.map(clone));
-        throw new Error('生图点数超出已确认上限，请重新确认');
-      }
-      approved=quote.per_image;
+      if (!withinLimit) throw new Error('生图点数超出已确认上限，请重新确认');
+      if(!task.autoGeneration)approved=quote.per_image;
     }
     const outcomes = await Promise.allSettled(task.frames.map(async frame => {
       if (task.cancelled) return;
@@ -2771,7 +2834,11 @@ function bind() {
   $('copyAll').title=advancedPromptsActive()?'复制全部未锁定提示词与参数':'复制普通提示词与参数';
   $('copyAll').onclick=()=>copyText(formatForAI(variableDraftForCopy()));
   $('copyRecord').onclick=()=>copyText(formatForAI(composePromptCores(archivedPromptDraft(selected.snapshot))));
-  $('exportBtn').onclick=async()=>{if(await api.export_image(selected.id))toast('已导出 PNG');};
+  $('exportBtn').onclick=async()=>{
+    const id=selected.id;
+    await flushPendingImageDraft();
+    if(await api.export_image(id))toast('已导出 PNG');
+  };
   $('folderBtn').onclick=()=>api.open_folder();
   $('openGalleryFolder').onclick=()=>api.open_folder(galleryFolder);
   bindFolderRemoval();
@@ -2822,13 +2889,16 @@ function bind() {
     e.preventDefault();$('imageStage').classList.remove('dragover');
     if(galleryDrag||e.dataTransfer.types.includes(GALLERY_DRAG_MIME)){clearGalleryDrag();return;}
     if(typeof artistGalleryDrag!=='undefined'&&artistGalleryDrag){clearArtistGalleryDrag();return;}
-    const files=[...e.dataTransfer.files];
+    let files;
+    try{files=droppedGalleryImages([...e.dataTransfer.files]);}
+    catch(error){toast(error.message,true);return;}
     let last=null,count=0;
-    for(const file of files){
+    for(const {file,sidecar} of files){
       if(files.length>1)showImageImportProgress(count+1,files.length);
       try{
-        const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
-        last=await api.import_bytes(file.name,encoded);count++;
+        const encoded=await readDroppedFile(file);
+        last=sidecar?await api.import_bytes(file.name,encoded,await readDroppedFile(sidecar)):await api.import_bytes(file.name,encoded);
+        count++;
       }catch(error){
         if(files.length===1)throw error;
         return showImageImportFailure(`已导入 ${count} 张，文件「${file.name}」导入失败：${error.message}，未处理 ${files.length-count-1} 张`);
@@ -3010,15 +3080,13 @@ async function cachedPromptCounts(model,texts){
     if(!hit)missing[id]=text;
   }
   const result=Object.keys(missing).length?await api.prompt_tokens(model,missing):null;
-  let limit;
   for(const {key,ids,hit} of byText.values()){
-    const entry=hit||{count:result.counts[ids[0]],limit:result.limit};
-    limit=entry.limit;
+    const entry=hit||{count:result.counts[ids[0]]};
     for(const id of ids)counts[id]=entry.count;
     promptTokenCache.delete(key);promptTokenCache.set(key,entry);
     if(promptTokenCache.size>256)promptTokenCache.delete(promptTokenCache.keys().next().value);
   }
-  return {counts,limit};
+  return {counts};
 }
 function schedulePromptTokens() {
   if(!promptToolsReady)return;
@@ -3050,7 +3118,7 @@ async function updatePromptTokens(serial) {
 }
 function renderPromptTokenLabels() {
   if(!promptToolsReady||!promptTokenData)return;
-  const {counts,total,limit}=promptTokenData;
+  const {counts,total}=promptTokenData;
   const entries=promptEntries();
   document.querySelectorAll('.prompt-meter').forEach(meter=>{
     if(!entries.some(e=>e.field===meter.dataset.tokenField)){
@@ -3062,18 +3130,18 @@ function renderPromptTokenLabels() {
   });
   function summary(entry){
     const used=counts[entry.id],sum=total[entry.side];
-    return {used,sum,title:`本框 ${used} / ${limit}；${entry.side==='positive'?'正面':'负面'}合计 ${sum} / ${limit}。${sum>limit?`合计超出 ${sum-limit}。`:`合计剩余 ${limit-sum}。`}`};
+    return {used,sum,title:`本框 ${used} Tokens；${entry.side==='positive'?'正面':'负面'}合计 ${sum} Tokens（无预算上限）`};
   }
   for(const entry of entries){
     if(!Object.hasOwn(counts,entry.id))continue;
     const data=summary(entry);
     if(entry.field){
       const meter=document.querySelector(`[data-token-field="${entry.field}"]`);
-      meter.innerHTML=`<span>本框 ${data.used}</span> · <span class="${data.sum>limit?'over-limit':''}">合计 ${data.sum}/${limit}</span>`;meter.title=data.title;
+      meter.innerHTML=`<span>本框 ${data.used}</span> · <span>合计 ${data.sum} Tokens</span>`;meter.title=data.title;
       const mini=document.querySelector(`[data-mini-field="${entry.field}"]`);
-      mini.textContent=data.used;mini.title=data.title;mini.classList.toggle('over-limit',data.used>limit);
-      meter.classList.toggle('over-limit',data.used>limit);
-      meter.style.setProperty('--token-fill',Math.min(100,data.used/limit*100)+'%');
+      mini.textContent=data.used;mini.title=data.title;mini.classList.remove('over-limit');
+      meter.classList.remove('over-limit');
+      meter.style.setProperty('--token-fill','0%');
     }
     const nav=document.querySelector(`[data-prompt-count="${entry.id}"]`);
     if(nav)nav.textContent=(entry.readOnly?'锁定 · ':'')+data.used+' Tokens';
@@ -3082,9 +3150,9 @@ function renderPromptTokenLabels() {
     const entry=promptEntry();
     if(!Object.hasOwn(counts,entry.id))return;
     const data=summary(entry);
-    $('promptEditorTokens').innerHTML=`<span>本框 ${data.used} / ${limit}</span> · <span class="${data.sum>limit?'over-limit':''}">${entry.side==='positive'?'正面':'负面'}合计 ${data.sum} / ${limit}${data.sum>limit?' · 合计超出 '+(data.sum-limit):''}</span>`;
-    $('promptEditorTokens').title=data.title;$('promptEditorTokens').classList.toggle('over-limit',data.used>limit);
-    $('promptEditorTokenBar').max=limit;$('promptEditorTokenBar').value=Math.min(data.used,limit);
+    $('promptEditorTokens').textContent=`本框 ${data.used} · 合计 ${data.sum} Tokens`;
+    $('promptEditorTokens').title=data.title;$('promptEditorTokens').classList.remove('over-limit');
+    $('promptEditorTokenBar').max=Math.max(data.sum,data.used,1);$('promptEditorTokenBar').value=data.used;
   }
 }
 function bindPromptEditor() {
@@ -3187,6 +3255,7 @@ window.addEventListener('pywebviewready',async()=>{
   bindChatDraftInput();
   const initial=await api.bootstrap();
   DeskI18n.init(initial.ui_language,api);
+  artistAiImageEnabled=initial.artist_ai_image;
   loadAIRecentSelections(initial.ai_recent_selections);
   conciseWorkspaceLayout=initial.concise_workspace_ui;
 

@@ -7,10 +7,11 @@ import unittest
 from unittest.mock import patch
 
 from app import Api, DEFAULT
-from test_app import fixture
+from test_app import fixture, legacy_sidecar
 
 
 def legacy_trash(api, iid, tid='0123456789abcdef01234567'):
+    legacy_sidecar(api, iid)
     row = api._store.run('SELECT * FROM images WHERE id=?', (iid,))[0]
     directory = api._store.root / 'trash' / tid
     directory.mkdir()
@@ -34,15 +35,18 @@ class DeleteTests(unittest.TestCase):
         self.draft = dict(copy.deepcopy(DEFAULT), positive='permanent-delete-unique-snapshot-marker', seed=42)
         self.iid = self.api._store.archive(fixture()[0], '测试图片', self.draft, folder='角色甲')
         self.paths = self.api._store.image_paths(self.api._store.run('SELECT * FROM images WHERE id=?', (self.iid,))[0])
+        self.assertFalse(self.paths.pop('parameters.json').exists())
         self.bytes = {name:path.read_bytes() for name,path in self.paths.items()}
 
     def tearDown(self):
         self.temp.cleanup()
 
     def test_permanent_delete_removes_all_files_and_record_without_trash(self):
+        sidecar = legacy_sidecar(self.api, self.iid)
         self.api.delete_image(self.iid)
         self.assertEqual(self.api.images('',False), [])
         self.assertTrue(all(not path.exists() for path in self.paths.values()))
+        self.assertFalse(sidecar.exists())
         self.assertEqual(self.api.deleted_images(), [])
         self.assertEqual(list((self.root/'trash').iterdir()), [])
         self.assertEqual(self.api._store.run('SELECT * FROM images'), [])
@@ -78,9 +82,15 @@ class DeleteTests(unittest.TestCase):
         self.assertGreater(relabeled['version'], current['lineages']['version'])
         self.assertEqual(self.api.images('', False, lineage='@roots')[0]['lineage']['display_name'], '分支')
 
-    def test_delete_does_not_move_or_copy_files(self):
-        with patch.object(Path,'rename',side_effect=AssertionError('must not move to trash')):
+    def test_delete_only_stages_for_rollback_and_never_moves_to_trash(self):
+        rename = Path.rename
+        def check(source, dest):
+            self.assertEqual(dest.parent.parent, self.root)
+            self.assertTrue(dest.parent.name.startswith('.delete-'))
+            return rename(source, dest)
+        with patch.object(Path, 'rename', check):
             self.api.delete_image(self.iid)
+        self.assertFalse(list(self.root.glob('.delete-*')))
         self.assertEqual(self.api.deleted_images(), [])
 
     def test_other_image_and_draft_unchanged(self):
@@ -94,7 +104,6 @@ class DeleteTests(unittest.TestCase):
 
     def test_missing_original_and_sidecar_are_cleaned(self):
         self.paths['image.png'].unlink()
-        self.paths['parameters.json'].unlink()
         self.api.delete_image(self.iid)
         self.assertFalse(self.paths['thumbnail.jpg'].exists())
         self.assertEqual(self.api.deleted_images(),[])
@@ -116,6 +125,8 @@ class DeleteTests(unittest.TestCase):
         for name,path in self.paths.items(): self.assertEqual(path.read_bytes(),self.bytes[name])
 
     def test_io_failure_is_reported_and_retry_finishes_without_backup(self):
+        sidecar = legacy_sidecar(self.api, self.iid)
+        before = sidecar.read_bytes()
         unlink=Path.unlink
         def failing(path,*args,**kwargs):
             if path.suffix=='.json': raise PermissionError('fixture denied')
@@ -123,10 +134,25 @@ class DeleteTests(unittest.TestCase):
         with patch.object(Path,'unlink',failing):
             with self.assertRaisesRegex(PermissionError,'fixture denied'): self.api.delete_image(self.iid)
         self.assertEqual(len(self.api._store.run('SELECT * FROM images')),1)
-        self.assertFalse(self.paths['image.png'].exists())
+        self.assertEqual(self.paths['image.png'].read_bytes(), self.bytes['image.png'])
+        self.assertEqual(sidecar.read_bytes(), before)
         self.assertEqual(self.api.deleted_images(),[])
         self.api.delete_image(self.iid)
         self.assertTrue(all(not p.exists() for p in self.paths.values()))
+        self.assertFalse(sidecar.exists())
+
+    def test_legacy_trash_restores_png_thumbnail_and_embedded_snapshot_only(self):
+        tid = legacy_trash(self.api, self.iid)
+        directory = self.root / 'trash' / tid
+        self.assertTrue((directory / 'parameters.json').is_file())
+        self.assertEqual(self.api.restore_image(tid), self.iid)
+        self.assertFalse(directory.exists())
+        self.assertFalse(self.api.deleted_images())
+        self.assertFalse(self.paths['image.png'].with_suffix('.json').exists())
+        self.assertEqual(self.paths['thumbnail.jpg'].read_bytes(), self.bytes['thumbnail.jpg'])
+        restored = Api(self.root / 'second')
+        iid = restored._store.archive(self.paths['image.png'].read_bytes(), 'unused')
+        self.assertEqual(restored.image(iid)['snapshot'], self.draft)
 
     def test_legacy_trash_can_be_permanently_deleted(self):
         tid=legacy_trash(self.api,self.iid)
@@ -211,12 +237,13 @@ class DeleteTests(unittest.TestCase):
                     api.create_folder(folder)
                 iid = api._store.archive(fixture()[0], 'rollback', self.draft, folder=folder)
                 paths = api._store.image_paths(api._store.run('SELECT * FROM images')[0])
+                self.assertFalse(paths.pop('parameters.json').exists())
                 before = {p: p.read_bytes() for p in paths.values()}
                 if sibling:
                     api._store.archive(fixture(color='#abcdef')[0], 'keep', self.draft, folder=folder)
                 unlink = Path.unlink
                 def fail(path, *args, **kwargs):
-                    if path == paths['parameters.json']:
+                    if path == paths['thumbnail.jpg']:
                         raise PermissionError('fixture unlink denied')
                     return unlink(path, *args, **kwargs)
                 with patch.object(Path, 'unlink', fail), patch.object(Path, 'read_bytes', side_effect=AssertionError('no rollback reads')):
@@ -252,7 +279,8 @@ class DeleteTests(unittest.TestCase):
             iid = f'large-root-{index}'
             ids.append(iid)
             for name, path in store.image_paths(dict(row, id=iid, filename=iid+'.png')).items():
-                path.write_bytes(self.bytes[name])
+                if name in self.bytes:
+                    path.write_bytes(self.bytes[name])
             store.run('INSERT INTO images SELECT ?,?,title,snapshot,metadata,favorite,created FROM images WHERE id=?',
                       (iid, iid+'.png', self.iid))
         with patch.object(Path, 'read_bytes', side_effect=AssertionError('no bulk PNG reads')):
@@ -273,6 +301,7 @@ class DeleteTests(unittest.TestCase):
         self.api.create_folder('exfat-cleanup-dir')
         iid = self.api._store.archive(fixture()[0], 'exfat', self.draft, folder='exfat-cleanup-dir')
         paths = self.api._store.image_paths(self.api._store.run('SELECT * FROM images WHERE id=?', (iid,))[0])
+        self.assertFalse(paths.pop('parameters.json').exists())
         self.api._store.run("CREATE TRIGGER deny_exfat_state BEFORE INSERT ON state BEGIN SELECT RAISE(ABORT,'fixture rollback'); END")
         with patch('app.os.link', side_effect=OSError(errno.EINVAL, 'Incorrect function (exFAT)')), patch.object(Path, 'read_bytes', side_effect=AssertionError('no fallback PNG reads')):
             with self.assertRaisesRegex(Exception, 'fixture rollback'):

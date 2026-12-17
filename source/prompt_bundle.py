@@ -50,22 +50,30 @@ def reference_card(value, character_limit):
         bundle['positive'] = artist_tags(bundle['positive'], keep_artist=selection['artist'])
     if not selection['negative']:
         bundle['negative'] = ''
-    targets = value.get('targets')
+    targets = value.get('targets', [None] * len(masks))
     if not isinstance(targets, list) or len(targets) != len(masks):
         raise ValueError('引用资料的角色映射不完整')
+    modes = value.get('target_modes', [None] * len(masks))
+    if not isinstance(modes, list) or len(modes) != len(targets):
+        raise ValueError('引用资料的角色模式与映射不一致')
     used = set()
-    for index, (owner, mask, target) in enumerate(zip(bundle['characters'], masks, targets), 1):
+    for index, (owner, mask, target, mode) in enumerate(zip(bundle['characters'], masks, targets, modes), 1):
         owner['id'] = index
         for key in fields:
             if not mask[key]:
                 owner[key] = ''
+        mapped = value['purpose'] == 'full' and any(mask.values()) and target is not None
+        if 'target_modes' in value and mode not in (('action_only', 'replace') if mapped else (None,)):
+            raise ValueError('引用资料的角色模式无效')
         if not any(mask.values()):
             del owner['name']
-        elif value['purpose'] == 'full':
+        elif mapped:
             if type(target) is not int or not 1 <= target <= character_limit or target in used:
                 raise ValueError('请确认唯一的引用角色映射，不能重复或超出模型角色上限')
             used.add(target)
             owner['target_id'] = target
+            if mode is not None:
+                owner['target_mode'] = mode
     if 'current_artist' in value:
         current = value['current_artist']
         if not selection['artist'] or not isinstance(current, str) or len(current) > 4000:

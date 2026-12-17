@@ -1,7 +1,6 @@
 import copy
 from html.parser import HTMLParser
 import io
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,7 +8,7 @@ from unittest.mock import patch
 
 from PIL import Image
 from app import Api, DEFAULT, MODELS, build_request, draft_from_metadata, read_metadata
-from test_app import OfflinePromptTests, fixture
+from test_app import OfflinePromptTests, fixture, legacy_sidecar
 
 
 class SamplerParser(HTMLParser):
@@ -44,7 +43,7 @@ class SamplerImageTests(OfflinePromptTests):
         self.original=self.api.image(self.iid)
         self.path=Path(self.original['path'])
         self.png=self.path.read_bytes()
-        self.sidecar=self.path.with_suffix('.json').read_bytes()
+        self.assertFalse(self.path.with_suffix('.json').exists())
 
     def tearDown(self):
         self.temp.cleanup()
@@ -64,14 +63,18 @@ class SamplerImageTests(OfflinePromptTests):
                     self.assertEqual(parameters['noise_schedule'],schedule)
 
     def test_rename_files_and_embedded_data_without_changing_pixels(self):
+        legacy_sidecar(self.api, self.iid)
         result=self.api.rename_image(self.iid,'角色甲 正面 01')
         path=Path(result['path'])
         self.assertEqual(path.name,'角色甲 正面 01.png')
         self.assertEqual(path.parent,self.path.parent)
         self.assertFalse(self.path.exists())
         self.assertFalse(self.path.with_suffix('.json').exists())
-        self.assertEqual(json.loads(path.with_suffix('.json').read_text('utf-8'))['title'],'角色甲 正面 01')
+        self.assertFalse(path.with_suffix('.json').exists())
         meta,size,_=read_metadata(path.read_bytes())
+        self.assertEqual(meta['Title'],'角色甲 正面 01')
+        self.assertEqual(meta['Comment']['sampler'],self.draft['sampler'])
+        self.assertEqual(meta['Comment']['noise_schedule'],self.draft['noise_schedule'])
         self.assertEqual(meta['Desk']['title'],'角色甲 正面 01')
         self.assertEqual(draft_from_metadata(meta,size),self.draft)
         with Image.open(io.BytesIO(self.png)) as before,Image.open(path) as after:
@@ -95,7 +98,7 @@ class SamplerImageTests(OfflinePromptTests):
         result=self.api.rename_image(self.iid,'SAMPLE')
         names=[p.name for p in self.path.parent.iterdir()]
         self.assertIn('SAMPLE.png',names)
-        self.assertIn('SAMPLE.json',names)
+        self.assertFalse(any(name.lower().endswith('.json') for name in names))
         self.assertEqual(result['title'],'SAMPLE')
 
     def test_collision_does_not_overwrite(self):
@@ -125,10 +128,10 @@ class SamplerImageTests(OfflinePromptTests):
         self.assertEqual(self.api.image(self.iid),self.original)
         self.assertFalse((self.path.parent/'changed.png').exists())
 
-    def test_sidecar_write_error_cleans_new_files_and_preserves_original(self):
+    def test_png_write_error_cleans_new_files_and_preserves_original(self):
         original_open=Path.open
         def failing(path,*args,**kwargs):
-            if path.name=='changed.json': raise PermissionError('fixture denied')
+            if path.name=='changed.png': raise PermissionError('fixture denied')
             return original_open(path,*args,**kwargs)
         with patch.object(Path,'open',failing):
             with self.assertRaisesRegex(PermissionError,'fixture denied'): self.api.rename_image(self.iid,'changed')
@@ -136,15 +139,15 @@ class SamplerImageTests(OfflinePromptTests):
         self.assertEqual(self.api.image(self.iid),self.original)
 
     def test_source_unlink_error_rolls_back_files_and_record(self):
+        sidecar=legacy_sidecar(self.api, self.iid).read_bytes()
         original_unlink=Path.unlink
-        sidecar=self.path.with_suffix('.json').resolve()
         def failing(path,*args,**kwargs):
-            if path==sidecar: raise PermissionError('fixture denied')
+            if path==self.path.with_suffix('.json'): raise PermissionError('fixture denied')
             return original_unlink(path,*args,**kwargs)
         with patch.object(Path,'unlink',failing):
             with self.assertRaisesRegex(PermissionError,'fixture denied'): self.api.rename_image(self.iid,'changed')
         self.assertEqual(self.path.read_bytes(),self.png)
-        self.assertEqual(self.path.with_suffix('.json').read_bytes(),self.sidecar)
+        self.assertEqual(self.path.with_suffix('.json').read_bytes(),sidecar)
         self.assertEqual(self.api.image(self.iid),self.original)
         self.assertFalse((self.path.parent/'changed.png').exists())
 

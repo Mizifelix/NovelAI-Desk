@@ -46,7 +46,8 @@ body.workspace26.workspace-v2.concise-mode-on{--concise-surface:#181715}
 .workspace26.workspace-v2 .v2-workspace-select{background:transparent;color:var(--text)}
 .workspace26.workspace-v2 .v2-workspace-select:hover,.workspace26.workspace-v2 .v2-workspace-close:not(:disabled):hover{background:#34312c}
 .workspace26.workspace-v2 .v2-workspace-close{color:var(--muted)}
-.workspace26.workspace-v2 .v2-workspace-busy{background:#85b9a1;box-shadow:0 0 0 3px #85b9a115}
+.workspace26.workspace-v2 .v2-workspace-busy,.workspace26.workspace-v2 .v2-workspace-busy[data-task-phase="waiting"]{background:#96948f;box-shadow:0 0 0 3px #96948f26}
+.workspace26.workspace-v2 .v2-workspace-busy[data-task-phase="generating"]{background:#34d378;box-shadow:0 0 0 3px #34d37830}
 .workspace26.workspace-v2 .v2-workspace-context{background:#27251f;color:#d5cbb7;border-color:#4b4438}
 .workspace26.workspace-v2 .v2-workspace-context:disabled{color:var(--muted)}
 .workspace26.workspace-v2 .panel,.workspace26.workspace-v2 .left-sidebar,.workspace26.workspace-v2 .viewer{background:var(--panel);border-color:var(--line);border-radius:8px;box-shadow:none}

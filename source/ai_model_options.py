@@ -1,7 +1,12 @@
 """Model-declared request options; unspecified options stay API defaults."""
+import re
 from urllib.parse import urlsplit
 
 DEFAULT = {'mode': 'default', 'effort': 'default', 'speed': 'default'}
+GEMINI_HOST = 'generativelanguage.googleapis.com'
+_NON_CHAT_MODEL = re.compile(
+    r'(?:^|[-_.])(?:embeddings?|aqa|imagen|veo|lyria|tts|audio|chirp|learnlm|speech|live)(?:[-_.]|$)')
+GEMINI_GENERATION = re.compile(r'gemini-(2\.5|[34])(?:\.\d+)?(?:-|$)')
 EFFORTS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')
 CLAUDE_ALWAYS_THINKS = ('claude-opus-5-5', 'claude-fable-5', 'claude-fable-5-1',
                         'claude-fable-5-2', 'claude-mythos-5', 'claude-mythos-5-1',
@@ -10,10 +15,16 @@ CLAUDE_ADAPTIVE_ONLY = (*CLAUDE_ALWAYS_THINKS[:-1], 'claude-opus-5', 'claude-opu
                        'claude-opus-4-7', 'claude-sonnet-5', 'claude-sonnet-5-5', 'claude-haiku-5-5')
 
 
+def is_gemini_api(profile):
+    return profile['provider'] == 'gemini' or urlsplit(profile['base_url']).hostname == GEMINI_HOST
+
+
 def resolve_auto_profile(profile, metadata):
     """Resolve only automatic connections, using API declarations rather than names."""
     if profile['provider'] != 'responses':
         return profile
+    if is_gemini_api(profile):
+        return {**profile, 'provider': 'gemini'}
     endpoints = metadata.get('supported_endpoint_types')
     if endpoints is None:
         endpoints = metadata.get('endpoint_types')
@@ -60,6 +71,15 @@ def _claude_family(model, names):
     return any(model == name or model.startswith(name + '-20') for name in names)
 
 
+def gemini_non_chat(model):
+    return bool(_NON_CHAT_MODEL.search(model.rsplit('/', 1)[-1].lower()))
+
+
+def is_gemini_model(model):
+    # A relay can namespace the ID (e.g. google/gemini-3-pro). Keep the wire ID intact.
+    return model.rsplit('/', 1)[-1].lower().startswith('gemini-') and not gemini_non_chat(model)
+
+
 def external_capabilities(profile, model, metadata):
     metadata = metadata or {}
     try:
@@ -68,10 +88,17 @@ def external_capabilities(profile, model, metadata):
         pass  # UI remains usable; sending validates the protocol declaration.
     provider = profile['provider']
     result = {'modes': ['default'], 'efforts': ['default'], 'speeds': ['default']}
-    if provider in ('responses', 'compatible'):
+    if provider in ('responses', 'compatible', 'gemini'):
         levels = metadata.get('supported_reasoning_levels')
         if levels is None:
-            levels = [{'effort': level} for level in (metadata.get('effort') or {}).get('supported_levels', [])]
+            levels = (metadata.get('effort') or {}).get('supported_levels')
+        if levels is None:
+            levels = []
+            if ((provider == 'gemini' and not gemini_non_chat(model))
+                    or (provider == 'compatible' and is_gemini_model(model))):
+                name = model.rsplit('/', 1)[-1].lower()
+                if GEMINI_GENERATION.match(name) or 'thinking' in name:
+                    levels = ['low', 'medium', 'high']
         return openai_capabilities({
             'supported_reasoning_levels': levels,
             'supported_reasoning_modes': metadata.get('supported_reasoning_modes', []),

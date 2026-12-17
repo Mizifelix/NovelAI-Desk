@@ -437,7 +437,7 @@ async function bindImageNaming(){
   scope.onchange=saveBatchPref;countInput.onchange=saveBatchPref;
   await bindCharacterSorting();syncImageNamingUI();
   imageNamingState=await api.ai_workspace_state('image-naming');
-  if(!Object.keys(imageNamingState.profiles).length&&currentAI()!=='local_codex'){imageNamingState.active=currentAI();}
+  if(!Object.keys(imageNamingState.profiles).length&&!localAIProfiles[currentAI()]){imageNamingState.active=currentAI();}
   $('imageAINameProvider').value=imageNamingState.active;
   if(!$('imageAINameProvider').value){imageNamingError='命名连接已移除，请重新选择';syncImageNamingUI();return;}
   await changeImageNamingProvider();

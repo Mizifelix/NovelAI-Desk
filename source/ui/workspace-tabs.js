@@ -82,8 +82,9 @@ function renderV2WorkspaceContext() {
 function refreshV2WorkspaceTabs(deletedIds=[]) {
   for(const id of deletedIds)v2WorkspaceDeletedImages.add(id);
   if(!v2WorkspaceBound)return;
-  const busy=galleryTaskImageIds();
-  for(const id of v2WorkspaceDeletedImages)busy.delete(id);
+  const phases=galleryTaskImagePhases();
+  for(const id of v2WorkspaceDeletedImages)phases.delete(id);
+  const busy=new Set(phases.keys());
   for(const id of v2WorkspaceImages.keys())if(!busy.has(id))v2WorkspaceImages.delete(id);
   for(const id of busy)rememberV2WorkspaceImage(id,v2WorkspaceTitle(id));
   const current=editorAIWorkspace(),changed=current!==v2WorkspaceTracked;
@@ -93,11 +94,13 @@ function refreshV2WorkspaceTabs(deletedIds=[]) {
   }
   for(const [id,image] of v2WorkspaceImages){
     image.title=v2WorkspaceTitle(id);
-    const node=v2WorkspaceNodes.get(id)||createV2WorkspaceTab(id),active=!workflowActive&&draftImageId===id,running=busy.has(id);
+    const node=v2WorkspaceNodes.get(id)||createV2WorkspaceTab(id),active=!workflowActive&&draftImageId===id,phase=phases.get(id)||'',running=!!phase;
     if(node.label.textContent!==image.title)node.label.textContent=image.title;
     node.row.classList.toggle('active',active);node.row.classList.toggle('busy',running);
+    node.row.dataset.taskPhase=phase;
+    node.dot.dataset.taskPhase=phase;
     node.tab.setAttribute('aria-selected',String(active));node.tab.tabIndex=active?0:-1;
-    node.tab.title=image.title+(running?' · 后台任务进行中':'');
+    node.tab.title=image.title+(phase==='generating'?' · 跑图中':phase==='waiting'?' · 等待回复':'');
     node.dot.hidden=!running;node.close.hidden=true;node.close.disabled=running;
     node.close.title=running?'后台任务进行中，完成后可关闭标签':'关闭标签，不删除图片';
     node.close.setAttribute('aria-label','关闭 '+image.title+' 的工作区标签');

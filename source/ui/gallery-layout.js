@@ -6,7 +6,7 @@ function renderGalleryNavigation(){
   for(const [kind,id,value] of [['character','galleryCharacterBrowse',galleryCharacter],['folder','galleryFolderBrowse',galleryFolder]]){
     const button=$(id),type=kind==='character'?'角色':'文件夹',name=galleryFilterLabel(kind,value);
     button.lastElementChild.textContent=value===null?type:name;
-    button.title=type+'：'+name+(kind==='folder'?' · 点击浏览，拖入图片选择移动目标':' · 按已保存角色名和归档记录筛选');
+    button.title=type+'：'+name+(kind==='folder'?' · 点击浏览，右键打开所在文件夹，拖入图片选择移动目标':' · 按已保存角色名和归档记录筛选');
     button.setAttribute('aria-label',type+'：'+name);
     button.setAttribute('aria-pressed',String(value!==null));
   }
@@ -40,6 +40,7 @@ function renderGalleryBrowseList(){
   $('galleryBrowseManage').setAttribute('aria-pressed',String(managing));
   $('galleryFolderTools').hidden=!managing;
   $('galleryFolderSort').value=galleryFolderPreferences.sort;
+  $('cleanupImageSidecars').disabled=folderOperationBusy;
   $('cleanupFoldersBtn').disabled=folderOperationBusy||!folders.some(item=>item.empty);
   $('cleanupFoldersBtn').hidden=!folders.some(item=>item.empty);
   $('galleryBrowseList').classList.toggle('folder-management-list',managing);
@@ -53,8 +54,12 @@ function renderGalleryBrowseList(){
     if(kind==='folder'&&galleryFolderPreferences.pinned.includes(item.name))name.textContent='★ '+name.textContent;
     button.append(name,count);button.onclick=event=>chooseGalleryFilter(kind,item.name,event.detail===0).catch(error=>toast(error.message,true));
     if(managing&&item.name!==null){
-      const row=document.createElement('div');row.className='folder-management-row';row.append(button,folderRowActions(item));list.append(row);
-    }else list.append(button);
+      const row=document.createElement('div');row.className='folder-management-row';row.dataset.folderLocation=item.name;
+      row.append(button,folderRowActions(item));list.append(row);
+    }else{
+      if(kind==='folder')button.dataset.folderLocation=item.name??'';
+      list.append(button);
+    }
   }
   if(!options.length){const empty=document.createElement('p');empty.className='empty-small';empty.textContent=kind==='character'?'没有匹配的已保存角色名，可切换文件夹查找':'没有匹配的文件夹';list.append(empty);}
 }
@@ -97,6 +102,7 @@ function closeGalleryBrowse(restoreFocus=false){
   galleryBrowseTrigger=null;
 }
 function bindGalleryNavigation(){
+  bindGalleryFolderMenu();
   const panel=$('galleryBrowseDialog');
   // Preserve the old internal open/close interface without modal/top-layer behavior.
   Object.defineProperty(panel,'open',{get:()=>!panel.hidden,configurable:true});panel.close=closeGalleryBrowse;

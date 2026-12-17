@@ -64,11 +64,15 @@ const DeskI18n = (() => {
   }
   function translate(raw) {
     if (language === 'zh-CN' || !/[\u3400-\u9fff]/.test(raw)) return raw;
-    const key = raw.trim();
+    const original = raw.trim();
+    // A bilingual Antigravity effort label is one unit, even in a longer model summary.
+    const key = /^(?:思考 |(?:跟随 AI 助手 · |本轮已锁定：|逐张用 )?本机 Antigravity · )/.test(original)
+      ? original.replace(/(?:低 · Low|中 · Medium|高 · High|超高 · Extra|最高 · Max)(?= · | 写提示词，|$)/g, format)
+      : original;
     let text = format(key);
     if (text === key && key.includes('\n')) text = key.split('\n').map(translate).join('\n');
     if (text === key && key.includes(' · ')) text = key.split(' · ').map(translate).join(' · ');
-    return text === key ? raw : raw.replace(key, () => text);
+    return text === original ? raw : raw.replace(original, () => text);
   }
 
   function source(node, attr, value) {

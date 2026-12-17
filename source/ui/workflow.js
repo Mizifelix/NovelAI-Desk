@@ -81,6 +81,7 @@ async function refreshWorkflowPreviews(local=false) {
   if(local){
     // A scene switch needs only the current image and the preceding thumbnail.
     $('previousImage').hidden=true;$('previousImageBtn').disabled=true;$('finishScene').disabled=true;
+    delete $('previousImageBtn').dataset.galleryId;
     $('previousEmpty').hidden=false;$('previousEmpty').textContent=previous?.image_id?'正在读取上一镜…':previous?'上一镜尚未选图':'这是第一镜';
     const id=current.image_id,prev=previous?.image_id;
     const thumb=galleryCards.get(prev)?.image.thumb||lineageThumbCache.get(prev);
@@ -100,8 +101,13 @@ async function refreshWorkflowPreviews(local=false) {
   const preview = previous && workflowPreviews[previous.id];
   const visible = preview && preview.thumb && !preview.missing;
   $('previousImage').hidden = !visible;
-  if (visible) $('previousImage').src = preview.thumb;
-  else $('previousImage').removeAttribute('src');
+  if (visible) {
+    $('previousImageBtn').dataset.galleryId=preview.id;
+    $('previousImage').src = preview.thumb;
+  } else {
+    delete $('previousImageBtn').dataset.galleryId;
+    $('previousImage').removeAttribute('src');
+  }
   $('previousEmpty').hidden = !!visible;
   $('previousEmpty').textContent = !previous ? '这是第一镜' : (preview.id ? '图片已删除或原图缺失' : '上一镜尚未选图');
   $('previousImageBtn').disabled = !visible;
