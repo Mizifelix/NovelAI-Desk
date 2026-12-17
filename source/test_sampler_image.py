@@ -139,10 +139,12 @@ class SamplerImageTests(OfflinePromptTests):
         self.assertEqual(self.api.image(self.iid),self.original)
 
     def test_source_unlink_error_rolls_back_files_and_record(self):
-        sidecar=legacy_sidecar(self.api, self.iid).read_bytes()
+        # The runner's TEMP may use an 8.3 alias. Match the resolved file we created.
+        sidecar_path=legacy_sidecar(self.api, self.iid)
+        sidecar=sidecar_path.read_bytes()
         original_unlink=Path.unlink
         def failing(path,*args,**kwargs):
-            if path==self.path.with_suffix('.json'): raise PermissionError('fixture denied')
+            if path==sidecar_path: raise PermissionError('fixture denied')
             return original_unlink(path,*args,**kwargs)
         with patch.object(Path,'unlink',failing):
             with self.assertRaisesRegex(PermissionError,'fixture denied'): self.api.rename_image(self.iid,'changed')
