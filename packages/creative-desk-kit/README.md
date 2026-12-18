@@ -75,6 +75,6 @@ The demo model is fictional. Pass a dictionary or the JSON output of a compatibl
 
 Adapted by the maintainer from [NovelAI Desk at fb352a5](https://github.com/Mizifelix/NovelAI-Desk/tree/fb352a5cd4a0ec5d6b74f40ecd42895405f94422/source): prompt bundles and filtering, the image reader, and model capability selection. The package does not import the desktop application.
 
-[MIT](LICENSE) applies only to `packages/creative-desk-kit/`. Commercial reuse is permitted with the copyright and license notices intact. The [NovelAI Desk application](../../LICENSE.md) remains noncommercial. Third-party software and user media are not covered. This package is not an official SDK.
+This package and the [NovelAI Desk application](../../LICENSE.md) both use the [MIT License](LICENSE). Commercial reuse is permitted with the copyright and permission notices intact. Third-party software and user media are not covered. This package is not an official SDK.
 
 [Contributing & tests](CONTRIBUTING.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)

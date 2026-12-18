@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
 
-Windows 10 / 11 x64　|　[Noncommercial license](LICENSE.md)　|　[Checks](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
+Windows 10 / 11 x64　|　[MIT License](LICENSE.md)　|　[Checks](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
 
 Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
 
@@ -38,7 +38,7 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 Install the [Python utilities](packages/creative-desk-kit/README.md) from this repository to parse weighted prompts, read PNG/WebP metadata or check Codex model capabilities without installing the desktop app.
 
-Only the [Python utilities directory](packages/creative-desk-kit/LICENSE) uses the MIT license. The desktop app, UI and workflows remain under [PolyForm Noncommercial 1.0.0](LICENSE.md). Commercial use of the desktop app is not permitted. [Contribute](CONTRIBUTING.md) · [Build](#build)
+The desktop app, UI, workflows and Python utilities are all available under the [MIT License](LICENSE.md). [Contribute](CONTRIBUTING.md) · [Build](#build)
 
 <details>
 <summary><strong>Detailed workflows and controls</strong></summary>
@@ -195,7 +195,7 @@ Click the main image to enlarge it and click again to return. Double-click toggl
 - **Novel-to-image generation:** split prose into 1–50 queued scenes; continuous generation supports 2–50 images. Drag artist cards/reference images into the gallery, with improved QuickTag/community imports.
 - **End-to-end outbound filtering:** scene and character prompts, cores, history, continuous generation and final HTTP checks; optional independent AI review and failure analysis preserve local originals and NovelAI drawing prompts.
 
-See the [release notes](docs/RELEASE_NOTES.md). Noncommercial licensing, the separate public data directory, on-demand tokenizers and user-configured model instructions remain unchanged. No private accounts, keys, images or conversations are included. Earlier baseline descriptions below are retained; this section takes precedence where behavior has changed.
+See the [release notes](docs/RELEASE_NOTES.md). The separate public data directory, on-demand tokenizers and user-configured model instructions remain unchanged. No private accounts, keys, images or conversations are included. Earlier baseline descriptions below are retained; this section takes precedence where behavior has changed.
 
 ## 2.0.29 update
 
@@ -214,6 +214,8 @@ py -3.12 -m venv .venv
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md) permits noncommercial use, modification and distribution. Commercial use is not permitted. Preserve the license and copyright notice when distributing.
+The [MIT License](LICENSE.md) covers all first-party code and documentation in this repository. Commercial use, modification and redistribution are permitted. Include the copyright and permission notices in all copies or substantial portions of the software.
+
+Third-party components retain their own licenses. For earlier releases, see the `LICENSE.md` included in each archive.
 
 [Copyright](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Data and privacy](docs/PRIVACY.md)

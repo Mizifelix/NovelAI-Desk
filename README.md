@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md)
 
-Windows 10 / 11 x64　|　[非商业许可](LICENSE.md)　|　[自动检查](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
+Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
 
 在同一个窗口里查看图片、改提示词、排分镜和整理图库。每张图保留自己的原稿、AI 编辑版和对话，切换图片不打断已提交的任务。
 
@@ -38,7 +38,7 @@ Windows 10 / 11 x64　|　[非商业许可](LICENSE.md)　|　[自动检查](htt
 
 [Python 组件](packages/creative-desk-kit/README.zh-CN.md) 随本仓库一起维护。只需解析加权提示词、读取 PNG/WebP 元数据或检查 Codex 模型能力时，可以单独安装组件，无需安装桌面程序。
 
-只有 [Python 组件目录](packages/creative-desk-kit/LICENSE) 采用 MIT 许可。桌面程序、界面及工作流仍受 [PolyForm Noncommercial 1.0.0](LICENSE.md) 约束，不允许商用。[参与贡献](CONTRIBUTING.md) · [构建说明](#源码运行与构建)
+桌面程序、界面、工作流和 Python 组件均按 [MIT 许可证](LICENSE.md) 开源。[参与贡献](CONTRIBUTING.md) · [构建说明](#源码运行与构建)
 
 <details>
 <summary><strong>功能详解与操作入口</strong></summary>
@@ -263,7 +263,7 @@ NovelAI 生图账号和助手 API 分别说明。反推研究增加操作引导�
 - **小说生图与素材联动**：正文拆成 1～50 镜排队生成，连续出图支持 2～50 张；画师串与例图拖入图库，补齐法典与社区绘集导入。
 - **全链路发送过滤**：覆盖正负面、所有角色、核心、历史、连续出图和 HTTP 发送前复检；独立可选 AI 深度审查与失败分析，保持本地原稿和 NovelAI 生图提示词不变。
 
-完整更新见[发布说明](docs/RELEASE_NOTES.md)。沿用非商业许可、独立公开版数据目录、按需词表下载和用户自配模型指令；不附带私人数据。以下保留既有功能基线及历史说明，发生冲突时以当前版本为准。
+完整更新见[发布说明](docs/RELEASE_NOTES.md)。沿用独立公开版数据目录、按需词表下载和用户自配模型指令；不附带私人数据。以下保留既有功能基线及历史说明，发生冲突时以当前版本为准。
 
 </details>
 
@@ -288,6 +288,8 @@ py -3.12 -m venv .venv
 
 ## 许可
 
-源码采用 [PolyForm Noncommercial 1.0.0](LICENSE.md)：允许非商业使用、修改与分发，禁止商业用途。分发时保留许可证及版权声明。
+本仓库的自有代码和文档采用 [MIT 许可证](LICENSE.md)，允许商用、修改和再分发。软件的所有副本或实质性部分均须保留版权声明和许可声明。
+
+第三方组件保留各自的许可。历史发行包的许可请查看包内的 `LICENSE.md`。
 
 [版权声明](COPYRIGHT.md) · [第三方许可](THIRD_PARTY_NOTICES.md)

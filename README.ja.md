@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [English](README.en.md) · **日本語**
 
-Windows 10 / 11 x64　|　[非商用ライセンス](LICENSE.md)　|　[自動チェック](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
+Windows 10 / 11 x64　|　[MIT ライセンス](LICENSE.md)　|　[自動チェック](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
 
 画像を見ながらプロンプトを調整し、絵コンテを組み、生成した画像を整理できる Windows アプリです。元のプロンプト、AI 編集版、会話は画像ごとに保存されます。別の画像を開いても、送信済みのタスクはそのまま進みます。
 
@@ -257,10 +257,12 @@ py -3.12 -m venv .venv
 
 実行ファイルは `source/dist/NovelAI Desk.exe` に、ZIP と `SHA256SUMS.txt` は `releases/` に出力されます。トークン計算用の語彙ファイルは初回使用時にダウンロードされ、キャッシュされます。
 
-同じリポジトリにある [Python コンポーネント](packages/creative-desk-kit/README.ja.md)のディレクトリに限り、[MIT ライセンス](packages/creative-desk-kit/LICENSE)が適用されます。アプリ本体は非商用です。
+同じリポジトリの [Python コンポーネント](packages/creative-desk-kit/README.ja.md) は、デスクトップアプリとは別にインストールできます。
 
 ## ライセンス
 
-NovelAI Desk 本体、ユーザーインターフェース、ワークフローには [PolyForm Noncommercial 1.0.0](LICENSE.md) が適用されます。非商用の範囲で使用、変更、再配布できます。商用利用は認められません。再配布時はライセンスと著作権表示を保持してください。
+NovelAI Desk 本体、UI、ワークフロー、Python コンポーネントを含む本プロジェクト独自のコードとドキュメントは、[MIT ライセンス](LICENSE.md) で公開しています。商用利用、改変、再配布が可能です。ソフトウェアのすべての複製または重要な部分には、著作権表示と許諾文を含めてください。
+
+第三者のコンポーネントにはそれぞれのライセンスが適用されます。過去のリリースについては、各配布ファイルに同梱の `LICENSE.md` をご確認ください。
 
 [著作権表示](COPYRIGHT.md) · [サードパーティーライセンス](THIRD_PARTY_NOTICES.md) · [データとプライバシー](docs/PRIVACY.md)

@@ -1,6 +1,6 @@
 # Third-party notices
 
-NovelAI Desk 自有源码采用 PolyForm Noncommercial 1.0.0；下列第三方组件保留各自许可证。
+NovelAI Desk 自有代码和文档采用 [MIT 许可证](LICENSE.md)；下列第三方组件保留各自许可证。
 
 本目录收录本次 Windows 构建环境中直接依赖、主要运行依赖与构建工具的随包许可文本。构建工具不一定随应用运行。
 

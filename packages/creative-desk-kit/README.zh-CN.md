@@ -75,6 +75,6 @@ assert args[-1] == "-"
 
 由维护者从 [NovelAI Desk 公开版 fb352a5](https://github.com/Mizifelix/NovelAI-Desk/tree/fb352a5cd4a0ec5d6b74f40ecd42895405f94422/source) 的提示词结构与过滤、图片读取和模型能力选择逻辑提取改编。安装时不引入桌面程序。
 
-[MIT](LICENSE) 只适用于 `packages/creative-desk-kit/` 子目录，保留版权和许可声明即可商用。[NovelAI Desk 主程序](../../LICENSE.md) 仍限非商业使用。第三方软件与用户素材不在本许可范围内。本工具包并非官方 SDK。
+本工具包和 [NovelAI Desk 主程序](../../LICENSE.md) 均采用 [MIT 许可证](LICENSE)，保留版权和许可声明即可商用。第三方软件与用户素材不在本许可范围内。本工具包并非官方 SDK。
 
 [参与贡献与测试](CONTRIBUTING.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)

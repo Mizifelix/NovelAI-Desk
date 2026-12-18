@@ -2,10 +2,12 @@
 
 [中文 README](README.md) · [English README](README.en.md) · [日本語 README](README.ja.md) · [Issues](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
-## 代码与许可 / Code and licenses
+## 代码与许可 / Code and license
 
-- **桌面端 / Desktop** — 界面、工作区、队列、图库和服务接入在这里反馈。桌面程序源码公开，仅限非商业使用。 / Use the main issue tracker for the UI, workspaces, queues, gallery and connected services. Its source is available under [PolyForm Noncommercial 1.0.0](LICENSE.md).
-- **Python 组件 / Python utilities** — [开发与测试 / Development and tests](packages/creative-desk-kit/CONTRIBUTING.md) · [MIT](packages/creative-desk-kit/LICENSE)。组件与桌面程序共用此仓库和问题区。未经授权不得把桌面程序源码移入 MIT 目录。 / Both use this repository and issue tracker. Do not move desktop code into the MIT directory without separate authorization.
+桌面端和 Python 组件均采用 [MIT 许可证](LICENSE.md)。 / The desktop app and Python utilities are both licensed under [MIT](LICENSE.md).
+
+- **桌面端 / Desktop** — 界面、工作区、队列、图库和服务接入在这里反馈。 / Use the main issue tracker for the UI, workspaces, queues, gallery and connected services.
+- **Python 组件 / Python utilities** — [开发与测试 / Development and tests](packages/creative-desk-kit/CONTRIBUTING.md) · [MIT](packages/creative-desk-kit/LICENSE)。组件与桌面程序共用此仓库和问题区。 / Both use this repository and issue tracker.
 
 ## 反馈 / Reports
 

@@ -75,6 +75,6 @@ assert args[-1] == "-"
 
 メンテナーが [NovelAI Desk 公開版 fb352a5](https://github.com/Mizifelix/NovelAI-Desk/tree/fb352a5cd4a0ec5d6b74f40ecd42895405f94422/source) のプロンプト構造とフィルター、画像の読み取り、モデルの機能選択をもとに作成しました。デスクトップアプリには依存しません。
 
-[MIT ライセンス](LICENSE) は `packages/creative-desk-kit/` 内にのみ適用されます。著作権表示とライセンス文を保持すれば商用利用も可能です。[NovelAI Desk 本体](../../LICENSE.md) は引き続き非商用に限られます。第三者のソフトウェアや利用者の素材は対象外です。このパッケージは公式 SDK ではありません。
+このパッケージと [NovelAI Desk 本体](../../LICENSE.md) はいずれも [MIT ライセンス](LICENSE) で公開しています。著作権表示と許諾文を保持すれば商用利用も可能です。第三者のソフトウェアや利用者の素材は対象外です。このパッケージは公式 SDK ではありません。
 
 [開発への参加とテスト](CONTRIBUTING.md) · [問題を報告する](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
