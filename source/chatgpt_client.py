@@ -464,12 +464,15 @@ class ChatGPTClient:
             audit['payload_sha256'] = hashlib.sha256(request.data).hexdigest()
             emit('outbound', {**audit, 'stage': 'prepared'})
         try:
-            with open_response(request, timeout=180 if token else 45) as response:
+            # Socket inactivity, not a total deadline on a progressing response.
+            timeout = 180 if token and payload is not None else 45
+            with open_response(request, timeout=timeout) as response:
                 if audit is not None:
                     emit('outbound', {**audit, 'stage': 'response_received'})
                 yield response
         except urllib.error.HTTPError as error:
-            body = error.read(16384).decode('utf-8', errors='replace')
+            with error:
+                body = error.read(16384).decode('utf-8', errors='replace')
             try:
                 detail = json.loads(body)
             except json.JSONDecodeError:
@@ -531,6 +534,9 @@ class ChatGPTClient:
             state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
             result = {}
             class Callback(BaseHTTPRequestHandler):
+                # server.timeout bounds accept(), not an already accepted idle socket.
+                timeout = 2
+
                 def log_message(self, *args):
                     pass  # OAuth codes must never enter request logs.
 

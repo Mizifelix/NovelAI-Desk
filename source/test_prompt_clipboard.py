@@ -1,6 +1,6 @@
 import ctypes
 from pathlib import Path
-import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -9,7 +9,7 @@ from app import Api
 
 class ClipboardTests(unittest.TestCase):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory()
+        self.temp=TemporaryLibrary()
         self.api=Api(Path(self.temp.name))
         self.user=MagicMock()
         self.kernel=MagicMock()

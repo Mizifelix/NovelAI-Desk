@@ -1,4 +1,4 @@
-import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +11,7 @@ from test_app import OfflinePromptTests, check_ui
 
 class AISkillTests(OfflinePromptTests):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TemporaryLibrary()
         self.root = Path(self.temp.name)
         self.api = Api(self.root)
 

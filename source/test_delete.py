@@ -1,7 +1,7 @@
 import copy
 import json
 from pathlib import Path
-import tempfile
+from test_storage_support import TemporaryLibrary
 import time
 import unittest
 from unittest.mock import patch
@@ -28,7 +28,7 @@ def legacy_trash(api, iid, tid='0123456789abcdef01234567'):
 
 class DeleteTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TemporaryLibrary()
         self.root = Path(self.temp.name)
         self.api = Api(self.root)
         self.api.create_folder('角色甲')
@@ -210,7 +210,7 @@ class DeleteTests(unittest.TestCase):
     def test_cleanup_enabled_never_reads_image_bytes_in_fast_or_cleanup_paths(self):
         import os
         for folder, sibling in [('', False), ('角色甲', True), ('角色甲', False)]:
-            with self.subTest(folder=folder, sibling=sibling), tempfile.TemporaryDirectory() as root:
+            with self.subTest(folder=folder, sibling=sibling), TemporaryLibrary() as root:
                 api = Api(root)
                 if folder:
                     api.create_folder(folder)
@@ -231,7 +231,7 @@ class DeleteTests(unittest.TestCase):
 
     def test_cleanup_enabled_unlink_failure_restores_root_sibling_and_last_image(self):
         for folder, sibling in [('', False), ('角色甲', True), ('角色甲', False)]:
-            with self.subTest(folder=folder, sibling=sibling), tempfile.TemporaryDirectory() as root:
+            with self.subTest(folder=folder, sibling=sibling), TemporaryLibrary() as root:
                 api = Api(root)
                 if folder:
                     api.create_folder(folder)

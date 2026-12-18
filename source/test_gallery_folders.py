@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 from unittest.mock import patch
 
@@ -15,7 +15,7 @@ from gallery_folders import archive_destination
 
 class FolderTests(OfflinePromptTests):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TemporaryLibrary()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.api = Api(self.root)
@@ -665,7 +665,7 @@ if __name__ == '__main__':
 
 class AutoCleanupTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = TemporaryLibrary()
         self.addCleanup(self.tmp.cleanup)
         self.api = Api(self.tmp.name)
         self.store = self.api._store
@@ -777,7 +777,7 @@ class AutoCleanupTests(unittest.TestCase):
 
 class FirstCharacterReclassifyTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = TemporaryLibrary()
         self.addCleanup(self.tmp.cleanup)
         self.api = Api(self.tmp.name)
         self.store = self.api._store
@@ -832,7 +832,7 @@ class FirstCharacterReclassifyTests(unittest.TestCase):
 
 class BatchRenameFolderCharacterTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = TemporaryLibrary()
         self.addCleanup(self.tmp.cleanup)
         self.api = Api(self.tmp.name)
         self.store = self.api._store

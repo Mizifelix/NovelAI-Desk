@@ -20,7 +20,8 @@ function concisePromptStatus(request){
   if(state.status==='incomplete')return '未完成';
   if(state.status==='empty')return '空回复';
   if(request.error||state.status==='error')return '失败';
-  if(request.applied||state.status==='applied')return '已填入中间';
+  if(request.applied||state.status==='applied')return '已填入';
+  if(state.status==='not_applied')return '已返回 · 未填入';
   if(AI_LIVE_STATES.has(state.status))return '等待回复';
   return '已返回 · 待填入';
 }

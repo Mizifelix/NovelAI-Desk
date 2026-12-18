@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
@@ -92,6 +92,18 @@ def linked_draft_fixture(api, data):
 
 
 class EditorInteractionTests(unittest.TestCase):
+    def test_offline_dispatch_and_draft_queue(self):
+        with TemporaryLibrary() as directory:
+            for name in ('test_ai_dispatch.js', 'test_draft_queue.js'):
+                script = Path(__file__).resolve().with_name(name)
+                for flag in ('--check', '--unhandled-rejections=strict'):
+                    with self.subTest(script=name, flag=flag):
+                        result = subprocess.run(['node', flag, str(script)], cwd=directory,
+                                                capture_output=True, text=True, encoding='utf-8', timeout=15)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        if flag != '--check':
+                            self.assertIn(': OK', result.stdout)
+
     def test_ai_auto_generation_freezes_target_price_and_retries_only_after_confirmation(self):
         check_ui(self, """
   const quotes=[],sent=[],noop=()=>{};
@@ -317,7 +329,7 @@ class OfflinePromptTests(unittest.TestCase):
 
 class AppTests(OfflinePromptTests):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory()
+        self.temp=TemporaryLibrary()
         self.root=Path(self.temp.name)
         self.api=Api(self.root)
         self.data,self.comment=fixture()
@@ -351,7 +363,7 @@ class AppTests(OfflinePromptTests):
         context = dict(frame_context(DEFAULT, True), story=None)
         self.assertEqual(api.ai_chat_mode(), 'prompt')
         self.assertEqual(api.bootstrap()['ai_chat_mode'], 'prompt')
-        self.assertEqual(api.bootstrap()['version'], '2.0.118-public.1')
+        self.assertEqual(api.bootstrap()['version'], '2.0.119-public.1')
         self.assertEqual(api.set_ai_chat_mode('pure_chat'), 'pure_chat')
         for invalid in (True, 0, None, 'pure', 'prompt ', [], {}):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, '对话模式'):
@@ -1319,6 +1331,32 @@ class AppTests(OfflinePromptTests):
         self.assertEqual(version['trials'], [trial])
         self.assertFalse(version['auto']['reviews'])
 
+    def test_failed_exit_save_keeps_queue_open_and_allows_retry(self):
+        from unittest.mock import MagicMock
+        from app import main
+
+        webview = MagicMock()
+        window = webview.create_window.return_value
+        window.evaluate_js.side_effect = [False, True]
+        closing = window.events.closing
+        with (patch.dict('sys.modules', webview=webview),
+              patch('sys.argv', ['app.py', '--data-dir', str(self.root)]),
+              patch('app._start_ui_server', return_value=(MagicMock(), 'offline')),
+              patch('app.threading.Thread') as thread):
+            main()
+            api = webview.create_window.call_args.kwargs['js_api']
+            request_close = closing.__iadd__.call_args.args[0]
+            self.assertFalse(request_close())
+            thread.call_args.kwargs['target']()
+            window.destroy.assert_not_called()
+            self.assertFalse(api._research_closing)
+            self.assertFalse(api._generation_queue.closed)
+            self.assertFalse(request_close())
+            self.assertEqual(thread.call_count, 2)
+            thread.call_args.kwargs['target']()
+            window.destroy.assert_called_once()
+            self.assertIsNone(api._store._conn)
+
     def test_close_waits_for_codex_first_draft_cleanup_before_destroy(self):
         from threading import Event
         from unittest.mock import MagicMock
@@ -1741,22 +1779,21 @@ class AppTests(OfflinePromptTests):
 
     def test_save_draft_one_transaction_per_document_and_no_duplicate_keys(self):
         import sqlite3
-        connect = sqlite3.connect
         statements = []
-
-        def traced(path):
-            connection = connect(path)
-            connection.set_trace_callback(statements.append)
-            return connection
 
         iid = self.api._store.archive(self.data, 'A')
         for image_id in (None, iid):
             draft = self.api.activate_image_draft(iid) if image_id else copy.deepcopy(DEFAULT)
             draft['positive'] = 'edited'
             statements.clear()
-            with patch('app.sqlite3.connect', side_effect=traced) as connections:
-                result = self.api.save_draft(draft, image_id)
-            self.assertEqual(connections.call_count, 1)
+            conn = self.api._store._conn
+            conn.set_trace_callback(statements.append)
+            try:
+                with patch('app.sqlite3.connect', wraps=sqlite3.connect) as connections:
+                    result = self.api.save_draft(draft, image_id)
+                connections.assert_not_called()
+            finally:
+                conn.set_trace_callback(None)
             self.assertEqual(statements.count('BEGIN'), 1)
             self.assertEqual(statements.count('COMMIT'), 1)
             writes = [sql.split("'")[1] for sql in statements if sql.startswith('INSERT INTO state')]
@@ -1817,7 +1854,7 @@ class AppTests(OfflinePromptTests):
         for i in range(10):
             with patch('app.sqlite3.connect', wraps=connect) as connections:
                 current=self.api.activate_image_draft(iid)
-            self.assertEqual(connections.call_count, 1)
+            connections.assert_not_called()
             self.assertEqual(current['positive'], self.comment['prompt'])
             self.assertEqual(current['prompt_version'], 'original')
             self.assertEqual(current['prompt_revision'], ai['prompt_revision'])
@@ -2004,7 +2041,7 @@ class AppTests(OfflinePromptTests):
     def test_delete_prunes_only_target_filters_for_single_and_batch(self):
         from send_filter_settings import validate_workspace_send_filter
         for batch in (False, True):
-            with self.subTest(batch=batch), tempfile.TemporaryDirectory() as root:
+            with self.subTest(batch=batch), TemporaryLibrary() as root:
                 api = Api(root)
                 ids = [api._store.archive(fixture(color=color)[0], str(i))
                        for i, color in enumerate(('#123456', '#234567', '#345678'))]
@@ -2022,7 +2059,7 @@ class AppTests(OfflinePromptTests):
     def test_delete_io_errors_rollback_filter_state_and_allow_retry(self):
         from send_filter_settings import validate_workspace_send_filter, load_workspace_send_filters
         for batch, cleanup in ((False, False), (True, False), (False, True), (True, True)):
-            with self.subTest(batch=batch, cleanup=cleanup), tempfile.TemporaryDirectory() as root:
+            with self.subTest(batch=batch, cleanup=cleanup), TemporaryLibrary() as root:
                 api = Api(root)
                 ids = [api._store.archive(fixture(color=color)[0], str(i)) for i, color in enumerate(('#123456', '#234567'))]
                 rule = dict(validate_workspace_send_filter(None), scene_positive='keep on error')

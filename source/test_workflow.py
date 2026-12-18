@@ -2,7 +2,7 @@ import copy
 import io
 import json
 from pathlib import Path
-import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -14,7 +14,7 @@ from test_cost import ACCOUNT
 
 class WorkflowTests(OfflinePromptTests):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TemporaryLibrary()
         self.api = Api(self.temp.name)
         token = patch.object(self.api, '_token', return_value='offline-fixture')
         token.start(); self.addCleanup(token.stop)

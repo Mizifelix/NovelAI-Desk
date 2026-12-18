@@ -1,6 +1,6 @@
 import copy
 import json
-import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +11,7 @@ from ai_runtime import AIReplyError
 
 class AIReviewTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = TemporaryLibrary()
         self.addCleanup(self.tmp.cleanup)
         self.api = Api(self.tmp.name)
         self.config = {**copy.deepcopy(review.DEFAULTS), 'enabled': True, 'pid': 'other-api', 'model': 'fixture-model'}

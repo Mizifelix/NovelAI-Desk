@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import base64
+from collections import OrderedDict
 import copy
-from contextlib import closing, contextmanager, ExitStack
+from contextlib import closing, contextmanager, ExitStack, nullcontext
 import ctypes
 from ctypes import wintypes
+import errno
 import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +27,7 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+import weakref
 import zipfile
 
 from PIL import Image, ExifTags
@@ -38,7 +42,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.118-public.1'
+VERSION = '2.0.119-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -378,13 +382,38 @@ def estimate_cost(draft, account):
             'account': account}
 
 
+def _png_io(operation, *args):
+    # Windows Explorer and virus scanners can briefly deny opens / replacement.
+    for delay in (0.01, 0.02, 0.04):
+        try:
+            return operation(*args)
+        except OSError as exc:
+            if (not isinstance(exc, PermissionError) and exc.errno not in (errno.EBUSY, errno.EAGAIN)
+                    and getattr(exc, 'winerror', None) not in (32, 33)):
+                raise
+            time.sleep(delay)
+    return operation(*args)
+
+
+def _copy_state(value):
+    """Isolate JSON containers; even very large image strings stay shared."""
+    if isinstance(value, dict):
+        return {k if isinstance(k, str) else dumps(k): _copy_state(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_copy_state(v) for v in value]
+    return value
+
+
 class _DraftTransaction:
     """Share the branch store interface, coalescing state keys until validation succeeds."""
-    def __init__(self, conn):
+    def __init__(self, conn, *, defer=False):
         self.conn = conn
         conn.row_factory = sqlite3.Row
-        conn.execute('BEGIN')
+        if not defer:
+            conn.execute('BEGIN')
         self.pending = {}
+        self.reads = {}
+        self.revisions = []
 
     def run(self, sql, args=()):
         return self.conn.execute(sql, args).fetchall()
@@ -393,12 +422,15 @@ class _DraftTransaction:
         if key in self.pending:
             return self.pending[key]
         row = self.conn.execute('SELECT value FROM state WHERE key=?', (key,)).fetchone()
+        self.reads[key] = row[0] if row else None
         return _restore_image_draft(key, json.loads(row[0]) if row else default)
 
     def put(self, key, value):
         self.pending[key] = value
 
     def flush(self):
+        if self.revisions:
+            self.conn.executemany('INSERT INTO revisions (label,payload,created) VALUES (?,?,?)', self.revisions)
         dirty = []
         for key, value in self.pending.items():
             changed = self.conn.execute(
@@ -411,6 +443,8 @@ class _DraftTransaction:
 
 
 class Store:
+    _open = weakref.WeakSet()
+
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -419,6 +453,10 @@ class Store:
         (self.root / 'trash').mkdir(exist_ok=True)
         self.db = self.root / 'library.sqlite3'
         self.lock = threading.RLock()
+        self._conn = None
+        self._cache = OrderedDict()
+        self._cache_size = 0
+        self._prune_after = 0
         self._naming_lock = threading.Lock()
         self._naming_index = None
         self._lineage_index = None
@@ -429,7 +467,7 @@ class Store:
         self.run('CREATE TABLE IF NOT EXISTS deleted_images (id TEXT PRIMARY KEY, record TEXT NOT NULL, deleted REAL NOT NULL)')
         # Image writes also happen on dedicated transaction connections. Keep cache
         # versions in those same transactions so a rollback never publishes a change.
-        with closing(sqlite3.connect(self.db)) as conn:
+        with self.lock, self._connection() as conn:
             conn.executescript("""
                 CREATE INDEX IF NOT EXISTS gallery_recent ON images(created DESC,id);
                 CREATE INDEX IF NOT EXISTS gallery_filename ON images(filename COLLATE NOCASE);
@@ -458,6 +496,74 @@ class Store:
                 END;
             """)
 
+    def _connection(self):
+        # The caller holds lock for the entire operation, not just connect().
+        if self._conn is None:
+            conn = sqlite3.connect(self.db, check_same_thread=False, timeout=10)
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.execute('PRAGMA busy_timeout=10000')
+                try:
+                    mode = conn.execute('PRAGMA journal_mode=WAL').fetchone()[0]
+                except sqlite3.OperationalError as exc:
+                    if getattr(exc, 'sqlite_errorcode', None) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                        raise
+                    mode = None
+                if mode != 'wal':
+                    mode = conn.execute('PRAGMA journal_mode=TRUNCATE').fetchone()[0]
+                    if mode != 'truncate':
+                        raise sqlite3.OperationalError('无法启用 WAL 或 TRUNCATE 日志')
+                conn.execute('PRAGMA synchronous=NORMAL')
+                conn.execute('PRAGMA temp_store=MEMORY')
+                conn.execute('PRAGMA cache_size=-65536')
+                self._data_version = conn.execute('PRAGMA data_version').fetchone()[0]
+                self._changes = conn.total_changes
+            except BaseException:
+                conn.close()
+                raise
+            self._conn = conn
+            self._open.add(self)
+        return self._conn
+
+    def close(self):
+        with self.lock:
+            conn = self._conn
+            if conn is None:
+                return
+            try:
+                conn.execute('PRAGMA wal_checkpoint(PASSIVE)').fetchall()
+            finally:
+                conn.close()
+                self._conn = None
+                self._cache.clear()
+                self._cache_size = 0
+                self._open.discard(self)
+
+    def __del__(self):
+        if getattr(self, '_conn', None) is not None:
+            self.close()
+
+    def _check_cache(self, conn):
+        # data_version covers commits on other connections (including imports,
+        # moves and deletes). total_changes covers untracked SQL on this one.
+        version = conn.execute('PRAGMA data_version').fetchone()[0]
+        if version != self._data_version or conn.total_changes != self._changes:
+            self._cache.clear()
+            self._cache_size = 0
+            self._data_version = version
+            self._changes = conn.total_changes
+
+    def _forget(self, key):
+        if key in self._cache:
+            self._cache_size -= self._cache.pop(key)[1]
+
+    def _remember(self, key, value, size):
+        self._forget(key)
+        self._cache[key] = value, size
+        self._cache_size += size
+        while len(self._cache) > 256 or self._cache_size > 96 * 1024 ** 2:
+            self._cache_size -= self._cache.popitem(last=False)[1][1]
+
     def gallery_versions(self):
         return self.run("""SELECT gallery,folders,characters,lineage,naming,sorts,
                            EXISTS(SELECT 1 FROM state WHERE key='gallery_order_v1') AS custom_order
@@ -471,30 +577,69 @@ class Store:
 
     def run(self, sql, args=()):
         with self.lock:
-            conn = sqlite3.connect(self.db)
-            conn.row_factory = sqlite3.Row
-            with conn:
-                rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
-            conn.close()
-            return rows
+            conn = self._connection()
+            # A nested call must not commit its caller's transaction.
+            with nullcontext() if conn.in_transaction else conn:
+                return [dict(r) for r in conn.execute(sql, args)]
 
     def get(self, key, default):
-        rows = self.run('SELECT value FROM state WHERE key=?', (key,))
-        return _restore_image_draft(key, json.loads(rows[0]['value']) if rows else copy.deepcopy(default))
+        encoded = None
+        with self.lock:
+            conn = self._connection()
+            self._check_cache(conn)
+            if not conn.in_transaction and key in self._cache:
+                self._cache.move_to_end(key)
+                value = self._cache[key][0]
+            else:
+                rows = self.run('SELECT value FROM state WHERE key=?', (key,))
+                if not rows:
+                    return _restore_image_draft(key, copy.deepcopy(default))
+                encoded = rows[0]['value']
+                stamp = self._data_version, conn.total_changes
+        if encoded is not None:
+            # Do not hold the connection while parsing a legacy multi-MiB row.
+            # A racing write can supersede this snapshot but not be cached over.
+            value = json.loads(encoded)
+            with self.lock:
+                if self._conn is conn and not conn.in_transaction and (self._data_version, conn.total_changes) == stamp:
+                    self._remember(key, value, len(encoded))
+        return _restore_image_draft(key, _copy_state(value))
 
     def put(self, key, value):
-        with self.lock, closing(sqlite3.connect(self.db)) as conn, conn:
-            conn.execute('INSERT OR REPLACE INTO state VALUES (?,?)', (key, dumps(value)))
-            if key.startswith('image_draft:'):
-                conn.execute('UPDATE gallery_versions SET naming=naming+1')
-            elif key in ('image_lineage_v1', 'image_lineage_labels_v1'):
-                conn.execute('UPDATE gallery_versions SET gallery=gallery+1, lineage=lineage+1')
-            elif key.startswith('image_character_sort:'):
-                conn.execute('UPDATE gallery_versions SET gallery=gallery+1, characters=characters+1, sorts=sorts+1')
-            elif key.startswith('ai_request_status:') and (value is None or value.get('operation') == 'character_sort'):
-                conn.execute('UPDATE gallery_versions SET gallery=gallery+1, sorts=sorts+1')
-            elif key in ('gallery_order_v1', 'continuous_source_runs_v1'):
-                conn.execute('UPDATE gallery_versions SET gallery=gallery+1')
+        snapshot = _copy_state(value)
+        encoded = dumps(snapshot)
+        with self.lock:
+            conn = self._connection()
+            self._check_cache(conn)
+            nested = conn.in_transaction
+            with nullcontext() if nested else conn:
+                conn.execute('INSERT OR REPLACE INTO state VALUES (?,?)', (key, encoded))
+                self._update_versions(conn, key, snapshot)
+                expired = ()
+                if key.startswith('ai_request_status:'):
+                    from ai_runtime import COMPLETED, prune_request_status
+                    if snapshot is None or snapshot.get('status') in COMPLETED:
+                        if not self._prune_after:
+                            expired = prune_request_status(conn)
+                        self._prune_after = (self._prune_after - 1) % 32
+            if not nested:
+                self._changes = conn.total_changes
+                self._remember(key, snapshot, len(encoded))
+            for old_key in expired:
+                self._forget(old_key)
+
+    @staticmethod
+    def _update_versions(conn, key, value):
+        if key.startswith('image_draft:'):
+            conn.execute('UPDATE gallery_versions SET naming=naming+1')
+        elif key in ('image_lineage_v1', 'image_lineage_labels_v1'):
+            conn.execute('UPDATE gallery_versions SET gallery=gallery+1, lineage=lineage+1')
+        elif key.startswith('image_character_sort:'):
+            conn.execute('UPDATE gallery_versions SET gallery=gallery+1, characters=characters+1, sorts=sorts+1')
+        elif key.startswith('ai_request_status:') and (value is None or value.get('operation') == 'character_sort'):
+            conn.execute('UPDATE gallery_versions SET gallery=gallery+1, sorts=sorts+1')
+        elif key in ('gallery_order_v1', 'continuous_source_runs_v1'):
+            conn.execute('UPDATE gallery_versions SET gallery=gallery+1')
 
     def folder_path(self, name):
         from image_naming import validate_folder_name
@@ -544,55 +689,123 @@ class Store:
             yield undo
             undo.pop_all()
 
+    @staticmethod
+    def _png_row(conn, iid):
+        from image_naming import NAMING_SQL
+        cursor = conn.execute(NAMING_SQL + ' WHERE i.id=?', (iid,))
+        cursor.row_factory = sqlite3.Row
+        return cursor.fetchone()
+
+    def _flush_draft(self, tx):
+        self._check_cache(tx.conn)
+        dirty = tx.flush()
+        for key in tx.pending:
+            self._forget(key)
+        self._changes = tx.conn.total_changes
+        return dirty
+
     @contextmanager
     def draft_transaction(self):
-        with self.lock, self.png_changes() as undo, closing(sqlite3.connect(self.db)) as conn, conn:
-            tx = _DraftTransaction(conn)
+        # No open SQLite transaction while packing/staging PNGs. Capture the
+        # exact branch inputs first, then compare again in the commit transaction.
+        with self.lock, self.png_changes() as undo, self._connection() as conn:
+            tx = _DraftTransaction(conn, defer=True)
             yield tx
-            for iid in tx.flush():
-                self.sync_png(conn, undo, iid, editing=True)
+            originals = {}
+            for key, value in tx.pending.items():
+                if key.startswith('image_draft:'):
+                    iid = key.partition(':')[2]
+                    row = self._png_row(conn, iid)
+                    if row and row['draft'] != dumps(value):
+                        originals[iid] = row
+            if not originals or conn.in_transaction:
+                # Also support callers doing direct SQL: never unlock mid-write.
+                if not conn.in_transaction:
+                    conn.execute('BEGIN')
+                for iid in self._flush_draft(tx):
+                    self.sync_png(conn, undo, iid, editing=True)
+                return
+
+        with ExitStack() as staging:
+            prepared = {}
+            for iid, row in originals.items():
+                projected = dict(row, draft=dumps(tx.pending['image_draft:' + iid]))
+                version_key = 'image_prompt_versions:' + iid
+                if version_key in tx.pending:
+                    projected['versions'] = dumps(tx.pending[version_key])
+                prepared[iid] = self._prepare_png(staging, projected, editing=True)
+            with self.lock, self.png_changes() as undo, self._connection() as conn:
+                conn.execute('BEGIN')
+                for iid, row in originals.items():
+                    if self._png_row(conn, iid) != row:
+                        raise ValueError('图片或编辑分支已变化，未覆盖')
+                for key, expected in tx.reads.items():
+                    row = conn.execute('SELECT value FROM state WHERE key=?', (key,)).fetchone()
+                    if (row[0] if row else None) != expected:
+                        if key == 'draft_image_id' and key not in tx.pending:
+                            # Background apply follows its image, not the current tab.
+                            active = json.loads(row[0]) if row else None
+                            tx.pending.pop('draft', None)
+                            if active in originals:
+                                tx.put('draft', tx.pending['image_draft:' + active])
+                        else:
+                            raise ValueError('画稿已变化，未覆盖')
+                tx.conn = conn
+                for iid in self._flush_draft(tx):
+                    prepared[iid](conn, undo)
 
     def sync_png(self, conn, undo, iid, *, paths=None, snapshot=None, editing=False):
         """Project this transaction's exact branch and ancestry onto the original pixels."""
-        from image_naming import file_versions, NAMING_SQL
-        cursor = conn.execute(NAMING_SQL + ' WHERE i.id=?', (iid,))
-        cursor.row_factory = sqlite3.Row
-        row = cursor.fetchone()
+        with ExitStack() as staging:
+            commit = self._prepare_png(staging, self._png_row(conn, iid), paths, snapshot, editing)
+            return commit(conn, undo)
+
+    def _prepare_png(self, staging, row, paths=None, snapshot=None, editing=False):
+        from image_naming import file_versions
         if paths is None:
             paths = self.image_paths(row)
         path, sidecar = paths['image.png'], paths['parameters.json']
         # Missing cards deliberately remain editable from SQLite until the file returns.
         if editing and not path.exists():
-            return
-        versions = file_versions(paths)
-        data = path.read_bytes()
+            return lambda conn, undo: (False, 0)
+        versions = _png_io(file_versions, paths)
+        data = _png_io(path.read_bytes)
         desk = _png_record(row)
         raw = None
         if versions[1] is not None:
-            raw = sidecar.read_bytes()
+            raw = _png_io(sidecar.read_bytes)
             _validate_legacy(data, raw, desk)
         if snapshot is not None:
             desk['snapshot'].update(snapshot)
-        if (raw is not None or snapshot is not None) and (
-                desk['snapshot'] != json.loads(row['snapshot']) or desk['metadata'] != json.loads(row['metadata'])):
-            conn.execute('UPDATE images SET snapshot=?,metadata=? WHERE id=?',
-                         (dumps(desk['snapshot']), dumps(desk['metadata']), iid))
+        update = (raw is not None or snapshot is not None) and (
+            desk['snapshot'] != json.loads(row['snapshot']) or desk['metadata'] != json.loads(row['metadata']))
         encoded = _encode_record(data, desk)
         if encoded != data:
-            with gallery_png.staged(path, encoded) as temp:
-                gallery_png.check_png(temp.read_bytes(), desk, DEFAULT, original=data)
-                if file_versions(paths) != versions:
-                    raise ValueError('图片或旧 JSON 已变化，未覆盖')
-                os.replace(temp, path)
-                undo.callback(gallery_png.restore_bytes, path, data)
-        if raw is not None:
-            saved = path.read_bytes()
-            if saved != encoded or sidecar.read_bytes() != raw:
-                raise ValueError('图片或旧 JSON 已变化，未清理')
-            gallery_png.check_png(saved, desk, DEFAULT, original=data)
-            sidecar.unlink()
-            undo.callback(gallery_png.create_file, sidecar, raw)
-        return encoded != data, len(raw) if raw is not None else 0
+            temp = _png_io(lambda: staging.enter_context(gallery_png.staged(path, encoded)))
+            gallery_png.check_png(_png_io(temp.read_bytes), desk, DEFAULT, original=data)
+
+        def replace():
+            if file_versions(paths) != versions:
+                raise ValueError('图片或旧 JSON 已变化，未覆盖')
+            os.replace(temp, path)
+
+        def commit(conn, undo):
+            if update:
+                conn.execute('UPDATE images SET snapshot=?,metadata=? WHERE id=?',
+                             (dumps(desk['snapshot']), dumps(desk['metadata']), row['id']))
+            if encoded != data:
+                _png_io(replace)
+                undo.callback(_png_io, gallery_png.restore_bytes, path, data)
+            if raw is not None:
+                saved = _png_io(path.read_bytes)
+                if saved != encoded or _png_io(sidecar.read_bytes) != raw:
+                    raise ValueError('图片或旧 JSON 已变化，未清理')
+                gallery_png.check_png(saved, desk, DEFAULT, original=data)
+                _png_io(sidecar.unlink)
+                undo.callback(_png_io, gallery_png.create_file, sidecar, raw)
+            return encoded != data, len(raw) if raw is not None else 0
+
+        return commit
 
     def cleanup_redundant_image_sidecars(self):
         result = dict(checked=0, rewritten=0, removed=0, bytes_freed=0, skipped=0, errors=[], ids=[])
@@ -680,7 +893,6 @@ class Store:
         if (not title or len(title) > 120 or title.endswith(('.', ' '))
                 or re.search(r'[<>:"/\\|?*\x00-\x1f]', title) or RESERVED_FOLDER.fullmatch(title)):
             raise ValueError('名称限 1–120 字，不能含路径符号、保留名称或末尾空格和句点')
-        from contextlib import nullcontext
         from gallery_folders import ensure_target_folder, removed_category
         from image_naming import StaleNamingInput, file_versions, draft_role_edits, naming_rows
         with self.lock:
@@ -1162,6 +1374,12 @@ class Store:
 WORKFLOW_PARAMETERS = tuple(key for key in DEFAULT if key not in ('title', 'positive', 'negative', 'characters'))
 
 
+@atexit.register
+def _close_stores():
+    for store in list(Store._open):
+        store.close()
+
+
 def workflow_scene(draft, title):
     draft = copy.deepcopy(draft)
     draft.setdefault('precise_references', [])
@@ -1375,6 +1593,9 @@ class Api:
         self._research_jobs = {}
         self._research_closing = False
         self._agy_requests = {}
+
+    def close(self):
+        self._store.close()
 
     def bootstrap(self):
         with self._store.lock, closing(sqlite3.connect(self._store.db)) as conn, conn:
@@ -1615,9 +1836,11 @@ class Api:
         if item is None:
             raise ValueError('快捷预设不存在')
         selection = validate_selection(self._ai, item['selection'])
+        state = self._ai.workspace_state(workspace_id, inherit_preset=False)
         with self._ai.lock:
-            state = self._ai.workspace_state(workspace_id, inherit_preset=False)
             with self._chatgpt.lock, self._store.lock:
+                import chat_sessions
+                state = self._store.get(chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id), state)
                 current = next((x for x in read(self._store)['presets'] if x['id'] == iid), None)
                 if current != item:
                     raise ValueError('预设已修改或删除，请重新选择')
@@ -1741,11 +1964,11 @@ class Api:
             raise ValueError('自动生图状态无效')
         if (task_id is not None and (type(task_id) is not int or task_id < 1)) or type(completed) is not int or completed < 0:
             raise ValueError('自动生图任务编号或数量无效')
-        with self._ai.lock:
+        with self._store.lock:
             current = self._ai.request_status(pid, request_id, workspace_id)
             if current is None or current['workspace_id'] != workspace_id or current['operation'] not in ('prompt', 'pure_chat', 'paste', 'filter'):
                 raise ValueError('自动生图对应的 AI 任务不存在')
-            self._store.put('ai_generation_status:'+pid+':'+request_id,
+            self._ai.set_generation_status(pid, request_id,
                             {'status': status, 'message': message, 'task_id': task_id,
                              'completed': completed, 'updated': time.time()})
             return self._ai.request_status(pid, request_id, workspace_id)
@@ -1825,7 +2048,8 @@ class Api:
                     raise ValueError('当前参考图文件缺失，请重新选择图片')
                 if path.stat().st_size > MAX_BYTES:
                     raise ValueError('当前参考图超过 20 MB，请缩小后作为附件添加')
-                reference = decode_attachment(path.name, path.read_bytes())
+                pixels = path.read_bytes()
+            reference = decode_attachment(path.name, pixels)
             reference.update(id='current-image:' + current_image_id, name='当前图片：' + row['title'])
             attachments.append(_clean_image(reference) if pure_chat else reference)
             context['reference_image'] = {'id': current_image_id, 'name': row['title']}
@@ -2639,23 +2863,26 @@ class Api:
             return {key: scene.get(key) for key in ('basis', 'positive', 'negative', 'actions', 'locked')} | {'model': scene['parameters']['model']}
         return {key: draft.get(key) for key in ('positive', 'negative', 'core', 'prompt_chunks', 'characters', 'model')}
 
-    def ai_apply_target(self, target, plan):
+    def ai_apply_target(self, target, plan, return_draft=False):
         from prompt_core import validate_core_change
         if not isinstance(target, dict) or target.get('kind') not in ('image', 'draft', 'workflow'):
             raise ValueError('AI 填入目标无效')
-        with self._store.lock:
-            if target['kind'] == 'image':
-                from image_prompt_versions import apply, current as current_image
+        if target['kind'] == 'image':
+            from image_prompt_versions import apply, current as current_image
+            iid = target['image_id']
+            with self._store.draft_transaction() as store:
                 if plan.get('image_information') and 'prompt_version' in target['draft']:
-                    if not self._store.run('SELECT id FROM images WHERE id=?', (target['image_id'],)):
+                    if not store.run('SELECT id FROM images WHERE id=?', (iid,)):
                         return False
-                    if current_image(self._store, target['image_id'])['prompt_version'] != target['draft']['prompt_version']:
+                    if current_image(store, iid)['prompt_version'] != target['draft']['prompt_version']:
                         return False
-                with self._store.draft_transaction() as store:
-                    def checkpoint(draft, label):
-                        store.conn.execute('INSERT INTO revisions (label,payload,created) VALUES (?,?,?)',
-                                           (label, dumps(draft), time.time()))
-                    return apply(store, target, plan, checkpoint)
+
+                def checkpoint(draft, label):
+                    store.revisions.append((label, dumps(draft), time.time()))
+
+                applied = apply(store, target, plan, checkpoint)
+                return store.pending['image_draft:' + iid] if applied and return_draft else applied
+        with self._store.lock:
             if target['kind'] == 'workflow':
                 rows = self._store.run('SELECT payload FROM workflows WHERE id=?', (target['project_id'],))
                 if not rows:
@@ -3755,8 +3982,8 @@ class Api:
         if not isinstance(target, dict) or target.get('kind') not in ('image', 'draft', 'workflow'):
             raise ValueError('精确参考的目标工作区无效')
         validate_references(references)
-        with self._store.lock:
-            if target['kind'] == 'workflow':
+        if target['kind'] == 'workflow':
+            with self._store.lock:
                 project = self._workflows.get(target['project_id'])
                 scene = next((scene for scene in project['scenes'] if scene['id'] == target['scene_id']), None)
                 if scene is None:
@@ -3764,22 +3991,22 @@ class Api:
                 current = scene['parameters']
                 current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
                 self._workflows.write(project)
-            else:
-                with self._store.draft_transaction() as store:
-                    if target['kind'] == 'image':
-                        from image_prompt_versions import current as current_image
-                        current = current_image(store, target['image_id'])
-                        key = 'image_draft:' + target['image_id']
-                        active = store.get('draft_image_id', None) == target['image_id']
-                    else:
-                        key = 'ordinary_draft'
-                        active = store.get('draft_image_id', None) is None
-                        current = store.get(key, store.get('draft', DEFAULT) if active else DEFAULT)
-                    current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
-                    store.put(key, current)
-                    if active:
-                        store.put('draft', current)
-            return copy.deepcopy(current['precise_references'])
+        else:
+            with self._store.draft_transaction() as store:
+                if target['kind'] == 'image':
+                    from image_prompt_versions import current as current_image
+                    current = current_image(store, target['image_id'])
+                    key = 'image_draft:' + target['image_id']
+                    active = store.get('draft_image_id', None) == target['image_id']
+                else:
+                    key = 'ordinary_draft'
+                    active = store.get('draft_image_id', None) is None
+                    current = store.get(key, store.get('draft', DEFAULT) if active else DEFAULT)
+                current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
+                store.put(key, current)
+                if active:
+                    store.put('draft', current)
+        return copy.deepcopy(current['precise_references'])
 
     def import_images(self):
         import webview
@@ -4187,16 +4414,31 @@ def main():
                                         background_color='#f3f1ec', text_select=True)
     closing = False
     def finish_close():
+        nonlocal closing
         from ai_providers import wait_for_codex
         api._research_closing = True
+        # Do not permanently close the generation queue on a failed final save.
+        try:
+            saved = api._window.evaluate_js("""
+                typeof draft === 'undefined' ? true : flush().then(result => {
+                    if (result === false) throw Error('画稿尚未保存');
+                    return true;
+                }).catch(error => {reportSaveFailure(error); return false;})
+            """)
+        except Exception:
+            api._research_closing = closing = False
+            raise
+        if saved is False:
+            api._research_closing = closing = False
+            return
         for job in tuple(api._research_jobs.values()):
             job.stopped = True
         api._generation_queue.close()
-        api._window.evaluate_js("typeof draft === 'undefined' ? null : flush()")
         api._generation_queue.wait_idle()
         api._wait_generated_character_sorts()
         wait_for_codex()
         api._window.events.closing -= save_on_close
+        api.close()
         api._window.destroy()
     def save_on_close():
         nonlocal closing

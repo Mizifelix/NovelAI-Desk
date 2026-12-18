@@ -2,7 +2,7 @@ import copy
 from html.parser import HTMLParser
 import io
 from pathlib import Path
-import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 
 from PIL import Image
@@ -81,7 +81,7 @@ class ResolutionTests(OfflinePromptTests):
         draft = dict(copy.deepcopy(DEFAULT),width=1920,height=1088,positive='watercolor, garden',negative='text',seed=0)
         output = io.BytesIO()
         Image.new('RGB',(1920,1088),'#334966').save(output,format='PNG')
-        with tempfile.TemporaryDirectory() as directory:
+        with TemporaryLibrary() as directory:
             api = Api(directory)
             iid = api._store.archive(output.getvalue(),'wallpaper fixture',draft)
             record = api.image(iid)
@@ -94,7 +94,7 @@ class ResolutionTests(OfflinePromptTests):
         draft=dict(copy.deepcopy(DEFAULT),width=1920,height=1088,positive='preserved fixture',negative='text',seed=42)
         output=io.BytesIO()
         Image.new('RGB',(64,64),'#334966').save(output,format='PNG')
-        with tempfile.TemporaryDirectory() as directory:
+        with TemporaryLibrary() as directory:
             api=Api(directory)
             iid=api._store.archive(output.getvalue(),'missing fixture',draft)
             present=api.image(iid)

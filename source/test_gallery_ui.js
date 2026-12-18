@@ -1,5 +1,10 @@
 // Offline interaction suite against the exact HTML and scripts rendered by app.main.
-(async()=>{
+if(typeof window==='undefined'){
+  // Run this suite under the same offline Chrome bridge as unittest.
+  require('node:child_process').execFileSync('python',
+    ['-B','test_gallery_ui.py','GalleryUITests.test_actual_rendering_and_offline_dom'],
+    {cwd:__dirname,stdio:'inherit'});
+}else (async()=>{
   const checks=[],calls=[],errors=window.__galleryErrors;
   const aiDrops={normal:0,concise:0,pure:0,overflow:0},galleryRefs=window.__newDraftCase.references;
   const originalFlush=flush,originalActivateGalleryImage=activateGalleryImage,originalClearImage=clearImage,originalToast=toast;
@@ -568,9 +573,9 @@
     };
     api.preview_send_filter=async(context,current,rules)=>{calls.push(['filter-preview',clone(rules)]);return {context:filterOutboundContext(context,rules),draft:current};};
     advancedPromptsEnabled=false;renderAdvancedPrompts();
-    $('topSendFilterToggle').click();await saveChain;
+    $('topSendFilterToggle').click();await sendFilterWrite;
     ok(!sendFilter.enabled&&!effectiveSendFilter().enabled&&$('topSendFilterSettingsBtn').hidden&&saved.at(-1).enabled===false,'top filter disables and persists independently of advanced prompts');
-    $('topSendFilterToggle').click();await saveChain;
+    $('topSendFilterToggle').click();await sendFilterWrite;
     ok(sendFilter.enabled&&effectiveSendFilter().enabled&&!$('topSendFilterSettingsBtn').hidden&&saved.at(-1).enabled===true,'top filter enables and persists independently of advanced prompts');
     $('topSendFilterSettingsBtn').click();await settle();assertFilterFits();
     ok(['sendFilterBox','characterSendFilterBox','sendFilterAIHub','sendFilterPresets','sendFilterMinorProtection','sendFilterPreview','characterSendFilterList','characterRulePositive','characterRuleNegative','characterSendFilterPreview'].every(id=>$('sendFilterDialog').contains($(id))),'complete legacy filter controls moved into one top dialog');
@@ -579,16 +584,16 @@
     $('sendFilterBox').open=true;
     const preset=term=>[...$('sendFilterPresetGroups').querySelectorAll('input')].find(input=>input.dataset.preset===term);
     ok($('sendFilterPresets').open&&$('sendFilterPresetGroups').querySelectorAll('input').length>=30,'preset panel expanded with grouped safety terms');
-    preset('child').click();await saveChain;
+    preset('child').click();await sendFilterWrite;
     ok(sendFilter.scene_positive.includes('child')&&sendFilter.character_positive.includes('child')&&!sendFilter.scene_negative.includes('child'),'one click immediately writes default positive regions');
     ok(sendFilter.scene_positive.includes('2::red hair ribbon::')&&saved.at(-1).scene_positive===sendFilter.scene_positive,'custom weighted rule preserved and panel change persisted');
-    preset('child').click();await saveChain;
+    preset('child').click();await sendFilterWrite;
     ok(!sendFilter.scene_positive.includes('child')&&sendFilter.scene_positive.includes('custom scene'),'uncheck removes only selected preset');
-    $('sendFilterPresetAll').click();await saveChain;
+    $('sendFilterPresetAll').click();await sendFilterWrite;
     ok([...$('sendFilterPresetGroups').querySelectorAll('input')].every(input=>input.checked),'select all checks every preset');
-    const full=sendFilter.scene_positive;$('sendFilterPresetAll').click();await saveChain;
+    const full=sendFilter.scene_positive;$('sendFilterPresetAll').click();await sendFilterWrite;
     ok(sendFilter.scene_positive===full,'select all repeated does not duplicate');
-    $('sendFilterPresetNone').click();await saveChain;
+    $('sendFilterPresetNone').click();await sendFilterWrite;
     ok(!preset('child').checked&&sendFilter.scene_positive==='custom scene, 2::red hair ribbon::'&&sendFilter.character_positive==='custom character','clear all retains custom text and weights');
     {
       const initial=saved.length,field=$('sendFilterScenePositive');
@@ -613,15 +618,15 @@
     ok(preset('child').checked&&!preset('child').indeterminate,'manual input reflects normalized weighted preset in both regions');
     $('sendFilterCharacterPositive').value='custom character';$('sendFilterCharacterPositive').dispatchEvent(new Event('input',{bubbles:true}));
     ok(preset('child').indeterminate,'manual deletion updates checkbox immediately');
-    $('sendFilterPresetTarget').value='scene_negative';$('sendFilterPresetTarget').dispatchEvent(new Event('change'));preset('schoolgirl').click();await saveChain;
+    $('sendFilterPresetTarget').value='scene_negative';$('sendFilterPresetTarget').dispatchEvent(new Event('change'));preset('schoolgirl').click();await sendFilterWrite;
     ok(sendFilter.scene_negative.includes('schoolgirl')&&!sendFilter.character_negative.includes('schoolgirl'),'single-region target is explicit');
-    $('sendFilterPresetTarget').value='all';$('sendFilterPresetTarget').dispatchEvent(new Event('change'));$('sendFilterPresetAll').click();await saveChain;
+    $('sendFilterPresetTarget').value='all';$('sendFilterPresetTarget').dispatchEvent(new Event('change'));$('sendFilterPresetAll').click();await sendFilterWrite;
     ok(Object.values(SEND_FILTER_FIELDS).every(key=>sendFilter[key].includes('loli')),'all-region target writes four fields');
     const persisted=clone(saved.at(-1));sendFilter={...persisted,scene_positive:''};renderSendFilter();sendFilter=clone(persisted);renderSendFilter();
     ok(preset('child').checked,'saved rules rebuild preset state on reopen');
-    $('sendFilterMinorProtection').click();await saveChain;
+    $('sendFilterMinorProtection').click();await sendFilterWrite;
     ok(saved.at(-1).minor_protection===false,'compliance toggle persisted independently');
-    $('sendFilterMinorProtection').click();await saveChain;
+    $('sendFilterMinorProtection').click();await sendFilterWrite;
     ok(filterOutboundText('cute l-o-l-i, 1girl','scene_positive',effectiveSendFilter()).text==='1girl','front-end preview uses enhanced engine');
     advancedPromptsEnabled=false;
     ok(filterOutboundText('loli','scene_positive',effectiveSendFilter()).text==='','advanced master off still filters');
@@ -886,7 +891,7 @@
     ok($('characterSendFilterList').children.length===2,'all created roles listed in local filter panel');
     const beforeSlotEdits=saved.length;
     $('characterRulePositive').value='private tag, private core, private block';$('characterRulePositive').dispatchEvent(new Event('input'));
-    $('characterRuleNegative').value='private neg';$('characterRuleNegative').dispatchEvent(new Event('input'));await saveChain;
+    $('characterRuleNegative').value='private neg';$('characterRuleNegative').dispatchEvent(new Event('input'));await sendFilterWrite;
     ok(saved.length===beforeSlotEdits+1&&saved.at(-1).character_rules['1'].negative==='private neg','both slot sides share a single debounced settings write');
     ok(saved.at(-1).character_rules['1'].positive.includes('private core'),'per-slot positive and negative rules persist without changing global rules');
     const localFilterSnapshot=clone(saved.at(-1)),unfiltered=clone(draft),outbound=filterOutboundDraft(draft,effectiveSendFilter());
@@ -992,16 +997,16 @@
     ok($('sendFilterCharacterPositive').value===sendFilter.character_positive,'role global rule editor synchronizes scene editor');
     $('sendFilterCharacterNegative').value='global negative';$('sendFilterCharacterNegative').dispatchEvent(new Event('input'));
     ok($('characterFilterNegative').value==='global negative','scene global rule editor synchronizes role editor');
-    $('characterSendFilterEnabled').click();await saveChain;
+    $('characterSendFilterEnabled').click();await sendFilterWrite;
     ok(!sendFilter.enabled&&!$('sendFilterEnabled').checked&&equal(filterOutboundDraft(draft,effectiveSendFilter()),draft),'role switch disables filtering everywhere without mutating draft');
-    $('sendFilterEnabled').click();await saveChain;
+    $('sendFilterEnabled').click();await sendFilterWrite;
     ok($('characterSendFilterEnabled').checked,'scene enabled switch updates role switch');
     $('topSendFilterSettingsBtn').click();
-    $('characterSendFilterMinorProtection').click();await saveChain;
+    $('characterSendFilterMinorProtection').click();await sendFilterWrite;
     ok($('sendFilterMinorProtection').checked&&saved.at(-1).minor_protection,'role protection switch persists and syncs scene');
-    $('sendFilterMinorProtection').click();await saveChain;ok(!$('characterSendFilterMinorProtection').checked,'scene protection switch syncs back');
+    $('sendFilterMinorProtection').click();await sendFilterWrite;ok(!$('characterSendFilterMinorProtection').checked,'scene protection switch syncs back');
     $('characterFilterPresetTarget').value='positive';$('characterFilterPresetTarget').dispatchEvent(new Event('change'));
-    const rolePreset=[...$('characterFilterPresets').querySelectorAll('input')].find(input=>input.dataset.preset==='child');rolePreset.click();await saveChain;
+    const rolePreset=[...$('characterFilterPresets').querySelectorAll('input')].find(input=>input.dataset.preset==='child');rolePreset.click();await sendFilterWrite;
     ok(sendFilter.character_rules['2'].positive==='child'&&!sendFilter.character_positive.includes('child'),'role preset applies only to selected slot');
     sendFilter=clone(localFilterSnapshot);activeCharacter=0;renderSendFilter();
     ok($('characterRulePositive').value.includes('private tag'),'persisted per-slot rules reappear on reload');
@@ -1093,10 +1098,10 @@
     resultRow.querySelectorAll('button')[0].click();await settle();
     ok(splitSendFilterKeywords(workspaceSendFilter().scene_positive).length===1,'audit additions deduplicate');
     const auditTarget=reviewHost.querySelector('select[aria-label="加入过滤目标区"]');auditTarget.value='character_negative';
-    resultRow.querySelectorAll('button')[1].click();await settle();await saveChain;
+    resultRow.querySelectorAll('button')[1].click();await settle();await sendFilterWrite;
     ok(sendFilter.character_negative==='fixture age'&&!sendFilter.scene_positive,'selected target goes to global filter only');
     $('promptReviewAutoFill').click();$('promptReviewAutoFillTarget').value='global';await $('promptReviewAutoFillTarget').onchange();
-    $('promptReviewRun').click();await settle();await saveChain;
+    $('promptReviewRun').click();await settle();await sendFilterWrite;
     ok(sendFilter.scene_positive==='fixture age\nfixture second','auto-fill can target global filter directly');
     sendFilter={enabled:true,minor_protection:false,scene_positive:'',scene_negative:'',character_positive:'',character_negative:''};
     ok(JSON.stringify(draft)===snapshotBefore,'filter selection never overwrites source draft');
@@ -5455,6 +5460,10 @@
       host.hidden=true;document.body.append(host);
       const labels=[
         ['＋ 连接 Google Gemini','＋ Connect Google Gemini','＋ Google Gemini に接続'],
+        ['自动协议 · 中转站','Auto-detect · Proxy','自動判定 · 中継サービス'],
+        ['＋ 连接 自动协议 · 中转站','＋ Connect Auto-detect · Proxy','＋ 自動判定 · 中継サービスに接続'],
+        ['画稿保存失败：E1','Could not save the draft: E1','下書きを保存できません：E1'],
+        ['任务记录已移除','Task record removed','タスクの記録は削除されました'],
         ['本机 Antigravity · Google 订阅','Local Antigravity · Google subscription','ローカルのAntigravity・Google サブスクリプション'],
         ['本机 Antigravity · Model · 高 · High','Local Antigravity · Model · High','ローカルのAntigravity・Model・高'],
         ['本机 Antigravity · Model · 默认','Local Antigravity · Model · Default','ローカルのAntigravity・Model・既定'],
@@ -5469,6 +5478,12 @@
         picker.value=code;await picker.onchange();
         ok(document.documentElement.lang===code&&!picker.disabled&&input.value==='清理图库多余 JSON','language switch preserves user input '+code);
         for(const row of labels)ok(DeskI18n.translate(row[0])===row[index],'translated '+row[0]+' '+code);
+        const relay=$('aiConfigProvider').querySelector('option[value="responses"]');
+        const template=document.querySelector('[data-ai-template="responses"]');
+        ok(relay.textContent===template.textContent&&relay.textContent===['自动协议 · 中转站','Auto-detect · Proxy','自動判定 · 中継サービス'][index],
+          'relay provider label, value and template '+code);
+        ok($('aiConfigURL').placeholder===['https://你的中转站/v1（勿填控制台）','https://your-proxy/v1 (not the dashboard URL)','https://your-proxy/v1（管理画面のURLは不可）'][index],
+          'relay base URL hint '+code);
         for(const [id,...values] of [
           ['artistQuicktag','✦ 法典图鉴 ↗','✦ QuickTag ↗','✦ QuickTag ↗'],
           ['artistAiImageToggle','AI 附例图 · 开','AI examples · On','AIに作例を添付・オン'],

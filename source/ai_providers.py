@@ -33,7 +33,8 @@ from send_filter_settings import filter_outbound_history, prepare_outbound_paylo
 from deepseek_profile import instructions_for_model
 from network_transport import open_response
 from ai_runtime import (AIReplyError, RequestTrace, latest_status_key, ignore_progress, read_chat_stream,
-                        read_claude_stream, OUTPUT_LIMIT_REASONS, normalize_finish_reason)
+                        read_claude_stream, OUTPUT_LIMIT_REASONS, normalize_finish_reason,
+                        COMPLETED, RUNNING, STATUS_LIMIT)
 from image_naming import (NAMING_INSTRUCTIONS, title_schema, validate_title,
                           ORGANIZING_INSTRUCTIONS, organization_schema, validate_organization,
                           CHARACTER_SORT_INSTRUCTIONS, character_sort_schema, validate_character_sort)
@@ -49,7 +50,7 @@ PRESETS = {
     'deepseek': {'label':'DeepSeek','base_url':'https://api.deepseek.com'},
     'claude': {'label':'Claude','base_url':'https://api.anthropic.com/v1'},
     'compatible': {'label':'OpenAI 兼容','base_url':''},
-    'responses': {'label':'自动协议 · 中转站 / 合聚 API','base_url':'https://www.hejuapi.com/v1'},
+    'responses': {'label':'自动协议 · 中转站','base_url':''},
 }
 
 
@@ -260,7 +261,7 @@ def validate_url(value):
     path = urllib.parse.unquote(parts.path).lower()
     if (parts.hostname in ('console.anthropic.com', 'platform.openai.com')
             or re.search(r'/(?:console|dashboard|playground|settings)(?:/|$)', path)):
-        raise ValueError('这是控制台页面，不是 API 地址；请填写服务商提供的 /v1 接口基础地址（如 https://www.hejuapi.com/v1）')
+        raise ValueError('这是控制台页面，不是 API 地址；请填写服务商提供的 /v1 接口基础地址（如 https://你的中转站/v1）')
     local = parts.hostname in ('localhost', '127.0.0.1', '::1')
     if (not parts.hostname or (parts.scheme != 'https' and not (parts.scheme == 'http' and local))
             or parts.username is not None or port == 0 or '%' in parts.netloc
@@ -678,6 +679,10 @@ def _run_agy(exe, model_slug, instructions, message, schema, options, emit=ignor
                 cancel_check()
             if reader.done():
                 reader.result()
+            if writer.done():
+                writer.result()
+            if errors.done():
+                errors.result()
 
         # Never block the cancellation poll on a long stdin write or a quiet stdout pipe.
         try:
@@ -801,38 +806,72 @@ class AIProviders:
         self.config = json.loads(protect(self.path.read_bytes(),True)) if self.path.exists() else {'profiles':[]}
         self.models = {}
         self.traces = {}
+        self._latest = {}
+        self._trace_lock = threading.Lock()
+
+    def _trace(self, pid, rid, workspace_id):
+        with self._trace_lock:
+            if not rid:
+                rid = self._latest.get((pid, workspace_id))
+            return self.traces.get((pid, rid))
+
+    def set_generation_status(self, pid, request_id, generation):
+        with self.store.lock:
+            self.store.put('ai_generation_status:'+pid+':'+request_id, generation)
+            trace = self._trace(pid, request_id, None)
+            if trace:
+                trace.generation = generation.copy()
+
+    def _stored_status(self, pid, request_id, workspace_id):
+        # Only called under Store.lock, so recovery cannot overwrite a live update.
+        latest = self.store.get(latest_status_key(pid, workspace_id), None)
+        rid = request_id or (latest['request_id'] if latest else '')
+        if not rid:
+            return None, None
+        result = self.store.get('ai_request_status:'+pid+':'+rid, None)
+        if result is None and latest and latest['request_id'] == rid:
+            result = latest
+        if result is None or workspace_id is not None and result.get('workspace_id') != workspace_id:
+            return None, None
+        if result['status'] in RUNNING:
+            message = '上次对话未完整结束' if result['operation'] == 'pure_chat' else '上次请求未收到完整结束状态；未确认填入'
+            result = {**result, 'status':'incomplete', 'message':message}
+        key = 'ai_generation_status:'+pid+':'+rid
+        generation = self.store.get(key, None)
+        if generation and generation['status'] in ('submitted', 'running'):
+            generation = {**generation, 'status': 'error', 'updated': time.time(),
+                          'message': '上次自动生图未确认结束；请先查看图库'}
+            self.store.put(key, generation)
+        return result, generation
 
     def request_status(self,pid,request_id='',workspace_id=None):
-        with self.lock:
-            latest=self.store.get(latest_status_key(pid,workspace_id),None)
-            rid=request_id or (latest['request_id'] if latest else '')
-            trace=self.traces.get((pid,rid))
-            result=trace.snapshot() if trace else self.store.get('ai_request_status:'+pid+':'+rid,None)
-            if result is None and latest and latest['request_id']==rid:
-                result=latest
-        if result and workspace_id is not None and result.get('workspace_id') != workspace_id:
-            return None
-        if result and not trace and result['status'] in ('sending','waiting','thinking','receiving','validating','retrying'):
-            message = '上次对话未完整结束' if result['operation'] == 'pure_chat' else '上次请求未收到完整结束状态；未确认填入'
-            result={**result,'status':'incomplete','message':message}
+        trace = self._trace(pid, request_id, workspace_id)
+        if trace is None:
+            with self.store.lock:
+                # A begin may have committed while this first poll waited on SQLite.
+                trace = self._trace(pid, request_id, workspace_id)
+                if trace is None:
+                    result, generation = self._stored_status(pid, request_id, workspace_id)
+        if trace:
+            if workspace_id is not None and trace.value['workspace_id'] != workspace_id:
+                return None
+            result = trace.snapshot()
+            generation = trace.generation
         if result:
             if pid == 'local_agy' and result['status'] == 'error' and _agy_catalog is None:
                 result = {**result, 'refresh_models': True}
-            generation = self.store.get('ai_generation_status:'+pid+':'+rid, None)
             if generation is not None:
-                if trace is None and generation['status'] in ('submitted', 'running'):
-                    generation = {**generation, 'status': 'error',
-                                  'message': '上次自动生图未确认结束；请先查看图库', 'updated': time.time()}
-                    self.store.put('ai_generation_status:'+pid+':'+rid, generation)
-                result = {**result, 'auto_generation': generation,
+                result = {**result, 'auto_generation': generation.copy(),
                           'updated': max(result['updated'], generation['updated'])}
         return result
 
     def applied(self,pid,request_id,applied,message,workspace_id=None):
-        if type(applied) is not bool or not isinstance(message,str):
+        if not request_id or type(applied) is not bool or not isinstance(message,str):
             raise ValueError('填入状态无效')
-        with self.lock:
-            trace=self.traces[(pid,request_id)]
+        with self.store.lock:
+            trace = self._trace(pid, request_id, workspace_id)
+            if trace is None:
+                raise ValueError('请求不存在或已清除')
             if trace.value['workspace_id'] != workspace_id:
                 raise ValueError('请求不属于当前工作区')
             if trace.value['status'] not in ('ready','not_applied'):
@@ -841,28 +880,46 @@ class AIProviders:
             return self.request_status(pid,request_id,workspace_id)
 
     def clear_status(self,pid,request_id='',workspace_id=None):
-        with self.lock:
+        with self.store.lock:
             result=self.request_status(pid,request_id,workspace_id)
-            if result is None or result['status'] in ('sending','waiting','thinking','receiving','validating','retrying'):
+            if result is None or result['status'] in RUNNING:
                 return
             if result.get('auto_generation', {}).get('status') in ('submitted','running'):
                 return
             rid=result['request_id']
+            workspace_id=result['workspace_id']
             self.store.put('ai_generation_status:'+pid+':'+rid,None)
-            self.traces.pop((pid,rid),None)
             self.store.put('ai_request_status:'+pid+':'+rid,None)
             latest=self.store.get(latest_status_key(pid,workspace_id),None)
             if latest and latest['request_id']==rid:
                 self.store.put(latest_status_key(pid,workspace_id),None)
+            with self._trace_lock:
+                self.traces.pop((pid, rid), None)
+                if self._latest.get((pid, workspace_id)) == rid:
+                    del self._latest[pid, workspace_id]
 
     def _begin(self,pid,request_id,model,operation,conversation_id=None,workspace_id=None):
         if not isinstance(request_id,str) or not request_id or len(request_id)>100:
             raise ValueError('请求标识无效')
-        with self.lock:
-            if (pid,request_id) in self.traces:
+        with self.store.lock:
+            if self._trace(pid, request_id, workspace_id):
                 raise ValueError('请求标识已存在')
             trace=RequestTrace(self.store,pid,request_id,model,operation,conversation_id,workspace_id)
-            self.traces[(pid,request_id)]=trace
+            with self._trace_lock:
+                self.traces[pid, request_id] = trace
+                self._latest[pid, workspace_id] = request_id
+                if len(self.traces) > STATUS_LIMIT and len(self.traces) % 32 == 0:
+                    for key, item in list(self.traces.items()):
+                        if item.value['status'] not in COMPLETED:
+                            continue
+                        if item.generation and item.generation['status'] in ('submitted', 'running'):
+                            continue
+                        del self.traces[key]
+                        workspace = (item.pid, item.value['workspace_id'])
+                        if self._latest.get(workspace) == key[1]:
+                            del self._latest[workspace]
+                        if len(self.traces) <= STATUS_LIMIT:
+                            break
         return trace
 
     def _save(self):
@@ -879,19 +936,27 @@ class AIProviders:
     def state(self):
         with self.lock:
             return {'active':self.store.get('ai_active','chatgpt'), 'presets':PRESETS,
-                    'profiles':[{k:v for k,v in p.items() if k!='key'} | {'has_key':bool(p['key']), 'name':PRESETS['responses']['label'] if is_heju_auto(p) and p['name']=='合聚 API · Responses' else p['name']}
+                    'profiles':[{k:v for k,v in p.items() if k!='key'} | {'has_key':bool(p['key']), 'name':PRESETS['responses']['label'] if (p.get('provider')=='responses' and p['name'] in ('合聚 API · Responses', '自动协议 · 中转站 / 合聚 API')) else p['name']}
                                 for p in self.config['profiles']]}
 
-    def _workspace_entry(self, pid, entry):
+    def _workspace_accounts(self):
+        # Keep tuples: damaged legacy selections can contain unhashable account IDs.
+        profiles = tuple(p['id'] for p in self.config['profiles'])
+        accounts = tuple(p['client_id'] for p in self.chatgpt.state['profiles']) if self.chatgpt else ()
+        return profiles, accounts
+
+    @staticmethod
+    def _workspace_entry(pid, entry, available):
         """Keep only usable selections and public fields from persisted workspace records."""
         if not isinstance(entry, dict) or not isinstance(entry.get('model'), str):
             return None
+        profiles, accounts = available
         account = None
         if pid == 'chatgpt':
             account = entry.get('profile_id')
-            if account is not None and not any(p['client_id'] == account for p in self.chatgpt.state['profiles']):
+            if account is not None and account not in accounts:
                 return None  # Never transfer a removed account's choices to another account.
-        elif pid not in LOCAL_CLI and not any(p['id'] == pid for p in self.config['profiles']):
+        elif pid not in LOCAL_CLI and pid not in profiles:
             return None
         options = entry.get('options')
         if not isinstance(options, dict) or options.keys() != DEFAULT.keys() or not all(
@@ -899,25 +964,25 @@ class AIProviders:
             options = {}
         return dict(model=entry['model'], profile_id=account, options=dict(options))
 
-    def _workspace_choice(self, saved):
+    def _workspace_choice(self, saved, available):
         if not isinstance(saved, dict):
             return None
         pid = saved.get('pid')
-        entry = self._workspace_entry(pid, saved)
+        entry = self._workspace_entry(pid, saved, available)
         if not entry or not entry['model'].strip() or (pid == 'chatgpt' and not entry['profile_id']):
             return None
         return dict(pid=pid, **entry)
 
-    def _repair_workspace(self, state):
+    def _repair_workspace(self, state, available):
         if not isinstance(state, dict):
             state = {}
         active, profiles = state.get('active'), state.get('profiles')
-        if active not in BUILTIN and not any(p['id'] == active for p in self.config['profiles']):
+        if active not in BUILTIN and active not in available[0]:
             active = 'chatgpt'
         clean = {}
         if isinstance(profiles, dict):
             for pid, item in profiles.items():
-                entry = self._workspace_entry(pid, item)
+                entry = self._workspace_entry(pid, item, available)
                 if entry is not None:
                     clean[pid] = entry
         return dict(active=active, profiles=clean)
@@ -926,55 +991,58 @@ class AIProviders:
         if workspace_id is None:
             raise ValueError('请选择工作区')
         chat_sessions.validate_workspace(workspace_id)
-        # The same order applies when entering from Api.apply_ai_shortcut:
-        # provider -> ChatGPT -> Store. Never acquire an account lock in Store.
+        # Pin account identities before any Store wait. The first migration may touch
+        # several large conversations and must be atomic with the initial settings.
         with self.lock, self.chatgpt.lock:
-            pids = ['chatgpt'] + [profile['id'] for profile in self.config['profiles']]
-            with self.store.lock:
-                migrated = chat_sessions.migrate_workspace(self.store, workspace_id, pids)
-                key = chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id)
-                stored = self.store.get(key, None)
-                image = inherit_preset and workspace_id.startswith('image:') and not pin_own_model
-                follow = (image or (follow_model and workspace_id == 'draft')) and not pin_own_model
-                recent = self._workspace_choice(self.store.get('ai_last_image_selection_v1', None)) if follow else None
-                if stored is None:
-                    state = {'active': self.store.get('ai_active', 'chatgpt'), 'profiles': {}}
-                    if workspace_id == 'image-naming' and state['active'] in LOCAL_CLI:
-                        state['active'] = 'chatgpt'
-                    if migrated:
-                        profile_id = self.chatgpt.state['active']
-                        model = chat_sessions.selected_chat_model(self.store, profile_id)
-                        options = chat_sessions.model_settings(self.store, 'chatgpt_reasoning_selected', profile_id, model)
-                        state['profiles']['chatgpt'] = {'model': model, 'options': options, 'profile_id': profile_id}
-                        for profile in self.config['profiles']:
-                            pid, model = profile['id'], profile['model']
-                            options = chat_sessions.model_settings(self.store, 'ai_model_options:' + pid, model)
-                            state['profiles'][pid] = {'model': model, 'options': options, 'profile_id': None}
-                    if not migrated and inherit_preset and not image:
-                        from ai_shortcuts import workspace_default
-                        shortcut = workspace_default(self.store, workspace_id)
-                        choice = self._workspace_choice(shortcut['selection']) if shortcut else None
-                        if choice and not (workspace_id.startswith('workflow:') and choice['pid'] in LOCAL_CLI):
-                            self._apply_workspace_selection(state, choice)
-                            self.store.put('ai_workspace_instruction:' + workspace_id, shortcut['instruction'])
-                else:
-                    state = stored
-                state = self._repair_workspace(state)
-                if state != stored:
-                    # Repair the saved base, not the temporary follow-image overlay.
-                    self.store.put(key, copy.deepcopy(state))
-                from ai_shortcuts import adopt_current_preset, workspace_default
-                if inherit_preset:
-                    adopt_current_preset(self.store, workspace_id, state)
-                if image:
+            available = self._workspace_accounts()
+            profile_id = self.chatgpt.state['active']
+            models = [(p['id'], p.get('model')) for p in self.config['profiles']]
+        with self.store.lock:
+            migrated = chat_sessions.migrate_workspace(self.store, workspace_id, ['chatgpt', *available[0]])
+            key = chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id)
+            stored = self.store.get(key, None)
+            image = inherit_preset and workspace_id.startswith('image:') and not pin_own_model
+            follow = (image or (follow_model and workspace_id == 'draft')) and not pin_own_model
+            recent = self._workspace_choice(self.store.get('ai_last_image_selection_v1', None), available) if follow else None
+            if stored is None:
+                state = {'active': self.store.get('ai_active', 'chatgpt'), 'profiles': {}}
+                if workspace_id == 'image-naming' and state['active'] in LOCAL_CLI:
+                    state['active'] = 'chatgpt'
+                if migrated:
+                    model = chat_sessions.selected_chat_model(self.store, profile_id)
+                    options = chat_sessions.model_settings(self.store, 'chatgpt_reasoning_selected', profile_id, model)
+                    state['profiles']['chatgpt'] = {'model': model, 'options': options, 'profile_id': profile_id}
+                    for pid, model in models:
+                        options = chat_sessions.model_settings(self.store, 'ai_model_options:' + pid, model)
+                        state['profiles'][pid] = {'model': model, 'options': options, 'profile_id': None}
+                if not migrated and inherit_preset and not image:
+                    from ai_shortcuts import workspace_default
                     shortcut = workspace_default(self.store, workspace_id)
-                    choice = self._workspace_choice(shortcut['selection']) if shortcut else None
-                    if recent or choice:
-                        self._apply_workspace_selection(state, recent or choice)
-                    self.store.put('ai_workspace_instruction:' + workspace_id, shortcut['instruction'] if choice else '')
-                elif recent:
-                    self._apply_workspace_selection(state, recent)
-                return copy.deepcopy(state)
+                    choice = self._workspace_choice(shortcut['selection'], available) if shortcut else None
+                    if choice and not (workspace_id.startswith('workflow:') and choice['pid'] in LOCAL_CLI):
+                        self._apply_workspace_selection(state, choice)
+                        self.store.put('ai_workspace_instruction:' + workspace_id, shortcut['instruction'])
+            else:
+                state = stored
+            state = self._repair_workspace(state, available)
+            if state != stored:
+                # Repair the saved base, not the temporary follow-image overlay.
+                self.store.put(key, copy.deepcopy(state))
+            from ai_shortcuts import adopt_current_preset, workspace_default
+            if inherit_preset:
+                adopt_current_preset(self.store, workspace_id, state)
+            if image:
+                shortcut = workspace_default(self.store, workspace_id)
+                choice = self._workspace_choice(shortcut['selection'], available) if shortcut else None
+                if recent or choice:
+                    self._apply_workspace_selection(state, recent or choice)
+                instruction = shortcut['instruction'] if choice else ''
+                instruction_key = 'ai_workspace_instruction:' + workspace_id
+                if self.store.get(instruction_key, '') != instruction:
+                    self.store.put(instruction_key, instruction)
+            elif recent:
+                self._apply_workspace_selection(state, recent)
+            return copy.deepcopy(state)
 
     def _apply_workspace_selection(self, state, selection):
         pid = selection['pid']
@@ -992,7 +1060,8 @@ class AIProviders:
         items = self.store.get(RECENT_SELECTIONS, [])
         if not isinstance(items, list):
             return []
-        return [choice for item in items if (choice := self._workspace_choice(item)) and self._recent_available(choice)][:3]
+        available = self._workspace_accounts()
+        return [choice for item in items if (choice := self._workspace_choice(item, available)) and self._recent_available(choice)][:3]
 
     def recent_selections(self):
         with self.lock, self.chatgpt.lock if self.chatgpt else nullcontext():
@@ -1022,11 +1091,12 @@ class AIProviders:
             options = selected.get('options')
             if isinstance(options, dict) and options.keys() - DEFAULT.keys():
                 raise ValueError('工作区推理设置无效')
-        state = self._repair_workspace(state)
+        available = self._workspace_accounts()
+        state = self._repair_workspace(state, available)
         pid = state['active']
         # A passive assistant restore can seed the first choice. Do not write the
         # image overlay back to the underlying draft or overwrite a newer click.
-        recent = self._workspace_choice(self.store.get('ai_last_image_selection_v1', None))
+        recent = self._workspace_choice(self.store.get('ai_last_image_selection_v1', None), available)
         if remember or workspace_id != 'draft' or not recent:
             self.store.put(chat_sessions.workspace_key('ai_workspace_state_v1:', workspace_id), copy.deepcopy(state))
         selected = state['profiles'].get(pid)
@@ -1051,7 +1121,8 @@ class AIProviders:
         base = _normalize_gemini_url(validate_url(value['base_url']), value['provider'])
         key = value['key'].strip()
         if value['id']:
-            old = self._profile(value['id'])
+            with self.lock:
+                old = dict(self._profile(value['id']))
             if not key and (base != old['base_url'] or value['provider'] != old['provider']):
                 raise ValueError('更换平台或 API 地址后请重新填写 Key')
             key = key or old['key']
@@ -1120,7 +1191,9 @@ class AIProviders:
         if audit is not None:
             audit['payload_sha256'] = hashlib.sha256(request.data).hexdigest()
             emit('outbound', {**audit, 'stage': 'prepared'})
-        timeout = 240 if probe is None else probe['deadline'] - time.monotonic()
+        timeout = 30 if payload is None else 240
+        if probe is not None:
+            timeout = probe['deadline'] - time.monotonic()
         if timeout <= 0:
             raise TimeoutError
         try:
@@ -1276,8 +1349,7 @@ class AIProviders:
             report['latency_ms'] = round((time.monotonic() - start) * 1000)
             return report
         try:
-            with self.lock:
-                profile = self._validated_profile(value)
+            profile = self._validated_profile(value)
         except ValueError as error:
             return {**report, 'message': str(error)}
 
@@ -1390,19 +1462,16 @@ class AIProviders:
         return self.model_options(pid,model)
 
     def conversations(self,pid,workspace_id=None):
-        with self.lock:
-            if pid not in BUILTIN:
-                self._profile(pid)
-            return chat_sessions.conversations(self.store,pid,workspace_id)
+        return self._change_chat(pid, chat_sessions.conversations, workspace_id=workspace_id)
 
     def history(self,pid,workspace_id=None):
         return self.conversations(pid,workspace_id)['history']
 
     def _change_chat(self,pid,action,*args,workspace_id=None):
-        with self.lock:
-            if pid not in BUILTIN:
+        if pid not in BUILTIN:
+            with self.lock:
                 self._profile(pid)
-            return action(self.store,pid,*args,workspace_id=workspace_id)
+        return action(self.store,pid,*args,workspace_id=workspace_id)
 
     def clear_history(self,pid,workspace_id=None):
         return self._change_chat(pid,chat_sessions.new_chat,workspace_id=workspace_id)
@@ -1417,10 +1486,7 @@ class AIProviders:
         return self._change_chat(pid,chat_sessions.delete_chat,cid,workspace_id=workspace_id)
 
     def delete_turn(self,pid,index,conversation_id=None,workspace_id=None):
-        with self.lock:
-            if pid not in BUILTIN:
-                self._profile(pid)
-            return chat_sessions.delete_turn(self.store,pid,index,conversation_id,workspace_id)
+        return self._change_chat(pid, chat_sessions.delete_turn, index, conversation_id, workspace_id=workspace_id)
 
     def _complete(self,profile,model,instructions,messages,schema,options,emit=ignore_progress,*,retry_incomplete=True,send_filter=None,pure_chat=False):
         if not isinstance(model,str) or not model.strip():

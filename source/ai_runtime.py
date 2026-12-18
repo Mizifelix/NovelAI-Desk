@@ -10,6 +10,42 @@ from chat_sessions import workspace_key
 def latest_status_key(pid, workspace_id=None):
     return 'ai_last_status:'+pid if workspace_id is None else workspace_key('ai_workspace_last_status_v1:', workspace_id, pid)
 
+
+STATUS_LIMIT = 512
+# ready and not_applied can still be applied manually, even after switching tasks.
+COMPLETED = ('applied', 'empty', 'refused', 'needs_input', 'incomplete', 'error')
+RUNNING = ('sending', 'waiting', 'thinking', 'receiving', 'validating', 'retrying')
+
+
+def prune_request_status(conn):
+    """Called periodically in the status write transaction; use the state key index."""
+    if not conn.execute("SELECT 1 FROM state WHERE key GLOB 'ai_request_status:*' LIMIT 1 OFFSET ?",
+                        (STATUS_LIMIT,)).fetchone():
+        return []
+    # Legacy image action receipts may be the only evidence for "skip completed".
+    old = conn.execute("""
+        SELECT s.key, g.key FROM state AS s
+        LEFT JOIN state AS g ON g.key = 'ai_generation_status:' || substr(s.key,length('ai_request_status:')+1)
+        WHERE s.key GLOB 'ai_request_status:*'
+          AND (s.value='null' OR json_extract(s.value,'$.status') IN (?,?,?,?,?,?))
+          AND coalesce(json_extract(g.value,'$.status'),'') NOT IN ('submitted','running')
+          AND (json_extract(s.value,'$.status') IS NOT 'applied' OR
+               CASE json_extract(s.value,'$.operation')
+                 WHEN 'character_sort' THEN EXISTS (SELECT 1 FROM state AS c
+                     WHERE c.key='image_character_sort:' || substr(json_extract(s.value,'$.workspace_id'),7)
+                       AND json_extract(c.value,'$.status')='classified')
+                 WHEN 'image_name' THEN EXISTS (SELECT 1 FROM state AS a
+                     WHERE a.key='image_processing:' || substr(json_extract(s.value,'$.workspace_id'),7)
+                       AND json_type(a.value, CASE WHEN json_extract(s.value,'$.message')='图片名称已更新'
+                                                   THEN '$.name' ELSE '$.organize' END)='object')
+                 ELSE 1 END)
+        ORDER BY json_extract(s.value,'$.updated') DESC, s.rowid DESC LIMIT -1 OFFSET ?
+    """, (*COMPLETED, STATUS_LIMIT)).fetchall()
+    keys = [key for row in old for key in row if key is not None]
+    conn.executemany('DELETE FROM state WHERE key=?', ((key,) for key in keys))
+    return keys
+
+
 class AIReplyError(ValueError):
     def __init__(self, status, message):
         super().__init__(message)
@@ -31,6 +67,8 @@ class RequestTrace:
     def __init__(self, store, pid, rid, model, operation, conversation_id=None, workspace_id=None):
         self.store, self.pid = store, pid
         self.lock = threading.RLock()
+        self._body, self._summary = [], []
+        self.generation = None
         now = time.time()
         self.value = {'pid':pid,'request_id':rid,'conversation_id':conversation_id,'workspace_id':workspace_id,
                       'model':model,'operation':operation,'status':'sending',
@@ -40,8 +78,9 @@ class RequestTrace:
         self.key = 'ai_request_status:'+pid+':'+rid
         self.latest_key = latest_status_key(pid, workspace_id)
         with self.store.lock:
-            self.store.put(self.key,self.snapshot())
-            self.store.put(self.latest_key,self.snapshot())
+            initial = self.snapshot()
+            self.store.put(self.key, initial)
+            self.store.put(self.latest_key, initial)
 
     def _stage(self, status):
         if self.value['status'] != status:
@@ -54,23 +93,25 @@ class RequestTrace:
             state['updated'] = time.time()
             if kind == 'text':
                 state['received_chars'] += len(value)
-                state['raw_text'] += value
-                state['preview'] = (state['preview']+value)[-16000:]
+                self._body.append(value)
                 self._stage('receiving')
             elif kind == 'text_done':
+                self._body.clear()
                 state['received_chars'] = len(value)
                 state['raw_text'] = value
                 state['preview'] = value[-16000:]
                 if value:
                     self._stage('receiving')
             elif kind == 'summary':
-                state['summary'] = state['summary']+value
+                self._summary.append(value)
                 if state['status'] != 'receiving':
                     self._stage('thinking')
             elif kind == 'summary_done':
-                if not state['summary']:
+                if not state['summary'] and not any(self._summary):
                     state['summary'] = value
             elif kind == 'retrying':
+                self._body.clear()
+                self._summary.clear()
                 state['message'] = '回复未完整，正在重新获取完整内容'
                 state['preview'] = state['raw_text'] = state['summary'] = state['finish_reason'] = ''
                 state['received_chars'] = 0
@@ -86,22 +127,34 @@ class RequestTrace:
 
     def snapshot(self):
         with self.lock:
-            result = copy.deepcopy(self.value)
-            stop = result['updated'] if result['status'] in ('ready','applied','not_applied','empty','refused','needs_input','incomplete','error') else time.time()
+            # Coalesce deltas once per observation rather than copying the whole reply per token.
+            if self._body:
+                self.value['raw_text'] += ''.join(self._body)
+                self.value['preview'] = self.value['raw_text'][-16000:]
+                self._body.clear()
+            if self._summary:
+                self.value['summary'] += ''.join(self._summary)
+                self._summary.clear()
+            result = self.value.copy()
+            result['timeline'] = [entry.copy() for entry in result['timeline']]
+            for key in ('usage', 'request_options', 'outbound'):
+                if key in result:
+                    result[key] = copy.deepcopy(result[key])
+            stop = time.time() if result['status'] in RUNNING else result['updated']
             result['elapsed'] = max(0,round(stop-result['started'],1))
             return result
 
     def finish(self, status, message=''):
-        with self.lock:
-            self._stage(status)
-            self.value['message'] = str(message)
-            self.value['updated'] = time.time()
-            result = self.snapshot()
-            with self.store.lock:
-                self.store.put(self.key,result)
-                latest = self.store.get(self.latest_key,None)
-                if latest and latest['request_id'] == self.value['request_id']:
-                    self.store.put(self.latest_key,result)
+        with self.store.lock:
+            with self.lock:
+                self._stage(status)
+                self.value['message'] = str(message)
+                self.value['updated'] = time.time()
+                result = self.snapshot()
+            self.store.put(self.key,result)
+            latest = self.store.get(self.latest_key,None)
+            if latest and latest['request_id'] == result['request_id']:
+                self.store.put(self.latest_key,result)
             return result
 
 def sse_events(stream):
@@ -185,6 +238,7 @@ def read_claude_stream(stream, emit):
                 emit('usage',event['usage'])
         elif kind == 'message_stop':
             completed = True
+            break
     finish = normalize_finish_reason(finish)
     if refused or finish in ('refusal', 'content_filter'):
         raise AIReplyError('refused',''.join(output) or '接口标记为拒绝；未填入')

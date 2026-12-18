@@ -117,8 +117,14 @@ function bindGalleryNavigation(){
       event.preventDefault();closeGalleryBrowse(true);
     }
   });
-  window.addEventListener('resize',()=>{if(panel.open)positionGalleryBrowse();});
-  document.addEventListener('scroll',()=>{if(panel.open)positionGalleryBrowse();},true);
+  let positionFrame=0;
+  const reposition=()=>{
+    if(panel.open&&!positionFrame)positionFrame=requestAnimationFrame(()=>{
+      positionFrame=0;if(panel.open)positionGalleryBrowse();
+    });
+  };
+  window.addEventListener('resize',reposition);
+  document.addEventListener('scroll',event=>{if(!panel.contains(event.target))reposition();},true);
   $('galleryCharacterBrowse').onclick=()=>openGalleryBrowse('character',true);
   $('galleryFolderBrowse').onclick=()=>openGalleryBrowse('folder',true);
   if($('renameFolderRoleBtn'))$('renameFolderRoleBtn').onclick=()=>applyFolderRoleRename(galleryFolder,$('folderRoleInlineInput').value);
@@ -129,7 +135,9 @@ function bindGalleryNavigation(){
   $('galleryBrowseFolders').onclick=()=>openGalleryBrowse('folder');
   $('galleryBrowseClose').onclick=event=>closeGalleryBrowse(event.detail===0);
   $('galleryBrowseManage').onclick=()=>{galleryBrowseManaging=!galleryBrowseManaging;renderGalleryBrowseList();};
-  $('galleryBrowseDialog').addEventListener('close',()=>{if(!$('galleryBrowseDialog').open){galleryBrowseManaging=false;renderGalleryBrowseList();}});
+  panel.addEventListener('close',()=>{
+    if(!panel.open){galleryBrowseManaging=false;cancelAnimationFrame(positionFrame);positionFrame=0;}
+  });
   $('galleryBrowseSearch').oninput=renderGalleryBrowseList;
   $('galleryBrowseSearch').onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();$('galleryBrowseList').querySelector('button')?.click();}};
   $('galleryFilterReset').onclick=()=>resetGalleryFilters().catch(error=>toast(error.message,true));
@@ -144,6 +152,7 @@ function showGalleryPromotion(){
   galleryPromotionTimer=setTimeout(()=>{hint.hidden=true;},5000);
 }
 async function bindGalleryLayout(){
+  if($('galleryDivider'))return;
   bindGalleryOrganizer();
   bindGalleryNavigation();
   const viewer=document.querySelector('.viewer'),gallery=$('gallery'),section=$('gallerySection');
@@ -198,10 +207,14 @@ async function bindGalleryLayout(){
     settings.thumb_size=Math.max(144,settings.thumb_size);
   }
   const save=()=>{
+    clearTimeout(wheelSaveTimer);
     const snapshot={height:+settings.height.toFixed(4),width:+settings.width.toFixed(4),
       thumb_size:settings.thumb_size,collapsed:settings.collapsed,dock:settings.dock};
-    const write=()=>api.save_gallery_view(snapshot);
-    saving=saving.then(write,write);return saving;
+    const write=()=>{if(saving===pending)return api.save_gallery_view(snapshot);};
+    const pending=saving.then(write,write);
+    saving=pending;
+    pending.catch(error=>toast('图库布局保存失败：'+error.message,true));
+    return pending;
   };
   const split=()=>getComputedStyle(content).display==='grid';
   const limits=wide=>{

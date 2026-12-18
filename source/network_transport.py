@@ -35,19 +35,30 @@ class SameOriginRedirect(urllib.request.HTTPRedirectHandler):
 class ConnectingHTTPSConnection(http.client.HTTPSConnection):
     def connect(self):
         # Origin headers/body are sent only after connect() returns successfully.
+        # A long SSE idle timeout must not also be paid on every failed TLS setup.
+        idle_timeout = self.timeout
+        deadline = time.monotonic() + min(30, idle_timeout)
         for attempt in range(3):
             try:
-                return super().connect()
+                self.timeout = min(15, deadline - time.monotonic())
+                if self.timeout <= 0:
+                    raise TimeoutError
+                super().connect()
+                self.sock.settimeout(idle_timeout)
+                return
             except (OSError, http.client.HTTPException) as error:
                 # close() would reset the in-flight HTTP request state to IDLE.
                 sock, self.sock = self.sock, None
                 if sock is not None:
                     sock.close()
-                if attempt < 2 and _transient(error):
-                    time.sleep(0.5 * (attempt + 1))
+                backoff = 0.5 * (attempt + 1)
+                if attempt < 2 and _transient(error) and time.monotonic() + backoff < deadline:
+                    time.sleep(backoff)
                     continue
                 error._connection_setup_attempts = attempt + 1
                 raise
+            finally:
+                self.timeout = idle_timeout
 
 
 class ConnectingHTTPSHandler(urllib.request.HTTPSHandler):

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -104,7 +105,7 @@ class SendFilterTests(unittest.TestCase):
         context = dict(frame_context(current, True), story=None)
         from itertools import product
         for pure, mode in product((False, True), ('info', 'info_image', 'original')):
-            with self.subTest(pure=pure, mode=mode), tempfile.TemporaryDirectory() as root:
+            with self.subTest(pure=pure, mode=mode), TemporaryLibrary() as root:
                 api = Api(Path(root))
                 cid = api.ai_conversations('chatgpt','draft')['active']
                 scope = ('draft','chatgpt',cid)
@@ -306,7 +307,7 @@ class SendFilterTests(unittest.TestCase):
         rules = settings(scene_positive='artist:sample')
         current = dict(DEFAULT,positive='sky',negative='',characters=[])
         context = dict(frame_context(current, True),story=None)
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryLibrary() as folder:
             api = Api(Path(folder))
             cid = api.ai_conversations('chatgpt','draft')['active']
             with (patch.object(api,'ai_prompt_budget',return_value={}),
@@ -335,7 +336,7 @@ class SendFilterTests(unittest.TestCase):
         from contextlib import contextmanager
         for provider in ('compatible', 'chatgpt'):
             for core in (True, False):
-                with self.subTest(provider=provider, core=core), tempfile.TemporaryDirectory() as folder:
+                with self.subTest(provider=provider, core=core), TemporaryLibrary() as folder:
                     api = Api(Path(folder))
                     current = {**copy.deepcopy(DEFAULT), 'advanced_prompts_enabled': core,
                                'positive': 'garden', 'characters': []}
@@ -385,7 +386,7 @@ class SendFilterTests(unittest.TestCase):
             DEFAULT_INSTRUCTIONS, PROTOCOL_INSTRUCTIONS, CORE_DISABLED_PROTOCOL,
             REPLACE_CLEAN_INSTRUCTIONS, VIEWPOINT_PROTOCOL_INSTRUCTIONS,
             _LEGACY_VIEWPOINT_INSTRUCTIONS, INSTRUCTIONS_KEY)
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryLibrary() as folder:
             store = Api(Path(folder))._store
             legacy_clean = '\n'.join(REPLACE_CLEAN_INSTRUCTIONS.splitlines()[:3])
             self.assertNotIn('画风层整块覆写', legacy_clean)
@@ -422,11 +423,11 @@ class SendFilterTests(unittest.TestCase):
         from app import Api, DEFAULT
         current = {**copy.deepcopy(DEFAULT), 'advanced_prompts_enabled': False}
         context = {**draft(), 'readonly': {'style': owner(), 'characters': [owner()], 'basis': None}}
-        with tempfile.TemporaryDirectory() as directory:
+        with TemporaryLibrary() as directory:
             result = Api(Path(directory)).preview_send_filter(context, current, settings())
         self.assertEqual(result['context'], filter_outbound_context(context, settings()))
         self.assertNotEqual(result['context'], context)
-        with tempfile.TemporaryDirectory() as directory:
+        with TemporaryLibrary() as directory:
             result = Api(Path(directory)).preview_send_filter(context, current, settings(enabled=False))
         self.assertEqual(result['context'], context)
 
@@ -506,7 +507,7 @@ class SendFilterTests(unittest.TestCase):
         with self.assertRaises(ValueError): validate_send_filter(settings(minor_protection='yes'))
         with self.assertRaises(ValueError): validate_send_filter({**settings(), 'unknown': 1})
         from app import Api
-        with tempfile.TemporaryDirectory() as directory:
+        with TemporaryLibrary() as directory:
             value = settings(minor_protection=False, scene_positive='custom\nchild')
             Api(Path(directory)).save_send_filter(value)
             self.assertEqual(load_send_filter(Api(Path(directory))._store), value)
@@ -757,7 +758,7 @@ class SendFilterTests(unittest.TestCase):
         self.assertEqual(validate_send_filter(legacy), legacy)
         value = settings(character_rules={'1': {'positive':'private alias', 'negative':'bad anatomy'}})
         self.assertEqual(validate_send_filter(value), value)
-        with tempfile.TemporaryDirectory() as folder:
+        with TemporaryLibrary() as folder:
             store = Store(folder); store.put('send_filter_v2', value)
             self.assertEqual(load_send_filter(Store(folder)), value)
         for rule in [[], {'0': {'positive':'', 'negative':''}}, {'23': {'positive':'', 'negative':''}},
@@ -879,7 +880,7 @@ class SendFilterTests(unittest.TestCase):
         from app import Api, DEFAULT
         from itertools import product
         for advanced, concise, audit, failure_ai, enabled in product((False, True), repeat=5):
-            with self.subTest(advanced=advanced, concise=concise, audit=audit, failure_ai=failure_ai, enabled=enabled), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(advanced=advanced, concise=concise, audit=audit, failure_ai=failure_ai, enabled=enabled), TemporaryLibrary() as directory:
                 api=Api(Path(directory)); api.save_concise_mode(concise); api.save_concise_auto_audit(audit); api.save_concise_fail_auto_ai(failure_ai)
                 context=role_context(); current=copy.deepcopy(DEFAULT); current.update(advanced_prompts_enabled=advanced,positive='scene')
                 rules=role_settings(); rules['enabled']=enabled
@@ -1085,7 +1086,7 @@ class SendFilterTests(unittest.TestCase):
         from contextlib import contextmanager
         for provider in ('compatible','chatgpt'):
             for keep in ([0,2],[1,2],[1],[]):
-                with self.subTest(provider=provider,keep=keep), tempfile.TemporaryDirectory() as folder:
+                with self.subTest(provider=provider,keep=keep), TemporaryLibrary() as folder:
                     api=Api(Path(folder)); current=copy.deepcopy(DEFAULT)
                     current['advanced_prompts_enabled']=True
                     current['characters']=role_context()['characters']
@@ -1160,7 +1161,7 @@ class SendFilterTests(unittest.TestCase):
         from contextlib import contextmanager
         for provider in ('compatible', 'chatgpt'):
             for enabled in (True, False):
-                with self.subTest(provider=provider, enabled=enabled), tempfile.TemporaryDirectory() as folder:
+                with self.subTest(provider=provider, enabled=enabled), TemporaryLibrary() as folder:
                     api = Api(Path(folder)); current = copy.deepcopy(DEFAULT)
                     current['advanced_prompts_enabled'] = True
                     current['characters'] = [{'name':'private alias', **owner('private tag, smile',''),
@@ -1208,7 +1209,7 @@ class SendFilterTests(unittest.TestCase):
         from continuous_generation import ContinuousGeneration
         from test_continuous_generation import base_draft
         for mode in ('continuous','novel'):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+            with self.subTest(mode=mode), TemporaryLibrary() as folder:
                 api=Api(Path(folder));runner=ContinuousGeneration(api)
                 current=base_draft();current['characters'][0]['name']='private alias'
                 rules=settings(minor_protection=False,character_positive='private alias')
@@ -1358,7 +1359,7 @@ console.log('preset algorithm: 5 checks passed');
 class WorkspaceSendFilterTests(unittest.TestCase):
     def setUp(self):
         from app import Store
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TemporaryLibrary()
         self.addCleanup(self.temp.cleanup)
         self.store = Store(self.temp.name)
 
@@ -1699,7 +1700,7 @@ console.log('warning formats and nonblocking chat: OK');
         self.assertEqual(expected[22:26], [[],[],[],[]])
         self.assertEqual(expected[-1], [])
         script=(SOURCE/'ui/prompt-core.js').read_text(encoding='utf-8')+"\nconst fs=require('fs');const drafts=JSON.parse(fs.readFileSync(0,'utf8'));process.stdout.write(JSON.stringify(drafts.map(detectPromptViewConflicts)));"
-        with tempfile.TemporaryDirectory() as directory:
+        with TemporaryLibrary() as directory:
             path=Path(directory)/'view-conflicts.js';path.write_text(script,encoding='utf-8')
             check=subprocess.run(['node','--check',str(path)],capture_output=True,text=True,encoding='utf-8')
             self.assertEqual(check.returncode,0,check.stderr)

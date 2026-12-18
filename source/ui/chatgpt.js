@@ -6,7 +6,7 @@ let aiChatMode='prompt',aiChatModeSaving=false;
 const chatImageChoices=new Map();
 let chatHistory=[], chatLeftTab='chat', chatModels=[];
 let chatConversations={active:'',items:[]},chatRenameTarget=null,chatDeleteTarget=null;
-let chatConversationProvider='',chatConversationWorkspace='',chatRenameRendering=false,chatRefreshEpoch=0;
+let chatConversationProvider='',chatConversationWorkspace='',chatRenameRendering=false,chatRefreshEpoch=0,chatHistoryRead=0;
 const chatInputDrafts=new Map(),chatAttachmentDrafts=new Map(),chatReferenceDrafts=new Map();
 let chatInputRevision=0,chatPendingRestore=null;
 const chatEditedDrafts=new Set(),chatDeferredDrafts=new Map(),chatListViews=new Map();
@@ -358,7 +358,7 @@ async function releaseDeletedChat(target){
   }
   // Sent attachments belong to the running request, never to this cleanup.
   const inUse=new Set([...aiRequests.values()].filter(task=>task.running||task.applying).flatMap(task=>task.attachmentIds||[]));
-  for(const task of aiRequests.values())if(task.running&&task.workspaceId===target.workspaceId&&task.pid===target.pid&&task.cid===target.id)
+  for(const task of aiRequests.values())if(task.workspaceId===target.workspaceId&&task.pid===target.pid&&task.cid===target.id)
     task.conversationDeleted=true;
   await Promise.all(attachments.filter(item=>!inUse.has(item.id)).map(item=>api.ai_remove_attachment(item.id,target.workspaceId,target.pid,target.id)));
 }
@@ -426,12 +426,12 @@ function renderChatConversations(state,replaceHistory=true,preserveScroll=false)
   renderChatSessionControls();renderChatTaskCounts();
   if(typeof renderConcisePromptFeed==='function')renderConcisePromptFeed();
 }
-async function refreshChatConversations(replaceHistory=true) {
+async function refreshChatConversations(replaceHistory=true,profileReady) {
   const workspaceId=currentAIWorkspace(),revision=aiWorkspaceRevision,pid=currentAI(),cid=chatConversations.active,pending=chatPendingRestore;
   if(pending&&(chatBusy||pending.workspace!==workspaceId||pending.pid&&pending.pid!==pid))return;
-  const epoch=++chatRefreshEpoch;
-  const state=await api.ai_conversations(pid,workspaceId);
-  if(isAIWorkspaceCurrent(workspaceId,revision)&&currentAI()===pid&&chatConversations.active===cid&&epoch===chatRefreshEpoch&&pending===chatPendingRestore)renderChatConversations(state,replaceHistory);
+  const epoch=chatRefreshEpoch,read=++chatHistoryRead;
+  const [state]=await Promise.all([api.ai_conversations(pid,workspaceId),profileReady]);
+  if(isAIWorkspaceCurrent(workspaceId,revision)&&currentAI()===pid&&chatConversations.active===cid&&epoch===chatRefreshEpoch&&read===chatHistoryRead&&pending===chatPendingRestore)renderChatConversations(state,replaceHistory);
 }
 async function clearChatTransient() {
   selectCurrentAIRequest();renderAIAttachments();
@@ -477,6 +477,7 @@ async function changeChatConversation(id=null) {
 function openChatDelete(id) {
   if(chatActionsBusy())return;
   const item=chatConversations.items.find(item=>item.id===id);
+  if(!item)return;
   chatDeleteTarget={workspaceId:currentAIWorkspace(),pid:currentAI(),id};
   $('chatDeleteName').textContent=item.title;
   $('chatDeleteTurns').textContent=item.turns?item.turns+' 轮对话将永久删除':'删除这段空白对话';
@@ -500,7 +501,8 @@ async function executeChatDelete(target) {
     const state=await api.ai_delete_chat(target.pid,target.id,target.workspaceId);
     if(state.items.some(item=>item.id===target.id))throw new Error('窗口未删除，附件已保留');
     if(currentAIWorkspace()===target.workspaceId&&aiWorkspaceRevision===workspaceRevision&&currentAI()===target.pid) {
-      renderChatConversations(state,active);
+      ++chatHistoryRead;
+      renderChatConversations(state);
     }
     await releaseDeletedChat(target);
     if(chatDeleteTarget===target)$('chatDeleteDialog').close();
@@ -520,6 +522,7 @@ function openChatRename(id=chatConversations.active) {
     cancelChatRename();
   }
   const item=chatConversations.items.find(item=>item.id===id),input=document.createElement('input');
+  if(!item)return;
   const target={workspaceId:currentAIWorkspace(),pid:currentAI(),id,original:item.title,input,saving:false,composing:false};
   input.type='text';input.className='chat-conversation-title-input';input.dataset.renameTitle=id;
   input.value=item.title;input.maxLength=80;input.autocomplete='off';input.spellcheck=false;
@@ -554,7 +557,9 @@ async function saveChatRename(target=chatRenameTarget) {
   try {
     const state=await api.ai_rename_chat(target.pid,target.id,name,target.workspaceId);
     if(chatRenameTarget===target)chatRenameTarget=null;
-    if(currentAIWorkspace()===target.workspaceId&&aiWorkspaceRevision===workspaceRevision&&currentAI()===target.pid){renderChatConversations(state,false,true);chatStatus('对话已改名');}
+    if(currentAIWorkspace()===target.workspaceId&&aiWorkspaceRevision===workspaceRevision&&currentAI()===target.pid){
+      ++chatHistoryRead;renderChatConversations(state,true,true);chatStatus('对话已改名');
+    }
     return true;
   } catch(error) {
     if(chatRenameTarget===target&&currentAIWorkspace()===target.workspaceId&&aiWorkspaceRevision===workspaceRevision&&currentAI()===target.pid) {
@@ -744,7 +749,7 @@ function renderChatState(state) {
   $('chatModel').disabled=busy;renderAIOptionControls();
   renderAIControls();
   renderAISettingsSummary();
-  $('aiStatusClear').disabled=!!(selectedAIRequest()?.running||selectedAIRequest()?.applying);
+  $('aiStatusClear').disabled=isAIRequestActive(selectedAIRequest());
   syncV2AIComposer();
   syncImageNamingUI();
   syncReversePromptUI();
@@ -796,8 +801,12 @@ async function connectChatGPT(newProfile=false) {
       if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===workspaceRevision)await rememberAIWorkspaceSelection();
     } else chatStatus('账号已登录，尚未授权使用订阅',true);
   } catch(error) {
-    const state=await api.chatgpt_state(profileId);
-    if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===workspaceRevision){chatStatus(error.message||String(error),true);renderChatState(state);}
+    if(!isAIWorkspaceCurrent(workspaceId,workspaceRevision))return;
+    chatStatus(error.message||String(error),true);
+    try{
+      const state=await api.chatgpt_state(profileId);
+      if(isAIWorkspaceCurrent(workspaceId,workspaceRevision))renderChatState(state);
+    }catch(statusError){toast('账号状态读取失败：'+(statusError.message||String(statusError)),true);}
   } finally {if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===workspaceRevision){chatLoginBusy=false;$('chatSignIn').disabled=false;$('chatCancelLogin').hidden=true;renderChatState(chatState);}}
 }
 async function applyChatResult(result, expectedStamp, filterSettings=effectiveSendFilter(),protectionSource=null,instructionText='') {
@@ -837,21 +846,21 @@ async function sendChatPrompt(reverseImages=null) {
       throw new Error('当前模型不支持图片，请选仅图片信息、换看图模型或移除图片；输入和附件已保留');
     const cid=chatConversations.active,attachmentIds=aiAttachments.map(a=>a.id),inputRevision=chatInputRevision;
     const sentDraftKey=chatDraftKey(workspaceId,pid,cid),cards=chatReferenceDrafts.get(sentDraftKey)||[];
-    const enabled=advancedPromptsActive(),skills=pure?null:aiSkillSelection(),context=chatContext(enabled);
-    const target=captureChatTarget(),budgetDraft=clone(target.draft);
+    const enabled=advancedPromptsActive(),skills=pure?null:aiSkillSelection();
+    const target=captureChatTarget(),budgetDraft=clone(target.draft),context=chatContext(enabled);
     const protectionSource=workflowActive?clone({positive:workflowScene().positive,negative:workflowScene().negative,characters:workflowScene().actions}):clone(draft);
     const imageModes=Object.fromEntries(aiAttachments.filter(a=>a.image_info&&!a.referenceId).map(a=>[a.id,a.mode]));
     const references=referenceSnapshots(cards,context,budgetDraft,filterSettings,message);
     request=beginAIRequest(selection,pure?'pure_chat':'prompt',{workspaceId,cid,target,profileId,filterSettings,protectionSource,context,budgetDraft,attachmentIds,imageId,message,instructionText:message,reverseImages,skills,references,imageInformation});
     stashChatConversationDraft();
-    if(pure||cards.length||attachmentIds.length){
+    submitted={scope:aiAttachmentScope(),cards,files:aiAttachments,inputRevision};
+    if(cards.length||attachmentIds.length){
       // Detach this exact submission before the first await. New references belong to the next turn.
-      submitted={scope:aiAttachmentScope(),cards,files:aiAttachments,inputRevision};
       chatReferenceDrafts.delete(sentDraftKey);
       updateAIAttachments(submitted.scope,()=>[]);
     }
-    if(workspaceId==='draft')await rememberAIWorkspaceSelection();
-    if(!pure)await rememberSentAIInstruction(message);
+    if(workspaceId==='draft')void rememberAIWorkspaceSelection().catch(error=>toast('AI 设置未保存：'+(error.message||String(error)),true));
+    if(!pure)void rememberSentAIInstruction(message).catch(error=>toast('指令历史未保存：'+(error.message||String(error)),true));
     const visible=!chatPendingRestore&&aiAttachmentScope().key===sentDraftKey;
     if((!visible||chatInputRevision===inputRevision)&&chatInputDrafts.get(sentDraftKey)?.trim()===message.trim()){
       chatInputDrafts.delete(sentDraftKey);chatEditedDrafts.delete(sentDraftKey);
@@ -864,7 +873,11 @@ async function sendChatPrompt(reverseImages=null) {
       if(chatInputRevision===inputRevision&&$('chatInput').value.trim()===message.trim())$('chatInput').value='';
       aiAttachments=aiAttachments.filter(a=>!attachmentIds.includes(a.id));renderAIAttachments();chatStatus('正在发送…');
     }
-    await Promise.all([flush(),aiAutoGenerationCosts.get(target)]);
+    try{
+      const pending=flushDirtyDraft();
+      if(pending&&await pending===false)toast('画稿未保存，已按发送时的快照请求 AI',true);
+    }catch(error){toast('画稿未保存，已按发送时的快照请求 AI：'+(error.message||String(error)),true);}
+    if(request.conversationDeleted)throw Error('原对话已删除，未发送');
     request.dispatched=true;
     if(pid==='local_agy')renderAgyStop();
     const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId,reverseImages,skills,references,imageModes,pure);
@@ -877,46 +890,59 @@ async function sendChatPrompt(reverseImages=null) {
     else if(imageInformation)protectionSource.referenceProtection=[];
     request.result=reply.prompts;
     if(pure)request.text=reply.prompts.reply||chatOutputText(reply.prompts);
-    if(currentAIWorkspace()===workspaceId&&currentAI()===pid&&chatConversations.active===cid)await refreshChatConversations();
-    const applied=await applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource,request);
-    request.applied=applied;
-    request.message=applied?(target.kind==='image'?'已保存到 AI 编辑版':'已填入对应任务'):'原任务已编辑，结果已保留';
-    await recordAIApply(request,applied,request.message);
-    if(aiSelectedRequestId===request.id&&!(request.activity?.auto_generation||request.autoGenerationTaskId||request.autoGenerationError||request.autoGenerationSkipped))chatStatus(request.message,false,request.viewCleanup||null);
+    request.applying=true;
+    try{
+      const applied=await applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource,request);
+      const message=applied?(target.kind==='image'?'已保存到 AI 编辑版':'已填入对应任务'):'原任务已编辑，结果已保留';
+      await recordAIApply(request,applied,message);
+    }finally{
+      request.applying=false;
+      if(!request.conversationDeleted&&!chatPendingRestore&&currentAIWorkspace()===workspaceId&&currentAI()===pid&&chatConversations.active===cid)
+        void refreshChatConversations().catch(error=>toast('对话记录刷新失败：'+(error.message||String(error)),true));
+    }
+    if(aiSelectedRequestId===request.id&&!request.activity.auto_generation)chatStatus(request.message,false,request.viewCleanup||null);
   }catch(error){
     failure=error;
-    if(submitted){
-      // A failed RPC may have lost its reply after the backend consumed the files.
-      const {scope,cards,files,inputRevision}=submitted,key=scope.key;
-      const valid=new Set(files.length?await api.ai_pending_attachment_ids(...scope.workspace):[]);
-      const pending=files.filter(file=>valid.has(file.id));
-      if(request.conversationDeleted){
-        await Promise.all(pending.map(file=>api.ai_remove_attachment(file.id,...scope.workspace)));
-      }else{
-        for(const card of cards)if(card.attachment&&!valid.has(card.attachment.id)){
-          card.attachment=null;card.imageNotice='例图已失效，请重新添加';
-        }
-        if(cards.length)chatReferenceDrafts.set(key,[...cards,...(chatReferenceDrafts.get(key)||[])]);
-        if(quicktagAIScope()===key){
-          if(chatInputRevision===inputRevision&&!$('chatInput').value)$('chatInput').value=input;
-        }else if(!chatInputDrafts.get(key)&&!chatEditedDrafts.has(key))chatInputDrafts.set(key,input);
-        updateAIAttachments(scope,items=>[...pending,...items]);
-      }
-    }
     if(request){
       request.error=error;request.message=error.message||String(error);
-      if(request.result)await recordAIApply(request,false,request.message);
+      if(request.result&&!request.applied)await recordAIApply(request,false,request.message);
     }
     if(!request||aiSelectedRequestId===request.id)chatStatus(error.message||String(error),true);
+    // Return the recovery promise without awaiting it here: finally must release
+    // the task even when the bridge cannot confirm ownership of a file.
+    if(submitted)return restoreFailedChatInput(request,submitted,input)
+      .catch(recovery=>toast('恢复附件失败：'+(recovery.message||String(recovery)),true));
   }finally{
-    if(request)await endAIRequest(request,failure);
-    renderChatState(chatState);
+    try{if(request)await endAIRequest(request,failure);}
+    finally{renderChatState(chatState);}
   }
+}
+async function restoreFailedChatInput(request,{scope,cards,files,inputRevision},input){
+  const key=scope.key;
+  if(!request.conversationDeleted){
+    if(quicktagAIScope()===key){
+      if(chatInputRevision===inputRevision&&!$('chatInput').value)$('chatInput').value=input;
+    }else if(!chatInputDrafts.get(key)&&!chatEditedDrafts.has(key))chatInputDrafts.set(key,input);
+  }
+  // A failed RPC may have consumed the files before losing its reply.
+  const valid=new Set(files.length?await api.ai_pending_attachment_ids(...scope.workspace):[]);
+  const pending=files.filter(file=>valid.has(file.id));
+  if(request.conversationDeleted){
+    await Promise.all(pending.map(file=>api.ai_remove_attachment(file.id,...scope.workspace)));
+    return;
+  }
+  for(const card of cards)if(card.attachment&&!valid.has(card.attachment.id)){
+    card.attachment=null;card.imageNotice='例图已失效，请重新添加';
+  }
+  if(cards.length)chatReferenceDrafts.set(key,[...cards,...(chatReferenceDrafts.get(key)||[])]);
+  updateAIAttachments(scope,items=>[...pending,...items]);
 }
 async function deleteChatTurn(index) {
   if(chatActionsBusy())return;
   const workspaceId=currentAIWorkspace(),workspaceRevision=aiWorkspaceRevision,pid=currentAI(),cid=chatConversations.active;
-  const assistant=chatHistory[index+1],removed=assistant.request_id??assistant.activity?.request_id;
+  const assistant=chatHistory[index+1];
+  if(assistant?.role!=='assistant')return;
+  const removed=assistant.request_id??assistant.activity?.request_id;
   chatBusy=true;renderChatState(chatState);
   try {
     const history=await api.ai_delete_turn(pid,index,cid,workspaceId);
@@ -924,7 +950,7 @@ async function deleteChatTurn(index) {
     if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===workspaceRevision&&currentAI()===pid&&chatConversations.active===cid)await refreshChatConversations(false);
     const task=aiRequests.get(removed);
     if(task?.operation==='pure_chat'){
-      aiRequests.delete(removed);
+      task.cleared=true;aiRequests.delete(removed);
       if(aiSelectedRequestId===removed)selectCurrentAIRequest();else renderAIRequests();
     }else if(task){task.result=null;renderAIRequests();}
     if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===workspaceRevision&&currentAI()===pid&&chatConversations.active===cid)chatStatus('已删除');
@@ -934,8 +960,9 @@ async function deleteChatTurn(index) {
 async function applyPendingChatResult() {
   const task=selectedAIRequest();
   if(!task?.result||!['prompt','pure_chat'].includes(task.operation)||task.applying||task.running)return;
-  task.applying=true;renderAIRequests();
+  task.applying=true;
   try {
+    renderAIRequests();
     const plan=planChatReplacement(task.result,task.target.draft,task.target.scene,task.filterSettings,task.protectionSource,task.target.draft.advanced_prompts_enabled,task.operation==='pure_chat'?null:task.instructionText||'');
     task.viewCleanup=plan.viewCleanup;
     const applied=await applyChatTargetPlan(task.target,plan,task);
@@ -943,7 +970,10 @@ async function applyPendingChatResult() {
     const message=applied?'已填入对应任务':'原任务已编辑，结果已保留';
     await recordAIApply(task,applied,message);
     if(aiSelectedRequestId===task.id)chatStatus(message);
-  } catch(error) {if(aiSelectedRequestId===task.id)chatStatus(error.message||String(error),true);}
+  } catch(error) {
+    if(!task.applied)await recordAIApply(task,false,error.message||String(error));
+    if(aiSelectedRequestId===task.id)chatStatus(error.message||String(error),true);
+  }
   finally {task.applying=false;renderAIRequests();}
 }
 async function openChatInstructions() {
@@ -981,13 +1011,28 @@ function chooseChatModel(next,recent){
     }
   })());
 }
-async function bindChatGPT() {
-  bindChatDraftInput();
+function bindChatEvents(){
   for(const id of ['aiRequestInputCopy','concisePromptContext']){
     const button=document.createElement('button');
     button.type='button';button.className='quiet';button.hidden=true;
     $(id).after(button);agyStopButtons.push(button);
   }
+  new MutationObserver(()=>{
+    $('leftStoryTab').disabled=!workflowActive;
+    if(!workflowActive&&chatLeftTab==='story')showLeftPanel('chat');
+  }).observe(document.body,{attributes:true,attributeFilter:['class']});
+  $('chatInput').addEventListener('keydown',event=>{
+    if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.isComposing){
+      event.preventDefault();event.stopPropagation();
+      if(!event.repeat)sendChatPrompt();
+    }
+  });
+  $('chatDeleteDialog').addEventListener('cancel',event=>{if(chatBusy)event.preventDefault();});
+  $('chatDeleteDialog').addEventListener('close',()=>{chatDeleteTarget=null;});
+}
+async function bindChatGPT() {
+  bindChatDraftInput();
+  if(!agyStopButtons.length)bindChatEvents();
   $('chatConversationToggle').onclick=()=>setChatConversationListOpen($('chatConversationList').hidden);
   const [state,mode]=await Promise.all([api.chatgpt_status?api.chatgpt_status():api.chatgpt_state(),api.ai_chat_mode()]);
   aiChatMode=mode;renderAIChatMode();
@@ -996,13 +1041,10 @@ async function bindChatGPT() {
   renderChatState(state);showLeftPanel(chatLeftTab);
   for(const button of document.querySelectorAll('[data-left-tab]'))button.onclick=()=>showLeftPanel(button.dataset.leftTab);
   $('leftStoryTab').disabled=!workflowActive;
-  new MutationObserver(()=>{
-    $('leftStoryTab').disabled=!workflowActive;
-    if(!workflowActive&&chatLeftTab==='story')showLeftPanel('chat');
-  }).observe(document.body,{attributes:true,attributeFilter:['class']});
   $('chatSignIn').onclick=()=>connectChatGPT();
   $('chatAddAccount').onclick=()=>connectChatGPT(true);
-  $('chatCancelLogin').onclick=()=>api.chatgpt_cancel_login();
+  const accountError=error=>toast('ChatGPT 账号操作失败：'+(error.message||String(error)),true);
+  $('chatCancelLogin').onclick=()=>api.chatgpt_cancel_login().catch(accountError);
   $('chatProfiles').onchange=()=>trackAIModelChange((async()=>{
     const workspaceId=currentAIWorkspace(),revision=aiWorkspaceRevision,profileId=$('chatProfiles').value;
     const previous={state:chatState,models:chatModels,options:aiOptions};
@@ -1027,30 +1069,27 @@ async function bindChatGPT() {
   })());
   $('chatLogout').onclick=async()=>{
     const workspaceId=currentAIWorkspace(),revision=aiWorkspaceRevision,profileId=chatState.active;
-    const state=await api.chatgpt_sign_out(profileId);
-    aiWorkspaceChatCatalogs.delete(profileId);invalidateModelOptions('chatgpt');
-    if(currentAIWorkspace()!==workspaceId||aiWorkspaceRevision!==revision||chatState.active!==profileId)return;
-    aiOptions=null;setChatModelCatalog([]);renderAIOptionChoices();renderChatState(state);chatStatus('已退出 ChatGPT');
-    await rememberAIWorkspaceSelection();
+    try{
+      const state=await api.chatgpt_sign_out(profileId);
+      aiWorkspaceChatCatalogs.delete(profileId);invalidateModelOptions('chatgpt');
+      if(currentAIWorkspace()!==workspaceId||aiWorkspaceRevision!==revision||chatState.active!==profileId)return;
+      aiOptions=null;setChatModelCatalog([]);renderAIOptionChoices();renderChatState(state);chatStatus('已退出 ChatGPT');
+      await rememberAIWorkspaceSelection();
+    }catch(error){accountError(error);}
   };
-  $('chatManageUsage').onclick=()=>api.chatgpt_usage();
-  $('chatWelcomeUsage').onclick=()=>api.chatgpt_usage();
+  $('chatManageUsage').onclick=$('chatWelcomeUsage').onclick=()=>api.chatgpt_usage().catch(accountError);
   $('chatWelcomeOk').onclick=async()=>{
     const workspaceId=currentAIWorkspace(),revision=aiWorkspaceRevision,profileId=chatState.active;
-    await api.chatgpt_welcome_seen(profileId);
-    if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===revision&&chatState.active===profileId)$('chatWelcomeDialog').close();
+    try{
+      await api.chatgpt_welcome_seen(profileId);
+      if(currentAIWorkspace()===workspaceId&&aiWorkspaceRevision===revision&&chatState.active===profileId)$('chatWelcomeDialog').close();
+    }catch(error){accountError(error);}
   };
   $('chatModel').onchange=()=>chooseChatModel($('chatModel').value);
   $('chatReasoningMode').onchange=saveAIModelOptions;
   $('chatReasoningEffort').onchange=saveAIModelOptions;
   $('chatSpeed').onchange=saveAIModelOptions;
   $('chatSend').onclick=()=>sendChatPrompt();
-  $('chatInput').addEventListener('keydown',event=>{
-    if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.isComposing){
-      event.preventDefault();event.stopPropagation();
-      if(!event.repeat)sendChatPrompt();
-    }
-  });
   $('chatNew').onpointerdown=keepChatRenameFocus;
   $('chatNew').onclick=()=>changeChatConversation();
   for(const id of ['chatNewReplaceOldToggle','conciseChatNewReplaceOldToggle'])$(id).onclick=toggleChatNewReplaceOld;
@@ -1062,8 +1101,6 @@ async function bindChatGPT() {
   $('chatRename').onclick=()=>{setChatConversationListOpen(true);openChatRename();};
   $('chatDeleteConfirm').onclick=confirmChatDelete;
   $('chatDeleteCancel').onclick=()=>$('chatDeleteDialog').close();
-  $('chatDeleteDialog').addEventListener('cancel',event=>{if(chatBusy)event.preventDefault();});
-  $('chatDeleteDialog').addEventListener('close',()=>{chatDeleteTarget=null;});
   $('chatFixedPrompt').onclick=openChatInstructions;
   $('chatFixedPromptSave').onclick=()=>saveChatInstructions();
   $('chatFixedPromptReset').onclick=()=>saveChatInstructions(true);

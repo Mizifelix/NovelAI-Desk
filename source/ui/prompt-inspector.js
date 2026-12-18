@@ -608,7 +608,7 @@ async function addAIReviewTerms(rows,global,target,workspace,allowCrossWorkspace
     const terms=splitSendFilterKeywords(rules[field]);
     if(!terms.some(term=>sendTagKey(term)===sendTagKey(row.term))){rules[field]=[...terms,row.term].join('\n');addedCount++;}
   }
-  if(global){persistSendFilter();await saveChain;renderSendFilter();}
+  if(global){await persistSendFilter();renderSendFilter();}
   else await persistWorkspaceSendFilter(workspace);
   if(global||editorAIWorkspace()===workspace)scheduleSendFilterPreview();
   if(typeof renderSendFilterBadges==='function')renderSendFilterBadges();

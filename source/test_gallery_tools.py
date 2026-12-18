@@ -4,7 +4,7 @@ import sqlite3
 from types import SimpleNamespace
 from PIL import Image
 from pathlib import Path
-import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 from unittest.mock import patch
 
@@ -14,7 +14,7 @@ from test_app import OfflinePromptTests, fixture, legacy_sidecar
 
 class GalleryToolsTests(OfflinePromptTests):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TemporaryLibrary()
         self.root = Path(self.temp.name)
         self.api = Api(self.root)
         self.draft = dict(copy.deepcopy(DEFAULT), positive='gallery batch fixture', seed=41)

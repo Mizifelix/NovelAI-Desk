@@ -13,6 +13,8 @@ let activeGalleryButton=null, galleryHasMore=false, favoriteRevision=0;
 let gallerySelectionRevision=0,galleryActivationRevision=0;
 let draftDirty=false,draftDirtyRevision=0,draftSaveRevision=0,draftSavePending=null;
 let draftCreation=null;
+let ordinaryDraftRevision=0;
+const ordinaryDraftTargets=new WeakMap();
 function invalidateGalleryImages(ids=null){
   for(const id of ids===null?[...galleryImageCache.keys()]:ids){
     const entry=galleryImageCache.get(id);
@@ -99,11 +101,12 @@ function galleryCacheAPI(bridge){
 }
 function flushPendingImageDraft(){
   const rules=flushSendFilterWrites();
-  if(draftDirty&&(!draftSavePending||draftSaveRevision!==draftDirtyRevision))return flush();
-  return rules?Promise.all([rules,draftSavePending]):draftSavePending||Promise.resolve();
+  const saved=flushDirtyDraft()||draftSavePending;
+  return rules?Promise.all([rules,saved]).then(([,result])=>result):saved||Promise.resolve();
 }
 function restoreImageAIWorkspace(){
-  void switchAIWorkspace(editorAIWorkspace());
+  const id=editorAIWorkspace();
+  void switchAIWorkspace(id).catch(error=>{if(editorAIWorkspace()===id)toast('AI 工作区恢复失败：'+error.message,true);});
 }
 function syncGalleryActiveSelection(){
   syncPreviewFolder();
@@ -137,7 +140,7 @@ let generationRetryTarget = null;
 let generationJobSerial = 0;
 let generationStatusTimer=null,generationStatusPolling=false,generationStatusError='';
 let folders = [], galleryFolder = null, archiveFolder = null;
-let accountInfo = null, displayedCost = null, costTimer, costSerial = 0, advancedCostSerial = 0;
+let accountInfo = null, displayedCost = null, costTimer, scheduledCost, costSerial = 0, advancedCostSerial = 0;
 let deletingImage = false, pendingDelete = null, renamingImage = false;
 let movingImages = false, moveTargetIds = [];
 let workflowActive = false, workflow = null;
@@ -378,13 +381,16 @@ function persistSendFilter(typing=false) {
     const settings=sendFilter;
     const snapshot=new Promise(resolve=>{releaseSendFilterWrite=()=>resolve(clone(settings));});
     const write=async()=>api.save_send_filter(await snapshot);
-    const pending=saveChain.then(write,write).finally(()=>{if(sendFilterWrite===pending)sendFilterWrite=null;});
-    saveChain=sendFilterWrite=pending;
+    // Filter preferences have their own ordering; never put the typing debounce on the draft queue.
+    const pending=(sendFilterWrite||Promise.resolve()).then(write,write).finally(()=>{if(sendFilterWrite===pending)sendFilterWrite=null;});
+    sendFilterWrite=pending;
+    pending.catch(error=>toast('发送过滤设置保存失败：'+error.message,true));
   }
   clearTimeout(sendFilterWriteTimer);
   if(typing)sendFilterWriteTimer=setTimeout(flushSendFilterWrites,180);
   else flushSendFilterWrites();
   scheduleSendFilterPreview();
+  return sendFilterWrite;
 }
 function scheduleSendFilterPreview() {
   scheduleCharacterSendFilterPreview();
@@ -464,23 +470,34 @@ function persist(promptsChanged=true) {
   }
   clearTimeout(saveTimer);
   $('saveStatus').textContent = '保存中…';
-  saveTimer = setTimeout(flush, 250);
+  saveTimer = setTimeout(()=>flush().catch(reportSaveFailure), 250);
   renderV2ParameterDiff();
 }
+function reportSaveFailure(error){toast('画稿保存失败：'+error.message,true);}
 async function saveBoundDraft(snapshot,imageId,enabled=null) {
   const result=await api.save_draft(snapshot,imageId,enabled);
-  if(result.saved&&draftImageId===imageId)draftImageId=result.image_id;
+  if(result.saved&&draftImageId===imageId){
+    if(imageId!==null&&result.image_id===null)++ordinaryDraftRevision;
+    draftImageId=result.image_id;
+  }
   if(result.saved&&result.image_id!==null)savedImagePromptVersion(snapshot,imageId,result);
   return result.saved;
 }
-function flush() {
+function flushDirtyDraft() {
+  if(!draftDirty)return null;
+  if(draftSavePending&&draftSaveRevision===draftDirtyRevision)return draftSavePending;
+  return saveEditorDraft();
+}
+function saveEditorDraft() {
   if(draftCreation)return draftCreation;
   clearTimeout(saveTimer);
-  const rules=flushSendFilterWrites();
   const source=draft,imageId=draftImageId;
   // Read revision metadata at dispatch, after any preceding image save has completed.
   const write=()=>saveBoundDraft(clone(imageId===draftImageId?(workflowActive?normalDraft:draft):source),imageId);
-  const saved=workflowActive?flushWorkflow():queueDraftSave(write,'● 已保存到本地');
+  return workflowActive?flushWorkflow():queueDraftSave(write,'● 已保存到本地');
+}
+function flush() {
+  const rules=flushSendFilterWrites(),saved=saveEditorDraft();
   return rules?Promise.all([rules,saved]).then(([,result])=>result):saved;
 }
 function queueDraftSave(write,message) {
@@ -497,8 +514,8 @@ function queueDraftSave(write,message) {
     }
     throw error;
   }).finally(()=>{if(draftSavePending===pending)draftSavePending=null;});
-  saveChain=pending;draftSavePending=pending;
-  return pending;
+  draftSavePending=pending;
+  return trackDocumentWrite(pending);
 }
 
 function chatTargetContent(current,scene=null) {
@@ -506,10 +523,11 @@ function chatTargetContent(current,scene=null) {
   return JSON.stringify(Object.fromEntries(['positive','negative','core','prompt_chunks','characters','model'].map(key=>[key,current[key]])));
 }
 function captureChatTarget() {
-  if(aiAutoGenerateEnabled&&workflowActive)syncWorkflowDraft();
+  if(workflowActive)syncWorkflowDraft();
   const current={...clone(currentCoreReviewDraft()),advanced_prompts_enabled:advancedPromptsActive()},scene=workflowActive?clone(workflowScene()):null;
   const target={kind:scene?'workflow':draftImageId?'image':'draft',image_id:scene?null:draftImageId,
     project_id:scene?workflow.id:null,scene_id:scene?scene.id:null,draft:current,scene};
+  if(target.kind==='draft')ordinaryDraftTargets.set(target,ordinaryDraftRevision);
   if(aiAutoGenerateEnabled)aiAutoGenerationCosts.set(target,quoteAIAutoGeneration(target));
   return target;
 }
@@ -530,36 +548,51 @@ async function applyChatTargetPlan(target,plan,request=null) {
   // Only the short local commit is serialized; AI network requests stay independent.
   const commit=async()=>{
     if(target.kind==='image')return applyImagePromptVersion(target,plan);
+    // A copied/blank new document may have identical text but is not the submitted document.
+    if(target.kind==='draft'&&ordinaryDraftTargets.has(target)&&ordinaryDraftTargets.get(target)!==ordinaryDraftRevision)return false;
     const local=localChatTarget(target);
     if(!local)return api.ai_apply_target(target,plan);
     if(!chatTargetMatches(target,local))return false;
-    const before=clone(local.draft);
-    let snapshot,write;
+    // Never replace visible text before the checkpoint and write have succeeded.
+    const current=()=>{
+      if(target.kind==='workflow'&&workflowActive&&draftDirty&&workflow.id===target.project_id&&workflow.active===target.scene_id)
+        syncWorkflowDraft();
+      const live=localChatTarget(target);
+      return live&&live.draft===local.draft&&live.scene===local.scene&&chatTargetMatches(target,live);
+    };
+    await api.checkpoint(clone(local.draft),'AI 填入对应任务前');
+    if(!current())return false;
     if(target.kind==='workflow') {
-      const next={...local.scene};
-      for(const key of ['basis','positive','negative','actions'])next[key]=clone(plan.scene[key]);
-      workflow.scenes[workflow.scenes.findIndex(s=>s.id===target.scene_id)]=next;
-      snapshot=clone(workflow);write=()=>api.save_workflow(snapshot,target.draft.advanced_prompts_enabled).then(()=>true);
-      if(workflowActive&&workflow.id===target.project_id&&workflow.active===target.scene_id) {
-        void renderWorkflow(false);
-      }
+      const snapshot=clone(workflow),scene=snapshot.scenes.find(s=>s.id===target.scene_id);
+      const fields=['basis','positive','negative','actions'];
+      for(const key of fields)scene[key]=clone(plan.scene[key]);
+      await api.save_workflow(snapshot,target.draft.advanced_prompts_enabled);
+      if(!current())return false;
+      for(const key of fields)local.scene[key]=scene[key];
+      if(workflowActive&&workflow.active===target.scene_id)
+        void renderWorkflow(false).catch(error=>toast('分镜预览更新失败：'+error.message,true));
     } else {
       const next=clone(local.draft);
-      for(const key of ['positive','negative','core','prompt_chunks','characters'])if(Object.hasOwn(plan.draft,key))next[key]=clone(plan.draft[key]);
-      if(workflowActive)normalDraft=next;
-      else {draft=next;sourceIds={};renderDraft();renderPresets();}
-      snapshot=clone(next);write=()=>saveBoundDraft(snapshot,target.image_id,target.draft.advanced_prompts_enabled);
+      const fields=['positive','negative','core','prompt_chunks','characters'].filter(key=>Object.hasOwn(plan.draft,key));
+      for(const key of fields)next[key]=clone(plan.draft[key]);
+      if(!await saveBoundDraft(next,target.image_id,target.draft.advanced_prompts_enabled)||!current())return false;
+      // Keep parameter edits made while the bridge was saving.
+      for(const key of fields)local.draft[key]=next[key];
+      if(!workflowActive){sourceIds={};renderDraft();renderPresets();}
     }
-    await api.checkpoint(before,'AI 填入对应任务前');
-    return write();
+    return true;
   };
-  const commitAndCapture=async()=>{
-    const applied=await commit();
-    await rememberAIAppliedTarget(target,plan,applied,request);
-    return applied;
-  };
-  saveChain=saveChain.then(commitAndCapture,commitAndCapture);
-  return saveChain;
+  const applied=await queueDocumentWrite(commit);
+  rememberAIAppliedTarget(target,plan,applied,request);
+  return applied;
+}
+function trackDocumentWrite(pending) {
+  // Callers receive the real result/error. Only the ordering barrier always settles successfully.
+  saveChain=Promise.allSettled([pending]);
+  return pending;
+}
+function queueDocumentWrite(write) {
+  return trackDocumentWrite(saveChain.then(write,write));
 }
 async function applyChatTargetResult(result,target,filterSettings,protectionSource=null,request=null) {
   const instruction=request?.operation==='pure_chat'?null:request?.instructionText||'';
@@ -665,9 +698,10 @@ function renderDraftContext(){
   if(!draft)return;
   const linked=draftImageId&&selected?.id===draftImageId;
   const context=workflowActive?'分镜场景':linked?`联动本图 · ${selected.title}`:'独立新画稿';
-  $('draftContextTag').textContent=context;$('draftContextTag').title=context;
+  for(const tag of [$('draftContextTag'),$('concisePromptContext')]){
+    if(tag&&tag.textContent!==context)tag.textContent=tag.title=context;
+  }
   renderGenerationDestination();
-  if(typeof renderConcisePromptFeed==='function')renderConcisePromptFeed();
 }
 function renderGenerationDestination(){
   const role=draft.characters.find(character=>character.name.trim()&&!/^角色\s*\d+$/.test(character.name.trim()));
@@ -1441,11 +1475,11 @@ async function confirmPermanentDelete() {
           characterViews.delete(id);
         }
         if(removed.includes(draftImageId)){
-          draftImageId=null;draftDirty=false;clearTimeout(saveTimer);
+          draftImageId=null;++ordinaryDraftRevision;draftDirty=false;clearTimeout(saveTimer);
           restoreImageAIWorkspace();
         }
       };
-      saveChain=saveChain.then(remove,remove);await saveChain;
+      await queueDocumentWrite(remove);
       refreshV2WorkspaceTabs(removed);
       batchSelection.clear();galleryRangeAnchor=null;
       ++galleryRefreshSerial;
@@ -1629,13 +1663,14 @@ function setEditorSwitching(busy){
 }
 function finishEditorSwitch(revision){
   if(galleryActivationRevision!==revision)return;
+  setEditorSwitching(false);
   if(aiWorkspaceReady&&chatPendingRestore&&chatPendingRestore.workspace!==currentAIWorkspace()&&
      !(aiModelChange&&chatPendingRestore.workspace===aiExpectedWorkspace)){
     // A failed or superseded local activation never took ownership of the editor.
     stashChatConversationDraft();chatPendingRestore=null;
     restoreChatDraft(chatConversationWorkspace,chatConversationProvider,chatConversations.active);
   }
-  setEditorSwitching(false);syncGalleryActiveSelection();refreshV2WorkspaceTabs();syncReversePromptUI();syncImageNamingUI();syncV2AIComposer();
+  syncGalleryActiveSelection();refreshV2WorkspaceTabs();syncReversePromptUI();syncImageNamingUI();syncV2AIComposer();
 }
 function offerDraftUndo(revisionId){
   const current=draftEditBinding(),undo=document.createElement('button');
@@ -1673,21 +1708,22 @@ async function newDraft(mode){
     if(aiWorkspaceRestoredId===workspace)confirmAssistantModel('draft',aiWorkspaceStates.get(workspace),false);
   }
   const snapshot=clone(draft);
-  const leaving=workflowActive?leaveWorkflow():flushSendFilterWrites();
+  flushSendFilterWrites();
+  const leaving=workflowActive?leaveWorkflow():null;
   const create=async()=>{
     await leaving;
     const result=await api.new_draft(mode,snapshot);
     draft=ensurePromptCores(result.draft);draftImageId=null;activeCharacter=0;sourceIds={};
-    draftDirty=false;++draftDirtyRevision;characterViews.delete(null);
+    draftDirty=false;++draftDirtyRevision;++ordinaryDraftRevision;characterViews.delete(null);
     for(const key of presetUndoRecords.keys())if(key.startsWith('draft|'))presetUndoRecords.delete(key);
     forgetV2ParameterBaseline('draft');
     renderDraft();renderPresets();$('saveStatus').textContent='● 已保存到本地';
-    await switchAIWorkspace('draft');
+    restoreImageAIWorkspace();
     offerDraftUndo(result.revision_id);
     return true;
   };
   try{
-    draftCreation=saveChain=saveChain.then(create,create);
+    draftCreation=queueDocumentWrite(create);
     await draftCreation;
   }catch(error){
     if(workflowActive)aiAssistantChoice=lastChoice;
@@ -1703,14 +1739,17 @@ async function activateGalleryImage(id,keepContinuousWindow=false,original=true)
   if(draftCreation)await draftCreation;
   clearArmedDelete('gallery');
   const revision=++gallerySelectionRevision;galleryActivationRevision=revision;
-  setEditorSwitching(true);showLineageEditor();
-  // The user can already type in the side pane while the local image is loading.
-  if(aiWorkspaceReady&&!workflowActive&&!aiSelecting&&!chatBusy&&currentAIWorkspace()!=='image:'+id)
-    beginChatRestore('image:'+id);
-  const saved=workflowActive?Promise.resolve():flushPendingImageDraft();
+  setEditorSwitching(true);
   try {
-    const [shown]=await Promise.all([selectImage(id,keepContinuousWindow,revision),saved]);
+    showLineageEditor();
+    // The user can already type in the side pane while the local image is loading.
+    if(aiWorkspaceReady&&!workflowActive&&!aiSelecting&&!chatBusy&&currentAIWorkspace()!=='image:'+id)
+      beginChatRestore('image:'+id);
+    flushSendFilterWrites();
+    const saved=workflowActive?null:flushDirtyDraft()||draftSavePending;
+    const [shown,success]=await Promise.all([selectImage(id,keepContinuousWindow,revision),saved]);
     if(!shown||revision!==gallerySelectionRevision)return;
+    if(success===false)throw Error('画稿未保存，未切换');
     if(workflowActive)await leaveWorkflow();
     if(revision!==gallerySelectionRevision)return;
     // Serialize only local document commits, never AI/network restoration.
@@ -1729,10 +1768,10 @@ async function activateGalleryImage(id,keepContinuousWindow=false,original=true)
       restoreImageAIWorkspace();
       preloadAdjacentGalleryImages(id);
     };
-    const pending=saveChain.then(load,load);saveChain=pending;await pending;
+    await queueDocumentWrite(load);
     if(revision!==gallerySelectionRevision)return;
     if ($('imagePreviewDialog').open&&previewMode==='gallery') {
-      if (selected.missing) $('imagePreviewDialog').close();
+      if (!selected||selected.missing) $('imagePreviewDialog').close();
       else await updateImagePreview();
     }
   } catch(error) {
@@ -2047,7 +2086,8 @@ function paintFavorite(id,value){
   const row=images.find(im=>im.id===id);
   if(row){
     row.favorite=value;
-    galleryCards.get(id).favoriteRevision=++favoriteRevision;
+    const card=galleryCards.get(id);
+    if(card)card.favoriteRevision=++favoriteRevision;
     patchGalleryCard(row);
   }
   if(selected?.id===id){
@@ -2056,6 +2096,7 @@ function paintFavorite(id,value){
   }
 }
 async function toggleFavorite(){
+  if(!selected)return;
   const result=await toggleGalleryFavorite(selected);
   if(result&&favoriteOnly)await refreshImages('view');
 }
@@ -2154,27 +2195,24 @@ async function importImages() {
 }
 async function reuseImage(original = false) {
   if (workflowActive) return useWorkflowImage();
-  const imageId = selected.id,revision=gallerySelectionRevision;
-  await flush();
+  if(!selected)return;
+  const imageId=selected.id,revision=gallerySelectionRevision;
+  if(await flushPendingImageDraft()===false)throw Error('画稿未保存，未载入图片');
   if(revision!==gallerySelectionRevision)return;
-  let aiSwitch=null;
-  const load=async()=>{
+  await queueDocumentWrite(async()=>{
     if(revision!==gallerySelectionRevision)return;
     if(original)await api.switch_image_prompt_version(imageId,'original');
     if(revision!==gallerySelectionRevision)return;
+    // Unlike browsing, explicit imports checkpoint the prior editor state.
     const next=await api.load_image_draft(imageId);
     if(revision!==gallerySelectionRevision)return;
-    draft=ensurePromptCores(next);
-    draftImageId=imageId;activeCharacter=characterViews.get(imageId)?.index??0;sourceIds={};
-    // 先切换 AI 工作区归属（同步部分立即完成），提示词立即显示，AI 面板随后恢复
-    aiSwitch=switchAIWorkspace(editorAIWorkspace());
-  };
-  saveChain=saveChain.then(load,load);await saveChain;
+    draft=ensurePromptCores(next);draftImageId=imageId;activeCharacter=characterViews.get(imageId)?.index??0;sourceIds={};
+    restoreImageAIWorkspace();
+  });
   if(revision!==gallerySelectionRevision)return;
-  renderDraft(); renderPresets(); persist();
+  renderDraft();renderPresets();
   $('inspectDialog').close();
   toast('已载入图片参数');
-  if(aiSwitch)await aiSwitch;
 }
 function showRecord() {
   const d = composePromptCores(archivedPromptDraft(selected.snapshot));
@@ -2195,7 +2233,8 @@ function setAccount(account) {
   $('freePreset').hidden = !(account.active && account.tier >= 3) || preciseReferences().some(reference=>reference.enabled);
 }
 function costDraft(job, workspace) {
-  const copy={...job};
+  const {model,width,height,steps,count,precise_references}=job;
+  const copy={model,width,height,steps,count,precise_references};
   if(workspace.startsWith('image:'))alignGenerationSize(copy);
   return copy;
 }
@@ -2222,19 +2261,28 @@ function renderCost(quote) {
   $('costBalance').textContent = `余额 ${quote.balance} → 预计剩余 ${quote.after}${quote.affordable ? '' : ' · 点数不足'}${allowance}`;
 }
 async function updateDisplayedCost(serial) {
-  const workspace=editorAIWorkspace(),job=costDraft(clone(draft),workspace);
+  const workspace=editorAIWorkspace(),job=costDraft(draft,workspace),account=accountInfo;
+  job.precise_references=clone(preciseReferences(draft));
   const quote=await api.quote_cost(job,false);
-  if(serial===costSerial&&job.count===draft.count&&costKey(job,workspace)===costKey(draft,editorAIWorkspace()))renderCost(quote);
+  if(serial===costSerial&&account===accountInfo&&job.count===draft.count&&costKey(job,workspace)===costKey(draft,editorAIWorkspace())){
+    renderCost(quote);
+    scheduledCost={key:costKey(job,workspace),count:job.count,account:accountInfo};
+  }
 }
 function scheduleCost() {
+  const key=costKey(draft,editorAIWorkspace()),count=draft.count;
+  if(scheduledCost?.key===key&&scheduledCost.count===count&&scheduledCost.account===accountInfo)return;
   clearTimeout(costTimer);
-  if(displayedCost&&displayedCost.key!==costKey(draft,editorAIWorkspace()))displayedCost=null;
+  scheduledCost={key,count,account:accountInfo};
+  if(displayedCost&&displayedCost.key!==key)displayedCost=null;
   const serial = ++costSerial;
   costTimer = setTimeout(async () => {
+    if(serial!==costSerial)return;
     try {
       await updateDisplayedCost(serial);
     } catch (error) {
       if (serial === costSerial) {
+        scheduledCost=null;
         displayedCost = null;
         $('costTotal').textContent = error.message;
         $('costDetail').textContent = '';
@@ -2245,6 +2293,7 @@ function scheduleCost() {
 }
 async function refreshBalance() {
   $('refreshBalance').disabled = true;
+  clearTimeout(costTimer);++costSerial;scheduledCost=null;
   try {
     setAccount(await api.account());
     await updateDisplayedCost(++costSerial);
@@ -2318,6 +2367,7 @@ async function confirmGenerationRetry() {
     renderFailedGenerationJobs();
   }
 }
+let renderedGenerationTasks='';
 function renderGenerationJobs(message = '') {
   const jobs = [...generationJobs.values()];
   generating = jobs.length > 0;
@@ -2331,25 +2381,41 @@ function renderGenerationJobs(message = '') {
     const states=jobs.flatMap(task=>[...task.pending].map(id=>task.states[id]?.status||'queued'));
     const running=states.filter(s=>s==='running').length,retrying=states.filter(s=>s==='retrying').length,queued=states.filter(s=>s==='queued').length;
     const progress=[running?'生成 '+running:'',queued?'等待 '+queued:'',retrying?'并发锁等待重试 '+retrying:'',generationStatusError].filter(Boolean).join(' · ');
-    $('generationStatus').textContent = `后台 ${jobs.length} 组 · 已保存 ${completed} / ${total} 张${progress?' · '+progress:''}`;
+    const text=`后台 ${jobs.length} 组 · 已保存 ${completed} / ${total} 张${progress?' · '+progress:''}`;
+    if($('generationStatus').textContent!==text)$('generationStatus').textContent=text;
   } else if (message) $('generationStatus').textContent = message;
-  renderFailedGenerationJobs();
-  refreshGalleryTaskOrder();
-  refreshV2WorkspaceTabs();
+  const tasks=jobs.filter(job=>!job.cancelled||job.pending.size).map(job=>job.id).join(',');
+  if(tasks!==renderedGenerationTasks||message){
+    renderedGenerationTasks=tasks;
+    renderFailedGenerationJobs();
+    refreshGalleryTaskOrder();
+    refreshV2WorkspaceTabs();
+  }
 }
 async function refreshGenerationStatus() {
   const ids=[...generationJobs.values()].flatMap(task=>[...task.pending]);
   if(!ids.length)return;
   const states=await api.generation_status(ids);
-  for(const task of generationJobs.values())task.states=Object.fromEntries([...task.pending].filter(id=>states[id]).map(id=>[id,states[id]]));
-  generationStatusError='';renderGenerationJobs();
+  let changed=!!generationStatusError;
+  for(const task of generationJobs.values())for(const id of task.pending){
+    if(!states[id])continue;
+    if(task.states[id]?.status!==states[id].status)changed=true;
+    task.states[id]=states[id];
+  }
+  generationStatusError='';
+  if(changed)renderGenerationJobs();
 }
 function watchGenerationStatus() {
   if(generationStatusTimer!==null||generationStatusPolling||![...generationJobs.values()].some(task=>task.pending.size))return;
   generationStatusTimer=setTimeout(async()=>{
     generationStatusTimer=null;generationStatusPolling=true;
     try{await refreshGenerationStatus();}
-    catch(error){generationStatusError='状态读取失败：'+(error.message||String(error));renderGenerationJobs();}
+    catch(error){
+      const message='状态读取失败：'+(error.message||String(error));
+      if(generationStatusError!==message&&[...generationJobs.values()].some(task=>task.pending.size)){
+        generationStatusError=message;renderGenerationJobs();
+      }
+    }
     finally{generationStatusPolling=false;watchGenerationStatus();}
   },600);
 }
@@ -2422,7 +2488,6 @@ async function runGenerationTask(task,saveDraft) {
       const requestId=newPromptCoreId();
       let generated=false;
       task.started++;
-      renderGenerationJobs();
       try{
         task.pending.add(requestId);watchGenerationStatus();renderGenerationJobs();
         const result=task.generateFrame?await task.generateFrame(frame,approved,requestId):await api.generate(frame, approved, task.filter, {folder:task.folder},requestId,task.imageId??task.job.workflow?.scene.image_id??null,characterSortOptions);
@@ -2448,7 +2513,6 @@ async function runGenerationTask(task,saveDraft) {
         queueGeneratedCharacterSort(result.character_sorts,frame.title||'生成图片');
         if(result.character_sort_error)toast('图片已生成；自动归档未提交：'+result.character_sort_error,true);
         void refreshReversePromptResults(task.imageId,result.ids).catch(error=>toast('图片已生成；对比更新失败：'+error.message,true));
-        renderGenerationJobs();
         void queueGalleryRefresh().catch(error=>toast('图片已生成；图库刷新失败：'+error.message,true));
         if (projectId !== null) await refreshWorkflowOutputs(projectId).catch(error=>toast('图片已生成；分镜刷新失败：'+error.message,true));
       }catch(error){if(!generated)task.failed.push(clone(frame));throw error;}
@@ -2479,6 +2543,7 @@ async function runGenerationTask(task,saveDraft) {
   }
 }
 async function connect() {
+  clearTimeout(costTimer);++costSerial;scheduledCost=null;
   displayedCost = null;
   const token = $('token').value.trim();
   $('connectBtn').disabled = true;
@@ -2571,11 +2636,18 @@ async function bindWorkspaceLayout() {
     hoverFrame=0;
     for(const pane of panes)pane.classList.toggle('pane-drop-target',pane===hoverPane);
   };
-  const save=()=>{const snapshot=clone(workspaceLayout);const write=()=>api.save_workspace_ui(snapshot);saving=saving.then(write,write);return saving;};
+  const save=()=>{
+    const snapshot=clone(workspaceLayout),write=()=>api.save_workspace_ui(snapshot);
+    saving=saving.then(write,write);
+    saving.catch(error=>toast('工作区布局保存失败：'+error.message,true));
+    return saving;
+  };
   const saveWidths=layout=>{
     if(layout===workspaceLayout)return save();
     const snapshot=clone(layout),write=()=>api.save_concise_workspace_ui(snapshot);
-    saving=saving.then(write,write);return saving;
+    saving=saving.then(write,write);
+    saving.catch(error=>toast('简洁布局保存失败：'+error.message,true));
+    return saving;
   };
   const clearDrag=()=>{
     cancelAnimationFrame(hoverFrame);hoverFrame=0;draggedPane=hoverPane=null;
@@ -2729,8 +2801,8 @@ function bind() {
     if(!workflowActive&&acceptPromptInput(promptEntries().find(e=>e.field===id),$(id)))persist();
   });
   $('seed').addEventListener('input',()=>{draft.seed=$('seed').value;persist(false);});
-  for (const id of ['steps','scale','count']) $(id).addEventListener('input',()=>{draft[id]=Number($(id).value);persist(false);scheduleCost();if(id==='count')syncV2AIComposer();});
-  for (const id of ['sampler','noise_schedule']) $(id).addEventListener('change',()=>{draft[id]=$(id).value;persist(false);scheduleCost();});
+  for (const id of ['steps','scale','count']) $(id).addEventListener('input',()=>{draft[id]=Number($(id).value);persist(false);if(id!=='scale')scheduleCost();if(id==='count')syncV2AIComposer();});
+  for (const id of ['sampler','noise_schedule']) $(id).addEventListener('change',()=>{draft[id]=$(id).value;persist(false);});
   $('draftTitle').addEventListener('input',()=>{draft.title=$('draftTitle').value;persist(false);});
   $('newDraftBtn').onclick=()=>newDraft('blank');
   $('newCopyDraftBtn').onclick=()=>newDraft('copy');
@@ -2793,7 +2865,7 @@ function bind() {
     const b=e.target.closest('[data-image]');
     if(b){
       if(batchSelecting||e.ctrlKey||e.metaKey||e.shiftKey)toggleBatchImage(b.dataset.image,e.shiftKey);
-      else{galleryRangeAnchor=b.dataset.image;activateGalleryImage(b.dataset.image);}
+      else{galleryRangeAnchor=b.dataset.image;return activateGalleryImage(b.dataset.image).catch(error=>toast('切图失败：'+error.message,true));}
     }
   };
   $('batchSelectBtn').onclick=()=>{if(batchSelecting)cancelGallerySelection();else{batchSelecting=true;batchSelection.clear();galleryRangeAnchor=null;syncGalleryChecks();}};
@@ -2825,10 +2897,10 @@ function bind() {
   $('deleteDialog').addEventListener('cancel',e=>{if(deletingImage)e.preventDefault();});
   $('deleteDialog').addEventListener('close',()=>{pendingDelete=null;});
   bindGalleryQuickActions();
-  $('imageSearch').oninput=()=>{clearTimeout(searchTimer);renderGalleryNavigation();searchTimer=setTimeout(()=>refreshImages('view'),250);};
+  $('imageSearch').oninput=()=>{clearTimeout(searchTimer);renderGalleryNavigation();searchTimer=setTimeout(()=>refreshImages('view').catch(error=>toast('搜索失败：'+error.message,true)),250);};
   $('favoriteFilter').onclick=()=>{favoriteOnly=!favoriteOnly;$('favoriteFilter').textContent=favoriteOnly?'★':'☆';renderGalleryNavigation();refreshImages('view');};
   $('favoriteBtn').onclick=toggleFavorite;
-  const reuseSelectedImage=()=>workflowActive?useWorkflowImage():activateGalleryImage(selected.id,false,false);
+  const reuseSelectedImage=()=>workflowActive?useWorkflowImage():selected&&activateGalleryImage(selected.id,false,false).catch(error=>toast(error.message,true));
   $('reuseBtn').onclick=reuseSelectedImage;$('inspectReuse').onclick=reuseSelectedImage;
   $('inspectBtn').onclick=showRecord;
   $('copyAll').title=advancedPromptsActive()?'复制全部未锁定提示词与参数':'复制普通提示词与参数';
@@ -2906,7 +2978,7 @@ function bind() {
     }
     if(last){await revealImage(last);await reuseImage();toast(`已导入 ${count} 张`);}
   });
-  window.addEventListener('blur',flushPendingImageDraft);
+  window.addEventListener('blur',()=>flushPendingImageDraft().catch(reportSaveFailure));
   bindFeatureHelp();
   bindPromptEditor();
   bindPromptCores();
@@ -3070,18 +3142,34 @@ function openPromptFind() {
   if(selection)$('promptFind').value=selection;
   $('promptFind').focus();$('promptFind').select();updatePromptMatches();
 }
-const promptTokenCache=new Map();
+const promptTokenCache=new Map(),promptTokenReads=new Map();
 async function cachedPromptCounts(model,texts){
-  const byText=new Map(),missing={},counts={};
+  const byText=new Map(),missing={},counts={},waits=new Set();
   for(const [id,text] of Object.entries(texts)){
     if(byText.has(text)){byText.get(text).ids.push(id);continue;}
-    const key=model+'\0'+text,hit=promptTokenCache.get(key);
-    byText.set(text,{key,ids:[id],hit});
-    if(!hit)missing[id]=text;
+    const key=model+'\0'+text,entry=promptTokenCache.get(key)||promptTokenReads.get(key)||{};
+    byText.set(text,{key,ids:[id],entry});
+    if(entry.pending)waits.add(entry.pending);
+    else if(entry.count===undefined)missing[id]=text;
   }
-  const result=Object.keys(missing).length?await api.prompt_tokens(model,missing):null;
-  for(const {key,ids,hit} of byText.values()){
-    const entry=hit||{count:result.counts[ids[0]]};
+  const ids=Object.keys(missing);
+  if(ids.length){
+    const batch=api.prompt_tokens(model,missing).then(result=>{
+      for(const id of ids)byText.get(missing[id]).entry.count=result.counts[id];
+    }).finally(()=>{
+      for(const id of ids){
+        const {key,entry}=byText.get(missing[id]);
+        promptTokenReads.delete(key);delete entry.pending;
+      }
+    });
+    for(const id of ids){
+      const {key,entry}=byText.get(missing[id]);
+      entry.pending=batch;promptTokenReads.set(key,entry);
+    }
+    waits.add(batch);
+  }
+  if(waits.size)await Promise.all(waits);
+  for(const {key,ids,entry} of byText.values()){
     for(const id of ids)counts[id]=entry.count;
     promptTokenCache.delete(key);promptTokenCache.set(key,entry);
     if(promptTokenCache.size>256)promptTokenCache.delete(promptTokenCache.keys().next().value);
@@ -3095,13 +3183,13 @@ function schedulePromptTokens() {
   promptTokenTimer=setTimeout(()=>updatePromptTokens(serial),120);
 }
 async function updatePromptTokens(serial) {
-  const entries=promptEntries(), job=composePromptCores(workflowActive?composeWorkflowDraft():draft), model=draft.model;
-  const texts=Object.fromEntries(entries.map(e=>[e.id,(e.isCore||e.isChunk)?e.owner[e.key]:composeChunkSide({...chunkOwner(e),core:emptyPromptCore(),[e.side]:promptEntryText(e)},e.side)]));
-  for(const side of ['positive','negative']){
-    texts['totalBase:'+side]=job[side];
-    job.characters.forEach((c,i)=>texts[`totalChar${i}:${side}`]=c[side]);
-  }
   try{
+    const entries=promptEntries(), job=composePromptCores(workflowActive?composeWorkflowDraft():draft), model=draft.model;
+    const texts=Object.fromEntries(entries.map(e=>[e.id,(e.isCore||e.isChunk)?e.owner[e.key]:composeChunkSide({...chunkOwner(e),core:emptyPromptCore(),[e.side]:promptEntryText(e)},e.side)]));
+    for(const side of ['positive','negative']){
+      texts['totalBase:'+side]=job[side];
+      job.characters.forEach((c,i)=>texts[`totalChar${i}:${side}`]=c[side]);
+    }
     const result=await cachedPromptCounts(model,texts);
     if(serial!==promptTokenSerial)return;
     const total={positive:0,negative:0};
@@ -3177,7 +3265,7 @@ function bindPromptEditor() {
   $('promptFindPrev').onclick=()=>jumpPromptMatch(-1);$('promptFindNext').onclick=()=>jumpPromptMatch(1);
   $('promptFindClear').onclick=()=>{$('promptFind').value='';updatePromptMatches(false);$('promptFind').focus();};
   $('promptEditorUnlock').onclick=()=>{const e=promptEntry();if(e.isChunk)return toggleChunkLock(e.id,e.owner.id).then(()=>showPromptEntry(promptEditorId));if(e.isCore)return togglePromptCore(e.coreOwner,e.side);workflowScene().locked=false;workflowEdited();renderWorkflowBasisSummary();if($('basisDialog').open)renderBasisDialog();showPromptEntry(promptEditorId);};
-  $('promptEditorDialog').addEventListener('close',()=>{flush();promptReturnFocus.focus();});
+  $('promptEditorDialog').addEventListener('close',()=>{flushPendingImageDraft().catch(reportSaveFailure);promptReturnFocus?.focus();});
   document.addEventListener('keydown',e=>{
     if(e.isComposing)return;
     const editor=$('promptEditorDialog').open;
@@ -3188,9 +3276,8 @@ function bindPromptEditor() {
     if(!editor)return;
     if(e.key==='F3'||(e.key==='Enter'&&e.target.closest('.prompt-findbar'))){e.preventDefault();e.stopImmediatePropagation();jumpPromptMatch(e.shiftKey?-1:1);return;}
     if(e.key==='Escape'&&$('promptFind').value){e.preventDefault();e.stopImmediatePropagation();$('promptFind').value='';updatePromptMatches(false);$('promptEditorText').focus();return;}
-    if((e.ctrlKey||e.metaKey)&&(e.key==='Enter'||e.key.toLowerCase()==='s')){e.preventDefault();e.stopImmediatePropagation();flush();}
+    if((e.ctrlKey||e.metaKey)&&(e.key==='Enter'||e.key.toLowerCase()==='s')){e.preventDefault();e.stopImmediatePropagation();flush().catch(reportSaveFailure);}
   },true);
-  $('model').addEventListener('change',schedulePromptTokens);
   promptToolsReady=true;schedulePromptTokens();
 }
 
@@ -3240,7 +3327,7 @@ function refreshAdvancedPromptUI() {
   renderDraft();
   if(workflowActive&&$('basisDialog').open)renderBasisDialog();
   $('copyAll').title=advancedPromptsActive()?'复制全部未锁定提示词与参数':'复制普通提示词与参数';
-  renderSendFilter();schedulePromptTokens();
+  renderSendFilter();
   $('sendFilterPreview').open=false;
   if($('coreExportDialog').open)$('coreExportDialog').close();
   if($('promptEditorDialog').open){

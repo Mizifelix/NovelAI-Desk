@@ -36,25 +36,49 @@ function savedImagePromptVersion(snapshot,imageId,result){
 }
 async function switchImagePromptVersion(version){
   if(imagePromptVersionBusy||workflowActive||draftImageId===null)return;
-  const imageId=draftImageId;imagePromptVersionBusy=true;syncImagePromptVersionUI();renderChatState(chatState);
+  const imageId=draftImageId,revision=draftDirtyRevision;
+  const current=()=>draftImageId===imageId&&!workflowActive&&revision===draftDirtyRevision;
+  imagePromptVersionBusy=true;syncImagePromptVersionUI();renderChatState(chatState);
   try{
-    await flush();
+    if(await flushDirtyDraft()===false)throw Error('画稿未保存，未切换提示词');
     const change=async()=>{
+      if(!current())return;
       const next=await api.switch_image_prompt_version(imageId,version);
-      if(draftImageId===imageId&&!workflowActive){draft=ensurePromptCores(next);activeCharacter=0;sourceIds={};renderDraft();renderPresets();}
+      if(current()){draft=ensurePromptCores(next);activeCharacter=0;sourceIds={};renderDraft();renderPresets();}
     };
-    saveChain=saveChain.then(change,change);await saveChain;
+    await queueDocumentWrite(change);
   }finally{imagePromptVersionBusy=false;syncImagePromptVersionUI();renderChatState(chatState);}
 }
 async function applyImagePromptVersion(target,plan){
-  const local=localChatTarget(target);
-  if(local)await saveBoundDraft(clone(local.draft),target.image_id);
-  const applied=await api.ai_apply_target(target,plan);
-  if(applied&&localChatTarget(target)){
-    const current=ensurePromptCores(await api.image_prompt_version_state(target.image_id));
-    if(!localChatTarget(target))return applied;
-    if(workflowActive)normalDraft=current;
-    else{draft=current;sourceIds={};renderDraft();renderPresets();}
+  const source=localChatTarget(target)?.draft,revision=draftDirtyRevision;
+  if(source&&!workflowActive&&draftDirty){
+    if(!chatTargetMatches(target,{draft:source}))return false;
+    // We already own the document queue; enqueueing flush() here would wait on ourselves.
+    clearTimeout(saveTimer);
+    let saved=false;
+    try{saved=await saveBoundDraft(clone(source),target.image_id);}
+    finally{
+      if(revision===draftDirtyRevision&&draft===source){
+        draftDirty=!saved;
+        $('saveStatus').textContent=saved?'● 已保存到本地':'保存失败';
+      }
+    }
+    if(!saved||revision!==draftDirtyRevision||localChatTarget(target)?.draft!==source)return false;
   }
-  return applied;
+  const result=await api.ai_apply_target(target,plan,true);
+  if(!result||!source)return !!result;
+  // Legacy bridges return a boolean, newer ones return the exact committed branch.
+  const current=ensurePromptCores(result===true?await api.image_prompt_version_state(target.image_id):result);
+  if(localChatTarget(target)?.draft!==source)return true;
+  if(!workflowActive&&revision!==draftDirtyRevision){
+    // An edit arrived while the transaction committed. Carry its new revision into the
+    // queued save without overwriting the user's newer parameters or prompt text.
+    for(const key of ['prompt_revision','prompt_version','prompt_digest'])source[key]=current[key];
+    syncImagePromptVersionUI();
+    if(!chatTargetMatches(target,{draft:source}))return false;
+    for(const key of ['positive','negative','core','prompt_chunks','characters'])source[key]=current[key];
+  }else if(workflowActive)normalDraft=current;
+  else draft=current;
+  if(!workflowActive){sourceIds={};renderDraft();renderPresets();}
+  return true;
 }

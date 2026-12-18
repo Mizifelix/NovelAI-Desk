@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
+from test_storage_support import TemporaryLibrary
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -169,7 +169,12 @@ STABILITY_CHECKS = r"""
     ok(box.height>0&&box.bottom<=innerHeight&&Math.abs(box.top-anchor.getBoundingClientRect().bottom)<1,'short viewport, downward only');
     panel.scrollTop=panel.scrollHeight;
     ok(panel.scrollTop>0,'short picker scrolls');
+    // Drive the deferred layout pass explicitly under Chrome's virtual clock.
+    const requestFrame=window.requestAnimationFrame,frames=[];
+    window.requestAnimationFrame=callback=>frames.push(callback);
     anchor.style.bottom='320px';window.dispatchEvent(new Event('resize'));
+    window.requestAnimationFrame=requestFrame;
+    for(const callback of frames)callback(performance.now());
     ok(panel.getBoundingClientRect().height>box.height&&panel.getBoundingClientRect().bottom<=innerHeight,'resize recomputes available height');
     $('galleryBrowseCharacters').click();key($('galleryBrowseSearch'),'Escape');
     ok(!panel.open&&document.activeElement===trigger,'Escape restores original trigger across tabs');
@@ -493,7 +498,7 @@ STABILITY_CHECKS = r"""
       workflowActive=true;
       for(const button of ['reuseBtn','inspectReuse']){
         workflow={id:'story',active:'A',scenes:['A','B'].map(id=>({id,title:id,status:'draft',image_id:null,images:[]}))};
-        const gate=Promise.withResolvers(),args=[];flush=()=>gate.promise;
+        const gate=Promise.withResolvers(),args=[];saveEditorDraft=()=>gate.promise;
         api.use_workflow_image=async(...ids)=>{
           args.push(...ids);const result=clone(workflow);
           Object.assign(result.scenes[0],{status:'ready',image_id:ids[2],images:[ids[2]]});return result;
@@ -1010,7 +1015,7 @@ class GalleryUITests(unittest.TestCase):
         self.assertNotIn('/* APP_CSS */', rendered)
         for name in manifest['styles']:
             self.assertIn((SOURCE/'ui'/name).read_text(encoding='utf-8'), rendered)
-        with tempfile.TemporaryDirectory(prefix='gallery_ui_') as directory:
+        with TemporaryLibrary(prefix='gallery_ui_') as directory:
             root=Path(directory)
             scripts=re.findall(r'<script\b[^>]*>(.*?)</script>', rendered, re.S)
             script=root/'rendered.js';script.write_text('\n'.join(scripts), encoding='utf-8')

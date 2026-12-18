@@ -1,6 +1,5 @@
 'use strict';
 let aiAutoGenerateEnabled=false;
-const aiAutoGenerationRequests=new Set();
 // The target survives background completion and paste -> filter handoff.
 // Keep its pending quote out of the target serialized to the Python bridge.
 const aiAutoGenerationCosts=new WeakMap();
@@ -8,25 +7,36 @@ function aiTargetWorkspace(target){
   return target.kind==='image'?'image:'+target.image_id:target.kind==='workflow'?`workflow:${target.project_id}:${target.scene_id}`:'draft';
 }
 async function quoteAIAutoGeneration(target){
-  const workspace=aiTargetWorkspace(target),job=costDraft(target.draft,workspace);
-  if(displayedCost&&displayedCost.key===costKey(job,workspace)&&displayedCost.count===job.count)
-    return {maxCost:displayedCost.unit};
   try{
+    const workspace=aiTargetWorkspace(target),job=costDraft(target.draft,workspace);
+    if(displayedCost&&displayedCost.key===costKey(job,workspace)&&displayedCost.count===job.count)
+      return {maxCost:displayedCost.unit};
     const quote=await api.quote_cost(job,false);
     // An unknown account can authorize free frames only.
     return {maxCost:quote.known?quote.per_image:0};
   }catch(error){return {error:'提交报价读取失败：'+(error.message||String(error))};}
 }
-async function rememberAIAppliedTarget(target,plan,applied,request=null){
+function rememberAIAppliedTarget(target,plan,applied,request=null){
   if(!request)return;
   const sourceWorkspace=aiTargetWorkspace(target);
-  const receipt=applied?{enabled:aiAutoGenerateEnabled,...captureWorkspaceSendFilter(sourceWorkspace),snapshot:null,error:null}:null;
+  const receipt=applied?{enabled:aiAutoGenerateEnabled,...captureWorkspaceSendFilter(sourceWorkspace)}:null;
   request.autoGenerationReceipt=receipt;
   if(!receipt?.enabled)return;
-  Object.assign(receipt,await (aiAutoGenerationCosts.get(target)??quoteAIAutoGeneration(target)));
-  if(receipt.error)return;
-  try{receipt.snapshot=await api.ai_auto_generation_snapshot(target,plan);}
-  catch(error){receipt.error=error.message||String(error);}
+  // Pin both the submission price and the just-committed branch, never the next
+  // visible editor. Neither RPC belongs to the draft commit queue.
+  const quote=aiAutoGenerationCosts.get(target)??quoteAIAutoGeneration(target);
+  receipt.quote=quote.then(value=>{Object.assign(receipt,value);});
+  receipt.capture=captureAIAutoSnapshot(receipt,target,plan);
+}
+async function captureAIAutoSnapshot(receipt,target,plan){
+  try{
+    // The bridge snapshot reads the persisted global filter. Only generation,
+    // never AI dispatch or draft commit, waits for a pending filter edit.
+    const rules=flushSendFilterWrites();
+    if(rules)await rules;
+    receipt.snapshot=await api.ai_auto_generation_snapshot(target,plan);
+  }
+  catch(error){receipt.snapshotError=error.message||String(error);}
 }
 function syncAIAutoGenerationUI(){
   const input=$('aiAutoGenerate');
@@ -68,9 +78,12 @@ function bindAIAutoGeneration(enabled){
 }
 function publishAIGenerationStatus(request,status,message,task=null){
   const completed=task?task.completed:0,taskId=task?task.id:null;
+  // A late or failed status write cannot keep a finished job's busy dot alive.
+  const generation=request.generation={status,message,task_id:taskId,completed};
+  updateAIRequest(request,{...request.activity,auto_generation:generation});
   const write=async()=>{
     const state=await api.ai_generation_status(request.pid,request.id,status,message,taskId,completed,request.workspaceId);
-    updateAIRequest(request,state);
+    if(request.generation===generation)updateAIRequest(request,state);
   };
   request.autoGenerationStatusSave=(request.autoGenerationStatusSave||Promise.resolve()).then(write,write)
     .catch(error=>toast('自动生图状态更新失败：'+(error.message||String(error)),true));
@@ -79,22 +92,24 @@ function publishAIGenerationStatus(request,status,message,task=null){
 async function maybeAutoGenerateAI(request){
   const receipt=request.autoGenerationReceipt;
   if(!request.applied||!request.owned||!request.dispatched||!['prompt','pure_chat','paste','filter'].includes(request.operation)
-    ||!receipt?.enabled||aiAutoGenerationRequests.has(request.id))return;
-  aiAutoGenerationRequests.add(request.id);
+    ||!receipt?.enabled||request.autoGenerationStarted)return;
+  request.autoGenerationStarted=true;
+  await receipt.capture;
+  if(request.cleared)return;
   if(!aiAutoGenerateEnabled){void publishAIGenerationStatus(request,'cancelled','开关已关闭，未提交生图');return;}
   if(request.operation!=='pure_chat'&&request.imageInformation&&receipt.snapshot&&detectPromptViewConflicts(receipt.snapshot.draft).length){
     request.autoGenerationSkipped=true;
     void publishAIGenerationStatus(request,'skipped','AI 已填入；仍有机位冲突，未自动生图');return;
   }
-  if(receipt.error){
-    request.autoGenerationError=receipt.error;
-    void publishAIGenerationStatus(request,'error','AI 已填入；生成快照未取得：'+receipt.error);
-    toast('AI 已填入；生成快照未取得：'+receipt.error,true);return;
-  }
   const snapshot=receipt.snapshot;
-  if(!snapshot){request.autoGenerationSkipped=true;void publishAIGenerationStatus(request,'skipped','AI 已填入；目标内容已变化，未自动生图');return;}
   let task=null;
   try{
+    if(receipt.snapshotError)throw Error('生成快照未取得：'+receipt.snapshotError);
+    if(!snapshot){request.autoGenerationSkipped=true;void publishAIGenerationStatus(request,'skipped','AI 已填入；目标内容已变化，未自动生图');return;}
+    await receipt.quote;
+    if(request.cleared)return;
+    if(!aiAutoGenerateEnabled){void publishAIGenerationStatus(request,'cancelled','开关已关闭，未提交生图');return;}
+    if(receipt.error)throw Error(receipt.error);
     const job={...clone(snapshot.draft),advanced_prompts_enabled:snapshot.advanced_prompts_enabled},count=Number(job.count);
     if(request.target.kind==='image')alignGenerationSize(job);
     if(!Number.isInteger(count)||count<1||count>50)throw new Error('张数范围 1–50');

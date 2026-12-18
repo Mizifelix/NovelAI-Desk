@@ -114,7 +114,7 @@ async function addPreciseReferences(fromImage=false){
         if(key===preciseReferenceTargetKey(preciseReferenceTarget()))renderPreciseReferences();
       }
     };
-    saveChain=saveChain.then(append,append);await saveChain;
+    await queueDocumentWrite(append);
   }finally{if(!fromImage){preciseReferenceImportBusy=false;syncPreciseReferenceSource();}}
 }
 function bindPreciseReferences(){

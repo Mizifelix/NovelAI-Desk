@@ -132,12 +132,18 @@ function setAIRequestOpen(open){
   $('aiRequestBody').hidden=!open;
   $('aiRequestToggle').setAttribute('aria-expanded',String(open));
 }
-function renderAIActivity(state){
+function setAIText(id,text){
+  const node=$(id);
+  if(node.textContent!==text)node.textContent=text;
+}
+function renderAIActivity(state,previous=null){
   aiActivity=state;
-  const panel=$('aiRequestPanel');panel.hidden=!state;
-  renderOutboundDetails('aiOutboundDetails','aiOutboundText',state?.outbound);
+  const panel=$('aiRequestPanel');
+  if(!previous)panel.hidden=!state;
+  if(!previous||state.outbound?.payload_sha256!==previous.outbound?.payload_sha256||state.outbound?.stage!==previous.outbound?.stage)
+    renderOutboundDetails('aiOutboundDetails','aiOutboundText',state?.outbound);
   const pure=state?.operation==='pure_chat';
-  renderFailureAnalysis(pure?null:state);
+  if(!previous)renderFailureAnalysis(pure?null:state);
   if(!state)return;
   // Only collapse completed work, not a pending action, live generation or failure.
   const complete=state.status==='applied'&&(!state.auto_generation||state.auto_generation.status==='completed');
@@ -145,30 +151,33 @@ function renderAIActivity(state){
     panel.dataset.request=aiSelectedRequestId;panel.dataset.complete=String(complete);
     setAIRequestOpen(!complete);
   }
-  panel.dataset.status=state.status;
-  $('aiRequestState').textContent=aiActivityStatusText(state);
-  $('aiRequestTime').textContent=Number(state.elapsed).toFixed(1)+' s';
-  $('aiRequestMeta').textContent=state.model+' · '+(pure?'纯净对话':state.operation==='character_sort'?'角色归档':state.operation==='workflow_core'?'分镜核心识别':state.operation==='image_name'?'图片命名':state.operation==='paste'?'原文分框':state.operation==='filter'?'筛除':state.operation==='prompt_review'?'AI 深度审查':state.operation==='failure_diagnosis'?'失败分析':'提示词生成')+' · 收到 '+state.received_chars+' 字';
+  if(panel.dataset.status!==state.status)panel.dataset.status=state.status;
+  setAIText('aiRequestState',aiActivityStatusText(state));
+  setAIText('aiRequestTime',Number(state.elapsed).toFixed(1)+' s');
+  const meta=state.model+' · '+(pure?'纯净对话':state.operation==='character_sort'?'角色归档':state.operation==='workflow_core'?'分镜核心识别':state.operation==='image_name'?'图片命名':state.operation==='paste'?'原文分框':state.operation==='filter'?'筛除':state.operation==='prompt_review'?'AI 深度审查':state.operation==='failure_diagnosis'?'失败分析':'提示词生成')+' · 收到 '+state.received_chars+' 字';
   const served=[state.service_tier?'档位 '+state.service_tier:'',state.speed?'速度 '+state.speed:''].filter(Boolean);
-  if(served.length)$('aiRequestMeta').textContent+=' · 服务端返回：'+served.join(' / ');
+  setAIText('aiRequestMeta',meta+(served.length?' · 服务端返回：'+served.join(' / '):''));
   const summary=state.pid==='local_agy'&&state.status==='thinking'&&state.summary.slice(-200);
-  $('aiRequestMessage').textContent=[state.message,summary,state.auto_generation?.message].filter(Boolean).join('\n');
-  $('aiRequestBrief').textContent=$('aiRequestMessage').textContent;
-  $('aiResponseText').textContent=state.raw_text||state.preview||(AI_LIVE_STATES.has(state.status)?'尚未收到正文':'未收到正文');
-  $('aiRequestTimeline').textContent=state.timeline.map(e=>AI_STATUS_LABELS[e.status]||e.status).join(' → ');
+  const message=[state.message,summary,state.auto_generation?.message].filter(Boolean).join('\n');
+  setAIText('aiRequestMessage',message);setAIText('aiRequestBrief',message);
+  setAIText('aiResponseText',state.raw_text||state.preview||(AI_LIVE_STATES.has(state.status)?'尚未收到正文':'未收到正文'));
+  setAIText('aiRequestTimeline',state.timeline.map(e=>AI_STATUS_LABELS[e.status]||e.status).join(' → '));
   const u=state.usage,parts=[];
   if(u.input_tokens!==undefined||u.prompt_tokens!==undefined)parts.push('输入 '+(u.input_tokens??u.prompt_tokens));
   if(u.output_tokens!==undefined||u.completion_tokens!==undefined)parts.push('输出 '+(u.output_tokens??u.completion_tokens));
   const reasoning=u.output_tokens_details?.reasoning_tokens??u.completion_tokens_details?.reasoning_tokens;
   if(reasoning!==undefined)parts.push('思考 '+reasoning);
-  $('aiRequestUsage').textContent=parts.length?parts.join(' · ')+' tokens':'';
+  setAIText('aiRequestUsage',parts.length?parts.join(' · ')+' tokens':'');
 }
 function selectedAIRequest(){return aiRequests.get(aiSelectedRequestId);}
 function aiRequestInputText(task){return task?(task.inputText??task.activity.input_text??task.paste?.text??''):'';}
+function aiRequestLabel(task){
+  return (task.operation==='pure_chat'?'纯净对话':task.operation==='character_sort'?'角色归档':task.operation==='workflow_core'?'核心识别':task.operation==='image_name'?'命名':task.operation==='paste'?'分框':task.operation==='filter'?'筛除':task.operation==='prompt_review'?'深度审查':task.operation==='failure_diagnosis'?'失败分析':'提示词')+' '+task.sequence+(task.conversationTitle?' · '+task.conversationTitle:'')+(task.workspaceTitle?' · '+task.workspaceTitle:'')+' · '+task.model+' · '+aiActivityStatusText(task.activity);
+}
 function renderAIRequests(){
   const picker=$('aiRequestSelect'),options=new Map([...picker.options].map(node=>[node.value,node]));
   for(const task of aiRequests.values()){
-    const state=task.activity,label=(task.operation==='pure_chat'?'纯净对话':task.operation==='character_sort'?'角色归档':task.operation==='workflow_core'?'核心识别':task.operation==='image_name'?'命名':task.operation==='paste'?'分框':task.operation==='filter'?'筛除':task.operation==='prompt_review'?'深度审查':task.operation==='failure_diagnosis'?'失败分析':'提示词')+' '+task.sequence+(task.conversationTitle?' · '+task.conversationTitle:'')+(task.workspaceTitle?' · '+task.workspaceTitle:'')+' · '+task.model+' · '+aiActivityStatusText(state);
+    const state=task.activity,label=aiRequestLabel(task);
     // A conversation failure must never start a second AI call or alter workspace filters.
     if(task.operation==='pure_chat'&&canAnalyzeFailure(state))failureAutoSeen.add(failureAnalysisKey(state));
     const option=options.get(task.id);
@@ -187,7 +196,7 @@ function renderAIRequests(){
   $('aiRequestCopy').hidden=!task?.text&&!task?.result&&!task?.paste?.result&&!task?.activity?.raw_text&&!task?.activity?.preview;
   $('aiRequestInputCopy').textContent=task?.operation==='pure_chat'?'复制我的消息':'复制我的指令';
   $('aiRequestInputCopy').hidden=!aiRequestInputText(task);
-  $('aiStatusClear').disabled=!!(task?.running||task?.applying||['submitted','running'].includes(task?.activity.auto_generation?.status));
+  $('aiStatusClear').disabled=isAIRequestActive(task);
   maybeAnalyzeFailures();
   renderChatTaskCounts();
   refreshGalleryTaskOrder();
@@ -215,17 +224,22 @@ function onlyAIClockChanged(before,after){
     const a=before[key],b=after[key];
     if(a===b)continue;
     if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
+    if(key==='outbound'&&a.payload_sha256===b.payload_sha256&&a.stage===b.stage)continue;
     if((!sameRevision||key==='auto_generation')&&JSON.stringify(a)!==JSON.stringify(b))return false;
   }
   return true;
 }
 function updateAIRequest(request,state){
-  if(request.generationOwner)request=request.generationOwner;
   if(aiRequests.get(request.id)!==request)return;
   const previous=request.activity;
   if(typeof state.updated==='number'&&typeof previous.updated==='number'&&state.updated<previous.updated)return;
   if(!AI_LIVE_STATES.has(previous.status)&&AI_LIVE_STATES.has(state.status))return;
-  if(['applied','not_applied'].includes(previous.status)&&state.status==='ready')return;
+  if(request.generation&&state.auto_generation?.status!==request.generation.status)
+    state={...state,auto_generation:request.generation};
+  if(['applied','not_applied'].includes(previous.status)&&state.status==='ready'){
+    if(!state.auto_generation)return;
+    state={...state,status:previous.status,message:previous.message};
+  }
   request.activity=state;request.activityRevision=(request.activityRevision||0)+1;
   if(onlyAIClockChanged(previous,state)){
     if(aiSelectedRequestId===request.id){
@@ -235,26 +249,51 @@ function updateAIRequest(request,state){
     }
     return;
   }
-  renderAIRequests();
-  if(typeof conciseModeEnabled!=='undefined'&&conciseModeEnabled&&aiSelectedRequestId===request.id&&typeof chatStatus==='function'){
+  const stageChanged=aiActivityStatusText(previous)!==aiActivityStatusText(state);
+  if(AI_LIVE_STATES.has(state.status)){
+    // Streaming changes neither gallery order nor tab ownership. Patch just the
+    // visible task, including the pure-chat reply card and copy controls.
+    if(stageChanged){
+      const option=[...$('aiRequestSelect').options].find(item=>item.value===request.id);
+      if(option)option.text=aiRequestLabel(request);
+    }
+    if(aiSelectedRequestId===request.id){
+      renderAIActivity(state,previous);
+      $('aiRequestCopy').hidden=!request.text&&!request.result&&!request.paste?.result&&!state.raw_text&&!state.preview;
+      $('aiRequestInputCopy').hidden=!aiRequestInputText(request);
+    }
+    if(request.operation==='pure_chat'&&conciseModeEnabled){
+      const card=[...$('concisePromptList').children].find(node=>node.dataset.requestId===request.id);
+      card?.answer?.render(request.text||state.raw_text||state.preview||'',request.result);
+    }
+  }else renderAIRequests();
+  if((stageChanged||previous.message!==state.message||previous.auto_generation?.message!==state.auto_generation?.message)
+      &&typeof conciseModeEnabled!=='undefined'&&conciseModeEnabled&&aiSelectedRequestId===request.id&&typeof chatStatus==='function'){
     const msg=state.auto_generation?.message||state.message;
     const text=aiActivityStatusText(state)+(msg&&msg!==aiActivityStatusText(state)?' · '+msg:'');
     chatStatus(text,state.status==='error'||state.status==='refused'||state.auto_generation?.status==='error',request.viewCleanup||null);
   }
 }
 function watchAIRequest(request){
+  clearTimeout(request.timer);
   const epoch=++request.watchEpoch;
   const active=()=>aiRequests.get(request.id)===request&&request.running&&request.watchEpoch===epoch;
   const poll=async()=>{
     const revision=request.activityRevision;
     try{
       const state=await api.ai_request_status(request.pid,request.id,request.workspaceId);
-      if(active()&&state&&request.activityRevision===revision)updateAIRequest(request,state);
-      if(active()&&!request.owned&&state&&!AI_LIVE_STATES.has(request.activity.status)){
-        request.running=false;++request.watchEpoch;renderAIRequests();return;
+      if(active()&&request.activityRevision===revision){
+        if(!request.owned&&(!state||!AI_LIVE_STATES.has(state.status))){
+          request.running=false;++request.watchEpoch;
+        }
+        if(state)updateAIRequest(request,state);
+        else if(!request.owned)updateAIRequest(request,{...request.activity,status:'incomplete',message:'任务记录已移除'});
       }
     }catch(error){
-      if(active()&&request.activityRevision===revision)updateAIRequest(request,{...request.activity,message:'状态读取失败：'+(error.message||String(error))});
+      if(active()&&request.activityRevision===revision){
+        if(!request.owned){request.running=false;++request.watchEpoch;}
+        updateAIRequest(request,{...request.activity,status:request.owned?request.activity.status:'incomplete',message:'状态读取失败：'+(error.message||String(error))});
+      }
     }
     if(active())request.timer=setTimeout(poll,600);
   };
@@ -295,38 +334,41 @@ function beginAIRequest(selection,operation,snapshot={}){
   watchAIRequest(request);
   return request;
 }
-async function endAIRequest(request,error=null){
-  request.running=false;++request.watchEpoch;clearTimeout(request.timer);request.error=error;
-  try{
-    const state=await api.ai_request_status(request.pid,request.id,request.workspaceId);
-    if(state)updateAIRequest(request,state);
-    else if(error)updateAIRequest(request,{...request.activity,status:'error',message:error.message||String(error)});
-  }catch(statusError){updateAIRequest(request,{...request.activity,message:'状态读取失败：'+(statusError.message||String(statusError))});}
+function endAIRequest(request,error=null){
+  request.running=request.applying=false;
+  ++request.watchEpoch;clearTimeout(request.timer);request.error=error;
+  // Local completion owns the busy flags. An unavailable status bridge must not
+  // leave tabs, buttons or the activity panel waiting on a bookkeeping read.
+  if(!request.applyRevision){
+    if(AI_LIVE_STATES.has(request.activity.status)||error&&request.activity.status==='ready'){
+      const status=error?'error':request.applied?'applied':request.applied===false?'not_applied':'ready';
+      request.activity={...request.activity,status,message:error?error.message||String(error):request.message||''};
+    }
+    void refreshFinishedAIRequest(request).catch(e=>toast('状态读取失败：'+(e.message||String(e)),true));
+  }
+  renderAIRequests();
+}
+async function refreshFinishedAIRequest(request){
+  const state=await api.ai_request_status(request.pid,request.id,request.workspaceId);
+  if(request.applyRevision||request.cleared)return;
+  if(state&&!(request.error&&state.status==='ready'))updateAIRequest(request,state);
   if(request.pid==='local_agy'&&request.activity.refresh_models){
     aiModelCatalogs.delete(request.pid);invalidateModelOptions(request.pid);
     if(currentAI()===request.pid&&!aiModelsLoading)await refreshAPIModels();
   }
-  renderAIRequests();
 }
-async function recordAIApply(request,applied,message){
+function recordAIApply(request,applied,message){
   request.applied=applied;request.message=message;
-  if(applied){
-    // The shared generator accepts prompt writes. Keep its status and job ID on the
-    // original request, but never apply its image viewpoint veto to pure replies.
-    const generation=request.operation==='pure_chat'?new Proxy(request,{
-      get(task,key){
-        if(key==='operation')return 'prompt';
-        if(key==='imageInformation')return false;
-        if(key==='generationOwner')return task;
-        return task[key];
-      }
-    }):request;
-    void maybeAutoGenerateAI(generation);
-  }
-  try{
-    const result=await api.ai_applied(request.pid,request.id,applied,message,request.workspaceId);
-    updateAIRequest(request,result);
-  }catch(error){toast('AI 填入状态更新失败：'+(error.message||String(error)),true);}
+  if(applied)request.error=null;
+  request.activity={...request.activity,status:applied?'applied':'not_applied',message};
+  const revision=request.applyRevision=(request.applyRevision||0)+1;
+  void saveAIApply(request,revision,applied,message).catch(error=>toast('AI 填入状态更新失败：'+(error.message||String(error)),true));
+  if(applied)void maybeAutoGenerateAI(request).catch(error=>toast('自动生图未提交：'+(error.message||String(error)),true));
+  if(!request.running&&!request.applying&&aiRequests.get(request.id)===request)renderAIRequests();
+}
+async function saveAIApply(request,revision,applied,message){
+  const result=await api.ai_applied(request.pid,request.id,applied,message,request.workspaceId);
+  if(request.applyRevision===revision)updateAIRequest(request,result);
 }
 function bindAIStatus(){
   $('aiRequestToggle').onclick=()=>setAIRequestOpen($('aiRequestBody').hidden);
@@ -335,8 +377,11 @@ function bindAIStatus(){
   $('aiRequestCopy').onclick=()=>{const task=selectedAIRequest();copyText(task.text||(task.result?chatOutputText(task.result):task.paste?.result?task.paste.result.groups.map(group=>outputAIPasteGroupText(group,task.paste.result)).join('\n\n'):task.activity.raw_text||task.activity.preview));};
   $('aiRequestInputCopy').onclick=()=>copyText(aiRequestInputText(selectedAIRequest()));
   $('aiStatusClear').onclick=async()=>{
-    const task=selectedAIRequest();if(!task||task.running||task.applying)return;
-    await api.ai_clear_status(task.pid,task.id,task.workspaceId);aiRequests.delete(task.id);
-    if(aiSelectedRequestId===task.id)selectCurrentAIRequest();else renderAIRequests();
+    const task=selectedAIRequest();if(!task||isAIRequestActive(task))return;
+    try{
+      await api.ai_clear_status(task.pid,task.id,task.workspaceId);
+      task.cleared=true;aiRequests.delete(task.id);
+      if(aiSelectedRequestId===task.id)selectCurrentAIRequest();else renderAIRequests();
+    }catch(error){toast('清除 AI 状态失败：'+(error.message||String(error)),true);}
   };
 }

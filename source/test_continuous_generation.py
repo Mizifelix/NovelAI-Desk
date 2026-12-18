@@ -6,7 +6,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
-import tempfile
+from test_storage_support import TemporaryLibrary
 import threading
 import unittest
 import zipfile
@@ -76,7 +76,7 @@ class ContinuousAndNovelGenerationTests(OfflinePromptTests):
         self.addCleanup(self.socket_guard.stop)
 
     def _runner(self, image_support=True):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = TemporaryLibrary()
         self.addCleanup(self.tmp.cleanup)
         store = FakeStore(self.tmp.name)
         calls = []
@@ -476,7 +476,7 @@ class SequenceBridgeTests(OfflinePromptTests):
     """Real SQLite, image/lineage, prompt validation, pricing and queue; fake wire only."""
 
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='sequence_test_')))
+        self.root = Path(self.enterContext(TemporaryLibrary(prefix='sequence_test_')))
         self.enterContext(patch('socket.socket.connect', side_effect=AssertionError('offline only')))
         self.account = dict(tier=3, active=True, usage={'isNegative': False}, anlas=100)
         self.draft = dict(DEFAULT, **base_draft())

@@ -148,7 +148,8 @@ function restoreWorkflowAI(recognize=false){
   }).catch(error=>{if(editorAIWorkspace()===id)toast('AI 工作区恢复失败：'+error.message,true);});
 }
 async function enterWorkflow(project,recognize=true) {
-  await flush();
+  flushSendFilterWrites();
+  if(await saveEditorDraft()===false)throw Error('画稿未保存，未切换');
   const load=async()=>{
     project=await api.workflow(project.id);
     if(!workflowActive){
@@ -160,14 +161,15 @@ async function enterWorkflow(project,recognize=true) {
     renderWorkflowEditor();
     restoreWorkflowAI(recognize);
   };
-  saveChain=saveChain.then(load,load);await saveChain;
+  await queueDocumentWrite(load);
   $('workflowToggle').textContent = '返回普通画稿';
   $('reuseBtn').textContent = '设为本镜'; $('inspectReuse').textContent = '设为本镜图片';
   await api.set_workflow_mode(true,workflow.id);
   await renderWorkflowIndex(); await renderWorkflowOutputs(true,true);
 }
 async function leaveWorkflow() {
-  await flush();
+  flushSendFilterWrites();
+  if(await saveEditorDraft()===false)throw Error('分镜未保存，未切换');
   await api.set_workflow_mode(false,workflow.id);
   workflowActive = false; draft = normalDraft;
   document.body.classList.remove('workflow-on');
@@ -218,13 +220,12 @@ async function nextWorkflowScene() {
   $('nextScene').disabled = true;
   try {
     // 后续切镜保存必须看见新镜头，否则后端会拒绝旧的分镜列表。
-    saveChain=flush().then(async()=>{
+    const nextId=await trackDocumentWrite(saveEditorDraft().then(async()=>{
       const saved=await api.next_workflow_scene(projectId,sceneId);
       const next=saved.scenes.find(s=>s.id===saved.active);
       project.scenes.splice(project.scenes.findIndex(s=>s.id===sceneId)+1,0,next);
       return next.id;
-    });
-    const nextId=await saveChain;
+    }));
     if(!workflowActive||workflow!==project)return;
     if(project.active!==sceneId||selection!==gallerySelectionRevision||revision!==draftDirtyRevision){
       renderWorkflowTimeline();
@@ -246,12 +247,11 @@ async function commitWorkflowOutput(finish) {
   const project=workflow,projectId=project.id,sceneId=project.active,selection=gallerySelectionRevision;
   const imageId=finish?workflowScene().image_id:selected?.id;
   if(!imageId||(!finish&&selected.missing)){toast('请先选择可用的分镜图片',true);return;}
-  saveChain=flush().then(async()=>{
+  await trackDocumentWrite(saveEditorDraft().then(async()=>{
     const saved=finish?await api.finish_workflow_scene(projectId,sceneId,imageId):
       await api.use_workflow_image(projectId,sceneId,imageId);
     mergeSceneOutput(project.scenes.find(s=>s.id===sceneId),saved.scenes.find(s=>s.id===sceneId));
-  });
-  await saveChain;
+  }));
   if(!workflowActive||workflow!==project)return;
   renderWorkflowTimeline();
   if(project.active!==sceneId)return;
@@ -319,7 +319,7 @@ async function bindWorkflow(initial) {
   };
   $('newWorkflow').onclick=openNewWorkflow;
   $('newWorkflowDialog').querySelector('form').onsubmit=e=>{e.preventDefault();createWorkflow();};
-  $('workflowSelect').onchange=async()=>{const id=$('workflowSelect').value;await flush();await enterWorkflow(await api.workflow(id));};
+  $('workflowSelect').onchange=()=>enterWorkflow({id:$('workflowSelect').value});
   $('sceneList').onclick=e=>{const b=e.target.closest('[data-scene]');if(b)void switchWorkflowScene(b.dataset.scene).catch(error=>toast('切镜失败：'+error.message,true));};
   $('nextScene').onclick=nextWorkflowScene;
   $('finishScene').onclick=()=>commitWorkflowOutput(true);

@@ -9,6 +9,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
+from test_storage_support import TemporaryLibrary
 import threading
 import time
 from types import SimpleNamespace
@@ -81,7 +82,7 @@ class OfflineTests(OfflinePromptTests):
             guard = patch(name, side_effect=AssertionError('offline tests must not use network'))
             guard.start()
             self.addCleanup(guard.stop)
-        temp = tempfile.TemporaryDirectory(prefix='ai_providers_test_')
+        temp = TemporaryLibrary(prefix='ai_providers_test_')
         self.addCleanup(temp.cleanup)
         state = {}
         store = SimpleNamespace(root=Path(temp.name), lock=threading.RLock(),
@@ -2371,11 +2372,23 @@ class OfflineTests(OfflinePromptTests):
         with self.assertRaisesRegex(AssertionError,'offline tests'):
             socket.create_connection(('relay.example.com',443))
 
+    def test_relay_legacy_labels_do_not_override_custom_names_or_urls(self):
+        for name, expected in (('合聚 API · Responses', '自动协议 · 中转站'),
+                               ('自动协议 · 中转站 / 合聚 API', '自动协议 · 中转站'),
+                               ('My relay', 'My relay')):
+            with self.subTest(name=name):
+                self.profile['name'] = name
+                profile, = self.api.state()['profiles']
+                self.assertEqual(profile['name'], expected)
+                self.assertEqual(profile['base_url'], self.profile['base_url'])
+                self.assertEqual(self.profile['name'], name)
+
     def test_validate_url_and_preset_label(self):
-        self.assertEqual(PRESETS['responses']['label'], '自动协议 · 中转站 / 合聚 API')
+        self.assertEqual(PRESETS['responses']['base_url'], '')
+        self.assertEqual(PRESETS['responses']['label'], '自动协议 · 中转站')
         self.assertEqual(validate_url(' https://relay.example.com/v1/ '), PROFILE['base_url'])
         self.assertEqual(validate_url('http://localhost:8000/v1'), 'http://localhost:8000/v1')
-        with self.assertRaisesRegex(ValueError, '^这是控制台页面，不是 API 地址；请填写服务商提供的 /v1 接口基础地址（如 https://www.hejuapi.com/v1）$'):
+        with self.assertRaisesRegex(ValueError, '^这是控制台页面，不是 API 地址；请填写服务商提供的 /v1 接口基础地址（如 https://你的中转站/v1）$'):
             validate_url('https://relay.example.com/console')
         for url in ('http://relay.example.com/v1','https://key@relay.example.com/v1','https://relay.example.com/v1?key=x',
                     'https://relay.example.com/v1#x','https://@relay.example.com/v1','http://localhost.evil.invalid/v1',
@@ -2586,8 +2599,9 @@ global.api={ai_test_profile:async v=>{
 
     def test_ui_labels_and_refresh_flow(self):
         page = (SOURCE/'ui/index.html').read_text(encoding='utf-8')
-        self.assertIn('自动协议 · 中转站 / 合聚 API',page)
-        self.assertIn('https://你的中转站/v1（或 https://www.hejuapi.com/v1，勿填控制台）',page)
+        self.assertIn('自动协议 · 中转站',page)
+        self.assertNotIn('合聚 API',page)
+        self.assertIn('https://你的中转站/v1（勿填控制台）',page)
         self.assertIn('中转站可选自动协议或 OpenAI 兼容',page)
         guide = (SOURCE/'ui/app-guide.js').read_text(encoding='utf-8')
         self.assertIn('任意第三方中转站',guide)

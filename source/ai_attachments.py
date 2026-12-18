@@ -113,14 +113,19 @@ def _outgoing(item, mode):
 
 
 def history_attachments(items):
-    """Persist one display receipt per photo, never the metadata or visual bytes."""
+    """Keep reusable files intact and one display receipt per single-turn photo."""
     result = []
+    paired = {item['id'].removeprefix('image-info:') for item in items
+              if item.get('turn_only') and item.get('mode') == 'info_image'}
     for item in items:
-        if not item.get('turn_only'):
-            result.append(item)
-        elif 'mode' in item:
+        if item.get('turn_only') and 'mode' in item:
             result.append({'id': item['id'], 'kind': 'image_info', 'turn_only': True,
                            'name': IMAGE_MODES[item['mode']] + ' · 仅本轮', 'size': 0, 'preview': ''})
+        elif item.get('turn_only') or item['id'].startswith('current-image:'):
+            if item['id'] not in paired:
+                result.append(public_attachment(item))
+        else:
+            result.append(item)
     return result
 
 

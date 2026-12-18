@@ -166,8 +166,9 @@ function loadSequenceView(view){
   if(view.loaded)return view.loaded;
   const revision=view.editRevision;
   view.loading=true;
-  view.loaded=api.continuous_last(view.workspace,view.pid,view.mode).then(saved=>{
-    if(view.editRevision!==revision)return;
+  const loading=api.continuous_last(view.workspace,view.pid,view.mode).then(saved=>{
+    if(view.loaded!==loading||view.editRevision!==revision)return;
+    view.error=false;
     if(saved){
       if(saved.workspace_id!==view.workspace||saved.pid!==view.pid||(saved.config.mode||'continuous')!==view.mode)
         throw new Error('系列记录不属于当前分区');
@@ -177,9 +178,17 @@ function loadSequenceView(view){
         ? '上次未完成自动规划，请重新规划。'
         : `上次已保存 ${saved.completed.length}/${saved.config.count} 张${saved.error?' · '+saved.error:''}；重启不会自动继续扣费。`;
     }else view.message='';
-  }).catch(error=>{view.message=`${sequenceMeta(view.mode).label}记录读取失败：`+error.message;view.error=true;})
-    .finally(()=>{view.loading=false;renderSequenceView(view);});
-  return view.loaded;
+  }).catch(error=>{
+    if(view.loaded!==loading||view.editRevision!==revision)return;
+    view.message=`${sequenceMeta(view.mode).label}记录读取失败：`+error.message;view.error=true;
+  }).finally(()=>{
+    if(view.loaded!==loading)return;
+    view.loading=false;
+    if(view.error&&view.editRevision===revision)view.loaded=null;
+    renderSequenceView(view);
+  });
+  view.loaded=loading;
+  return loading;
 }
 function syncSequenceMode(mode,workspace,pid){
   const key=JSON.stringify([workspace,pid,mode]);
@@ -344,7 +353,7 @@ function sequenceActions(view){
 }
 function sequenceControls(view=continuousView){
   if(!view)return;
-  if(view.wasBusy!==!!view.busy){
+  if(!!view.wasBusy!==!!view.busy){
     view.wasBusy=!!view.busy;
     refreshGalleryTaskOrder();refreshV2WorkspaceTabs();
   }
@@ -408,7 +417,7 @@ function setContinuousPanelVisible(visible,mode=null){
     stashSequenceView(mode);
   }
   view.open=visible;
-  if(visible&&!view.loaded)loadSequenceView(view);
+  if(visible&&!view.loaded)void loadSequenceView(view).catch(error=>sequenceStatus(error.message,true,view));
   renderSequenceView(view);
   if(visible){
     panel.scrollIntoView({block:'nearest'});
@@ -551,13 +560,10 @@ async function prepareSequence(view,config,steps=null,source=null){
   const previousMessage=view.message,previousError=view.error;
   view.busy=true;view.pendingRun={id:null,pid:selection.pid,model:selection.model,options:selection.reasoning};
   view.stopRequested=false;view.imageId=sourceId;
-  sequenceControls(view);sequenceStatus(steps?'正在载入本轮分镜准备重跑…':'正在准备分镜…',false,view);
   try{
+    sequenceControls(view);sequenceStatus(steps?'正在载入本轮分镜准备重跑…':'正在准备分镜…',false,view);
     const skills=aiSkillSelection();
-    if(workspace==='draft'){
-      await rememberAIWorkspaceSelection();
-      if(aborted())return false;
-    }
+    if(workspace==='draft')void rememberAIWorkspaceSelection().catch(error=>toast('AI 工作区选择保存失败：'+error.message,true));
     const run=await api.continuous_create(config,selection,base,settings,sourceId,skills);
     // UI-only snapshot for the price confirmation; never publish private run settings to the gallery.
     run.options=selection.reasoning;
@@ -693,10 +699,10 @@ async function startSequenceGeneration(mode='continuous', options={}){
   const stillCurrent=()=>view===sequenceActiveView(mode)&&view.editRevision===revision&&(view.run||view.results)===record;
   view.busy=true;view.stopRequested=false;view.imageId=run.initial_source_id;
   if(resume)view.pendingRun=run;
-  sequenceControls(view);
   let started=false;
-  let sourceFilter=captureWorkspaceSendFilter(run.workspace_id||view.workspace);
   try{
+    sequenceControls(view);
+    let sourceFilter=captureWorkspaceSendFilter(run.workspace_id||view.workspace);
     if(!resume&&sequenceConfigStamp(view.config)!==sequenceConfigStamp(run.config))throw new Error('设置已修改，请重新规划分镜后开始');
     if(resume&&(run.pid!==view.pid||(run.config.mode||'continuous')!==mode))throw new Error('请切回本轮原来的 AI 连接及分区');
     const done=run.completed.length;
@@ -732,7 +738,7 @@ async function startSequenceGeneration(mode='continuous', options={}){
       const reference=run.config.use_prompt?(run.config.use_image?'正在参考图片与提示词编写':'正在参考提示词编写'):(run.config.use_image?'正在看图生成提示词':'正在按分镜生成提示词');
       sequenceStatus(`第 ${run.completed.length+1}/${steps.length} 张 · ${reference}…`,false,view);
       const prepared=await api.continuous_prompt(run.id);
-      if(run.stopping||prepared.status==='stopped')break;
+      if(view.stopRequested||run.stopping||prepared.status==='stopped')break;
       const expected=prepared.index===0?run.initial_source_id:run.completed.at(-1).ids[0];
       if(prepared.source_id!==expected&&expected!==undefined)sourceFilter=captureWorkspaceSendFilter(prepared.source_id?'image:'+prepared.source_id:run.workspace_id);
       const merged=planChatReplacement(prepared.prompts,prepared.draft,null,prepared.filter,prepared.draft,prepared.draft.advanced_prompts_enabled,run.steps?.[prepared.index]||'').draft;
@@ -756,13 +762,19 @@ async function startSequenceGeneration(mode='continuous', options={}){
     sequenceStatus(`${run.status==='completed'?'已完成':'已停止'} · 已保存 ${run.completed.length}/${run.config.count} 张`+(run.notice?'\n'+run.notice:''),false,view);
     await syncAfterSequenceRun(run);
   }catch(error){
+    let detail=error.message||String(error);
     if(started){
       run.task=null;
-      Object.assign(run,await api.continuous_state(run.id));sequenceResults(run,view);
-      if(['ready','thinking','prepared','generating'].includes(run.status))Object.assign(run,await api.continuous_stop(run.id));
+      try{Object.assign(run,await api.continuous_state(run.id));}
+      catch(readError){detail+='；读取进度失败：'+readError.message;}
+      if(['ready','thinking','prepared','generating'].includes(run.status)){
+        try{Object.assign(run,await api.continuous_stop(run.id));}
+        catch(stopError){detail+='；未确认停止：'+stopError.message;}
+      }
+      sequenceResults(run,view);
       await syncAfterSequenceRun(run);
     }
-    sequenceStatus(`${started?'已停止':'未开始生图，分镜已保留'} · 已保存 ${run.completed.length}/${run.config.count} 张 · ${error.message||String(error)}`,true,view);
+    sequenceStatus(`${started?'生成异常':'未开始生图，分镜已保留'} · 已保存 ${run.completed.length}/${run.config.count} 张 · ${detail}`,true,view);
   }finally{view.pendingRun=null;view.busy=false;sequenceControls(view);}
 }
 async function startContinuousGeneration(){return startSequenceGeneration('continuous');}

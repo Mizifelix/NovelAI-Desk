@@ -87,7 +87,7 @@ function queueWorkflowCoreWrite(target,change){
     }
     return result;
   };
-  saveChain=saveChain.then(write,write);return saveChain;
+  return queueDocumentWrite(write);
 }
 function saveWorkflowCoreRecord(scene,imageId,record){
   const state=workflowCoreState(scene);state.images[imageId]=record;scene.core_recognition=state;

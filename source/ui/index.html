@@ -411,15 +411,15 @@
 <div class="ai-settings-grid"><nav id="aiConnectionList" aria-label="已保存连接"></nav><form id="aiConnectionForm"><fieldset id="aiConnectionFields">
 <p class="starter-connect-note">这里连接写词、看图的 AI，不是生图账号。选择平台，填服务商提供的地址和密钥。测试只读取模型列表，选好模型后记得保存。</p>
 <div id="aiConnectionTemplates" role="group" aria-label="快速模板">
-<button type="button" data-ai-template="gemini">Google Gemini</button><button type="button" data-ai-template="responses">中转站 / 自动协议</button><button type="button" data-ai-template="compatible">OpenAI 兼容</button>
+<button type="button" data-ai-template="gemini">Google Gemini</button><button type="button" data-ai-template="responses">自动协议 · 中转站</button><button type="button" data-ai-template="compatible">OpenAI 兼容</button>
 <button type="button" data-ai-template="claude">Claude</button><button type="button" data-ai-template="deepseek">DeepSeek</button>
 <button type="button" data-ai-template="grok">Grok</button><button type="button" data-ai-template="local" title="Ollama 默认端口 11434；vLLM 常用 8000">本机 Ollama/vLLM</button>
 </div>
 <div class="ai-config-pair">
-<label>平台<select id="aiConfigProvider"><option value="gemini">Google Gemini</option><option value="grok">Grok</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option><option value="compatible">OpenAI 兼容 · Chat Completions</option><option value="responses">自动协议 · 中转站 / 合聚 API</option></select></label>
+<label>平台<select id="aiConfigProvider"><option value="gemini">Google Gemini</option><option value="grok">Grok</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option><option value="compatible">OpenAI 兼容 · Chat Completions</option><option value="responses">自动协议 · 中转站</option></select></label>
 <label>连接名称<input id="aiConfigName" maxlength="80" required></label>
 </div>
-<label>API 地址 · Base URL<input id="aiConfigURL" spellcheck="false" placeholder="https://你的中转站/v1（或 https://www.hejuapi.com/v1，勿填控制台）" required></label>
+<label>API 地址 · Base URL<input id="aiConfigURL" spellcheck="false" placeholder="https://你的中转站/v1（勿填控制台）" required></label>
 <div class="ai-config-key"><label>API Key<input id="aiConfigKey" type="password" autocomplete="off" spellcheck="false" placeholder="在本机加密保存"></label>
 <button id="aiConfigKeyToggle" type="button" class="quiet" aria-pressed="false" title="仅显示本次输入的 Key">👁 显示</button></div>
 <label id="aiWorkspaceLabel" hidden>Workspace ID<input id="aiConfigWorkspace" placeholder="未限定工作区的 Claude Key 需要填写"></label>

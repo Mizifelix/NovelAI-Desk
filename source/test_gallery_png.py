@@ -4,7 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import tempfile
+from test_storage_support import TemporaryLibrary
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
@@ -22,7 +22,7 @@ def encoded(data):
 
 class GalleryPngTests(OfflinePromptTests):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = TemporaryLibrary()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.api = Api(self.root)
@@ -118,7 +118,7 @@ class GalleryPngTests(OfflinePromptTests):
 
     def test_legacy_operations_migrate_raw_png_and_leave_no_orphans(self):
         for action in ('move', 'rename', 'edit', 'merge', 'folder', 'role', 'delete'):
-            with self.subTest(action=action), tempfile.TemporaryDirectory() as root:
+            with self.subTest(action=action), TemporaryLibrary() as root:
                 api = Api(root)
                 api.create_folder('源')
                 api.create_folder('目标')

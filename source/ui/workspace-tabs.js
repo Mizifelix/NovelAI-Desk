@@ -18,7 +18,9 @@ function saveV2WorkspaceTabs() {
   if(signature===v2WorkspaceSaveSignature)return v2WorkspaceSaving;
   v2WorkspaceSaveSignature=signature;
   const write=async()=>{
+    if(v2WorkspaceSaving!==pending)return;
     const saved=await api.save_workspace_tabs(snapshot),valid=new Set(saved.ids);
+    if(v2WorkspaceSaving!==pending)return saved;
     const removed=snapshot.ids.filter(id=>!valid.has(id));
     if(snapshot.active!==null&&saved.active===null)removed.push(snapshot.active);
     if(v2WorkspaceSaveSignature===signature)v2WorkspaceSaveSignature=JSON.stringify(saved);
@@ -36,9 +38,10 @@ function saveV2WorkspaceTabs() {
 function v2WorkspaceTitle(id) {
   if(selected?.id===id)return selected.title;
   const image=images.find(image=>image.id===id);
+  if(image)return image.title;
   const ai=[...aiRequests.values()].find(task=>(task.target?.image_id===id||task.workspaceId==='image:'+id)&&(task.running||task.applying));
   const generation=[...generationJobs.values()].find(task=>task.imageId===id);
-  return image?image.title:ai?.workspaceTitle||generation?.job.title||v2WorkspaceImages.get(id)?.title||(v2WorkspaceCurrentImage?.id===id?v2WorkspaceCurrentImage.title:'')||'未命名图片';
+  return ai?.workspaceTitle||generation?.job?.title||v2WorkspaceImages.get(id)?.title||(v2WorkspaceCurrentImage?.id===id?v2WorkspaceCurrentImage.title:'')||'未命名图片';
 }
 function rememberV2WorkspaceImage(id,title) {
   v2WorkspaceImages.set(id,{id,title});
@@ -86,27 +89,28 @@ function refreshV2WorkspaceTabs(deletedIds=[]) {
   for(const id of v2WorkspaceDeletedImages)phases.delete(id);
   const busy=new Set(phases.keys());
   for(const id of v2WorkspaceImages.keys())if(!busy.has(id))v2WorkspaceImages.delete(id);
-  for(const id of busy)rememberV2WorkspaceImage(id,v2WorkspaceTitle(id));
+  for(const id of busy)if(!v2WorkspaceImages.has(id))rememberV2WorkspaceImage(id,v2WorkspaceTitle(id));
   const current=editorAIWorkspace(),changed=current!==v2WorkspaceTracked;
   v2WorkspaceTracked=current;
   for(const [id,node] of v2WorkspaceNodes){
     if(!v2WorkspaceImages.has(id)){node.row.remove();v2WorkspaceNodes.delete(id);}
   }
+  const first=workflowActive||!v2WorkspaceImages.has(draftImageId)?v2WorkspaceImages.keys().next().value:null;
   for(const [id,image] of v2WorkspaceImages){
     image.title=v2WorkspaceTitle(id);
     const node=v2WorkspaceNodes.get(id)||createV2WorkspaceTab(id),active=!workflowActive&&draftImageId===id,phase=phases.get(id)||'',running=!!phase;
+    const tabIndex=active||id===first?0:-1;
+    if(node.title===image.title&&node.phase===phase&&node.active===active&&node.tab.tabIndex===tabIndex)continue;
+    node.title=image.title;node.phase=phase;node.active=active;
     if(node.label.textContent!==image.title)node.label.textContent=image.title;
     node.row.classList.toggle('active',active);node.row.classList.toggle('busy',running);
     node.row.dataset.taskPhase=phase;
     node.dot.dataset.taskPhase=phase;
-    node.tab.setAttribute('aria-selected',String(active));node.tab.tabIndex=active?0:-1;
+    node.tab.setAttribute('aria-selected',String(active));node.tab.tabIndex=tabIndex;
     node.tab.title=image.title+(phase==='generating'?' · 跑图中':phase==='waiting'?' · 等待回复':'');
     node.dot.hidden=!running;node.close.hidden=true;node.close.disabled=running;
     node.close.title=running?'后台任务进行中，完成后可关闭标签':'关闭标签，不删除图片';
     node.close.setAttribute('aria-label','关闭 '+image.title+' 的工作区标签');
-  }
-  if(workflowActive||!v2WorkspaceImages.has(draftImageId)){
-    const first=v2WorkspaceNodes.values().next().value;if(first)first.tab.tabIndex=0;
   }
   renderV2WorkspaceContext();
   if(changed&&!workflowActive&&v2WorkspaceNodes.has(draftImageId)){
@@ -117,6 +121,7 @@ function refreshV2WorkspaceTabs(deletedIds=[]) {
   return saveV2WorkspaceTabs();
 }
 async function bindV2Workspace() {
+  if(v2WorkspaceBound)return;
   const stored=await api.workspace_tabs();
   for(const image of stored.images)rememberV2WorkspaceImage(image.id,image.title);
   const id=draftImageId;
@@ -127,6 +132,7 @@ async function bindV2Workspace() {
       if(!workflowActive&&stored.active!==id)rememberV2WorkspaceImage(id,title);
     }
   }
+  if(v2WorkspaceBound)return;
   const bar=document.createElement('nav');bar.id='v2WorkspaceBar';bar.tabIndex=-1;bar.className='v2-workspace-bar';bar.setAttribute('aria-label','图片与分镜工作区');
   const list=document.createElement('div');list.id='v2WorkspaceTabs';list.className='v2-workspace-tabs';list.setAttribute('role','tablist');list.setAttribute('aria-label','正在执行任务的图片');
   const context=document.createElement('button');context.id='v2WorkspaceContext';context.type='button';context.className='v2-workspace-context';
