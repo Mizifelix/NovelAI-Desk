@@ -345,7 +345,22 @@ async function bindImageNaming(){
   const summary=document.createElement('summary');summary.append('AI 命名 / 整理');
   const toolStatus=document.createElement('span');toolStatus.id='imageAIToolsStatus';summary.append(toolStatus);
   unifyRow.append(unifyScope,unifyBtn);
-  result.append(status,candidate);tools.append(summary,settings,row,allRow,unifyRow,result);document.querySelector('.image-filebar').after(tools);
+  const body=document.createElement('div');body.className='image-ai-tools-body';
+  result.append(status,candidate);body.append(settings,row,allRow,unifyRow,result);
+  tools.append(summary,body);document.querySelector('.image-filebar').after(tools);
+  tools.addEventListener('toggle',()=>{
+    if(tools.open&&!$('galleryToolsDrawer').hidden)setGalleryToolsDrawer(false);
+  });
+  const dismissOutside=event=>{
+    if(tools.open&&!tools.contains(event.target)&&!document.querySelector('dialog[open]'))tools.open=false;
+  };
+  document.addEventListener('pointerdown',dismissOutside,true);
+  document.addEventListener('click',dismissOutside,true);
+  document.addEventListener('keydown',event=>{
+    if(!tools.open||event.key!=='Escape'||event.isComposing||document.querySelector('dialog[open],:popover-open'))return;
+    event.preventDefault();event.stopPropagation();
+    tools.open=false;summary.focus({preventScroll:true});
+  },true);
 
   const applyBatchZeroCostRenameResult=async(res,emptyMsg,verbLabel)=>{
     const items=res?.items||[];
@@ -435,7 +450,10 @@ async function bindImageNaming(){
     }
   };
   scope.onchange=saveBatchPref;countInput.onchange=saveBatchPref;
-  await bindCharacterSorting();syncImageNamingUI();
+  // Character sorting appends its row to the original details element.
+  const sorting=bindCharacterSorting();
+  body.append(tools.querySelector('.character-sort-controls'));
+  await sorting;syncImageNamingUI();
   imageNamingState=await api.ai_workspace_state('image-naming');
   if(!Object.keys(imageNamingState.profiles).length&&!localAIProfiles[currentAI()]){imageNamingState.active=currentAI();}
   $('imageAINameProvider').value=imageNamingState.active;

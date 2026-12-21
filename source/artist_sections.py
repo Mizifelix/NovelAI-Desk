@@ -1,6 +1,7 @@
 """法典图鉴 V5 收藏分区；只按来源目录分类，不改收藏原文。"""
 V5_CODEXES = ('artist_nai5_personal', 'suozhang_nai5', 'suozhang_nai5_r18', 'nai5_community_pack')
 CATEGORIES = (
+    ('my_favorites', '我的收藏'),
     ('v5_artist', 'V5 · 画师'), ('v5_clothing', 'V5 · 服饰'), ('v5_character', 'V5 · 角色'),
     ('v5_scene', 'V5 · 场景'), ('v5_style', 'V5 · 风格'), ('v5_adult', 'V5 · 成人向'),
     ('v5_r18g', 'V5 · R18G'), ('v5_community', 'V5 · 社区图包'), ('v5_other', 'V5 · 其他'),

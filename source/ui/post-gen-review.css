@@ -1,0 +1,65 @@
+/* Keep the two review entry points in the existing one-line tool strips. */
+#chatPanel .ai-prompt-tools:has(#postGenReviewToggle){grid-template-columns:minmax(0,1fr) auto auto}
+.post-review-controls{display:inline-flex;align-items:center;gap:2px;min-width:0}
+#chatPanel .post-review-controls button{
+  min-width:0;white-space:nowrap;padding:0 4px;height:28px;border-radius:7px;
+  font-size:11px;line-height:1.2;color:var(--muted);background:var(--field)
+}
+#chatPanel .post-review-controls button[aria-pressed]{flex:1}
+#chatPanel .post-review-controls :is(button:hover,button[aria-pressed=true]){
+  color:var(--gold);border-color:var(--gold-line);background:var(--accent-soft)
+}
+#chatPanel .post-review-controls .review-gear{padding:0;width:22px;flex:none;font-size:14px}
+body.concise-mode-on #chatPanel .ai-prompt-tools .post-review-controls{display:none}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on #chatPanel .concise-quick-options{
+  grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:3px
+}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on #chatPanel[data-chat-mode=pure_chat] .concise-quick-options{
+  grid-template-columns:1fr auto
+}
+@container (max-width:360px){
+  body.workspace26.workspace-v2.ui-polish.concise-mode-on #chatPanel:not([data-chat-mode=pure_chat]) .concise-quick-options .concise-mini-toggle{
+    white-space:nowrap;font-size:0;line-height:1;padding:0
+  }
+  #chatPanel:not([data-chat-mode=pure_chat]) #conciseFailAutoAIToggle::before{content:'补救'}
+  #chatPanel:not([data-chat-mode=pure_chat]) #conciseAutoGenToggle::before{content:'生图'}
+  #chatPanel:not([data-chat-mode=pure_chat]) #conciseUseCurrentImageToggle::before{content:'看图'}
+  #chatPanel:not([data-chat-mode=pure_chat]) .concise-quick-options .concise-mini-toggle::before{font-size:11px}
+  #chatPanel .post-review-controls button[aria-pressed]{padding:0 2px;font-size:10.5px;letter-spacing:0}
+}
+@container (min-width:240px) and (max-width:360px){
+  #chatPanel:not([data-chat-mode=pure_chat]) #conciseFailAutoAIToggle::before{content:'失败用 AI'}
+  #chatPanel:not([data-chat-mode=pure_chat]) #conciseAutoGenToggle::before{content:'填后生图'}
+  #chatPanel:not([data-chat-mode=pure_chat]) #conciseUseCurrentImageToggle::before{content:'看原图'}
+}
+@container (max-width:215px){
+  #chatPanel .post-review-controls button[aria-pressed]{font-size:10px;word-spacing:-1.5px}
+  #chatPanel .post-review-controls .review-gear{width:17px}
+  body.workspace26.workspace-v2.ui-polish #chatPanel .ai-prompt-tools .ai-auto-generation{font-size:10px;padding-inline:1px;gap:1px}
+  #chatPanel .ai-prompt-tools .ai-auto-generation span{font-size:0}
+  #chatPanel .ai-prompt-tools .ai-auto-generation span::before{content:'填后画';font-size:10px}
+}
+#postGenReviewOptions{
+  position:fixed;inset:auto;margin:0;width:230px;padding:10px;color:var(--text);background:var(--panel);
+  border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 22px #0003;font-size:11px
+}
+#postGenReviewOptions:popover-open{display:grid;grid-template-columns:1fr auto;align-items:center;gap:7px}
+#postGenReviewOptions label{display:flex;gap:3px;align-items:center;cursor:pointer}
+#postGenReviewOptions select{font-size:11px;min-width:0;padding:5px}
+#postGenReviewOptions small{grid-column:1/-1;color:var(--muted);font-size:11px;line-height:1.55}
+#postGenReviewCard{
+  flex:none;min-width:0;max-height:17vh;overflow:auto;overflow-wrap:anywhere;
+  margin:4px 10px 0;padding:5px 8px;border:1px solid var(--line);border-radius:9px;
+  background:var(--field);color:var(--text);font-size:12px;line-height:1.5
+}
+#postGenReviewCard .post-review-row{display:flex;gap:6px;align-items:center}
+#postGenReviewCard button{flex:none;padding:3px 6px;font-size:11px;white-space:nowrap}
+#postGenReviewCard .review-source{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis}
+#postGenReviewCard .review-close{font-size:17px;line-height:1}
+#postGenReviewCard .review-stop{background:#bb263b;color:white;border-color:#aa1e32;padding-inline:12px;font-weight:700}
+#postGenReviewCard .review-stop:hover{background:#a11528}
+#postGenReviewCard .review-ok{color:var(--green)}
+#postGenReviewCard .review-warning{color:light-dark(#a0440b,#ffb16c)}
+#postGenReviewCard .review-comparison{color:var(--muted)}
+#postGenReviewCard p{margin:2px 0}
+#postGenReviewCard ul{margin:2px 0 5px;padding-left:18px}

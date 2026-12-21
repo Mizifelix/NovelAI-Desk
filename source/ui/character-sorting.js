@@ -23,7 +23,7 @@ function saveCharacterSorting(){
 async function bindCharacterSorting(){
   const row=document.createElement('div');row.className='character-sort-controls';
   row.innerHTML='<label class="character-sort-auto"><input id="generatedCharacterSort" type="checkbox">生图后自动归档</label><label class="character-sort-auto"><input id="generatedAutoOrganize" type="checkbox">生图同时 AI 命名</label><label class="character-sort-auto"><input id="autoRenameFolderRole" type="checkbox">命中已有文件夹自动改名</label><button id="characterSortRetry" type="button" class="text-btn">重试未识别</button><span id="characterSortSourceHint"></span>';
-  $('imageAITools').append(row);
+  ($('imageAITools').querySelector('.image-ai-tools-body')||$('imageAITools')).append(row);
   $('generatedCharacterSort').title='生图完成后后台自动调用上方 AI 模型整理归档，不卡住生图';
   $('generatedAutoOrganize').title='生图自动归档时同时由 AI 生成中文名称并按首角色归入文件夹';
   $('characterSortRetry').title='只重跑先前未识别的图片';

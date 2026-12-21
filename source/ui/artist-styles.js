@@ -30,6 +30,8 @@ const ARTIST_DRAG_MIME='application/x-novelai-artist';
 
 function artistSupported(){return !!(api&&api.artist_styles);}
 function artistLabel(item){return item.name||item.text;}
+function artistHasExample(item){return !!(item.has_example||item.thumb);}
+function artistSectionLabel(item){return artistCategories.find(c=>c.id===item.category)?.label||'待分类';}
 function artistReference(item){
   const valid=!['ambiguous','missing'].includes(item.site_match);
   return (valid&&item.site_prompt)||item.prompt_data||item.ai_reference;
@@ -41,15 +43,32 @@ function quicktagFullData(entry=quicktagEntry){
 }
 function quicktagFullText(entry=quicktagEntry){return JSON.stringify(quicktagFullData(entry),null,2);}
 
+function artistCategoryCounts(items){
+  const counts=new Map([['all',items.length]]);
+  for(const item of items)counts.set(item.category,(counts.get(item.category)||0)+1);
+  return counts;
+}
+let artistEmptyExpanded=false;
 function renderArtistSections(){
-  const counts=new Map();
-  for(const item of artistStyles)counts.set(item.category,(counts.get(item.category)||0)+1);
+  const counts=artistCategoryCounts(artistStyles);
   const nav=$('artistSections');nav.replaceChildren();
+  let empty=0;
   for(const option of [{id:'all',label:'全部'},...artistCategories]){
+    if(!counts.has(option.id)&&option.id!==artistSection){
+      empty++;
+      if(!artistEmptyExpanded)continue;
+    }
     const button=document.createElement('button');button.type='button';button.dataset.section=option.id;
-    button.textContent=option.label+' '+(option.id==='all'?artistStyles.length:counts.get(option.id)||0);
+    button.textContent=option.label+' '+(counts.get(option.id)||0);
+    button.classList.toggle('is-empty',!counts.has(option.id));
     button.setAttribute('aria-pressed',String(option.id===artistSection));nav.append(button);
   }
+  if(!empty){artistEmptyExpanded=false;return;}
+  const toggle=document.createElement('button');
+  toggle.type='button';toggle.dataset.artistToggleEmpty='';
+  toggle.setAttribute('aria-expanded',String(artistEmptyExpanded));
+  toggle.textContent=artistEmptyExpanded?'收起空分区 ▴':'空分区 ('+empty+') ▾';
+  nav.append(toggle);
 }
 
 const artistSearchIndex=new WeakMap();
@@ -64,10 +83,13 @@ function renderArtistStyles(){
   $('artistCount').textContent=artistStyles.length;
   renderArtistSections();
   renderArtistResults();
+  syncReferenceArtists();
 }
 function renderArtistResults(){
   const query=$('artistSearch').value.trim().toLowerCase();
   const list=$('artistList');list.replaceChildren();
+  const rolling=!$('artistRollPanel').hidden;
+  if(rolling)syncArtistRollMarks();
 
   if(!artistSupported()){list.innerHTML='<div class="artist-empty">更新程序后可用</div>';$('artistNew').disabled=true;return;}
   $('artistNew').disabled=artistBusy;$('artistQuicktag').hidden=!api.artist_open_quicktag;
@@ -81,10 +103,19 @@ function renderArtistResults(){
     card.innerHTML=
       '<button type="button" class="artist-thumb" data-artist-zoom title="'+zoomHint+'" aria-label="'+zoomHint+'">'+(item.thumb?'<img draggable="false" alt="" src="'+item.thumb+'">':'<span>无例图</span>')+'</button>'+
       '<button type="button" class="artist-body" data-artist-preview title="点击查看详情与完整提示词" aria-label="点击查看详情与完整提示词"><strong>'+escapeHTML(artistLabel(item))+'</strong>'+(item.name?'<code>'+escapeHTML(item.text)+'</code>':'')+'</button>'+
-      '<span class="artist-section-label" title="'+escapeHTML(item.source_path||'')+'">'+(item.site_match==='ambiguous'?'来源待确认 · ':'')+escapeHTML(artistCategories.find(c=>c.id===item.category)?.label||'待分类')+'</span>'+
-      '<div class="artist-actions"><button type="button" class="quiet" data-artist-copy>复制</button><button type="button" class="quiet" data-artist-insert title="完整收藏先预览确认；纯画师串插入上次编辑的位置">填入</button><button type="button" class="quiet" data-artist-ai title="引用全部已有正负面及角色词到 AI，模型支持看图时附上例图">AI</button><button type="button" class="text-btn" data-artist-edit title="编辑">✎</button><button type="button" class="text-btn artist-delete-x" data-artist-delete title="连续点击两下 × 直接删除" aria-label="删除画师串 '+escapeHTML(artistLabel(item))+'"'+(artistDeletingIds.has(item.id)?' disabled':'')+'>×</button></div>';
+      '<span class="artist-section-label" title="'+escapeHTML(item.source_path||'')+'">'+(item.site_match==='ambiguous'?'来源待确认 · ':'')+escapeHTML(artistSectionLabel(item))+'</span>'+
+      '<div class="artist-actions"><button type="button" class="quiet" data-artist-copy>复制</button><button type="button" class="quiet" data-artist-insert title="完整收藏先预览确认；纯画师串插入上次编辑的位置">填入</button><button type="button" class="quiet" data-artist-ai title="引用全部已有正负面及角色词到 AI，模型支持看图时附上例图">AI</button>'+
+      (artistHasExample(item)?'<button type="button" class="quiet" data-artist-reference title="将例图设为精确参考图">参考</button>':'')+
+      '<button type="button" class="text-btn" data-artist-edit title="编辑">✎</button><button type="button" class="text-btn artist-delete-x" data-artist-delete title="连续点击两下 × 直接删除" aria-label="删除画师串 '+escapeHTML(artistLabel(item))+'"'+(artistDeletingIds.has(item.id)?' disabled':'')+'>×</button></div>';
+    if(rolling)addArtistRollControls(card,item);
     list.append(card);
   }
+}
+
+async function refreshArtistAfterGallerySave(){
+  if(!artistSupported())return;
+  try{await loadArtistStyles(false);}
+  catch(error){toast('画师串列表刷新失败：'+error.message,true);}
 }
 
 async function loadArtistStyles(autoClassify=true){
@@ -339,11 +370,13 @@ function zoomArtistStyle(id){
 
 async function previewArtistStyle(id){
   const item=artistItem(id);
+  if(!$('artistRollPanel').hidden)setArtistRollOpen(false);
   $('artistPreviewTitle').textContent=artistLabel(item);
   renderArtistPromptRegions(item);
   $('artistPreviewText').closest('details').open=true;
   $('artistPreviewCopy').textContent=item.prompt_data?'复制完整':'复制画师串';
   $('artistPreviewInsert').textContent=item.prompt_data?'填入完整':'填入画稿';
+  $('artistPreviewReference').hidden=!artistHasExample(item);
   $('artistPreviewPanel').dataset.id=id;
   showArtistPanel(false);
   $('artistPreviewImage').hidden=!item.thumb;$('artistPreviewImage').src=item.thumb||'';
@@ -355,7 +388,13 @@ async function previewArtistStyle(id){
   if(item.has_example){const src=await api.artist_style_example(id);if(!$('artistPreviewPanel').hidden&&$('artistPreviewPanel').dataset.id===id){$('artistPreviewImage').src=src;$('artistPreviewImage').hidden=false;}}
 }
 
+function closeEditorOverlays(keep){
+  if(keep!=='artistPanel'&&!$('artistPanel').hidden)closeArtistPanel();
+  if(keep!=='preciseReferencePanel'&&$('preciseReferencePanel').open)setPreciseReferenceOpen(false);
+  if(keep!=='imageEditPanel'&&!$('imageEditPanel').hidden)setImageEditOpen(false);
+}
 function showArtistPanel(focus=true){
+  closeEditorOverlays('artistPanel');
   $('artistPanel').hidden=false;
   document.querySelector('.editor').classList.add('artist-browser-open');
   $('artistQuickBtn').setAttribute('aria-expanded','true');
@@ -370,6 +409,7 @@ function closeArtistPanel(){
 function closeArtistPreview(){ $('artistPreviewPanel').hidden=true;$('artistPanel').classList.remove('artist-preview-open'); }
 
 function bindArtistStyles(){
+  bindArtistRoll();
   const cancelOutsideDelete=event=>{
     if(artistDeleteArm&&!artistDeleteArm.button.contains(event.target))clearArtistDeleteArm();
   };
@@ -386,7 +426,16 @@ function bindArtistStyles(){
     clearArtistDeleteArm();closeArtistPreview();clearTimeout(artistSearchTimer);
     artistSearchTimer=setTimeout(renderArtistResults,100);
   };
-  $('artistSections').onclick=event=>{const button=event.target.closest('[data-section]');if(button){artistSection=button.dataset.section;closeArtistPreview();renderArtistStyles();}};
+  $('artistSections').onclick=event=>{
+    if(event.target.closest('[data-artist-toggle-empty]')){
+      artistEmptyExpanded=!artistEmptyExpanded;
+      renderArtistSections();
+      $('artistSections').querySelector('[data-artist-toggle-empty]').focus();
+      return;
+    }
+    const button=event.target.closest('[data-section]');
+    if(button){artistSection=button.dataset.section;closeArtistPreview();renderArtistStyles();}
+  };
   $('artistSyncPrompts').onclick=()=>void syncArtistPrompts(true).catch(error=>toast('核对失败：'+error.message,true));
   $('artistClassify').onclick=()=>void classifyArtistStyles().catch(error=>toast('分类失败：'+error.message,true));
   $('artistNew').onclick=()=>openArtistDialog();
@@ -411,6 +460,7 @@ function bindArtistStyles(){
         return;
       }
       if(event.target.closest('[data-artist-insert]')){insertArtistItem(artistItem(id));return;}
+      if(event.target.closest('[data-artist-reference]')){void addPreciseReferenceArtist(id).catch(error=>toast(error.message||String(error),true));return;}
       if(event.target.closest('[data-artist-edit]')){openArtistDialog(id);return;}
       if(event.target.closest('[data-artist-ai]')){void referArtistToAI(id).catch(error=>toast(error.message||String(error),true));return;}
       if(event.target.closest('[data-artist-copy]')){copyText(artistCopyText(artistItem(id)));toast('已复制收藏：'+artistLabel(artistItem(id)));}
@@ -464,6 +514,7 @@ function bindArtistStyles(){
   $('artistText').onkeydown=event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();void saveArtistDialog();}};
   $('artistPreviewCopy').onclick=()=>{try{copyText(artistCopyText(artistItem($('artistPreviewPanel').dataset.id)));toast('已复制收藏');}catch(error){toast(error.message,true);}};
   $('artistPreviewInsert').onclick=()=>{try{insertArtistItem(artistItem($('artistPreviewPanel').dataset.id));closeArtistPreview();}catch(error){toast(error.message,true);}};
+  $('artistPreviewReference').onclick=()=>{void addPreciseReferenceArtist($('artistPreviewPanel').dataset.id).catch(error=>toast(error.message||String(error),true));};
   $('artistPreviewAI').onclick=()=>{const id=$('artistPreviewPanel').dataset.id;closeArtistPreview();void referArtistToAI(id).catch(error=>toast(error.message||String(error),true));};
   $('artistPreviewEdit').onclick=()=>{const id=$('artistPreviewPanel').dataset.id;closeArtistPreview();openArtistDialog(id);};
   document.addEventListener('keydown',event=>{
@@ -681,7 +732,7 @@ function receiveQuickTagForAI(entry,scope){
   if(!artistIncludeExampleForAI()&&entry.attachment){
     const removed=entry.attachment;
     staged={...entry,attachment:null};
-    void api.ai_remove_attachment(removed.id,...aiAttachmentScope().workspace).catch(error=>toast(error.message,true));
+    void api.ai_remove_attachment(removed.id,...aiAttachmentScope().workspace).catch(()=>{});
   }
   const {card}=stageArtistReference(staged.title||'法典图鉴',staged);
   if($('quicktagDialog').open)$('quicktagDialog').close();

@@ -363,7 +363,7 @@ class AppTests(OfflinePromptTests):
         context = dict(frame_context(DEFAULT, True), story=None)
         self.assertEqual(api.ai_chat_mode(), 'prompt')
         self.assertEqual(api.bootstrap()['ai_chat_mode'], 'prompt')
-        self.assertEqual(api.bootstrap()['version'], '2.0.119-public.1')
+        self.assertEqual(api.bootstrap()['version'], '2.0.128-public.1')
         self.assertEqual(api.set_ai_chat_mode('pure_chat'), 'pure_chat')
         for invalid in (True, 0, None, 'pure', 'prompt ', [], {}):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, '对话模式'):
@@ -2788,6 +2788,203 @@ class AppTests(OfflinePromptTests):
         self.assertFalse(self.api.images('',True))
         self.api.favorite(iid,True)
         self.assertEqual(self.api.images('测试',True)[0]['id'],iid)
+
+    def test_gallery_star_saves_archive_and_refreshes_in_place_after_manual_move(self):
+        api = self.api
+        prompt = dict(positive='sky, 1.2::artist:rain, blue::, {artist:star}', negative='noise, text',
+                      characters=[dict(name='星', positive='coat', negative='hat'),
+                                  dict(name='月', positive='', negative='glasses, artist:other')])
+        iid = api._store.archive(self.data, '星月', dict(DEFAULT, **prompt))
+        api._store.put('image_draft:' + iid, dict(DEFAULT, positive='new draft'))
+        path = Path(api.image(iid)['path'])
+        original = path.read_bytes()
+        self.assertIs(api.favorite(iid, True), True)
+        first, = api.artist_styles()
+        self.assertEqual((first['category'], first['mode']), ('my_favorites', 'manual'))
+        self.assertEqual(first['source_key'], 'gallery:' + iid)
+        self.assertTrue(first['reference_detached'])
+        self.assertEqual(first['prompt_data'], prompt)
+        self.assertEqual(first['text'], '1.2::artist:rain::, {artist:star}')
+        self.assertTrue(first['has_example'] and first['thumb'])
+        example = api.artist_style_example(first['id'])
+        api.artist_style_save(dict(id=first['id'], name='临时', text='artist:temp', image='remove',
+                                   prompt_data=dict(prompt, negative='changed'), category='v5_adult'))
+        self.assertIs(api.favorite(iid, True), True)
+        refreshed, = api.artist_styles()
+        for key in ('id', 'created', 'source_key', 'name', 'text', 'prompt_data'):
+            self.assertEqual(refreshed[key], first[key], key)
+        self.assertEqual(refreshed['category'], 'v5_adult')
+        self.assertTrue(refreshed['source_restricted'])
+        self.assertEqual(api.artist_style_example(first['id']), example)
+        self.assertIs(api.favorite(iid, False), True)
+        self.assertFalse(api.image(iid)['favorite'])
+        self.assertEqual(api.artist_styles(), [refreshed])
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_gallery_artist_explicit_save_and_missing_file(self):
+        api = self.api
+        iid = api._store.archive(self.data, '庭院')
+        for invalid in (None, 'x' * 64, iid[:-1], '../' + iid):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, '图库图片编号'):
+                api.artist_style_save_from_gallery(invalid)
+        with self.assertRaisesRegex(ValueError, '分区'):
+            api.artist_style_save_from_gallery(iid, 'invalid')
+        row = api.image(iid)
+        # A legacy incomplete database snapshot can still recover all fields from the PNG.
+        api._store.run("UPDATE images SET snapshot='{}' WHERE id=?", (iid,))
+        first = api.artist_style_save_from_gallery(iid, 'v5_artist')
+        self.assertIs(first['existed'], False)
+        self.assertEqual(first['text'], 'watercolor, garden')
+        self.assertEqual(first['prompt_data']['negative'], 'blurry, text')
+        self.assertEqual([r['negative'] for r in first['prompt_data']['characters']], ['hat', 'glasses'])
+        api._store.run('UPDATE images SET title=?,snapshot=? WHERE id=?',
+                       ('新标题', json.dumps(row['snapshot']), iid))
+        again = api.artist_style_save_from_gallery(iid)
+        self.assertIs(again['existed'], True)
+        self.assertEqual((again['id'], again['name'], again['category']), (first['id'], '新标题', 'v5_artist'))
+        self.assertEqual(len(api.artist_styles()), 1)
+        self.assertFalse(api.image(iid)['favorite'])
+        blank = api._store.archive(fixture(False)[0], '无词原图')
+        Path(api.image(blank)['path']).unlink()
+        missing = api.artist_style_save_from_gallery(blank)
+        self.assertFalse(missing['has_example'])
+        self.assertEqual(missing['text'], '无词原图')
+        self.assertEqual(missing['prompt_data'], dict(positive='', negative='', characters=[]))
+        with self.assertLogs('app', level='WARNING'):
+            self.assertIs(api.favorite('f' * 64, True), True)
+            with patch.object(api, 'artist_style_save_from_gallery', side_effect=OSError('offline')):
+                self.assertIs(api.favorite(iid, True), True)
+        self.assertTrue(api.image(iid)['favorite'])
+
+    def test_gallery_artist_keeps_restricted_sections_and_skips_site_matching(self):
+        from artist_sections import classify_entry
+        api = self.api
+        artists = api._artist_styles()
+        categories = api.artist_categories()
+        self.assertEqual(categories[0], {'id': 'my_favorites', 'label': '我的收藏'})
+        self.assertEqual([c['id'] for c in categories[1:]], [
+            'v5_artist', 'v5_clothing', 'v5_character', 'v5_scene', 'v5_style', 'v5_adult',
+            'v5_r18g', 'v5_community', 'v5_other', 'legacy', 'pending'])
+        for section, rating in [('v5_adult', 'r18'), ('v5_r18g', 'r18g')]:
+            self.assertEqual(classify_entry('suozhang_nai5_r18', {'path': [rating]})['category'], section)
+            self.assertEqual(classify_entry('nai5_community_pack', {'rating': rating})['category'], section)
+            iid = api._store.archive(fixture(color='blue' if section == 'v5_adult' else 'green')[0],
+                                     section, dict(DEFAULT, positive='artist:' + rating))
+            saved = api.artist_style_save_from_gallery(iid, section)
+            with self.assertRaisesRegex(ValueError, '受限分类'):
+                artists.study_references([saved['id']], False)
+            self.assertTrue(artists.study_references([saved['id']], True)[0]['restricted'])
+            self.assertEqual(artists.research_candidates([rating], include_restricted=False), [])
+            self.assertTrue(artists.research_candidates([rating], include_restricted=True))
+        site = Mock()
+        self.assertEqual(artists.sync_site_prompts(site, True)['checked'], 0)
+        self.assertEqual(artists.classify_saved(site)['changed'], 0)
+        self.assertFalse(site.mock_calls)
+        self.assertEqual(artists.sources(), [])
+
+    def test_gallery_artist_concurrent_upsert_resizes_only_the_example(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from artist_styles import EXAMPLE_SIZE, MAX_TEXT
+        api = self.api
+        positive = 'landscape, ' * 500
+        data, _ = fixture(False, size=(2 * EXAMPLE_SIZE, EXAMPLE_SIZE))
+        iid = api._store.archive(data, '大图', dict(DEFAULT, positive=positive))
+        path = Path(api.image(iid)['path'])
+        original = path.read_bytes()
+        self.assertGreater(len(original), 10000)
+        with patch('artist_styles.MAX_UPLOAD', 10000), ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(api.artist_style_save_from_gallery, [iid, iid]))
+        self.assertCountEqual([item['existed'] for item in results], [True, False])
+        saved, = api.artist_styles()
+        self.assertEqual(saved['prompt_data']['positive'], positive)
+        self.assertEqual(saved['text'], positive[:MAX_TEXT].strip())
+        encoded = api.artist_style_example(saved['id']).split(',')[1]
+        with Image.open(io.BytesIO(base64.b64decode(encoded))) as example:
+            self.assertEqual(example.size, (EXAMPLE_SIZE, EXAMPLE_SIZE // 2))
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_gallery_roll_candidates_use_archived_styles_and_existing_thumbnails(self):
+        api, store = self.api, self.api._store
+        positive = 'portrait, 1.2::artist:Rain, red coat, 0.8::style:Ink::::, 1990s (style), pastel (medium)'
+        original = store.archive(self.data, '朦胧', dict(DEFAULT, positive=positive))
+        api.favorite(original, True)
+        scene = store.archive(fixture(color='green')[0], '林间', dict(DEFAULT, positive='woods, morning mist'))
+        store.archive(fixture(color='blue')[0], '无提示词', dict(DEFAULT, positive='  \t\n '))
+        store.put('image_draft:' + original, dict(DEFAULT, positive='artist:Draft'))
+        version = store.gallery_version()
+        rows = api.gallery_roll_candidates()
+        self.assertEqual([row['id'] for row in rows], [scene, original])
+        self.assertEqual(rows[0]['style_text'], '')
+        self.assertIs(rows[0]['favorite'], False)
+        self.assertEqual(rows[1], {'id': original, 'title': '朦胧', 'positive': positive, 'favorite': True,
+                                   'style_text': '1.2::artist:Rain, 0.8::style:Ink::::, 1990s (style), pastel (medium)',
+                                   'thumb': api.image_lineage_thumbnails([original])[original]})
+        self.assertEqual(api.gallery_roll_candidates(limit=1), rows[:1])
+        self.assertEqual(api.gallery_roll_candidates(True), rows[1:])
+        self.assertEqual(api.gallery_roll_candidates(True, 'RAIN'), rows[1:])
+        self.assertEqual(api.gallery_roll_candidates(False, '林'), rows[:1])
+        self.assertEqual(api.gallery_roll_candidates(False, 'id:' + original, 1), rows[1:])
+        self.assertEqual(api.gallery_roll_candidates(True, 'woods'), [])
+        self.assertEqual(api.gallery_roll_candidates(False, 'Draft'), [])
+        self.assertEqual(store.gallery_version(), version)
+        for args in [(1,), (False, None), (False, '', 0), (False, '', True), (False, '', 201)]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                api.gallery_roll_candidates(*args)
+
+    def test_read_local_image_style_extracts_png_and_exif_without_archiving(self):
+        image = Image.new('RGB', (600, 300), '#455565')
+        positive = 'river, {artist:River}, style:Ink'
+        comment = json.dumps({'prompt': positive})
+        info = PngImagePlugin.PngInfo()
+        info.add_text('Comment', comment)
+        exif = Image.Exif()
+        exif[ExifTags.IFD.Exif] = {37510: b'ASCII\x00\x00\x00' + comment.encode()}
+        for fmt in ('PNG', 'JPEG', 'WEBP'):
+            with self.subTest(fmt=fmt):
+                stream = io.BytesIO()
+                image.save(stream, fmt, **({'pnginfo': info} if fmt == 'PNG' else {'exif': exif}))
+                encoded = base64.b64encode(stream.getvalue()).decode()
+                url = 'data:image/' + fmt.lower() + ';base64,' + encoded
+                filename = '风景.' + fmt.lower()
+                result = self.api.read_local_image_style(filename, encoded if fmt == 'PNG' else url)
+                self.assertEqual(result['image_data'], url)
+                self.assertEqual(result['name'], filename)
+                self.assertEqual(result['positive'], positive)
+                self.assertEqual(result['style_text'], '{artist:River}, style:Ink')
+                with Image.open(io.BytesIO(base64.b64decode(result['thumb'].split(',')[1]))) as preview:
+                    self.assertEqual(preview.size, (192, 96))
+        plain = self.api.read_local_image_style('空.png', base64.b64encode(fixture(False)[0]).decode())
+        self.assertEqual((plain['positive'], plain['style_text']), ('', ''))
+        self.assertEqual(self.api.images('', False), [])
+        self.assertFalse(list((self.root / 'thumbs').iterdir()))
+
+    def test_read_local_image_style_rejects_invalid_or_oversized_data(self):
+        buf = io.BytesIO()
+        Image.new('RGB', (4, 4)).save(buf, 'BMP')
+        for filename, data in [('', 'AAAA'), ('a.png', None), ('a.png', '***'), ('a.png', 'YQ=='),
+                               ('伪装.png', base64.b64encode(buf.getvalue()).decode())]:
+            with self.subTest(filename=filename), self.assertRaises(ValueError):
+                self.api.read_local_image_style(filename, data)
+        with patch('app.ROLL_IMAGE_LIMIT', 10):
+            for size in (11, 13):
+                with self.subTest(size=size), self.assertRaisesRegex(ValueError, '50 MB'):
+                    self.api.read_local_image_style('大图.png', base64.b64encode(b'x' * size).decode())
+
+    def test_roll_cover_between_import_and_style_limits_is_saved_at_example_size(self):
+        from artist_styles import EXAMPLE_SIZE
+        info = PngImagePlugin.PngInfo()
+        info.add_text('Comment', json.dumps({'prompt': 'artist:mist, landscape'}))
+        info.add_text('Note', 'a' * 10000)
+        buf = io.BytesIO()
+        Image.new('RGB', (2 * EXAMPLE_SIZE, EXAMPLE_SIZE), 'navy').save(buf, 'PNG', pnginfo=info)
+        local = self.api.read_local_image_style('雾.png', base64.b64encode(buf.getvalue()).decode())
+        value = {'name': '雾', 'text': local['style_text'], 'category': 'v5_artist'}
+        with patch('artist_styles.MAX_UPLOAD', 10000):
+            saved = self.api.artist_style_save(value, {'kind': 'bytes', 'data': local['image_data']})
+        self.assertTrue(saved['has_example'])
+        example = self.api.artist_style_example(saved['id'])
+        with Image.open(io.BytesIO(base64.b64decode(example.split(',')[1]))) as image:
+            self.assertEqual(image.size, (EXAMPLE_SIZE, EXAMPLE_SIZE // 2))
 
     def test_gallery_snapshot_reuses_independent_indexes_and_scans_folders_once(self):
         from os import scandir

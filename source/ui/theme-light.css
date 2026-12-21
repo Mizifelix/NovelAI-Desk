@@ -506,8 +506,7 @@ body.workspace26.workspace-v2{--bg:#eeedec;--panel:#ebeae8;--field:#ededeb;--lin
 .ai-auto-generation input{accent-color:#9a7635}
 .ai-auto-generation.active{border-color:#d5c5a6;background:#e8e5df;color:#6c5019}
 /* precise-reference.css */
-.precise-reference-strength input[type=range]{accent-color:#7d6a37}
-.precise-reference-error{color:#682c24}
+.precise-reference-warning{border:1px solid #beb5a5}
 /* gallery-layout.css */
 .workspace26.workspace-v2 .gallery-divider::after{background:#cdc6ba}
 .workspace26.workspace-v2 .gallery .thumbnail{background:#efeeeb}
@@ -596,9 +595,9 @@ body.workspace26.workspace-v2.ui-polish{--bg:#f0f0ee;--panel:#ecebe9;--panel-2:#
 .workspace26.workspace-v2.ui-polish .copy,.workspace26.workspace-v2.ui-polish .prompt-expand,.workspace26.workspace-v2.ui-polish .core-lock{color:#6d6659}
 .workspace26.workspace-v2.ui-polish :is(.copy,.prompt-expand,.core-lock):not(:disabled):hover{background:#33291a0c;color:#755510}
 .workspace26.workspace-v2.ui-polish .character-tabs button.active{background:#e4e0da;border-color:#c1b9a9;color:#4b196b}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel){background:#ebeae8}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel)>summary{color:#3b372e}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel)>summary:hover{color:#755510}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer){background:#ebeae8}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer)>summary{color:#3b372e}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer)>summary:hover{color:#755510}
 .workspace26.workspace-v2.ui-polish .parameters label{color:#756f62}
 .workspace26.workspace-v2.ui-polish .parameter-top .icon-btn{background:#33291a04}
 .workspace26.workspace-v2.ui-polish .editor-footer{background:linear-gradient(#eae9e6,#edebe9);box-shadow:0 -10px 20px -12px #2b241a3b}

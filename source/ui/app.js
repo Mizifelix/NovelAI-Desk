@@ -57,7 +57,7 @@ function galleryCacheAPI(bridge){
   const secondID=new Set(['ai_name_image','ai_organize_image','ai_sort_image_by_character','save_draft']);
   const imageTargets=new Set(['ai_apply_target','append_precise_references']);
   const folderChanges=new Set(['rename_folder','merge_folders','delete_folder','batch_rename_folder_character']);
-  const resultChanges=new Set(['generate','reverse_auto_generate','reverse_trial_generate','continuous_generate','import_images','import_bytes','image_reverse_import','artist_style_import_to_gallery','restore_image','unify_naming_from_reference','reclassify_by_first_character','apply_character_sort_groups','cleanup_redundant_image_sidecars']);
+  const resultChanges=new Set(['generate','upscale_image','reverse_auto_generate','reverse_trial_generate','continuous_generate','import_images','import_bytes','image_reverse_import','artist_style_import_to_gallery','restore_image','unify_naming_from_reference','reclassify_by_first_character','apply_character_sort_groups','cleanup_redundant_image_sidecars']);
   const originalLoad=bridge.load_image_draft,originalSwitch=bridge.switch_image_prompt_version;
   return new Proxy(bridge,{get(target,name){
     if(name==='activate_image_draft'&&(target.load_image_draft!==originalLoad||target.switch_image_prompt_version!==originalSwitch))return undefined;
@@ -141,6 +141,7 @@ let generationJobSerial = 0;
 let generationStatusTimer=null,generationStatusPolling=false,generationStatusError='';
 let folders = [], galleryFolder = null, archiveFolder = null;
 let accountInfo = null, displayedCost = null, costTimer, scheduledCost, costSerial = 0, advancedCostSerial = 0;
+let imageEdit = null, editLoading = null;
 let deletingImage = false, pendingDelete = null, renamingImage = false;
 let movingImages = false, moveTargetIds = [];
 let workflowActive = false, workflow = null;
@@ -655,6 +656,7 @@ function updateCharacterTab(index){
 }
 function renderCharacterName(){
   updateCharacterTab(activeCharacter);
+  renderCharacterCoords();
   renderCharacterSendFilterSummary();
   renderGenerationDestination();
 }
@@ -756,6 +758,7 @@ function renderCharacters() {
   $('characterName').value = c ? c.name : '';
   $('characterPositive').value = c ? ordinaryPromptText(c,c,'positive') : '';
   $('characterNegative').value = c ? ordinaryPromptText(c,c,'negative') : '';
+  renderCharacterCoords();
   renderCoreFields();
   schedulePromptTokens();
   renderPresetUndo();
@@ -835,6 +838,7 @@ async function loadImageParameters(item,scope) {
   toast(`已载入原图参数，${sizeNote}提示词和张数未改动`);
 }
 function renderSize() {
+  syncImageEdit();
   const size = `${draft.width},${draft.height}`;
   const options = [...$('size').options];
   options.find(o => o.value === 'custom').textContent = `自定 · ${draft.width} × ${draft.height}…`;
@@ -849,7 +853,7 @@ async function applyAdvanced() {
   const current=draftEditBinding(),serial=advancedCostSerial;
   const fields=['width','height','cfg_rescale'];
   const values=Object.fromEntries(fields.map(id=>[id,Number($(id).value)]));
-  await api.quote_cost({...clone(draft),...values},false);
+  await api.quote_cost({...costDraft(draft,editorAIWorkspace()),...values},false);
   if(!$('advancedDialog').open||serial!==advancedCostSerial)return;
   if(!current()||fields.some(id=>Number($(id).value)!==values[id])){
     toast('画稿或参数已变化，未应用旧设置，请重新确认',true);return;
@@ -1265,14 +1269,16 @@ function clearImage() {
   clearArmedDelete('gallery');
   ++gallerySelectionRevision;++reversePromptEpoch;++reversePreviewEpoch;
   selected = null;syncGalleryActiveSelection();
+  syncFavoriteButton();
   renderDraftContext();
   if ($('imagePreviewDialog').open&&previewMode==='gallery') $('imagePreviewDialog').close();
-  $('zoomImageBtn').disabled = true;
+  $('zoomImageBtn').disabled = $('imageEditTools').disabled = $('imageEditCurrent').disabled = true;
   $('mainImage').draggable = false;
   $('mainImage').hidden = true; $('imageEmpty').hidden = false;
   $('imageEmpty').querySelector('h3').textContent = '把图片放进来';
   $('imageTitle').value = ''; $('imageTitle').title = '';
-  $('imageSummary').textContent = '—';
+  syncImageTitleState();
+  $('imageSummary').textContent = '—'; $('imageSummary').title = '';
   for (const id of ['favoriteBtn','exportBtn','inspectBtn','reuseBtn','moveImageBtn','deleteImageBtn','imageTitle','renameImageBtn','promptAutoNameBtn','locateImageBtn']) $(id).disabled = true;
   syncImageNamingUI();
   syncPreciseReferenceSource();
@@ -1480,6 +1486,7 @@ async function confirmPermanentDelete() {
         }
       };
       await queueDocumentWrite(remove);
+      forgetImageEdits(removed);
       refreshV2WorkspaceTabs(removed);
       batchSelection.clear();galleryRangeAnchor=null;
       ++galleryRefreshSerial;
@@ -1636,13 +1643,17 @@ async function selectImage(id,keepContinuousWindow=false,revision=++gallerySelec
   if (!selected.missing) $('mainImage').src = selected.image;
   $('mainImage').draggable = !selected.missing;
   $('mainImage').hidden = selected.missing; $('imageEmpty').hidden = !selected.missing;
-  $('zoomImageBtn').disabled = selected.missing;
+  $('zoomImageBtn').disabled = $('imageEditTools').disabled = $('imageEditCurrent').disabled = selected.missing;
   $('imageEmpty').querySelector('h3').textContent = selected.missing ? '原图缺失 · 提示词与参数仍可载入' : '把图片放进来';
   $('imageTitle').value = selected.title;
   $('imageTitle').title = selected.path;
+  syncImageTitleState();
   const d = selected.snapshot;
-  $('imageSummary').textContent = `${d.width} × ${d.height} · ${d.steps} steps`;
-  $('favoriteBtn').textContent = selected.favorite ? '★' : '☆';
+  const model=[...$('model').options].find(option=>option.value===d.model)?.text || d.model;
+  $('imageSummary').textContent = $('imageSummary').title = [
+    `${d.width} × ${d.height}`, model, `${d.steps} steps`, d.seed!==''&&d.seed!=null&&`Seed ${d.seed}`
+  ].filter(Boolean).join(' · ');
+  syncFavoriteButton();
   for (const id of ['favoriteBtn','exportBtn','inspectBtn','reuseBtn','moveImageBtn','deleteImageBtn','imageTitle','renameImageBtn','promptAutoNameBtn','locateImageBtn']) $(id).disabled = false;
   for (const id of ['exportBtn','moveImageBtn','imageTitle','renameImageBtn','promptAutoNameBtn','locateImageBtn']) $(id).disabled = selected.missing;
   syncGalleryActiveSelection();
@@ -1657,8 +1668,8 @@ function setEditorSwitching(busy){
   switchingImage=busy;
   // Keep the two navigation actions reachable even while a gallery read is pending.
   for(const node of document.querySelectorAll(`
-    .editor > :not(.editor-quickbar), .editor-quickbar > :not(.editor-actions,#editorMoreMenu),
-    .editor-actions > :not(#newDraftBtn,#editorMoreBtn), #editorMoreMenu > :not(#newCopyDraftBtn)`))
+    .editor > :not(.editor-quickbar), .editor-actions > :not(#newDraftBtn,#editorMoreBtn),
+    #editorMoreMenu > :is(button,#promptTagModeBar):not(#newCopyDraftBtn)`))
     node.inert=busy;
 }
 function finishEditorSwitch(revision){
@@ -1958,7 +1969,7 @@ function bindImagePreview() {
   $('mainImage').onclick = openImagePreview;
   $('mainImage').tabIndex = 0;
   $('mainImage').setAttribute('role', 'button');
-  $('mainImage').title = '点击放大预览 · 拖到 AI 助手引用';
+  $('mainImage').title = '点击放大预览 · 可拖到 AI 助手、「参考图」或「改图」';
   $('mainImage').draggable = !!selected&&!selected.missing;
   $('mainImage').ondragstart = e => {
     if(!selected||selected.missing||switchingImage){e.preventDefault();return;}
@@ -2006,6 +2017,7 @@ function bindImagePreview() {
   };
   const toggleZoom=()=>previewFit ? zoomImagePreview(1) : fitImagePreview();
   stage.onclick=e=>{
+    if(previewArtist?.item.precise&&e.target!==$('previewImage')&&!panned&&!resumed){dialog.close();return;}
     if(e.target!==$('previewImage')||panned||resumed)return;
     dialog.close();
     cancelPreviewDecode?.();
@@ -2039,6 +2051,9 @@ function bindImagePreview() {
       toggleZoom();
     },options);
   };
+  dialog.addEventListener('click',e=>{
+    if(e.target===dialog&&previewArtist?.item.precise)dialog.close();
+  });
   // Chromium can also deliver a native dblclick after the captured second press.
   stage.ondblclick=()=>{if(dialog.open&&!panned&&!resumed)toggleZoom();};
   dialog.addEventListener('keydown', e => {
@@ -2067,6 +2082,7 @@ async function autoNameImageFromPrompt() {
     await flush();
     const updated = await api.auto_name_image_from_prompt(imageId, cleanup);
     applyNamingItem(updated,updated.renamed_roles,inputTitle);
+    syncImageTitleState();
     if ((updated.auto_archived_to || updated.cleaned_folders?.length) && typeof syncAutoCleanedFolders === 'function') {
       await syncAutoCleanedFolders();
     }
@@ -2082,6 +2098,12 @@ async function autoNameImageFromPrompt() {
     if ($('promptAutoNameBtn')) $('promptAutoNameBtn').disabled = !selected || selected.missing;
   }
 }
+function syncFavoriteButton(){
+  const active=!!selected?.favorite;
+  $('favoriteBtn').textContent=active?'★':'☆';
+  $('favoriteBtn').title=active?'取消图库收藏（保留画师串）':'收藏并将完整提示词与例图存入画师串';
+  $('favoriteBtn').setAttribute('aria-pressed',String(active));
+}
 function paintFavorite(id,value){
   const row=images.find(im=>im.id===id);
   if(row){
@@ -2092,12 +2114,23 @@ function paintFavorite(id,value){
   }
   if(selected?.id===id){
     selected.favorite=value;
-    $('favoriteBtn').textContent=value?'★':'☆';
+    syncFavoriteButton();
   }
 }
 async function toggleFavorite(){
   if(!selected)return;
+  const id=selected.id;
   const result=await toggleGalleryFavorite(selected);
+  if(result?.saved&&result.confirmed){
+    await result.artistRefresh;
+    if(selected?.id===id&&selected.favorite){
+      const item=artistStyles.find(entry=>entry.source_key==='gallery:'+id);
+      if(!item)toast('图库已收藏，未确认画师串同步。可右键「存入画师串（完整信息）」重试。',true);
+      else if(!artistHasExample(item))toast('已收藏并存入画师串，原图缺失，未保存例图。',true);
+      else if(item.category!=='my_favorites')toast('已收藏并更新「画师串 · '+artistSectionLabel(item)+'」（含完整提示词与例图）');
+      else toast('已收藏并存入「画师串 · 我的收藏」（含完整提示词与例图）');
+    }
+  }
   if(result&&favoriteOnly)await refreshImages('view');
 }
 function toggleGalleryFavorite({id,favorite}){
@@ -2116,15 +2149,18 @@ function toggleGalleryFavorite({id,favorite}){
     }catch(error){
       toast('收藏写入失败：'+(error.message||String(error)),true);
     }
+    // Even a newer unstar intent keeps the artist entry saved by this write.
+    const artistRefresh=saved&&value&&refreshArtistAfterGallerySave();
     if(state.version!==version)return;
     favoriteWrites.delete(id);
     paintFavorite(id,state.confirmed);
-    return {saved,confirmed:state.confirmed};
+    if(saved&&$('preciseReferencePanel').open)void loadReferenceGallery();
+    return {saved,confirmed:state.confirmed,artistRefresh};
   });
   return state.pending;
 }
-async function renameImage() {
-  if (renamingImage || !selected) return;
+async function renameImage(silent=false) {
+  if (renamingImage || !selected || selected.missing) return;
   const imageId=selected.id,name=$('imageTitle').value;
   renamingImage = true;
   $('renameImageBtn').disabled = true;
@@ -2134,12 +2170,15 @@ async function renameImage() {
       selected.title=renamed.title;selected.path=renamed.path;
       if($('imageTitle').value===name)$('imageTitle').value=selected.title;
       $('imageTitle').title=selected.path;
+      syncImageTitleState();
       if($('imagePreviewDialog').open)updateImagePreview();
     }
     const row=images.find(im=>im.id===imageId);
     if(row){row.title=renamed.title;patchGalleryCard(row);}
     await refreshImages('view');
-    toast('已更新 PNG 文件名和内嵌标题');
+    if(!silent)toast('已更新 PNG 文件名和内嵌标题');
+  } catch(error) {
+    toast(error.message,true);
   } finally { renamingImage = false; $('renameImageBtn').disabled = !selected || selected.missing; }
 }
 function showImageImportProgress(index,total) {
@@ -2230,17 +2269,21 @@ function setAccount(account) {
   const names = {0:'Paper',1:'Tablet',2:'Scroll',3:'Opus'};
   $('accountLabel').textContent = `${names[account.tier]} · ${account.anlas} Anlas`;
   $('accountBtn').classList.add('connected');
-  $('freePreset').hidden = !(account.active && account.tier >= 3) || preciseReferences().some(reference=>reference.enabled);
+  $('freePreset').hidden = !!imageEdit || !(account.active && account.tier >= 3) || preciseReferences().some(reference=>reference.enabled);
 }
 function costDraft(job, workspace) {
   const {model,width,height,steps,count,precise_references}=job;
   const copy={model,width,height,steps,count,precise_references};
+  if(job===draft&&imageEdit&&imageEdit.mode!=='director')copy.image_edit=imageEditParameters();
+  else if(job.image_edit)copy.image_edit=job.image_edit;
   if(workspace.startsWith('image:'))alignGenerationSize(copy);
   return copy;
 }
 function costKey(job, workspace) {
-  const {model,width,height,steps}=costDraft(job,workspace);
-  return JSON.stringify([workspace,canonicalImageModel(model),width,height,steps,preciseReferences(job).filter(ref=>ref.enabled).length]);
+  const {model,width,height,steps,image_edit}=costDraft(job,workspace);
+  const active=preciseReferences(job).filter(ref=>ref.enabled),canonical=canonicalImageModel(model);
+  return JSON.stringify([workspace,canonical,width,height,steps,new Set(active.map(ref=>ref.id)).size,
+    canonical.startsWith('nai-diffusion-4-5-')&&active.some(ref=>ref.type==='outfit'),image_edit?.mode,image_edit?.strength]);
 }
 function renderCost(quote) {
   displayedCost = quote.known ? {key:costKey(draft,editorAIWorkspace()), unit:quote.per_image, total:quote.total, count:quote.count} : null;
@@ -2256,11 +2299,12 @@ function renderCost(quote) {
   $('costTotal').textContent = `预计 ${quote.total} 点 · ${quote.count} 张`;
   $('costDetail').textContent = `${quote.per_image} 点/张 · ${quote.reason}`;
   const usage = quote.account.usage;
-  const allowance = quote.model.startsWith('nai-diffusion-5-') && usage !== null
+  const allowance = !imageEdit && quote.model.startsWith('nai-diffusion-5-') && usage !== null
     ? ` · V5 额度 ${usage.percent}%${usage.purchasedPercent ? ` + ${usage.purchasedPercent}%` : ''}` : '';
   $('costBalance').textContent = `余额 ${quote.balance} → 预计剩余 ${quote.after}${quote.affordable ? '' : ' · 点数不足'}${allowance}`;
 }
 async function updateDisplayedCost(serial) {
+  if(imageEdit?.mode==='director')return updateDirectorCost(serial);
   const workspace=editorAIWorkspace(),job=costDraft(draft,workspace),account=accountInfo;
   job.precise_references=clone(preciseReferences(draft));
   const quote=await api.quote_cost(job,false);
@@ -2270,10 +2314,21 @@ async function updateDisplayedCost(serial) {
   }
 }
 function scheduleCost() {
+  if(imageEdit?.mode==='director'){
+    clearTimeout(costTimer);
+    scheduledCost=displayedCost=null;
+    return updateDirectorCost(++costSerial);
+  }
   const key=costKey(draft,editorAIWorkspace()),count=draft.count;
   if(scheduledCost?.key===key&&scheduledCost.count===count&&scheduledCost.account===accountInfo)return;
   clearTimeout(costTimer);
   scheduledCost={key,count,account:accountInfo};
+  if(imageEdit){
+    $('costTotal').textContent='正在估算改图点数…';
+    $('costDetail').textContent='改图按张计点，不使用 Opus 免费额度';
+    $('costBalance').textContent='';
+    $('freePreset').hidden=true;
+  }
   if(displayedCost&&displayedCost.key!==key)displayedCost=null;
   const serial = ++costSerial;
   costTimer = setTimeout(async () => {
@@ -2308,7 +2363,7 @@ async function refreshBalance() {
 }
 async function previewAdvancedCost() {
   const serial = ++advancedCostSerial;
-  const candidate = {...clone(draft), width:Number($('width').value), height:Number($('height').value)};
+  const candidate = {...costDraft(draft,editorAIWorkspace()), width:Number($('width').value), height:Number($('height').value)};
   try {
     const quote = await api.quote_cost(candidate, false);
     if (serial === advancedCostSerial) $('advancedCost').textContent = quote.known
@@ -2317,13 +2372,14 @@ async function previewAdvancedCost() {
   } catch (error) { if (serial === advancedCostSerial) $('advancedCost').textContent = error.message; }
 }
 async function showStepCosts() {
-  const job = clone(draft);
+  const job = costDraft(draft,editorAIWorkspace());
   const rows = await api.cost_steps(job);
   $('stepCostContext').textContent = `${$('model').selectedOptions[0].textContent} · ${job.width} × ${job.height} · ${job.count} 张`;
   $('stepCosts').innerHTML = rows.map(q => `<button data-steps="${q.steps}" class="step-cost ${q.steps === Number(job.steps) ? 'active' : ''}"><strong>${q.steps} Steps</strong><span>${q.known ? `${q.per_image} 点/张 · ${q.total} 点` : '未连接'}</span></button>`).join('');
   $('stepCostDialog').showModal();
 }
 async function useFreePreset() {
+  if (imageEdit) return toast('改图始终计点，退出改图后可使用 Opus 0 点设置');
   if (preciseReferences().some(reference=>reference.enabled)) { toast('精确参考会计点；停用参考后可使用 Opus 0 点设置'); return; }
   if (draft.characters.length > 6) { toast('V4.5 最多 6 个角色，请先移出多余角色'); return; }
   await checkpoint('应用 Opus 0 点设置前');
@@ -2359,7 +2415,7 @@ async function confirmGenerationRetry() {
   const {task:before,maxCost}=generationRetryTarget;
   generationRetryTarget=null;$('generationRetryDialog').close();
   before.inFlight=true;renderFailedGenerationJobs();
-  const task={id:++generationJobSerial,imageId:before.imageId,sourceWorkspace:before.sourceWorkspace,sourceLocalFilter:clone(before.sourceLocalFilter),job:clone(before.job),filter:clone(before.filter),folder:before.folder,
+  const task={id:++generationJobSerial,imageId:before.imageId,editPixels:before.editPixels,sourceWorkspace:before.sourceWorkspace,sourceLocalFilter:clone(before.sourceLocalFilter),job:clone(before.job),filter:clone(before.filter),folder:before.folder,
     ...(before.generateFrame?{generateFrame:before.generateFrame,characterSortOptions:null}:{}),frames:before.frames.map(clone),count:before.frames.length,started:0,completed:0,cancelled:false,pending:new Set(),states:{},failed:[],maxCost};
   try{return await runGenerationTask(task,false);}
   finally{
@@ -2427,6 +2483,7 @@ async function stopGenerationJobs(includeSequences=true) {
     return {label:sequenceMeta(view.mode).label+(id?' '+id:''),stop:()=>stopContinuousGeneration(view,run,id)};
   });
   for(const task of tasks)task.cancelled=true;
+  for(const task of tasks)if(task.review)stops.push({label:'AI 审核',stop:()=>cancelTaskReviews(task)});
   if(ids.length)stops.push({label:'待发请求',stop:()=>api.cancel_generation(ids)});
   renderGenerationJobs();
   const results=await Promise.allSettled(stops.map(async item=>item.stop()));
@@ -2440,10 +2497,13 @@ async function generate(customCount = null) {
   if ($('coreExportDialog').open || $('accountDialog').open) return;
   if(imagePromptVersionBusy||switchingImage){toast('提示词切换完成后再生成');return;}
   if (!$('accountBtn').classList.contains('connected')) { $('accountDialog').showModal(); return; }
+  if(imageEdit?.mode==='director')return confirmDirectorTool();
   const count = Number(customCount === null ? draft.count : customCount);
   if (!Number.isInteger(count) || count < 1 || count > 50) { toast('张数范围 1–50'); return; }
   if (workflowActive) syncWorkflowDraft();
+  if((imageEdit||editLoading)&&!imageEditReady())return;
   const job={...clone(draft),count,advanced_prompts_enabled:advancedPromptsActive()};
+  if(imageEdit)job.image_edit=imageEditParameters();
   const frames=Array.from({length:count},(_,index)=>{
     const frame=clone(job);frame.count=1;
     frame.seed=String(job.seed).trim()===''?crypto.getRandomValues(new Uint32Array(1))[0]:(Number(job.seed)+index)>>>0;
@@ -2451,6 +2511,7 @@ async function generate(customCount = null) {
   });
   const task = {id:++generationJobSerial, imageId:workflowActive?null:draftImageId, ...captureWorkspaceSendFilter(), job, filter:effectiveSendFilter(), frames,
     folder:archiveFolder, count, started:0, completed:0, cancelled:false,pending:new Set(),states:{},failed:[]};
+  if(imageEdit)captureImageEdit(task);
   return runGenerationTask(task,true);
 }
 function generationSavedText(task) {
@@ -2462,6 +2523,7 @@ async function runGenerationTask(task,saveDraft) {
   const explicit = Object.hasOwn(task,'maxCost');
   const ceiling = explicit ? task.maxCost : displayedCost && displayedCost.key === costKey(task.job,task.sourceWorkspace)
     ? Math.min(displayedCost.unit, displayedCost.total / task.count) : 0;
+  if(!task.continuous&&typeof capturePostGenReview==='function')task.review=captureFrameReview(task);
   const characterSorting=Object.hasOwn(task,'characterSortOptions')?Promise.resolve(task.characterSortOptions):captureGeneratedCharacterSort();
   const job = task.job, projectId = job.workflow ? job.workflow.project_id : null;
   generationJobs.set(task.id, task);
@@ -2490,7 +2552,10 @@ async function runGenerationTask(task,saveDraft) {
       task.started++;
       try{
         task.pending.add(requestId);watchGenerationStatus();renderGenerationJobs();
-        const result=task.generateFrame?await task.generateFrame(frame,approved,requestId):await api.generate(frame, approved, task.filter, {folder:task.folder},requestId,task.imageId??task.job.workflow?.scene.image_id??null,characterSortOptions);
+        // Only the outgoing request gets pixels; quotes, checkpoints and retry frames stay small.
+        const outgoing=task.editPixels?{...frame,image_edit:{...frame.image_edit,...task.editPixels}}:frame;
+        const parent=task.editPixels?task.imageId:task.imageId??task.job.workflow?.scene.image_id??null;
+        const result=task.generateFrame?await task.generateFrame(frame,approved,requestId):await api.generate(outgoing, approved, task.filter, {folder:task.folder},requestId,parent,characterSortOptions);
         task.pending.delete(requestId);delete task.states[requestId];
         if(result.status==='cancelled'){
           if(task.approvalRequired)task.failed.push(clone(frame));
@@ -2515,6 +2580,9 @@ async function runGenerationTask(task,saveDraft) {
         void refreshReversePromptResults(task.imageId,result.ids).catch(error=>toast('图片已生成；对比更新失败：'+error.message,true));
         void queueGalleryRefresh().catch(error=>toast('图片已生成；图库刷新失败：'+error.message,true));
         if (projectId !== null) await refreshWorkflowOutputs(projectId).catch(error=>toast('图片已生成；分镜刷新失败：'+error.message,true));
+        if(task.review&&!task.cancelled){
+          for(const id of result.ids)await reviewGeneratedFrame(task,frame,id,approved);
+        }
       }catch(error){if(!generated)task.failed.push(clone(frame));throw error;}
       finally{task.pending.delete(requestId);delete task.states[requestId];renderGenerationJobs();}
     }));
@@ -2536,7 +2604,7 @@ async function runGenerationTask(task,saveDraft) {
     throw new Error(message, {cause:error});
   } finally {
     generationJobs.delete(task.id);
-    if(task.failed.length&&!task.continuous)failedGenerationJobs.set(task.id,{id:task.id,imageId:task.imageId,sourceWorkspace:task.sourceWorkspace,sourceLocalFilter:clone(task.sourceLocalFilter),job:clone(job),filter:clone(task.filter),folder:task.folder,generateFrame:task.generateFrame,frames:task.failed,inFlight:false});
+    if(task.failed.length&&!task.continuous)failedGenerationJobs.set(task.id,{id:task.id,imageId:task.imageId,editPixels:task.editPixels,sourceWorkspace:task.sourceWorkspace,sourceLocalFilter:clone(task.sourceLocalFilter),job:clone(job),filter:clone(task.filter),folder:task.folder,generateFrame:task.generateFrame,frames:task.failed,inFlight:false});
     if(![...generationJobs.values()].some(task=>task.pending.size)){clearTimeout(generationStatusTimer);generationStatusTimer=null;generationStatusError='';}
     renderGenerationJobs(message);
     scheduleCost();
@@ -2753,7 +2821,7 @@ function bindActionMenus(){
       openMenu=opening?menu:null;
       if(!opening)return;
       const rect=trigger.getBoundingClientRect(),below=innerHeight-rect.bottom>=rect.top;
-      menu.style.right=Math.max(6,innerWidth-rect.right)+'px';
+      menu.style.right=`clamp(6px, ${innerWidth-rect.right}px, 100vw - var(--menu-width, 0px) - 6px)`;
       menu.style.top=below?rect.bottom+4+'px':'auto';
       menu.style.bottom=below?'auto':innerHeight-rect.top+4+'px';
       menu.style.maxHeight=Math.max(rect.top,innerHeight-rect.bottom)-12+'px';
@@ -2765,16 +2833,16 @@ function bindActionMenus(){
   // Close before an action opens its own dialog. Leave button IDs and handlers intact.
   document.addEventListener('click',event=>{
     if(openMenu&&event.target.closest('.more-trigger')?.popoverTargetElement!==openMenu&&
-       (!openMenu.contains(event.target)||event.target.closest('button')))close();
+       (!openMenu.contains(event.target)||event.target.closest('button')&&!event.target.closest('#promptTagModeBar')))close();
   },true);
   window.addEventListener('resize',close);
   window.addEventListener('compositionstart',()=>{composing=true;},true);
   window.addEventListener('compositionend',()=>{composing=false;},true);
   window.addEventListener('keydown',event=>{
-    const key=event.key,artist=event.altKey&&key.toLowerCase()==='a';
+    const key=event.key,artist=event.altKey&&key.toLowerCase()==='a',reference=event.altKey&&['r','e'].includes(key.toLowerCase());
     const editShortcut=(event.ctrlKey||event.metaKey)&&['Enter','f','F','s','S'].includes(key);
     const folderKey=event.altKey&&['[',']'].includes(key);
-    if(!artist&&!editShortcut&&!folderKey&&!['Escape','Delete','F2','Enter'].includes(key))return;
+    if(!artist&&!reference&&!editShortcut&&!folderKey&&!['Escape','Delete','F2','Enter'].includes(key))return;
     // Let the IME consume its native key without dispatching an application shortcut.
     if(event.isComposing||event.keyCode===229||composing){event.stopImmediatePropagation();return;}
     if(openMenu&&(key==='Escape'||key==='Delete'||artist||editShortcut||folderKey)){
@@ -2792,7 +2860,17 @@ function bindActionMenus(){
 }
 function bind() {
   bindActionMenus();
+  // Workflow and lineage can also be entered programmatically, without a toolbar click.
+  let inStory=workflowActive,inLineage=lineageBrowserOpen;
+  new MutationObserver(()=>{
+    if(inStory!==workflowActive||(!inLineage&&lineageBrowserOpen))closeEditorOverlays();
+    inStory=workflowActive;inLineage=lineageBrowserOpen;
+  }).observe(document.body,{attributeFilter:['class']});
+  bindUISeamless();
   bindConciseAuditPeek();
+  $('chatUseCurrentImage').onchange=syncConciseUseCurrentImage;
+  $('conciseUseCurrentImageToggle').onclick=()=>$('chatUseCurrentImage').click();
+  syncConciseUseCurrentImage();
   bindPreciseReferences();
   bindSendFilterControls();
   $('sendFilterPreview').addEventListener('toggle',scheduleSendFilterPreview);
@@ -2827,6 +2905,7 @@ function bind() {
     });
   }
   bindCharacterTabEditing();
+  bindCharacterCoords();
   $('addCharacter').onclick=async()=>{
     await checkpoint('添加角色前');
     draft.characters.push(newPromptCharacter(`角色 ${draft.characters.length+1}`));
@@ -2879,16 +2958,7 @@ function bind() {
   });
   bindImagePreview();
   $('deleteImageBtn').onclick=()=>deleteImage(selected.id);
-  $('renameImageBtn').onclick=renameImage;
   $('locateImageBtn').onclick=()=>api.locate_image(selected.id);
-  let titleComposing=false;
-  $('imageTitle').addEventListener('compositionstart',()=>{titleComposing=true;});
-  $('imageTitle').addEventListener('compositionend',()=>{titleComposing=false;});
-  $('imageTitle').addEventListener('keydown',e=>{
-    if(e.isComposing||titleComposing||e.keyCode===229)return;
-    if(e.key==='Enter'){e.preventDefault();renameImage();}
-    if(e.key==='Escape'){$('imageTitle').value=selected.title;$('imageTitle').blur();}
-  });
   $('trashBtn').onclick=showTrash;
   $('trashList').onclick=e=>{const b=e.target.closest('[data-purge-image]');if(b)requestPermanentDelete('trash',b.dataset.purgeImage,b.dataset.title,b);};
   $('emptyTrashBtn').onclick=()=>requestPermanentDelete('all',null,$('emptyTrashBtn').textContent,$('emptyTrashBtn'));
@@ -3343,6 +3413,7 @@ window.addEventListener('pywebviewready',async()=>{
   const initial=await api.bootstrap();
   DeskI18n.init(initial.ui_language,api);
   artistAiImageEnabled=initial.artist_ai_image;
+  setPromptAutocomplete(initial.prompt_autocomplete!==false);
   loadAIRecentSelections(initial.ai_recent_selections);
   conciseWorkspaceLayout=initial.concise_workspace_ui;
 
@@ -3398,12 +3469,14 @@ window.addEventListener('pywebviewready',async()=>{
   bindPromptCompare();
   bindReversePrompt();
   bindPromptTags();
+  arrangeConciseTools();
   void safeInit('工作区标签',bindV2Workspace);
   void safeInit('连续出图',bindContinuousGeneration);
   if(initial.connected)void safeInit('账号连接',connect);
   void safeInit('分镜工作流',()=>bindWorkflow(initial));
   void safeInit('AI 快捷工具',bindAIQuickTools);
   void safeInit('界面整理',bindUITidy);
+  void safeInit('AI 出图审核',bindPostGenReview);
   async function startAssistant(){
     try{
       if(!await initializeAIWorkspace(editorAIWorkspace()))return;

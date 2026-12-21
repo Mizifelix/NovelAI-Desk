@@ -98,15 +98,21 @@ function renderConcisePromptFeed(){
   }
   patchChatList(list,scope,[empty],()=>'',()=>empty);
 }
+// Inspector and tag controls are injected after the static menu. Move each only once.
+function arrangeConciseTools(){
+  const tools=document.querySelectorAll('.editor-quickbar > :is(#promptInspectorBtn,#promptInspectorAIAuditBtn,#promptTagModeBar)');
+  if(tools.length)$('editorMoreToolsLabel').before(...tools);
+}
 function renderConciseMode(){
-  if(document.body.classList.contains('concise-mode-on')!==!!conciseModeEnabled)
+  if(document.body.classList.contains('concise-mode-on')!==!!conciseModeEnabled){
     saveChatListView($(conciseModeEnabled?'chatMessages':'concisePromptList'));
+  }
   document.body.classList.toggle('concise-mode-on', !!conciseModeEnabled);
   if(typeof renderWorkspaceLayout==='function')renderWorkspaceLayout();
   $('conciseModeToggle').checked=conciseModeEnabled;
   renderConciseAutoAudit();
   if(typeof syncV2AIComposer==='function')syncV2AIComposer();
-  if(!conciseModeEnabled)refreshVisibleSequencePanels();
+  refreshVisibleSequencePanels();
 }
 function renderConciseFailAutoAI(){
   const btn=$('conciseFailAutoAIToggle');

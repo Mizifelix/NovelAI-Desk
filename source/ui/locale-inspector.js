@@ -187,5 +187,6 @@ DeskI18n.add({
   "助手输入：年龄与性化 / 裸露线索并存，需人工核对；过滤不会改变年龄或内容性质。": ["Assistant input: Age cues appear alongside sexualization or nudity cues. Manual review required. Filtering does not change age or the nature of the content.","アシスタント入力：年齢と性的表現・露出の手がかりが混在しています。手動で確認してください。フィルターで年齢や内容の性質は変わりません。"],
   "助手输入：命中性化 / 裸露词，需结合完整上下文人工核对，不等于自动判定违规。": ["Assistant input: Possible sexualization or nudity terms detected. Review the full context manually. This is not an automatic finding of a violation.","アシスタント入力：性的表現や露出に関する語があります。前後の文脈を手動で確認してください。違反を自動判定するものではありません。"],
   "助手输入：检测到日常动作，未命中已收录的性化 / 裸露词；不因年龄线索单独判违规。": ["Assistant input: Everyday activity detected. No listed sexualization or nudity terms found. Age cues alone do not indicate a violation.","アシスタント入力：日常動作を検出。登録済みの性的表現・露出語に一致せず、年齢の手がかりだけで違反とは判定しません。"],
-  "助手输入：线索不足，不判断成年或违规；外观、服饰和角色名不能证明年龄。": ["Assistant input: Not enough information to determine adulthood or a violation. Appearance, clothing and character names cannot prove age.","アシスタント入力：情報不足のため成人・違反の判定はできません。外見、服装、キャラ名は年齢の証明になりません。"]
+  "助手输入：线索不足，不判断成年或违规；外观、服饰和角色名不能证明年龄。": ["Assistant input: Not enough information to determine adulthood or a violation. Appearance, clothing and character names cannot prove age.","アシスタント入力：情報不足のため成人・違反の判定はできません。外見、服装、キャラ名は年齢の証明になりません。"],
+  "角色智能分组": ["Group by character","キャラ別に自動整理"]
 });

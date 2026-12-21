@@ -22,6 +22,7 @@ function renderGalleryNavigation(){
       }
     }else galleryContextFolderSynced=null;
   }
+  $('favoriteFilter').setAttribute('aria-pressed',String(favoriteOnly));
   $('galleryFilterReset').disabled=galleryCharacter===null&&galleryFolder===null&&!favoriteOnly&&!galleryLineage&&!$('imageSearch').value.trim();
   galleryRecentFilters=galleryRecentFilters.filter(item=>(item.kind==='character'?galleryCharacters:folders).some(entry=>entry.name===item.name));
   renderFolderCapsules();
@@ -101,7 +102,37 @@ function closeGalleryBrowse(restoreFocus=false){
   if(restoreFocus)galleryBrowseTrigger?.focus({preventScroll:true});
   galleryBrowseTrigger=null;
 }
+async function saveGalleryArtists(ids){
+  closeGalleryFolderMenu();
+  let created=0,updated=0;
+  const errors=[];
+  for(const id of ids){
+    try{
+      const item=await api.artist_style_save_from_gallery(id);
+      if(item.existed)updated++;else created++;
+    }catch(error){errors.push(error.message);}
+  }
+  const result=ids.length===1
+    ?errors.length?'存入画师串失败：'+errors[0]:updated?'已更新画师串（完整信息）':'已存入画师串 · 我的收藏（完整信息）'
+    :'画师串：新增 '+created+' 条，更新 '+updated+' 条'+(errors.length?'，失败 '+errors.length+' 条：'+errors[0]:'');
+  toast(result,errors.length>0);
+  if(created+updated)await refreshArtistAfterGallerySave();
+}
+function bindGalleryArtistMenu(){
+  const button=$('saveGalleryToArtist');
+  // Resolve the displayed frame before the folder menu measures its popover.
+  document.addEventListener('contextmenu',event=>{
+    const target=event.target;
+    const image=galleryFolderLocation(target)===undefined?galleryMenuImage(target):null;
+    button.hidden=!image?.id||!!image.missing;
+    if(button.hidden)return;
+    const chosen=target.closest('#galleryTheaterDialog,#theaterPreview')?theater.chosen:batchSelection;
+    const ids=chosen.has(image.id)?[...chosen]:[image.id];
+    button.onclick=()=>saveGalleryArtists(ids);
+  },true);
+}
 function bindGalleryNavigation(){
+  bindGalleryArtistMenu();
   bindGalleryFolderMenu();
   const panel=$('galleryBrowseDialog');
   // Preserve the old internal open/close interface without modal/top-layer behavior.
@@ -151,6 +182,13 @@ function showGalleryPromotion(){
   clearTimeout(galleryPromotionTimer);
   galleryPromotionTimer=setTimeout(()=>{hint.hidden=true;},5000);
 }
+function setGalleryToolsDrawer(open){
+  const drawer=$('galleryToolsDrawer'),tools=$('imageAITools');
+  if(open&&tools)tools.open=false;
+  $('galleryToolsToggle').setAttribute('aria-expanded',String(open));
+  drawer.hidden=!open;
+  drawer.querySelector('.gallery-library-tools').open=open;
+}
 async function bindGalleryLayout(){
   if($('galleryDivider'))return;
   bindGalleryOrganizer();
@@ -158,17 +196,19 @@ async function bindGalleryLayout(){
   const viewer=document.querySelector('.viewer'),gallery=$('gallery'),section=$('gallerySection');
   gallery.before($('seamlessDeleteBar'));
   const toggle=$('galleryToolsToggle'),drawer=$('galleryToolsDrawer');
-  const setDrawer=open=>{
-    toggle.setAttribute('aria-expanded',String(open));
-    drawer.hidden=!open;
-    drawer.querySelector('.gallery-library-tools').open=open;
+  toggle.onclick=()=>setGalleryToolsDrawer(drawer.hidden);
+  const dismissDrawer=event=>{
+    if(!drawer.hidden&&!drawer.contains(event.target)&&!toggle.contains(event.target)&&!document.querySelector('dialog[open]'))
+      setGalleryToolsDrawer(false);
   };
-  toggle.onclick=()=>setDrawer(drawer.hidden);
-  section.addEventListener('keydown',event=>{
-    if(event.key==='Escape'&&!event.isComposing&&!drawer.hidden&&!$('galleryBrowseDialog').open){
-      event.preventDefault();setDrawer(false);toggle.focus();
+  document.addEventListener('pointerdown',dismissDrawer,true);
+  document.addEventListener('click',dismissDrawer,true);
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&!event.isComposing&&!drawer.hidden&&!$('galleryBrowseDialog').open&&!document.querySelector('dialog[open],:popover-open')){
+      event.preventDefault();event.stopPropagation();
+      setGalleryToolsDrawer(false);toggle.focus({preventScroll:true});
     }
-  });
+  },true);
   const roleToggle=$('batchRoleToggle');
   roleToggle.onclick=()=>{
     const expand=roleToggle.getAttribute('aria-expanded')==='false';

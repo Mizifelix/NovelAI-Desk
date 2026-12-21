@@ -120,6 +120,8 @@ async function maybeAutoGenerateAI(request){
     });
     task={id:++generationJobSerial,imageId:request.target.kind==='image'?request.target.image_id:null,
       autoGeneration:true,maxCost:receipt.maxCost??0,
+      reviewSelection:{pid:request.pid,model:request.model,reasoning:request.reasoning,workspace_id:request.workspaceId,chatgpt_profile_id:request.profileId},
+      reviewGoal:request.instructionText,
       sourceWorkspace:receipt.sourceWorkspace,sourceLocalFilter:clone(receipt.sourceLocalFilter),
       job,filter:mergeWorkspaceSendFilter(snapshot.filter,receipt.sourceLocalFilter),frames,folder:snapshot.folder,count,started:0,completed:0,cancelled:false,pending:new Set(),states:{},failed:[]};
     request.autoGenerationTaskId=task.id;

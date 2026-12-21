@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT License](LICENSE.md)　|　[Checks](https://githu
 
 Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
 
-**[Download for Windows](https://github.com/Mizifelix/NovelAI-Desk/releases/latest)** · [Getting started (中文)](docs/GETTING_STARTED.md) · [Feature guide (中文)](docs/FEATURE_GUIDE.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Download for Windows · 2.0.128-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.128-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## Interface language
 
@@ -14,22 +14,26 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 ## First session
 
-1. Extract the entire `win-x64.zip` to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
+1. Extract [`NovelAI-Desk-2.0.128-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.128-public.1/NovelAI-Desk-2.0.128-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
 2. Choose **English** from the **简体中文** menu beside the account button. Open **? Tour → First steps** to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
-3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md)
+3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md#english)
 
-![Offline demo: open the quick guide, choose a first task and preview a watercolor prompt](https://raw.githubusercontent.com/Mizifelix/NovelAI-Desk/main/docs/quick-tour.gif)
+![Desk 2.0.128: references, image editing, quick commands and the beginner tour](docs/quick-tour.gif)
 
-*This 10-second tour uses the public interface with an empty test profile. No model requests are sent.*
+*This [script](tools/record_quick_tour.py) records the 15-second tour offline in a fresh workspace. It draws the sample images without reading a personal gallery or calling a model.*
 
 ## Find your workflow
 
 | Goal | Where to start |
 | --- | --- |
+| Find a tool | Search with `Ctrl+K` or follow **? Tour → First steps**. |
+| Reuse a favorite | Press `Alt+R` for **References**, pick an image from **Artist mix** or **Gallery**, then check the cost under **Active**. |
+| Change one area or enlarge a result | Open **Edit/Upscale** below the preview. Choose **Inpaint** to paint a mask, or select 2× upscaling. |
+| Change the composition or style | Place a character on the 5×5 grid, or lock a favorite style in **Artist mix → Random mix**. |
 | Try a style without changing the original | Choose **⋯ More → New from prompts**, drop in a reference and choose **Style only**. |
 | Borrow a pose without changing the character | Drag a reference into the assistant, choose **Full edit**, select the source character and map it to an existing one. Keep the pose-only option selected. |
 | Compare two prompt versions | Switch between **Original prompts** and **AI edit** to see field differences. |
-| Illustrate a story | Use **Sequence** or **Novel**, review shots and confirm costs before generation. |
+| Illustrate a story | Review shots and costs in **Sequence** or **Novel**. **Use references** and **AI review** are optional. Choose **Stop task** to stop the run. |
 | Recover a prompt from a reference | **Reverse** runs one analysis or compares successive trials. Unlimited runs can keep accruing charges after the panel closes. Stop the task explicitly. |
 | Find the image on disk | Right-click the preview, thumbnail or task tab and choose the option to select the image in File Explorer. |
 | Sort the gallery | Browse by folder or character, select a separate naming model and follow each image's lineage. |
@@ -57,7 +61,7 @@ Idle workspaces use your last confirmed selection, even after a restart. Manuall
 
 QuickTag and community entries can be saved with all scene and character prompts, or as artist tags only. Existing favorites can recover missing fields from unambiguous matches. Expand a reference card to inspect, copy or edit the text, or remove its example image. Adding a card does not send it or put its contents in the instruction library.
 
-Outgoing references follow the positive and negative filters for the scene and each character. **只换画风** (Replace style) asks the model to remove the old artists and style from editable fields while preserving the subject, pose, composition and essential weights. See [Data and privacy](docs/PRIVACY.md).
+Outgoing references follow the positive and negative filters for the scene and each character. **只换画风** (Replace style) asks the model to remove the old artists and style from editable fields while preserving the subject, pose, composition and essential weights. See [Data and privacy](docs/PRIVACY.md#english).
 
 ## Image-to-prompt and visual comparison
 
@@ -105,7 +109,7 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract [`NovelAI-Desk-2.0.119-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.119-public.1).
+2. Download and extract [`NovelAI-Desk-2.0.128-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.128-public.1).
 3. Run `NovelAI Desk.exe` and configure your own service connections.
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
@@ -113,9 +117,17 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 </details>
 
 <details>
-<summary><strong>2.0.119-public.1 and recent changes</strong></summary>
+<summary><strong>2.0.128-public.1 and recent changes</strong></summary>
 
-## Current release: 2.0.119-public.1
+## Current release: 2.0.128-public.1 · 2.0.120–2.0.128
+
+- **References and favorites.** `Alt+R` opens five tabs: Active, Artist mix, ★ Saved refs, ☆ Gallery and Recent. Starring an image saves its preview, scene prompts and character prompts in **Artist mix → My favorites**. Removing the star keeps the saved entry.
+- **Image editing.** Press `Alt+E` for Img2Img or Inpaint. Paint a mask with the brush or rectangle and press `H` to compare. The six Director Tools remove backgrounds, change expressions (23 choices), colorize, extract line art, make sketches or remove text and clutter. Standalone upscaling is 2× only. Check the actual dimensions and estimate before submitting.
+- **Characters and prompts.** Place characters on a 5×5 grid with V4.5 or V5. Accept Tag hints with `Tab` and adjust weights by 0.1 with `Ctrl+↑/↓`. Random mix 2.0 accepts your own images. Lock, adjust or reroll individual slots, then choose a cover.
+- **Sequence and Novel.** Both **Use references** and **AI review** start off. A run ignores draft references. You can choose the previous result or starting image instead. Review gives suggestions by default or can redraw up to three times. Reviews use model quota; redraws incur generation costs. **Stop task** cannot recall submitted requests.
+- **Workspace and license.** The standard layout and Simple mode share single-row toolbars, `Ctrl+K` quick commands and a guided tour. Buttons have stronger contrast, and a warning flags conflicts between references and edits. Both extra tag fields in the paste dialog start empty. All original code and documentation in the repository now use MIT. Third-party licenses remain unchanged.
+
+### 2.0.119-public.1
 
 - **Sending and applying edits.** Fixed stalls while sending a request or waiting for an edit. Desk sends the request without waiting for a generation quote or a settings save, then applies the reply before refreshing chat history in the background. Automatic generation still checks the approved cost limit.
 - **Long chats and large images.** Live progress stays in memory, and workspace switches reuse cached state. Chat history no longer stores full Base64 copies of the current image or single-turn images. Reusable attachments are unchanged.
@@ -182,7 +194,7 @@ Click the main image to enlarge it and click again to return. Double-click toggl
 
 - **Universal third-party relay & model auto-detection:** “Auto-detect · Proxy” (`responses`) now works with any third-party relay base URL rather than a single domain allowlist. `/models` accepts `{data}`, `{models}`, or top-level arrays, normalizes string/empty limits and vision metadata (`input_modalities`, `architecture.input_modalities`, `vision`), routes each model across `/responses`, `/chat/completions`, and `/messages` (`anthropic` with `x-api-key` and fallback limit), safely skips unsupported single-model probes on 404, and links resolved reasoning/mode/speed options; explicit manual providers remain unchanged.
 
-- **Top-bar filtering and settings:** “总过滤” controls outbound AI keyword filtering independently; “设置” groups global/per-character four-region rules, minor-protection options, presets and AI review connections. “高级提示词” is now “核心锁定” (Core lock), off by default, without locking ordinary editing.
+- **Top-bar filtering and settings:** “总过滤” controls outbound AI keyword filtering independently; “设置” groups global/per-character four-region rules, safety options, presets and AI review connections. “高级提示词” is now “核心锁定” (Core lock), off by default, without locking ordinary editing.
 - **Large-preview concise mode:** the default left/middle/right split is **19% / 27% / 54%**, still adjustable. Collapse the gallery to focus on the image. Left-side shortcuts include review/release terms, AI only after rejection, generate after applying, artist strings, direct delete, and `＋新窗` / `删窗`. Enable “删旧” to remove old chat windows when starting a new one and reduce subsequent history tokens; images remain intact.
 - **Style and viewpoint changes:** In prompt mode, “自动清旧冲突” is on by default; “只换画风” replaces the old style block, removes conflicts and aligns weight density with the new style. “换视角” changes the viewpoint. Prompt mode restores protected terms by numbered return slots without saving slot numbers as identities or mixing appearances, removes close over-shoulder framing for full-body shots and invisible facial details for back/distant views, isolates directional negatives per character and checks all four prompt regions. Camera-conflict hints are read-only.
 - **Persistent per-image filters:** generated children receive deep copies of their source image's local rules. Parent, children and siblings stay independent, survive restart, and have their corresponding rules cleaned atomically on deletion.
@@ -218,4 +230,4 @@ The [MIT License](LICENSE.md) covers all first-party code and documentation in t
 
 Third-party components retain their own licenses. For earlier releases, see the `LICENSE.md` included in each archive.
 
-[Copyright](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Data and privacy](docs/PRIVACY.md)
+[Copyright](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Data and privacy](docs/PRIVACY.md#english)

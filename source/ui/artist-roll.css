@@ -1,0 +1,74 @@
+#artistRollToggle{border-color:var(--gold-line);color:var(--gold);padding:4px 8px;font-size:12px}
+#artistRollToggle[aria-expanded=true],#artistList .artist-roll-marks button[aria-pressed=true]{
+  background:var(--accent-soft);color:var(--gold);border-color:var(--gold-line)
+}
+/* 开合只分配标题下方的空间，标题与全部同排按钮始终在原位。 */
+#artistPanel.artist-panel{padding:8px;gap:6px}
+#artistPanel>.panel-heading{flex:none}
+/* 旧主题选择器依赖 body.theme-light；本工作台切换样式表而不是切换类。 */
+#artistPanel #artistAiImageToggle.is-on{background:var(--success-bg)!important;color:var(--green)!important;border-color:var(--green)!important}
+#artistPanel #artistQuicktag{background:var(--primary-bg)!important;color:var(--primary-fg)!important;border-color:var(--gold-line)!important}
+#artistPanel:has(#artistRollPanel:not([hidden])) #artistSections{max-height:var(--roll-sections,58px);gap:3px}
+#artistPanel:has(#artistRollPanel:not([hidden])) #artistSearch{height:29px}
+@media(max-height:740px){
+  #artistPanel.artist-panel{padding:5px;gap:4px;--roll-sections:28px}
+  #artistPanel #artistSections{max-height:var(--roll-sections)}
+}
+#artistRollPanel{
+  flex:2.4 1 0;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:8px;border:1px solid var(--gold-line);
+  border-radius:10px;background:var(--panel-2);color:var(--text);font-size:11.5px;line-height:1.5;
+}
+#artistRollPanel[hidden],#artistRollPanel [hidden]{display:none!important}
+#artistRollPanel :is(button,input,select){min-width:0;max-width:100%;height:27px;padding:0 6px;font-size:11.5px}
+#artistRollPanel input{width:65px}
+#artistRollPanel label,#artistRollRange{white-space:nowrap}
+.artist-roll-row,.artist-roll-marks,.roll-own-actions{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+.artist-roll-row+.artist-roll-row,#artistRollResult{margin-top:7px}
+#artistRollStatus,#artistRollPosition{color:var(--muted);font-variant-numeric:tabular-nums}
+#artistRollPanel.is-dragover{outline:2px dashed var(--gold);outline-offset:-4px;background:var(--accent-soft)}
+#artistRollOwnBar{margin-bottom:8px;padding:7px;border:1px dashed var(--gold-line);border-radius:10px;background:var(--panel)}
+#artistRollOwnBar strong{color:var(--gold);margin-right:auto}
+#artistRollPanel button:is([aria-pressed=true],[aria-expanded=true]){color:var(--gold);border-color:var(--gold-line);background:var(--accent-soft)}
+#artistRollPanel .roll-own-actions button{flex:auto}
+#artistRollOwnList:not(:empty),#artistRollGalleryGrid,#artistRollSources{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,159px),1fr));gap:6px;margin-top:6px
+}
+#artistRollOwnList>div,.roll-source{display:flex;align-items:center;gap:4px;min-width:0}
+#artistRollOwnList>div{padding:3px 4px;border:1px solid var(--line);border-radius:9px;background:var(--field)}
+#artistRollOwnList button{flex:none;padding:0 4px}
+#artistRollOwnList img,#artistRollSources img{width:30px;height:32px;object-fit:cover;border-radius:5px}
+#artistRollOwnBar span,.roll-source span{display:block;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#artistRollGalleryPicker{margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}
+#artistRollGallerySearch{flex:1 1 110px}
+#artistRollGalleryGrid{grid-template-columns:repeat(auto-fill,minmax(min(100%,78px),1fr));max-height:184px;overflow:auto;scrollbar-width:thin}
+#artistRollGalleryGrid:not(:has(button)){display:block;color:var(--muted)}
+#artistRollGalleryGrid button{height:auto;position:relative;padding:3px;border:1px solid var(--line);background:var(--field)}
+#artistRollGalleryGrid button:hover{border-color:var(--gold-line)}
+#artistRollGalleryGrid img{display:block;width:100%;height:66px;object-fit:contain;border-radius:5px}
+#artistRollGalleryGrid [aria-pressed=true]::after{
+  content:"✓";position:absolute;right:4px;top:4px;width:18px;line-height:18px;border-radius:50%;background:var(--gold);color:var(--panel)
+}
+#artistRollSources>div{min-width:0;padding:6px;border:1px solid var(--line);background:var(--panel);border-radius:10px}
+#artistRollSources>div:is(:hover,:focus-within,:has([aria-pressed=true])){border-color:var(--gold-line)}
+.roll-source b{font-weight:500;white-space:nowrap;font-size:11px;padding:1px 5px;border-radius:99px;background:var(--gold-soft);color:var(--gold)}
+#artistRollSources .roll-controls{margin-top:6px;display:grid;grid-template-columns:21px 1fr repeat(4,21px);gap:2px;align-items:center}
+#artistRollSources small{color:var(--gold);font-size:11px;text-align:center;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#artistRollSources button{height:24px;padding:0;font-size:13px;color:var(--muted);background:var(--field)}
+#artistRollSources>div:is(:hover,:focus-within) button:not(:disabled,[aria-pressed=true]){color:var(--text);background:var(--field);border-color:var(--line)}
+#artistRollText{
+  max-height:6em;overflow:auto;margin:7px 0;padding:6px 8px;white-space:pre-wrap;overflow-wrap:anywhere;
+  font:12px/1.5 Consolas,monospace;color:var(--text);user-select:text;border-radius:6px;background:var(--field)
+}
+/* 缩略图、收藏名称与必出/排除在窄屏中也能同时看到。 */
+#artistRollPanel:not([hidden])~#artistList{grid-template-columns:repeat(auto-fill,minmax(min(100%,194px),1fr))}
+#artistList .artist-card:has(.artist-roll-marks){
+  display:grid;grid-template-columns:56px minmax(0,1fr);grid-template-areas:"thumb label" "thumb marks" "actions actions";
+}
+#artistList .artist-card:has(.artist-roll-marks) .artist-thumb{grid-area:thumb;min-height:0;height:60px}
+#artistList .artist-card:has(.artist-roll-marks) .artist-body{grid-area:label;padding:5px 7px 0}
+#artistList .artist-card:has(.artist-roll-marks) :is(.artist-body code,.artist-section-label){display:none}
+#artistList .artist-card:has(.artist-roll-marks) .artist-actions{grid-area:actions;padding:3px 5px}
+.artist-roll-marks{grid-area:marks;padding:3px 6px}
+#artistList .artist-roll-marks button{flex:auto;font-size:11px;line-height:24px;text-align:center;border:1px solid var(--line);border-radius:6px}
+#artistList .artist-roll-marks button:hover{border-color:var(--gold-line)}
+#artistList .artist-roll-marks [data-mark=exclude][aria-pressed=true]{background:var(--error-bg);color:var(--danger);border-color:var(--danger)}

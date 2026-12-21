@@ -38,7 +38,7 @@ def standard_fields(desk, defaults):
     comment.update(prompt=composed['positive'], uc=composed['negative'], negative_prompt=composed['negative'])
     for side, key in [('positive', 'v4_prompt'), ('negative', 'v4_negative_prompt')]:
         v4 = comment.get(key) or {}
-        v4.setdefault('use_coords', False)
+        v4['use_coords'] = draft.get('use_coords', False)
         v4.setdefault('use_order', True)
         v4['caption'] = {'base_caption': composed[side], 'char_captions': [
             {'char_caption': ch[side], 'centers': ch.get('centers', [{'x': .5, 'y': .5}])}

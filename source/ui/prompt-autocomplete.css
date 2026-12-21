@@ -1,0 +1,17 @@
+#promptAutocomplete{
+  position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(336px,calc(100vw - 16px));
+  padding:4px;overflow:auto;overscroll-behavior:contain;
+  background:var(--panel);color:var(--text);border:1px solid var(--line);
+  border-radius:10px;box-shadow:var(--shadow-2);
+}
+#promptAutocomplete [role=option]{
+  display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto;
+  align-items:center;gap:8px;padding:5px 8px;line-height:1.5;
+  font-size:12px;border-radius:6px;user-select:none;cursor:pointer;
+}
+#promptAutocomplete [role=option]:hover{background:var(--field)}
+#promptAutocomplete [aria-selected=true]{background:var(--accent-soft);color:var(--gold)}
+#promptAutocomplete :is(strong,span,small){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#promptAutocomplete strong{font-weight:600}
+#promptAutocomplete :is(span,small){color:var(--muted)}
+#promptAutocomplete small{font-size:11px;max-width:6em}

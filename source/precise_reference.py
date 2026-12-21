@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import secrets
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 
 REFERENCE_POINTS = 5
@@ -26,7 +26,7 @@ def supports_precise_reference(model):
 def validate_references(references, model=None):
     if not isinstance(references, list):
         raise ValueError('精确参考须为列表')
-    active = []
+    active = {}
     for reference in references:
         if not isinstance(reference, dict) or set(reference) != REFERENCE_FIELDS:
             raise ValueError('精确参考设置不完整')
@@ -44,8 +44,24 @@ def validate_references(references, model=None):
                 raise ValueError('当前模型不支持精确参考')
             if model is not None and model.startswith('nai-diffusion-4-5-') and reference['type'] == 'outfit':
                 raise ValueError('服装参考需要 V5 模型；请切换模型或停用该参考')
-            active.append(reference)
-    return active
+            # Older drafts may contain repeats. Charge and send the same unique images.
+            active.setdefault(reference['id'], reference)
+    return list(active.values())
+
+
+def merge_references(existing, added):
+    """Keep the original position and settings when an image is added again."""
+    merged = {}
+    for reference in existing:
+        key = reference['id']
+        if key not in merged or (reference['enabled'] and not merged[key]['enabled']):
+            merged[key] = reference
+    for reference in added:
+        key = reference['id']
+        current = merged.setdefault(key, reference)
+        if reference['enabled'] and not current['enabled']:
+            merged[key] = dict(current, enabled=True)
+    return list(merged.values())
 
 
 def description(reference, model):
@@ -102,9 +118,11 @@ class ReferenceImages:
     def import_image(self, filename, data):
         if len(data) > MAX_REFERENCE_BYTES:
             raise ValueError('单张参考图片限 50 MB')
-        with Image.open(io.BytesIO(data)) as original:
-            if original.format not in ('PNG', 'JPEG', 'WEBP'):
-                raise ValueError('参考图片仅支持 PNG、JPEG 和 WebP')
+        try:
+            original = Image.open(io.BytesIO(data), formats=('PNG', 'JPEG', 'WEBP'))
+        except UnidentifiedImageError as error:
+            raise ValueError('参考图片仅支持 PNG、JPEG 和 WebP，请检查文件是否完好') from error
+        with original:
             original.load()
             image = ImageOps.exif_transpose(original).convert('RGBA')
             clean = Image.new('RGBA', image.size)

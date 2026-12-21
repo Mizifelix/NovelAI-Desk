@@ -24,6 +24,16 @@ THUMB_SIZE = 360
 MAX_UPLOAD = 40 * 1024 * 1024
 
 
+def resize_example(data):
+    with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG', 'WEBP')) as source:
+        source.thumbnail((EXAMPLE_SIZE, EXAMPLE_SIZE), Image.Resampling.LANCZOS)
+        cover = ImageOps.exif_transpose(source).convert('RGB')
+        cover.info.clear()
+        output = io.BytesIO()
+        cover.save(output, 'PNG')
+        return output.getvalue()
+
+
 def _data_url(data, mime):
     return 'data:' + mime + ';base64,' + base64.b64encode(data).decode('ascii')
 
@@ -422,6 +432,30 @@ class ArtistStyles:
             temporary.write_bytes(buffer.getvalue())
             os.replace(temporary, path)
 
+    def save_from_gallery(self, image_id, title, snapshot, category, data):
+        from send_filter import _leaves, _render
+        snap = snapshot if isinstance(snapshot, dict) else {}
+        chars = []
+        for idx, ch in enumerate(snap.get('characters') or []):
+            if isinstance(ch, dict):
+                chars.append({
+                    'name': str(ch.get('name') or f'角色 {idx + 1}'),
+                    'positive': str(ch.get('positive') or ''),
+                    'negative': str(ch.get('negative') or ''),
+                })
+        normalized = {
+            'positive': str(snap.get('positive') or ''),
+            'negative': str(snap.get('negative') or ''),
+            'characters': chars,
+        }
+        positive = normalized['positive'].strip()
+        tags = _render([leaf for leaf in _leaves(positive) if STUDY_ARTIST.fullmatch(leaf['raw'])])
+        title_text = (title or '').strip()
+        text = (tags or positive or title_text or '（无提示词）')[:MAX_TEXT]
+        value = dict(name=title_text[:MAX_NAME], text=text, prompt_data=normalized, category=category,
+                     source_key=f'gallery:{image_id}', image='replace' if data is not None else 'keep')
+        return self.save(value, data)
+
     def save(self, value, image_bytes=None):
         if not isinstance(value, dict):
             raise ValueError('画师串设置不完整')
@@ -444,15 +478,24 @@ class ArtistStyles:
             raise ValueError('例图操作无效')
         source_key = value.get('source_key')
         source = value.get('source')
-        if source_key is not None and (not isinstance(source_key, str) or len(source_key) > 500
-                                       or not re.fullmatch(r'(?:codex|community|external):[^\s?#]+', source_key)):
+        gallery = isinstance(source_key, str) and re.fullmatch(r'gallery:[0-9a-f]{64}', source_key)
+        if gallery:
+            if bundle is None or (not value.get('id') and category is None):
+                raise ValueError('图库收藏须包含完整提示词和分区')
+        elif source_key is not None and (not isinstance(source_key, str) or len(source_key) > 500
+                                         or not re.fullmatch(r'(?:codex|community|external):[^\s?#]+', source_key)):
             raise ValueError('画师串来源标识无效')
         with self.lock, self.store.lock:
             items = self._items()
             sid = value.get('id') or ''
             now = time.time()
             sections = self.store.get(SECTIONS_KEY, {})
-            if source_key and not sid:
+            if gallery and not sid:
+                # Resolve and replace under the same lock; preserve a manually moved card.
+                sid = next((i['id'] for i in items if i.get('source_key') == source_key), '')
+                if sid:
+                    category = None
+            elif source_key and not sid:
                 existing = self.find_source(source_key, full=bundle is not None)
                 if existing:
                     item = next(i for i in items if i['id'] == existing['id'])
@@ -462,10 +505,13 @@ class ArtistStyles:
                         item['source_restricted'] = True
                         self.store.put(KEY, items)
                     return self._public(item)
+            existed = bool(sid)
             if sid:
                 item = next((entry for entry in items if entry['id'] == sid), None)
                 if item is None:
                     raise ValueError('这个画师串已删除')
+                if gallery and item.get('source_key') != source_key:
+                    raise ValueError('图库收藏来源不一致')
                 old = self._public(item)
                 if bundle is not None and bundle != old['prompt_data']:
                     item['prompt_edited'] = True
@@ -509,6 +555,8 @@ class ArtistStyles:
             item.update({'name': name, 'text': text, 'updated': now})
             if source_key:
                 item['source_key'] = source_key
+            if gallery:
+                item['reference_detached'] = True
             if value.get('source_restricted'):
                 item['source_restricted'] = True
             if not item.get('reference_detached') and isinstance(source, str) and source and len(source) <= 500:
@@ -518,7 +566,7 @@ class ArtistStyles:
                 bundles = self.store.get(BUNDLES_KEY, {})
                 bundles[sid] = bundle
                 self.store.put(BUNDLES_KEY, bundles)
-            if not value.get('id') and source_key and (bundle or reference):
+            if not value.get('id') and source_key and not gallery and (bundle or reference):
                 # The website just supplied the exact image bundle. No second, catalog-wide scan.
                 records = self.store.get(SITE_KEY, {})
                 records[sid] = {'stamp': _site_stamp(item, bundle), 'match': 'source', 'valid': True,
@@ -528,7 +576,10 @@ class ArtistStyles:
                 sections[sid] = {**sections.get(sid, {}), 'category': category, 'mode': 'manual'}
             if category is not None or item.get('reference_detached'):
                 self.store.put(SECTIONS_KEY, sections)
-            return self._public(item)
+            saved = self._public(item)
+            if gallery:
+                saved['existed'] = existed
+            return saved
 
     def set_section(self, sid, section):
         with self.lock, self.store.lock:
@@ -588,7 +639,7 @@ class ArtistStyles:
 
     def sources(self):
         with self.lock:
-            return [key for key, item in self._linked_sources(True)]
+            return [key for key, item in self._linked_sources(True) if not key.startswith('gallery:')]
 
     def delete(self, sid):
         with self.lock, self.store.lock:

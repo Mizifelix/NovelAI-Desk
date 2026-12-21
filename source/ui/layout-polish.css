@@ -159,10 +159,10 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .character-tabs button.active{background:#2f2836;border-color:#7d6690;color:#e3cdf1}
 .workspace26.workspace-v2.ui-polish .character-name{border-bottom:1px solid var(--line-soft);padding-bottom:4px}
 .workspace26.workspace-v2.ui-polish .character-name input{font-size:13px;font-weight:600}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel){flex-shrink:0;background:var(--panel-2);border:1px solid var(--line);border-radius:10px}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel)>summary{font-size:12px;font-weight:600;color:#d6cebf;border-radius:6px}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel)>summary:hover{color:#f3e2bd}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel)>summary::marker{color:var(--gold)}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer){flex-shrink:0;background:var(--panel-2);border:1px solid var(--line);border-radius:10px}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer)>summary{font-size:12px;font-weight:600;color:#d6cebf;border-radius:6px}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer)>summary:hover{color:#f3e2bd}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer)>summary::marker{color:var(--gold)}
 .workspace26.workspace-v2.ui-polish .parameter-drawer .parameters{border-top:0}
 .workspace26.workspace-v2.ui-polish .parameters label{font-size:11px;color:var(--muted);letter-spacing:.3px}
 .workspace26.workspace-v2.ui-polish .parameters :is(input,select){height:32px;font-size:12px;border-radius:7px}
@@ -322,9 +322,9 @@ body.concise-mode-on:not(.workflow-on) :is(
   #aiRequestPanel,.chat-conversation-current,#chatEmptyState,#chatMessages,#aiAttachments,
   .v2-ai-target,.ai-composer-tools,#chatPanel .chat-controls,
   #chatPanel .prompt-paste-tool-row,.ai-prompt-tools,#chatManualApply,#reversePromptPanel,.ai-auto-generation,
-  .continuous-launch-bar,#continuousPanel,#novelGenPanel,#reverseCompareToggle,#reversePromptComparison,
+  #reverseCompareToggle,#reversePromptComparison,
   #workflowEditor,.core-inline,
-  .base-section .text-btn,.feature-help-mark,#saveCharacter,#preciseReferencePanel,
+  .base-section .text-btn,.feature-help-mark,#saveCharacter,
   #galleryQuickFilters,#galleryFolderContextBar,.folder-controls.gallery-folder-controls,
   #galleryRecentFilters,#galleryDropHint,.gallery-library-tools,.gallery-selection-heading,
   #batchBar,#aiOrganizeBox,#imageAITools
@@ -398,7 +398,7 @@ body.workspace26.workspace-v2.concise-mode-on .left-sidebar{padding:8px;gap:8px}
 body.workspace26.workspace-v2.concise-mode-on :is(.ai-connect-card,.ai-source-row,.chat-model-select,.api-model-row,.ai-connect-card select){min-width:0;max-width:100%}
 body.workspace26.workspace-v2.concise-mode-on :is(.concise-audit-toggle,.concise-mini-toggle){white-space:normal;line-height:1.35;overflow-wrap:anywhere}
 body.workspace26.workspace-v2.concise-mode-on .prompt-parts>.prompt:not(.core-inline){border:1px solid var(--line);border-radius:10px;overflow:hidden}
-body.workspace26.workspace-v2.concise-mode-on .image-toolbar{flex-wrap:wrap;gap:6px}
+body.workspace26.workspace-v2.concise-mode-on .image-toolbar{flex-wrap:nowrap;gap:4px}
 body.workspace26.workspace-v2.concise-mode-on #imageSummary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Slot geometry is identical in full and concise modes, with no viewport caps. */
@@ -540,13 +540,28 @@ body.workspace26.workspace-v2.ui-polish .editor-quickbar>button{
   flex:1 0 auto;min-height:26px;font-size:12px;padding:2px 6px;border-radius:7px
 }
 body.workspace26.workspace-v2.ui-polish .editor-actions{
-  display:flex;flex:1 0 100%;align-items:stretch;gap:4px;min-width:0
+  display:flex;flex:1 0 100%;align-items:stretch;flex-wrap:wrap;gap:4px;min-width:0
 }
 body.workspace26.workspace-v2.ui-polish .editor-actions>button[id]{
   order:0;flex:1 0 auto;min-height:28px;gap:4px;white-space:nowrap;padding:2px 5px;font-size:12px
 }
 .ui-polish .editor-quickbar .editor-actions #copyAll,
 .ui-polish .editor-quickbar #editorMoreMenu>button{order:0}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on .editor-actions{flex-wrap:nowrap;gap:3px}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on .editor-actions>button[id]{
+  border-radius:999px;font-size:11px;gap:1px;padding-inline:3px
+}
+body.concise-mode-on .editor-actions :is(#newDraftBtn,#editorMoreBtn)>span{display:inline}
+body.concise-mode-on #characterCoordsToggle{border-radius:999px}
+body.concise-mode-on #editorMoreMenu{width:212px;grid-template-columns:minmax(0,1fr)}
+body.concise-mode-on #promptTagModeBar{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-color:var(--line)
+}
+body.concise-mode-on #promptTagModeBar :is(#promptTagField,#promptTagSearch){width:100%;min-width:0}
+body.concise-mode-on #promptTagModeBar #promptTagSearch{grid-column:1/-1}
+@container editorpane (max-width:320px){
+  body.workspace26.workspace-v2.ui-polish.concise-mode-on .editor-actions>button[id]{font-size:10.5px;padding-inline:1px}
+}
 body.workspace26.workspace-v2.ui-polish .more-trigger[aria-expanded=true]{
   color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
 }
@@ -604,11 +619,17 @@ body.workspace26.workspace-v2.ui-polish .section-heading #removeCharacter:hover{
   body.workspace26.workspace-v2.ui-polish .editor-scroll{padding-inline:10px}
   body.workspace26.workspace-v2.ui-polish .generate-bar>#generateBtn{padding-inline:9px}
 }
-@container editorpane (max-width:340px){
+@container editorpane (max-width:375px){
   body.workspace26.workspace-v2.ui-polish .editor-actions svg{display:none}
   body.workspace26.workspace-v2.ui-polish .editor-quickbar{padding-inline:4px}
-  body.workspace26.workspace-v2.ui-polish .editor-actions{gap:3px}
-  body.workspace26.workspace-v2.ui-polish .editor-actions>button[id]{padding-inline:2px;letter-spacing:0}
+  body.workspace26.workspace-v2.ui-polish .editor-actions{gap:2px}
+  body.workspace26.workspace-v2.ui-polish .editor-actions>button[id]{padding-inline:2px;letter-spacing:0;gap:0}
+}
+@container editorpane (max-width:310px){
+  .editor-actions :is(#newDraftBtn,#editorMoreBtn)>span{display:none}
+  body.workspace26.workspace-v2.ui-polish .editor-actions>button[id]{padding-inline:1px}
+}
+@container editorpane (max-width:340px){
   body.workspace26.workspace-v2.ui-polish .prompt-tag-modebar{gap:4px}
   body.workspace26.workspace-v2.ui-polish .prompt-tag-modebar :is(#promptTagField,#promptTagSearch){font-size:11px}
   body.workspace26.workspace-v2.ui-polish .prompt-tag-modes button{padding-inline:4px}

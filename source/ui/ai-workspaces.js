@@ -92,6 +92,7 @@ function restoreAIWorkspaceView(){
   aiPasteRequest=view?.request||null;aiPasteViewId=view?.viewId||'';aiPasteResult=view?.result||null;aiPasteTarget=view?.target||null;
   aiFilterSettings=clone(view?view.settings:aiWorkspaceDefaults.filterSettings);
   $('chatUseCurrentImage').checked=view?view.useCurrentImage:aiWorkspaceDefaults.useCurrentImage;
+  syncConciseUseCurrentImage();
   aiFilterRemoved=view?.removed||[];aiFilterMode=view?.mode||null;aiFilterUndone=view?.undone||false;
   $('aiPasteInput').value=view?.text||'';$('aiPasteModel').textContent=view?.model||'';$('aiPasteStatus').textContent=view?.status||'';
   if(aiPasteRequest?.paste.result)showAIPasteRequest(aiPasteRequest);else renderAIPaste();

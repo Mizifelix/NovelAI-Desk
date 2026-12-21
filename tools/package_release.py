@@ -12,8 +12,8 @@ import zipfile
 from PyInstaller.archive.readers import CArchiveReader
 
 ROOT_FILES = ('.gitattributes', '.gitignore', 'COPYRIGHT.md', 'LICENSE.md', 'CHANGELOG.md', 'README.md', 'README.en.md', 'README.ja.md', 'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md')
-BUILD_FILES = ('.github/workflows/release.yml', 'tools/package_release.py')
-DOCUMENTS = ('docs/GETTING_STARTED.md', 'docs/PRIVACY.md', 'docs/RELEASE_NOTES.md', 'docs/FEATURE_GUIDE.md')
+BUILD_FILES = ('.github/workflows/release.yml', 'tools/package_release.py', 'tools/record_quick_tour.py')
+DOCUMENTS = ('docs/GETTING_STARTED.md', 'docs/PRIVACY.md', 'docs/RELEASE_NOTES.md', 'docs/FEATURE_GUIDE.md', 'docs/quick-tour.gif')
 KIT_FILES = (
     'LICENSE', 'README.md', 'README.zh-CN.md', 'README.ja.md', 'CONTRIBUTING.md', 'pyproject.toml',
     'src/creative_desk_kit/__init__.py', 'src/creative_desk_kit/codex.py',

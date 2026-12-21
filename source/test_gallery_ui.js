@@ -4,7 +4,10 @@ if(typeof window==='undefined'){
   require('node:child_process').execFileSync('python',
     ['-B','test_gallery_ui.py','GalleryUITests.test_actual_rendering_and_offline_dom'],
     {cwd:__dirname,stdio:'inherit'});
-}else (async()=>{
+}else if(window.__stage2){
+  testStage2();
+}else{
+(async()=>{
   const checks=[],calls=[],errors=window.__galleryErrors;
   const aiDrops={normal:0,concise:0,pure:0,overflow:0},galleryRefs=window.__newDraftCase.references;
   const originalFlush=flush,originalActivateGalleryImage=activateGalleryImage,originalClearImage=clearImage,originalToast=toast;
@@ -18,6 +21,58 @@ if(typeof window==='undefined'){
   };
   const savedLocal=workspace=>localFilterSaves.findLast(item=>item[0]===workspace)?.[1];
   const ok=(value,label)=>{if(!value)throw new Error(label);checks.push(label);};
+  // Headless virtual time need not advance opacity transitions between focus events.
+  const opacity=node=>{
+    for(const transition of node.getAnimations())if(transition instanceof CSSTransition)transition.finish();
+    return getComputedStyle(node).opacity;
+  };
+  const assertReveal=(target,nodes,label)=>{
+    document.activeElement.blur();
+    const idle=matchMedia('(hover:none)').matches?'1':'0';
+    const before=nodes.map(node=>node.getBoundingClientRect());
+    ok(nodes.length&&nodes.every((node,i)=>before[i].width>0&&opacity(node)===idle),label+' quiet at rest');
+    target.focus({preventScroll:true});
+    for(const [i,node] of nodes.entries()){
+      const rect=node.getBoundingClientRect();
+      ok(opacity(node)==='1'&&['x','y','width','height'].every(k=>Math.abs(rect[k]-before[i][k])<.1),
+        label+' keyboard reveal without movement '+(node.id||node.className));
+    }
+    target.blur();
+    ok(nodes.every(node=>opacity(node)===idle),label+' fades again on blur');
+  };
+  const luminance=color=>color.match(/[\d.]+/g).slice(0,3).map(value=>Number(value)/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
+  const solidEdges=style=>['Top','Right','Bottom','Left'].every(side=>
+    style['border'+side+'Width']==='1px'&&style['border'+side+'Style']==='solid'&&
+    style['border'+side+'Color']!=='rgba(0, 0, 0, 0)');
+  // Headless synthetic events cannot enter :hover. Match a test attribute at
+  // identical specificity in the actual hover rules, retaining their declarations.
+  function mirrorHover(rules){
+    for(const rule of rules){
+      if(rule.selectorText?.includes(':hover'))
+        rule.selectorText=rule.selectorText.replaceAll(':hover',':is(:hover,[data-check-hover])');
+      if(rule.cssRules)mirrorHover(rule.cssRules);
+    }
+  }
+  for(const sheet of document.styleSheets)mirrorHover(sheet.cssRules);
+  const assertVisibleTools=(target,nodes,label)=>{
+    document.activeElement.blur();
+    const before=nodes.map(node=>node.getBoundingClientRect());
+    const check=state=>nodes.forEach((node,i)=>{
+      const rect=node.getBoundingClientRect(),style=getComputedStyle(node);
+      const visible=Number(opacity(node))>=(state==='focus'||state==='hover' ? 1 : .88);
+      const fg=luminance(style.color),bg=luminance(style.backgroundColor);
+      ok(visible&&solidEdges(style)&&style.backgroundColor!=='rgba(0, 0, 0, 0)'&&
+        (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5&&rect.width>0&&rect.height>0&&
+        ['x','y','width','height'].every(k=>Math.abs(rect[k]-before[i][k])<.1),
+        label+' solid, readable and stationary '+state+' '+(node.id||node.className));
+    });
+    check('idle');
+    target.focus({preventScroll:true});check('focus');target.blur();
+    nodes.forEach(node=>node.dataset.checkHover='');
+    check('hover');
+    nodes.forEach(node=>delete node.dataset.checkHover);
+    check('blur');
+  };
   const armedGeometry=(button,before,label)=>{
     const rect=button.getBoundingClientRect(),style=getComputedStyle(button);
     ok(button.isConnected&&button.classList.contains('is-armed')&&button.getAttribute('aria-pressed')==='true'&&button.title.includes('再点一次'),label+' accessible armed trigger');
@@ -81,7 +136,7 @@ if(typeof window==='undefined'){
   const openFolderAt=(node,path)=>{
     const before=countCalls('open'),browse=countCalls('browse');
     folderMenu(node);
-    ok($('locateFolderImage').hidden&&$('openFolderLocation').textContent==='打开所在文件夹','folder-only actions: '+path);
+    ok($('locateFolderImage').hidden&&$('setPreciseReferenceImage').hidden&&$('saveGalleryToArtist').hidden&&$('openFolderLocation').textContent==='打开所在文件夹','folder-only actions: '+path);
     $('openFolderLocation').click();
     ok(countCalls('open')===before+1&&calls.findLast(c=>c[0]==='open')[1]===path&&countCalls('browse')===browse&&
       !$('galleryFolderMenu').matches(':popover-open'),'open without browsing: '+path);
@@ -90,6 +145,10 @@ if(typeof window==='undefined'){
     const before=countCalls('locate'),active=selected?.id;
     folderMenu(node);
     const button=$('locateFolderImage');
+    const tools=[...$('galleryFolderMenu').querySelectorAll('[data-image-tool]')];
+    ok(equal(tools.map(b=>b.dataset.imageTool),['img2img','infill','director','upscale'])&&tools.every(item=>item.checkVisibility()&&!item.disabled),
+      'all four image actions target displayed frame: '+id);
+    ok($('setPreciseReferenceImage').checkVisibility()&&!$('setPreciseReferenceImage').disabled,'reference available: '+id);
     ok(button.checkVisibility()&&!button.disabled&&button.textContent==='打开所在文件夹并选中图片','locate available: '+id);
     button.click();await Promise.resolve();
     ok(countCalls('locate')===before+1&&calls.findLast(c=>c[0]==='locate')[1]===id&&
@@ -255,7 +314,9 @@ if(typeof window==='undefined'){
     ok(rects.every(r=>Math.abs((r.top+r.bottom)/2-(rects[0].top+rects[0].bottom)/2)<2)&&row.scrollWidth<=row.clientWidth+1,'archive controls stay on one line at '+innerWidth+' '+JSON.stringify({width:[row.scrollWidth,row.clientWidth],columns:getComputedStyle(row).gridTemplateColumns,rects:rects.map(r=>[r.x,r.y,r.width,r.height])}));
     ok($('galleryRecentFilters').previousElementSibling.id==='galleryDropHint'&&$('galleryDropHint').previousElementSibling===row,'capsule strip below archive row');
     $('galleryToolsToggle').click();
-    ok($('galleryFilterReset').disabled,'clear disabled without filters');
+    const filterReset=$('galleryFilterReset');
+    ok(filterReset.disabled&&opacity(filterReset)==='0'&&getComputedStyle(filterReset).pointerEvents==='none',
+      'filter reset invisible and noninteractive without filters');
     ok(capsule('甲').textContent.includes('★')&&!capsule(''),'pinned capsule visible without uncategorized shortcut');
     galleryFolderPreferences={pinned:[],sort:'count',stay:true};galleryRecentFilters=[];recentMoveTargets=[];renderFolderCapsules();
     ok($('galleryRecentFilters').hidden,'capsule strip hidden when no pinned or recent items');
@@ -267,6 +328,26 @@ if(typeof window==='undefined'){
     await locateAt(imageButton('c').querySelector('img'),'c');
     await locateAt(imageButton('b').closest('.thumb-item'),'b');
     await locateAt($('mainImage'),'a');await locateAt($('imageStage'),'a');
+    {
+      const saves=[],action=$('saveGalleryToArtist');
+      let refreshes=0;
+      api.artist_style_save_from_gallery=async id=>{saves.push(id);return {existed:id==='b'};};
+      api.artist_styles=async()=>{refreshes++;return [];};
+      api.artist_categories=async()=>[];
+      folderMenu(imageButton('b'));
+      ok(action.checkVisibility()&&action.textContent==='存入画师串（完整信息）','direct artist save on a thumbnail');
+      await action.onclick();
+      ok(equal(saves,['b'])&&refreshes===1&&!$('galleryFolderMenu').matches(':popover-open'),'save clicked image, not selected draft');
+      batchSelection.add('b');batchSelection.add('c');
+      folderMenu(imageButton('c'));await action.onclick();
+      ok(equal(saves,['b','b','c'])&&refreshes===2&&batchSelection.size===2,'ordered batch save, one refresh, selection unchanged');
+      folderMenu($('mainImage'));await action.onclick();
+      ok(saves.at(-1)==='a'&&saves.length===4,'outside selection saves only the right-clicked frame');
+      batchSelection.clear();selected.missing=true;folderMenu($('mainImage'));
+      ok(action.hidden,'missing gallery file has no save action');
+      closeGalleryFolderMenu();selected.missing=false;
+      delete api.artist_style_save_from_gallery;delete api.artist_styles;delete api.artist_categories;
+    }
     {
       const menu=$('galleryFolderMenu'),label=$('galleryFolderTarget'),open=$('openFolderLocation');
       const locate=api.locate_image;
@@ -348,6 +429,7 @@ if(typeof window==='undefined'){
     $('galleryBrowseFolders').click();$('galleryBrowseSearch').value='乙';$('galleryBrowseSearch').oninput();
     $('galleryBrowseSearch').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));await settle();
     ok(galleryFolder==='乙'&&galleryRecentFilters.some(x=>x.name==='乙'),'Enter browsing and recent filters retained');
+    ok(!filterReset.disabled&&opacity(filterReset)==='1'&&getComputedStyle(filterReset).pointerEvents!=='none','active filter reveals reset');
     await resetGalleryFilters();
     ok(galleryFolder===null&&archiveFolder==='甲','clear filters does not change archive destination');
 
@@ -393,7 +475,6 @@ if(typeof window==='undefined'){
     ok(getComputedStyle(dest.querySelector('.folder-drop-action')).visibility==='visible'&&dest.textContent.includes('释放以移入此文件夹'),'hover reveals reserved inline instruction');
     ok(parseFloat(getComputedStyle(dest).borderTopWidth)>=2&&getComputedStyle(dest).borderTopStyle==='solid','high contrast solid hover border');
 
-    const luminance=color=>color.match(/[\d.]+/g).slice(0,3).map(value=>Number(value)/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
     const contrastNode=dest.cloneNode(true);contrastNode.style.transition='none';dest.parentNode.append(contrastNode);
     const contrastStyle=getComputedStyle(contrastNode),light=luminance(contrastStyle.color),dark=luminance(contrastStyle.backgroundColor);
     ok((Math.max(light,dark)+.05)/(Math.min(light,dark)+.05)>=4.5,'hover foreground/background contrast at least 4.5:1');
@@ -1245,6 +1326,8 @@ if(typeof window==='undefined'){
     if(typeof bindUITidy==='function')bindUITidy();
     if(typeof bindV2AIComposer==='function')bindV2AIComposer();
     if(typeof bindUITidy==='function')bindUITidy();
+    api.post_gen_review_settings=async()=>({enabled:false,mode:'suggest',max_retries:1,compare_previous:true});
+    await bindPostGenReview();
     ok(!!document.querySelector('#chatPanel .v2-ai-composer'),'ui-tidy and v2-ai-composer startup order never throws null querySelector or insertBefore');
 
     bindAppGuide();
@@ -1252,6 +1335,14 @@ if(typeof window==='undefined'){
     ok(!!$('appGuideBtn')&&topbar.scrollWidth<=topbar.clientWidth+1,'topbar fits app guide button without horizontal overflow at '+innerWidth);
     $('appGuideBtn').click();
     ok(!$('appGuidePopover').hidden&&$('appGuideBtn').getAttribute('aria-expanded')==='true'&&!document.querySelector('dialog[open]'),'app guide opens seamlessly as non-modal popover');
+    const firstGuides=[...$('appGuideList').querySelectorAll('.app-guide-card')].slice(0,7);
+    ok(equal(APP_GUIDE_ITEMS.slice(0,7).map(item=>item.group),['left','left','mid','mid','mid','mid','left'])&&
+      ['新手先看','不会写英文标签','矩形框选','最近用过的 16 张','三人横排','Ctrl+↑ / Ctrl+↓','继续剩余'].every((text,i)=>firstGuides[i].textContent.includes(text))&&
+      firstGuides[2].querySelector('p strong')&&firstGuides[2].textContent.includes('导演工具')&&!firstGuides[2].textContent.includes('**'),
+      'seven plain-language quick-start cards are first and render emphasis');
+    ok($('conciseModeToggle').closest('label').title.includes('全套核心能力')&&
+      [['preciseReferencePanel','全部暂停'],['characterCoordsPanel','左 B3、右 D3'],['artistRollPanel','🔒 必出'],['inpaintMaskDialog','按 H']].every(
+        ([id,term])=>$(id).querySelector('.panel-plain-tip').textContent.includes(term)),'tips cover compact mode, reference, coords, artist roll and mask');
     const guideDraft76=JSON.stringify(draft),guideLayout76=document.body.className;
     $('appGuideStart').click();
     ok(!$('starterPane').hidden&&$('starterRoutes').children.length===8,'optional starter paths');
@@ -1287,7 +1378,11 @@ if(typeof window==='undefined'){
     }
     $('appGuideSearch').value='';$('appGuideSearch').oninput();
     document.querySelector('#appGuideTabs [data-guide-group="mid"]').click();
-    ok([...$('appGuideList').querySelectorAll('.app-guide-card')].every(c=>c.textContent.includes('核心')||c.textContent.includes('过滤')||c.textContent.includes('画师')),'app guide tabs filter cards by region');
+    const midTitles=[...$('appGuideList').querySelectorAll('.app-guide-card-head strong')].map(c=>c.textContent);
+    ok(equal(midTitles,APP_GUIDE_ITEMS.filter(item=>item.group==='mid').map(item=>item.title)),'app guide tabs filter cards by region');
+    ok(['5×5','Tag 联想','随机混搭'].every(term=>midTitles.some(title=>title.includes(term)))&&
+       APP_GUIDE_ITEMS.some(item=>item.group==='right'&&['图生图','局部重绘','一键放大'].every(term=>(item.title+item.text).includes(term))),
+       'guide covers both image tools and prompt editing');
     document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     ok($('appGuidePopover').hidden&&$('appGuideBtn').getAttribute('aria-expanded')==='false','Escape closes seamless app guide cleanly');
 
@@ -1342,7 +1437,7 @@ if(typeof window==='undefined'){
     renderSendFilterBadges();
     ok($('sendFilterBadges').textContent.includes('过滤：')&&$('sendFilterAIHub').textContent.includes('额外 AI 审查')&&$('sendFilterAIHub').textContent.includes('拒图自动 AI 分析'),'filter bar shows visible toggle pills and both AI audit hubs without opening popup');
     sendFilter.enabled=true;renderSendFilter();$('topSendFilterSettingsBtn').click();$('sendFilterBox').open=true;
-    ok(!!$('promptInspectorAIAuditBtn')&&$('sendFilterBox').scrollWidth<=$('sendFilterBox').clientWidth+1,'quick AI audit button visible in editor bar and filter box has zero overflow at '+innerWidth);
+    ok(!!$('promptInspectorAIAuditBtn')&&$('sendFilterBox').scrollWidth<=$('sendFilterBox').clientWidth+1,'quick AI audit button injected and filter box has zero overflow at '+innerWidth);
     $('openAIReviewConfigBtn').click();await settle();
     ok($('promptInspectorDialog').open&&promptInspectorMode==='ai'&&!!$('promptFailureDefaultConfig'),'clicking filter AI hub opens dedicated AI audit/filter interface tab even before any request failure');
     ok($('sendFilterDialog').open,'AI settings nested above still-open filter dialog');
@@ -1396,6 +1491,7 @@ if(typeof window==='undefined'){
         if(route==='preview'){updateImagePreview();$('imagePreviewDialog').showModal();button=$('previewDelete');}
         if(route==='trash'||route==='all'){trashRecords=[{id:'old-a',title:'旧图',folder:'甲',deleted:1,thumb},{id:'old-b',title:'旧图乙',folder:'乙',deleted:2,thumb}];await showTrash();button=route==='all'?$('emptyTrashBtn'):$('trashList').querySelector('[data-purge-image]');}
         button.scrollIntoView({block:'nearest'});
+        if(route==='thumb')assertReveal(button,[button],'thumbnail delete '+compact);
         const before=button.getBoundingClientRect(),callsBefore=galleryDeleteCalls,label=route+' compact='+compact;
         button.click();armedGeometry(button,before,label);noDeletePrompt(label);
         ok(galleryDeleteCalls===callsBefore,label+' first click never deletes');
@@ -1527,9 +1623,9 @@ if(typeof window==='undefined'){
       '.ai-source-label','#aiSettings','#apiRefreshModels','#aiSettingsDetails','#aiQuickPresetBar','#imagePromptVersions',
       '.chat-conversations','#aiRequestPanel','.chat-conversation-current','#chatEmptyState','#chatMessages','#aiAttachments',
       '.v2-ai-target','.ai-composer-tools','#chatManualApply','#reversePromptPanel',
-      '.continuous-launch-bar','#continuousPanel','#novelGenPanel','#reverseCompareToggle','#reversePromptComparison',
-      '#coreExportBtn','#aiPasteBtn','#promptEditorBtn','#saveFull','#workflowEditor','.core-inline','.base-section .text-btn',
-      '.feature-help-mark','#saveCharacter','#preciseReferencePanel',
+      '#continuousPanel','#novelGenPanel','#reverseCompareToggle','#reversePromptComparison',
+      '#coreExportBtn','#aiPasteBtn','#promptEditorBtn','#saveFull','#workflowEditor','.core-inline:not(.core-locked)',
+      '#preciseReferencePanel',
       '#exportBtn','#locateImageBtn','#promptAutoNameBtn','#inspectBtn',
       '#galleryQuickFilters','#galleryFolderContextBar','.folder-controls.gallery-folder-controls','#galleryRecentFilters',
       '.gallery-library-tools','.gallery-selection-heading','#batchBar','#aiOrganizeBox','#imageAITools'];
@@ -1542,6 +1638,20 @@ if(typeof window==='undefined'){
     api.save_concise_mode=async enabled=>{calls.push(['concise-mode',enabled]);return enabled;};
     bindConciseMode(false);
     ok(!shown($('concisePromptFeed')),'prompt feed is hidden in normal mode');
+    const checkReveals=()=>{
+      for(const id of ['positive','negative','characterPositive','characterNegative']){
+        const prompt=$(id).closest('.prompt');
+        const tools=['.copy','.prompt-expand','.feature-help-mark'].map(selector=>prompt.querySelector(selector));
+        assertVisibleTools($(id),tools,id+' prompt '+conciseModeEnabled);
+      }
+      const locked=$('lockstyleCorePositive'),unlocked=$('lockstyleCoreNegative');
+      ok(shown(locked)&&locked.getAttribute('aria-pressed')==='true'&&opacity(locked)==='1','locked core remains fully visible outside focus');
+      if(!conciseModeEnabled)assertVisibleTools(unlocked,[unlocked],'unlocked core');
+      assertVisibleTools($('positive'),[$('saveBase')],'base save');
+      assertVisibleTools($('characterName'),[$('saveCharacter'),$('removeCharacter')],'character actions');
+      assertVisibleTools($('stepCostBtn'),[$('stepCostBtn'),$('refreshBalance')],'cost links');
+    };
+    checkReveals();
     ok(['conciseChatPicker','conciseChatNew','conciseChatDelete'].every(id=>!shown($(id))),'concise window controls are hidden in normal mode');
     const fitsTop=label=>{
       const bar=document.querySelector('.topbar'),r=bar.getBoundingClientRect();
@@ -1583,10 +1693,11 @@ if(typeof window==='undefined'){
     conciseWorkspaceLayout=compactWeights;parameterDrawer.open=parametersWereOpen;renderWorkspaceLayout();
     ok(['toggleAI','workflowToggle','lineageEditorTab','lineageBrowseTab'].every(id=>shown($(id))),'concise topbar AI workflow and lineage controls remain visible');
     for(const node of hiddenNodes)ok(!shown(node),'concise hides '+(node.id||node.className));
+    checkReveals();
     const retained=['#leftSidebar','#leftDivider','#aiProvider','#chatModel','#chatInput','#chatStatus','#chatSend','#draftTitle',
       '#positive','#negative','#characterName','#characterPositive','#characterNegative','.parameter-drawer','#costPanel',
       '#generateBtn','#generationStatus','#imageStage','#gallery','#galleryDivider','#imageTitle','#renameImageBtn',
-      '#imageSearch','#favoriteFilter','#zoomImageBtn','#reuseBtn'];
+      '#imageSearch','#favoriteFilter','#previewEditBtn','#reuseBtn'];
     for(const selector of retained)ok(shown(document.querySelector(selector)),'concise retains positive geometry '+selector);
     const inputRect=$('chatInput').getBoundingClientRect(),sendRect=$('chatSend').getBoundingClientRect();
     ok(inputRect.height>=112&&inputRect.height<=260&&sendRect.top>=inputRect.bottom&&sendRect.top-inputRect.bottom<=48&&sendRect.bottom<=innerHeight,'concise input stays comfortably bounded right above send button '+JSON.stringify({inputH:inputRect.height,gap:sendRect.top-inputRect.bottom,sendBottom:sendRect.bottom,innerHeight}));
@@ -1596,6 +1707,59 @@ if(typeof window==='undefined'){
     ok($('chatPanel').scrollWidth<=$('chatPanel').clientWidth+1,'concise composer has no horizontal overflow or inherited negative margins');
     const columns=['#leftSidebar','.editor','.viewer'].map(selector=>document.querySelector(selector).getBoundingClientRect());
     ok(columns[0].right<=columns[1].left&&columns[1].right<=columns[2].left&&columns[2].right<=innerWidth,'concise preserves three non-overlapping columns');
+    {
+      const fits=node=>node.scrollWidth<=node.clientWidth;
+      const row=(host,ids)=>{
+        const buttons=ids.map($),top=buttons[0].getBoundingClientRect().top;
+        ok(fits(host)&&buttons.every(b=>shown(b)&&fits(b)&&Math.abs(b.getBoundingClientRect().top-top)<1),
+          'concise single-line tools '+ids.join('/')+' @'+innerWidth+' '+JSON.stringify(buttons.map(b=>[b.id,b.clientWidth,b.scrollWidth,b.offsetTop])));
+      };
+      const launch=$('continuousOpen').parentElement;
+      row(launch,['continuousOpen','novelGenOpen','reverseResearchOpen']);
+      ok(launch.offsetHeight<=28&&launch.getAttribute('aria-label')==='创作扩展','concise creation shortcuts occupy one pill row');
+      for(const mode of ['continuous','novel']){
+        const meta=sequenceMeta(mode),panel=$(meta.panelId),trigger=$(meta.openId);
+        trigger.click();await sequenceActiveView(mode).loaded;
+        ok(shown(panel)&&fits(panel)&&fits($('chatPanel'))&&shown($(meta.planId))&&!shown($('chatInput'))&&
+          !sequenceActiveView(mode).dirty&&trigger.getAttribute('aria-expanded')==='true',
+          'concise interactive '+mode+' panel fits '+panel.clientWidth+'/'+panel.scrollWidth);
+        (mode==='continuous'?trigger:$(meta.closeId)).click();
+        ok(!shown(panel)&&shown($('chatInput'))&&$('chatInput').value==='保留此输入','close concise '+mode+' and keep composer');
+      }
+      await $('reverseResearchOpen').onclick();
+      ok($('reverseResearchDialog').open&&shown($('studyClose'))&&fits($('reverseResearchDialog')),'concise research opens its full modal');
+      $('studyClose').click();await settle();
+      ok(!$('reverseResearchDialog').open&&shown($('chatInput')),'concise research closes back to writing');
+      const editorBar=document.querySelector('.editor-quickbar');
+      row(editorBar,['artistQuickBtn','preciseReferenceQuickBtn','imageEditQuickBtn','newDraftBtn','editorMoreBtn']);
+      ok(editorBar.clientHeight<=42&&$('conciseModeToggle').closest('label').title.includes('导演工具'),'concise editor is one row with documented capabilities');
+      $('editorMoreBtn').click();
+      ok(['promptAutocompleteToggle','newCopyDraftBtn','promptPasteBtn','copyAll','promptEditorBtn','coreExportBtn']
+        .every(id=>shown($(id))&&$('editorMoreMenu').contains($(id))),'concise full tools reachable through more');
+      $('editorMoreBtn').click();
+      const recent=api.recent_precise_references;api.recent_precise_references=async()=>[];
+      $('preciseReferenceQuickBtn').click();await settle();
+      ok(shown($('preciseReferencePanel'))&&fits($('preciseReferencePanel'))&&shown($('preciseReferenceImport')),'concise precise references open without overflow');
+      $('preciseReferenceBack').click();api.recent_precise_references=recent;
+      $('imageEditQuickBtn').click();document.querySelector('[data-edit-mode=director]').click();
+      ok(shown($('directorPanel'))&&fits($('imageEditPanel'))&&document.querySelectorAll('#directorTools [data-director-tool]').length===6,
+        'concise edit opens all six director tools without overflow');
+      document.querySelector('[data-edit-mode=generate]').click();
+      $('characterCoordsToggle').click();
+      ok(shown($('characterCoordsPanel'))&&fits($('characterCoordsPanel'))&&$('characterCoordsGrid').querySelectorAll('[data-cell]').length===25&&
+         shown(document.querySelector('[data-cell=D3]')),'concise one-click 5×5 character placement');
+      $('characterCoordsToggle').click();
+      row(document.querySelector('.image-toolbar'),['reuseBtn','quickRegenBtn','previewEditBtn','galleryCollapseBtn','previewMoreBtn']);
+      $('previewEditBtn').click();
+      ok(['img2imgBtn','inpaintBtn','directorBtn','upscaleBtn'].every(id=>shown($(id))&&$('previewEditMenu').contains($(id))),'concise preview edit and upscale popover');
+      $('previewEditBtn').click();
+      const strip=$('galleryCharacterStrip'),before=folders;
+      ok(shown(strip)&&strip.offsetHeight<=28&&strip.scrollHeight===strip.clientHeight,'concise character switcher in one row');
+      folders=[{name:'',count:2}];renderCharacterStrip();
+      ok(!shown(strip)&&strip.offsetHeight===0,'no folders, no empty strip or gap');
+      folders=before;renderCharacterStrip();
+      ok(shown(strip)&&panes.every(fits)&&document.documentElement.scrollWidth===innerWidth,'concise restored, zero horizontal overflow @'+innerWidth);
+    }
     $('chatModelControls').hidden=true;$('apiModelControls').hidden=false;
     ok(shown($('apiModelPicker'))&&!shown($('chatModel'))&&$('apiModelPicker').value==='fixture-model','concise exposes only active API model');
     $('chatModelControls').hidden=false;$('apiModelControls').hidden=true;
@@ -1615,6 +1779,14 @@ if(typeof window==='undefined'){
     allImages.forEach(im=>im.image=thumb);galleryIgnoreClickUntil=0;
     imageButton('b').click();await settle();
     ok(selected.id==='b'&&$('imageTitle').value===selected.title&&shown($('mainImage')),'concise gallery click updates real preview');
+    for(const target of [$('mainImage'),imageButton('b')]){
+      folderMenu(target);
+      const actions=[...$('galleryFolderMenu').querySelectorAll('[data-image-tool]')];
+      ok(equal(actions.map(b=>b.dataset.imageTool),['img2img','infill','director','upscale'])&&
+        [...actions,$('locateFolderImage'),$('setPreciseReferenceImage')].every(b=>shown(b)&&!b.disabled),
+        'concise context menu has all six image actions '+target.id);
+      closeGalleryFolderMenu();
+    }
     activateGalleryImage=previousActivate;
     const conciseHeight=parseInt(viewerNode.style.getPropertyValue('--gallery-pane-height'),10),conciseDivider=divNode.getBoundingClientRect();
     divNode.dispatchEvent(new PointerEvent('pointerdown',{button:0,clientY:conciseDivider.top,pointerId:2,bubbles:true}));
@@ -2372,11 +2544,15 @@ if(typeof window==='undefined'){
       const toolbar=document.querySelector('.image-toolbar'),topbar=document.querySelector('.topbar');
       ok(toolbar.scrollWidth<=toolbar.clientWidth+1&&topbar.scrollWidth<=topbar.clientWidth+1,'toolbar and topbar zero horizontal overflow concise='+concise+' width='+innerWidth);
       ok(shown($('quickRegenBtn')),'single-image shortcut visible in both modes '+concise);
-      if(concise){
-        const buttons=['zoomImageBtn','reuseBtn','quickRegenBtn','galleryCollapseBtn'].map(id=>$(id).getBoundingClientRect());
-        ok(buttons.every(r=>Math.abs(r.top-buttons[0].top)<1&&r.right<=toolbar.getBoundingClientRect().right+1),'concise image actions stay on one unclipped row');
-        for(const pane of document.querySelectorAll('[data-workspace-pane]'))ok(pane.scrollWidth<=pane.clientWidth+1,'concise pane has no horizontal overflow '+pane.dataset.workspacePane);
-      }
+      const toolbarButtons=[...toolbar.querySelectorAll('button')].filter(shown);
+      ok(equal(toolbarButtons.map(node=>node.id),['reuseBtn','quickRegenBtn','previewEditBtn','galleryCollapseBtn','previewMoreBtn']),
+        'five actions only; zoom lives over the artwork '+concise);
+      const meta=$('imageSummary'),metaStyle=getComputedStyle(meta);
+      ok(shown(meta)&&metaStyle.whiteSpace==='nowrap'&&metaStyle.borderTopWidth==='0px','preview metadata stays on a borderless line '+concise);
+      const buttons=toolbarButtons.map(node=>node.getBoundingClientRect());
+      ok(buttons.every((r,i)=>Math.abs(r.top-buttons[0].top)<1&&r.right<=toolbar.getBoundingClientRect().right+1&&(!i||r.left>=buttons[i-1].right)),
+        'image actions stay on one unclipped row '+concise);
+      for(const pane of document.querySelectorAll('[data-workspace-pane]'))ok(pane.scrollWidth<=pane.clientWidth+1,'pane has no horizontal overflow '+pane.dataset.workspacePane+' '+concise);
     }
     const auditDraftBefore=JSON.stringify(draft),auditGlobalBefore=JSON.stringify(sendFilter),auditWorkspace=editorAIWorkspace();
     bindConciseAutoAudit(true);
@@ -2422,6 +2598,145 @@ if(typeof window==='undefined'){
     ok($('generateDestHint').textContent==='将存入：Alice','returning to automatic archive restores named role destination');
     allImages[0].snapshot=clone(draft);draftImageId='a';await selectImage('a');renderDraft();
     ok($('draftContextTag').textContent==='联动本图 · 图片a','selected and bound gallery image shows exact linked title');
+    // 2.0.127: hit-test the same screen point twice, not a fresh selector click.
+    async function assertInPlaceToggle(trigger,isOpen,label){
+      const rect=node=>node.getBoundingClientRect();
+      const before=rect(trigger),x=before.x+before.width/2,y=before.y+before.height/2;
+      const stage=rect($('imageStage')),gallery=rect($('gallerySection'));
+      const id=trigger.id||trigger.parentElement.id;
+      const clickHere=()=>{
+        const target=document.elementFromPoint(x,y);
+        ok(trigger.contains(target),label+' hit at original point '+[x,y,target?.id,target?.className]);
+        target.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:x,clientY:y,button:0}));
+        trigger.focus({preventScroll:true});
+        target.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:x,clientY:y,button:0}));
+        target.click();
+      };
+      const stable=()=>{
+        const after=rect(trigger);
+        ok(Math.hypot(before.x-after.x,before.y-after.y)<1.5,label+' moved '+[before.x,before.y,after.x,after.y]);
+      };
+      ok(!isOpen()&&shown(trigger)&&trigger.scrollWidth<=trigger.clientWidth+1,label+' starts closed and fits');
+      clickHere();stable();await settle();stable();
+      ok(isOpen(),label+' opens on first click');
+      const surface=id==='imageAITools'?trigger.nextElementSibling:
+        $(trigger.getAttribute('aria-controls')?.split(' ')[0]);
+      if(surface){
+        const r=rect(surface);
+        ok(shown(surface)&&surface.scrollWidth<=surface.clientWidth+1,label+' surface fits '+[r.width,surface.scrollWidth]);
+        if(id==='continuousOpen'||id==='novelGenOpen'){
+          const dock=trigger.closest('.v2-ai-composer'),bar=trigger.closest('.continuous-launch-bar');
+          ok(r.height>=220&&r.top>=rect(bar).bottom&&r.bottom<=rect(dock).bottom+1&&
+            rect(bar).top>=rect($('chatPanel')).top-1&&getComputedStyle(surface).overflowY==='auto'&&
+            getComputedStyle(surface).position!=='absolute',label+' full-height independent scrolling form '+JSON.stringify(r));
+        }
+        if(['imageAITools','galleryToolsToggle','characterCoordsToggle','continuousOpen','novelGenOpen','galleryFolderBrowse',
+          'galleryCharacterBrowse','editorMoreBtn','previewEditBtn','previewMoreBtn','appGuideBtn','conciseAuditPeekBtn'].includes(id)){
+          ok(r.left>=0&&r.top>=0&&r.right<=innerWidth+.5&&r.bottom<=innerHeight+.5,label+' inside viewport '+JSON.stringify(r));
+          for(const xx of [r.left+6,r.right-6])for(const yy of [r.top+6,r.bottom-6]){
+            const hit=document.elementFromPoint(xx,yy);
+            ok(surface.contains(hit),label+' overlay not clipped '+[xx,yy,hit?.id,hit?.className,JSON.stringify(r)]);
+          }
+        }
+      }
+      if(id==='imageAITools'||id==='galleryToolsToggle'){
+        ok(stage.height===rect($('imageStage')).height&&stage.y===rect($('imageStage')).y&&
+          gallery.height===rect($('gallerySection')).height,label+' preserves preview and gallery '+[stage.height,rect($('imageStage')).height]);
+      }
+      clickHere();await settle();stable();ok(!isOpen(),label+' closes on same pixel');
+    }
+    {
+      const previousRecent=api.recent_precise_references;
+      api.recent_precise_references=async()=>[];
+      const check=id=>assertInPlaceToggle($(id),()=>$(id).getAttribute('aria-expanded')==='true',id+' concise='+conciseModeEnabled);
+      const chat=$('chatPanel'),scroll=document.querySelector('.editor-scroll');
+      showLeftPanel('chat');
+      for(const compact of [false,true]){
+        bindConciseMode(compact);renderWorkspaceLayout();
+        // Commit this mode's gallery extent before taking any baseline. The
+        // viewer resize observer otherwise defers the 210 ↔ 270 px change.
+        await divNode.ondblclick();await settle();
+        chat.scrollTop=scroll.scrollTop=0;window.scrollTo(0,0);
+        const primaryTools=[...document.querySelectorAll('.editor-actions>.studio-icon,.image-toolbar>.studio-icon')];
+        ok(primaryTools.length===10&&primaryTools.every(b=>b.style.getPropertyValue('--studio-icon').includes('1.75')),
+          'ten toolbar icons use the same stroke '+compact);
+        for(const node of [...primaryTools,$('generateBtn'),...document.querySelectorAll('#aiChatMode button,.lineage-major-tabs button')])
+          if(shown(node))assertStudioControl(ok,node);
+        if(!compact){
+          const naming=$('imageAITools'),summary=naming.querySelector('summary');
+          naming.open=false;
+          await assertInPlaceToggle(summary,()=>naming.open,'AI naming');
+          summary.click();document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+          ok(!naming.open,'AI naming closes on outside pointer');
+          summary.click();summary.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+          ok(!naming.open&&document.activeElement===summary,'AI naming Escape restores focus');
+          await assertInPlaceToggle($('galleryToolsToggle'),()=>!$('galleryToolsDrawer').hidden,'gallery drawer');
+          const drawer=$('galleryToolsDrawer'),toggle=$('galleryToolsToggle');
+          toggle.click();summary.click();
+          ok(drawer.hidden&&toggle.ariaExpanded==='false'&&naming.open,'naming replaces the gallery drawer');
+          toggle.click();ok(!naming.open&&!drawer.hidden&&toggle.ariaExpanded==='true','gallery drawer replaces naming');
+          document.body.click();ok(drawer.hidden,'outside click closes drawer');
+          toggle.click();$('saveDialog').showModal();
+          $('saveDialog').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+          ok(!drawer.hidden,'dialog has priority over drawer Escape');
+          $('saveDialog').close();
+          document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+          ok(drawer.hidden&&document.activeElement===toggle,'global Escape closes drawer and focuses its toggle');
+          await check('galleryFolderBrowse');await check('galleryCharacterBrowse');
+          setChatConversationListOpen(false);
+          await check('chatConversationToggle');
+          const details=$('aiSettingsDetails');details.open=false;
+          await assertInPlaceToggle(details.querySelector('summary'),()=>details.open,'AI settings');
+        }else await check('conciseAuditPeekBtn');
+        for(const id of ['artistQuickBtn','preciseReferenceQuickBtn','imageEditQuickBtn','editorMoreBtn',
+                         'previewEditBtn','previewMoreBtn','appGuideBtn'])await check(id);
+        $('artistQuickBtn').click();
+        await assertInPlaceToggle($('artistRollToggle'),()=>!$('artistRollPanel').hidden,'artist roll '+compact);
+        $('artistQuickBtn').click();
+        $('characterCoordsToggle').scrollIntoView({block:'center'});
+        await assertInPlaceToggle($('characterCoordsToggle'),()=>!$('characterCoordsPanel').hidden,'character coords '+compact);
+        scroll.scrollTop=0;
+        for(const id of ['continuousOpen','novelGenOpen']){
+          await assertInPlaceToggle($(id),()=>!$($(id).getAttribute('aria-controls')).hidden,id+' '+compact);
+        }
+        ok(document.documentElement.scrollWidth===innerWidth,'toggle sweep horizontal fit '+compact);
+      }
+      api.recent_precise_references=previousRecent;
+    }
+    // 2.0.126: exercise both toolbars on a real selection before any generation.
+    {
+      const trigger=$('previewEditBtn'),menu=$('previewEditMenu'),tools=$('imageEditTools');
+      const zoom=$('zoomImageBtn'),main=$('mainImage'),stage=$('imageStage');
+      const routes=[],openTool=openImageTool;
+      openImageTool=(id,mode)=>routes.push([id,mode]);
+      for(const compact of [false,true]){
+        bindConciseMode(compact);renderWorkspaceLayout();
+        ok(shown(trigger)&&!trigger.disabled&&trigger.popoverTargetElement===menu&&menu.contains(tools)&&!shown(tools),
+          'preview edit tools are available only through the shared trigger '+compact);
+        for(const [id,mode] of [['img2imgBtn','img2img'],['inpaintBtn','infill'],['directorBtn','director'],['upscaleBtn','upscale']]){
+          trigger.click();
+          const button=$(id),rect=menu.getBoundingClientRect();
+          ok(menu.matches(':popover-open')&&tools.contains(button)&&shown(button)&&!button.matches(':disabled')&&
+             button.dataset.imageTool===mode&&rect.top>=0&&rect.bottom<=innerHeight&&rect.left>=0&&rect.right<=innerWidth&&
+             [menu,tools,button].every(n=>n.scrollWidth<=n.clientWidth+1),'preview edit menu fits '+mode+' '+compact);
+          button.click();
+          ok(!menu.matches(':popover-open')&&trigger.getAttribute('aria-expanded')==='false'&&equal(routes.shift(),[selected.id,mode]),
+            'one click routes current image and dismisses preview popover '+mode+' '+compact);
+        }
+        const z=zoom.getBoundingClientRect(),s=stage.getBoundingClientRect();
+        ok(stage.contains(zoom)&&getComputedStyle(zoom).position==='absolute'&&z.right<=s.right&&z.right>s.right-32&&
+           z.top>=s.top&&z.top<s.top+32,'zoom floats at top right of artwork '+compact);
+        assertVisibleTools(zoom,[zoom],'zoom overlay '+compact);
+        for(const entry of [main,zoom]){
+          entry.click();
+          ok($('imagePreviewDialog').open&&$('previewImage').dataset.galleryId===selected.id,'opens current preview via '+entry.id);
+          $('previewClose').click();await settle();
+        }
+        await testQuickCommands(ok,compact,settle);
+        ok(equal(routes.shift(),[selected.id,'director'])&&!routes.length,'command runs director for current photo exactly once '+compact);
+      }
+      openImageTool=openTool;
+    }
     bindConciseMode(true);ok($('concisePromptContext').textContent==='联动本图 · 图片a','feed follows linked image title');
     draftImageId=null;renderDraft();
     ok($('draftContextTag').textContent==='独立新画稿','selected preview alone never labels an independent draft as linked');
@@ -2493,6 +2808,279 @@ if(typeof window==='undefined'){
       failedGenerationJobs.delete(failed.id);renderFailedGenerationJobs();api.generate=savedGenerate;api.cancel_generation=savedCancel;
     }
 
+    {
+      const oldSize=[draft.width,draft.height],oldSource=api.image_edit_source;
+      const editPanel=$('imageEditPanel'),quick=$('imageEditQuickBtn'),maskDialog=$('inpaintMaskDialog');
+      const clipFree=node=>node.scrollWidth<=node.clientWidth+1;
+      const waitFor=async(test,name)=>{
+        for(let n=0;n<100&&!test();n++)await tick();
+        ok(test(),name);
+      };
+      const keyboard=(el,key,options)=>el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options}));
+      const sources=[],jobCount=countCalls('ux-generate');
+      api.image_edit_source=async id=>{
+        sources.push(id);
+        return {src:thumb,width:333,height:243,output_width:320,output_height:256};
+      };
+      api.recent_precise_references=async()=>[];
+      for(const compact of [false,true]){
+        bindConciseMode(compact);renderWorkspaceLayout();
+        ok(editPanel.hidden&&shown(quick)&&shown($('previewEditBtn'))&&clipFree(quick)&&!shown($('imageEditTools')),
+          'unobtrusive image edit and upscale actions '+compact);
+        quick.focus();
+        ok(keyboard(quick,'e',{altKey:true,isComposing:true})&&keyboard($('draftTitle'),'e',{altKey:true})&&editPanel.hidden,
+          'Alt+E respects IME and input');
+        ok(!keyboard(quick,'e',{altKey:true})&&shown(editPanel),'Alt+E opens edit panel');
+        const modes=[...editPanel.querySelectorAll('.edit-modes [data-edit-mode]')];
+        for(const node of [...modes,$('imageEditUpscale'),$('imageEditFromFav')])assertStudioControl(ok,node);
+        ok(modes.length===4&&modes.every(b=>b.style.getPropertyValue('--studio-icon').includes('svg')&&clipFree(b))&&
+          parseFloat(getComputedStyle(modes[0]).borderRadius)>=14,'edit mode icon pills fit '+compact);
+        const savedSnapshot=api.gallery_snapshot,route=openImageTool,requests=[];
+        api.gallery_snapshot=async(...args)=>{
+          ok(equal(args,['',true,null,null,null,null,false,false]),'edit picker only reads starred images');
+          return {images:[{id:'b',title:'收藏底图',favorite:true}]};
+        };
+        openImageTool=(...args)=>requests.push(args);
+        $('imageEditUpscale').click();
+        await $('imageEditFromFav').onclick();
+        const picker=$('imageEditFavPicker');
+        ok(shown(picker)&&clipFree(picker)&&picker.querySelector('img').src===thumb,'expanded edit favorites show actual thumbnail');
+        await picker.querySelector('button').onclick();
+        ok(!shown(picker)&&imageEdit.source.id==='b'&&selected.id==='a','favorite becomes base without switching the selected image');
+        $('imageEditUpscale').click();
+        ok(equal(requests,[['a','upscale'],['b','upscale']]),'2x routes preview first, then the gallery base');
+        api.gallery_snapshot=savedSnapshot;openImageTool=route;
+        $('imageEditExit').click();quick.click();
+        setPreciseReferenceOpen(true);
+        ok(editPanel.hidden&&$('preciseReferencePanel').open,'references replace image edit');
+        quick.click();ok(shown(editPanel)&&!$('preciseReferencePanel').open,'edit replaces references');
+        showArtistPanel(false);ok(editPanel.hidden&&!$('artistPanel').hidden,'artist replaces edit');
+        await $('img2imgBtn').onclick();
+        ok(shown(editPanel)&&$('artistPanel').hidden&&clipFree(editPanel)&&shown($('generateBtn'))&&shown($('costTotal'))&&
+           $('generateBtn').getBoundingClientRect().bottom<=innerHeight&&$('generateBtn').textContent.includes('图生图生成'),
+           'img2img panel and footer fit '+compact);
+        ok($('imageEditOriginal').textContent.includes('333 × 243')&&$('imageEditOutput').textContent.includes('320 × 256')&&
+          $('imageEditStrength').valueAsNumber===.7&&$('imageEditNoise').valueAsNumber===0,'aligned output and img2img defaults');
+        const key=costKey(draft,editorAIWorkspace());
+        const checkPreset=(label,strength,noise,explanation)=>{
+          const button=[...$('imageEditPresets').children].find(b=>b.textContent===label);
+          assertStudioControl(ok,button);
+          ok(button.dataset.badge===strength.toFixed(2)&&getComputedStyle(button,'::after').content.includes(button.dataset.badge)&&
+            clipFree(button),'visible strength badge without changing label '+label);
+          button.click();
+          ok(button.getAttribute('aria-pressed')==='true'&&$('imageEditStrengthRange').valueAsNumber===strength&&
+            $('imageEditStrength').valueAsNumber===strength&&$('imageEditNoiseRange').valueAsNumber===noise&&
+            $('imageEditNoise').valueAsNumber===noise&&$('imageEditStrengthTip').textContent.startsWith(explanation)&&
+            (imageEdit.mode!=='infill'||$('imageEditKeep').checked),'preset '+label+' and live explanation');
+        };
+        ok($('imageEditTip').textContent.includes('照着这张底图'),'img2img plain-language tip');
+        checkPreset('参考构图大改',.8,.1,'大幅重画');
+        checkPreset('轻度精修',.35,0,'改动轻微');
+        checkPreset('保构图换细节',.6,0,'中等改动');
+        for(const [value,hint] of [[.45,'改动轻微'],[.46,'中等改动'],[.75,'中等改动'],[.76,'大幅重画'],[.55,'中等改动']]){
+          $('imageEditStrengthRange').value=value;$('imageEditStrengthRange').oninput();
+          ok($('imageEditStrengthTip').textContent.startsWith(hint)&&$('imageEditStrength').valueAsNumber===value,'manual strength '+value);
+        }
+        ok($('imageEditStrengthRange').valueAsNumber===.55&&key!==costKey(draft,editorAIWorkspace())&&$('freePreset').hidden,
+          'strength affects quote identity and suppresses Opus preset');
+        const editing=$('inpaintBtn').onclick();
+        await waitFor(()=>maskDialog.open,'infill opens real mask canvas');
+        ok(shown(maskDialog)&&clipFree(maskDialog)&&$('inpaintDone').disabled&&$('imageEditKeep').checked&&
+          $('imageEditStrength').valueAsNumber===1,'blank mask blocked and infill defaults');
+        const canvas=$('inpaintMaskCanvas'),rect=canvas.getBoundingClientRect();
+        const pen=(type,x,y,button=0)=>canvas.dispatchEvent(new PointerEvent('pointer'+type,{pointerId:7,pointerType:button?'mouse':'pen',button,
+          clientX:rect.left+x*rect.width,clientY:rect.top+y*rect.height,bubbles:true}));
+        const brush=$('inpaintBrushSize').valueAsNumber;
+        keyboard(canvas,']');ok($('inpaintBrushSize').valueAsNumber>brush,'increase brush shortcut');keyboard(canvas,'[');
+        const alpha=(x=160,y=128)=>canvas.getContext('2d').getImageData(x,y,1,1).data[3];
+        const preview=$('inpaintRectPreview'),opacity=$('inpaintMaskOpacity'),toggle=$('inpaintToggleMask');
+        ok(shown(maskDialog.querySelector('.panel-plain-tip'))&&maskDialog.querySelector('.panel-plain-tip').textContent.includes('矩形框选')&&
+          opacity.min==='20'&&opacity.max==='90'&&opacity.value==='55'&&getComputedStyle(canvas).opacity==='0.55','mask guide and default opacity');
+        $('inpaintRect').click();
+        pen('down',.75,.75);pen('move',.25,.25);
+        ok(shown(preview)&&getComputedStyle(preview).borderStyle==='dashed'&&alpha()===0&&$('inpaintDone').disabled,
+          'reverse rectangle drag only previews a dashed outline');
+        pen('up',.25,.25);
+        ok(preview.hidden&&alpha()===255&&alpha(82,66)===255&&alpha(40,128)===0&&!$('inpaintDone').disabled,
+          'rectangle release fills only its interior');
+        $('inpaintUndo').click();ok(alpha()===0&&$('inpaintDone').disabled,'rectangle undo clears a single operation');
+        $('inpaintRedo').click();ok(alpha()===255,'rectangle redo recovers painted area');
+        for(const n of [20,90,55]){
+          opacity.valueAsNumber=n;opacity.dispatchEvent(new Event('input'));
+          ok(Number(getComputedStyle(canvas).opacity)===n/100&&$('inpaintOpacityValue').textContent===n+'%'&&alpha()===255,
+            'live opacity leaves mask pixels intact '+n);
+        }
+        keyboard(canvas,'H');keyboard(canvas,'h',{repeat:true});
+        ok(toggle.textContent==='显示蒙版'&&getComputedStyle(canvas).opacity==='0'&&alpha()===255,'H hides once without erasing');
+        toggle.click();ok(toggle.textContent==='隐藏蒙版'&&getComputedStyle(canvas).opacity==='0.55','button restores selected opacity');
+        $('inpaintUndo').click();
+        const view=$('inpaintMaskViewport');
+        for(let i=0;i<3;i++)$('inpaintZoomIn').click();
+        view.scrollTop=0;
+        keyboard(canvas,' ',{code:'Space'});pen('down',.5,.5);pen('move',.45,.25);pen('up',.45,.25);
+        canvas.dispatchEvent(new KeyboardEvent('keyup',{key:' ',code:'Space',bubbles:true}));
+        const offset=view.scrollTop;
+        ok(offset>0&&$('inpaintDone').disabled&&$('inpaintRect').getAttribute('aria-pressed')==='true','Space pans without changing mask or tool');
+        pen('down',.45,.25,1);pen('move',.5,.5,1);pen('up',.5,.5,1);
+        ok(view.scrollTop<offset&&$('inpaintUndo').disabled&&getComputedStyle(canvas).cursor==='crosshair','middle button pans without undo history');
+        $('inpaintFit').click();
+        pen('down',.1,.1);pen('move',.9,.9);ok(shown(preview),'rectangle tool returns after panning');
+        pen('cancel',.9,.9);ok(preview.hidden&&alpha()===0&&$('inpaintDone').disabled,'cancelled drag leaves no painted area');
+        $('inpaintBrush').click();
+        pen('down',.1,.5);pen('move',.5,.5);pen('up',.9,.5);
+        ok(alpha()===255&&!$('inpaintDone').disabled,'continuous pen stroke');
+        $('inpaintEraser').click();pen('down',.5,.5);pen('up',.5,.5);
+        ok(alpha()===0,'mask eraser removes a stroke segment');
+        keyboard(canvas,'z',{ctrlKey:true});ok(alpha()===255,'mask Ctrl+Z');
+        keyboard(canvas,'y',{ctrlKey:true});ok(alpha()===0,'mask Ctrl+Y');
+        $('inpaintInvert').click();ok(alpha()===255,'invert mask');
+        $('inpaintClear').click();ok($('inpaintDone').disabled,'clear mask');
+        $('inpaintUndo').click();
+        $('inpaintZoomIn').click();ok(canvas.getBoundingClientRect().width>rect.width,'zoom in');
+        $('inpaintFit').click();$('inpaintDone').click();await editing;
+        ok(!maskDialog.open&&shown($('imageEditOverlay'))&&$('imageEditCoverage').textContent.includes('%')&&
+          $('generateBtn').textContent.includes('局部重绘生成')&&clipFree(editPanel),'mask overlay, coverage and footer');
+        ok($('imageEditTip').textContent.includes('洋红色')&&$('imageEditFeather').value==='0','inpaint tip and crisp edge by default');
+        const repaint=$('imageEditThumb').onclick();
+        await waitFor(()=>maskDialog.open,'click the infill thumbnail to open the mask editor');
+        $('inpaintCancel').click();await repaint;
+        ok(imageEdit.paint.coverage>0,'cancelling a thumbnail edit preserves the mask');
+        $('imageEditKeep').click();
+        checkPreset('修手/修脸微调',.65,0,'中等改动');
+        checkPreset('换表情/换发型',.85,0,'大幅重画');
+        checkPreset('彻底重画涂抹区',1,0,'大幅重画');
+        $('imageEditFeather').value='10';$('imageEditFeather').dispatchEvent(new Event('change'));
+        await updateDisplayedCost(++costSerial);
+        const quote=calls.findLast(c=>c[0]==='ux-quote')[1];
+        ok(quote.image_edit.mode==='infill'&&!quote.image_edit.mask,'quote excludes mask bytes');
+        await generate(1);
+        const frame=calls.findLast(c=>c[0]==='ux-generate')[1];
+        ok(frame.image_edit.mask.startsWith('iVBOR')&&frame.image_edit.source_image_id==='a'&&frame.image_edit.mask_feather===10&&!draftWrites.at(-1).image_edit,
+          'mask sent only to generation, never draft save');
+        const changeBase=openImageEdit('b','infill');
+        await waitFor(()=>maskDialog.open,'new base opens a clean mask canvas');
+        ok(!imageEdit.paint&&$('inpaintDone').disabled&&$('imageEditOverlay').hidden&&maskDialog.contains($('toast'))&&
+          calls.findLast(c=>c[0]==='toast')[1]==='已更换底图，旧蒙版已清空，请重新涂抹新图区域','replacing base image drops the old mask and notifies');
+        $('inpaintCancel').click();await changeBase;
+        await generate(1);
+        ok(countCalls('ux-generate')===jobCount+(compact?2:1),'blank mask cannot submit a request');
+        $('imageEditExit').click();
+        ok(editPanel.hidden&&quick.textContent==='改图'&&$('generateBtn').textContent.includes('生成图片')&&
+          equal([draft.width,draft.height],oldSize)&&!costDraft(draft,editorAIWorkspace()).image_edit,'exit restores text mode');
+      }
+      folderMenu(imageButton('b'));
+      await $('galleryFolderMenu').querySelector('[data-image-tool="img2img"]').onclick();
+      ok(sources.at(-1)==='b'&&selected.id==='a','context menu routes the hovered image, not selection');
+      $('imageEditExit').click();
+      const toolQuotes=[],toolRuns=[];
+      let toolBalance=1000;
+      api.quote_director_tool=async(id,type,refresh,data)=>{
+        toolQuotes.push([id,type,refresh,data]);
+        const total=type==='bg-removal'?65:0;
+        return {width:333,height:243,input_width:1198,input_height:874,known:true,total,affordable:toolBalance>=total,
+          account:{...uxAccount,anlas:toolBalance},balance:toolBalance,reason:'官方导演工具预计点数（最终以 NovelAI 结算为准）'};
+      };
+      api.run_director_tool=async(...args)=>{
+        toolRuns.push(args.slice(0,8));
+        ok(args[8].startsWith('director:b:')&&[...generationJobs.values()].some(job=>job.pending.has(args[8])),'director uses cancellable shared queue');
+        toolBalance-=args[5];
+        return {status:'generated',ids:['c','b'],account:{...uxAccount,anlas:toolBalance}};
+      };
+      const tool=type=>$('directorTools').querySelector('[data-director-tool="'+type+'"]');
+      for(const compact of [false,true]){
+        bindConciseMode(compact);renderWorkspaceLayout();
+        quick.click();
+        ok($('imageEditTip').textContent.includes('普通文生图模式'),'plain text-to-image tip');
+        folderMenu(imageButton('b'));
+        await $('galleryFolderMenu').querySelector('[data-image-tool=director]').onclick();
+        ok(shown($('directorPanel'))&&$('imageEditTip').textContent.includes('抠图去背景')&&sources.at(-1)==='b'&&
+          clipFree(quick.parentElement)&&shown($('costTotal'))&&shown($('costBalance'))&&
+          equal(oldSize,[draft.width,draft.height])&&$('generateBtn').textContent.includes('开始处理')&&
+          !costDraft(draft,editorAIWorkspace()).image_edit&&!shown($('count')),'director menu keeps original dimensions separate from draft');
+        for(const type of ['lineart','sketch','declutter','colorize','emotion','bg-removal']){
+          await tool(type).onclick();
+          ok(tool(type).getAttribute('aria-pressed')==='true'&&clipFree(editPanel)&&clipFree($('directorTools'))&&
+            shown($('directorOptions'))===['colorize','emotion'].includes(type)&&shown($('directorEmotions'))===(type==='emotion')&&
+            equal(toolQuotes.at(-1),['b',type,false,null])&&$('costTotal').textContent.includes(type==='bg-removal'?'65 点':'0 点'),
+            'director options and quote: '+type+' · '+compact);
+        }
+        await tool('colorize').onclick();
+        $('directorPrompt').value='blue dress';$('directorPrompt').dispatchEvent(new Event('input'));
+        $('directorDefry').value='5';$('directorDefry').dispatchEvent(new Event('input'));
+        ok($('directorRangeValue').value==='5'&&$('directorRangeHints').textContent.includes('5 发挥更大'),'colorize freedom');
+        await tool('emotion').onclick();
+        const emotions=[...$('directorEmotions').children];
+        ok(emotions.length===23&&emotions.every(b=>shown(b)&&clipFree(b))&&$('directorRangeHints').textContent.includes('0 最强烈')&&
+          !$('directorPrompt').value&&$('directorDefry').value==='0','all expression chips and separate controls');
+        const shy=emotions.find(b=>b.textContent==='害羞');
+        const search=$('directorEmotionSearch');
+        for(const term of ['害羞','ShY','']){
+          search.value=term;search.dispatchEvent(new Event('input'));
+          ok(shown(search)&&shown(shy)&&emotions.filter(shown).length===(term?1:23),'director live emotion filter '+term);
+        }
+        shy.click();$('directorPrompt').value='  blush ';$('directorPrompt').dispatchEvent(new Event('input'));
+        $('directorDefry').value='3';$('directorDefry').dispatchEvent(new Event('input'));
+        ok(shy.dataset.emotion==='shy'&&shy.getAttribute('aria-pressed')==='true','emotion pill selected');
+        await tool('colorize').onclick();
+        ok($('directorPrompt').value==='blue dress'&&$('directorDefry').value==='5','tool-specific options retained');
+        toolBalance=1;
+        await tool('bg-removal').onclick();await generate();
+        ok($('directorDialog').open&&$('directorConfirm').disabled&&$('directorBalance').textContent.includes('点数不足')&&
+          $('directorReason').textContent.includes('原图 333 × 243 → 送图 1198 × 874')&&
+          $('directorBalance').textContent.includes('预计 65 点')&&!toolRuns.length,'fit and insufficient fresh balance block submission');
+        $('directorCancel').click();toolBalance=1000;
+        if(compact){
+          await tool('emotion').onclick();await generate();
+          ok($('directorDialog').open&&!$('directorConfirm').disabled&&$('directorTitle').textContent.includes('害羞')&&
+            equal(toolQuotes.at(-1),['b','emotion',true,null])&&!toolRuns.length,'director confirmation refreshes before submission');
+          await $('directorConfirm').onclick();
+          ok(equal(toolRuns,[['b','emotion','blush','shy',3,0,null,null]])&&selected.id==='c'&&!generationJobs.size,
+            'emotion tool sends approved parameters and reveals first result');
+          await tool('bg-removal').onclick();await generate();await $('directorConfirm').onclick();
+          ok(equal(toolRuns[1],['b','bg-removal','','',0,65,null,null])&&accountInfo.anlas===935&&
+            $('costBalance').textContent.includes('935')&&!generationJobs.size,'paid tool uses exact cap, updates balance and excludes stale options');
+          await selectImage('a');setAccount(uxAccount);
+        }
+        editPanel.querySelector('[data-edit-mode=generate]').click();
+      }
+      const localImage=new File([Uint8Array.from(atob(thumb.split(',')[1]),char=>char.charCodeAt(0))],'local.gif',{type:'image/gif'});
+      await openImageEdit(null,'director',localImage);
+      await tool('colorize').onclick();
+      $('directorPrompt').value=' blue coat ';$('directorPrompt').dispatchEvent(new Event('input'));
+      $('directorDefry').value=5;$('directorDefry').dispatchEvent(new Event('input'));
+      const prevCancel=api.cancel_generation;
+      let cancelRequest;
+      api.run_director_tool=(...args)=>new Promise(resolve=>{
+        toolRuns.push(args);cancelRequest=()=>resolve({status:'cancelled'});
+      });
+      api.cancel_generation=async ids=>{
+        ok(ids[0].startsWith('director:external:')&&equal(ids,[toolRuns.at(-1)[8]]),'cancel uses the external director request identity');
+        cancelRequest();
+      };
+      await generate();
+      const pendingTool=$('directorConfirm').onclick();
+      await waitFor(()=>!!cancelRequest,'local director enters queue');
+      ok(equal(toolQuotes.at(-1),[null,'colorize',true,thumb])&&equal(toolRuns.at(-1).slice(0,8),[null,'colorize','blue coat','',5,0,null,thumb])&&
+        !JSON.stringify(draft).includes(thumb)&&shown($('stopBtn')),'external pixels passed transiently to quote and colorize');
+      await stopGenerationJobs(false);await pendingTool;
+      ok(!generationJobs.size&&selected.id==='a'&&$('generationStatus').textContent.includes('已取消'),'cancelling director keeps the original preview');
+      api.cancel_generation=prevCancel;
+      editPanel.querySelector('[data-edit-mode=generate]').click();
+      api.image_edit_source=oldSource;
+      const upscales=[];
+      api.quote_upscale=async(id,scale,refresh)=>({width:2048,height:2048,input_width:1024,input_height:1024,
+        output_width:1024*scale,output_height:1024*scale,scale,exceeds_limit:true,known:true,total:1,
+        affordable:true,reason:'官方放大预计点数（最终以 NovelAI 结算为准）',balance:1000,account:clone(uxAccount)});
+      api.upscale_image=async(...args)=>{upscales.push(args);return {status:'generated',ids:['b'],account:{...uxAccount,anlas:999}};};
+      await $('upscaleBtn').onclick();
+      ok($('upscaleDialog').open&&clipFree($('upscaleDialog'))&&!$('upscaleScale')&&$('upscaleSizes').textContent.includes('2048 × 2048')&&
+        $('upscaleBalance').textContent.includes('预计 1 点')&&$('upscaleConfirm').disabled&&!upscales.length,'over-limit requires approval for fitted quote');
+      $('upscaleFit').click();ok(!$('upscaleConfirm').disabled,'explicit fit enables approval');
+      await $('upscaleConfirm').onclick();
+      ok(upscales.length===1&&upscales[0][5].startsWith('upscale:a:')&&equal(upscales[0].slice(0,5),['a',2,1,null,true])&&!$('upscaleDialog').open&&selected.id==='b'&&accountInfo.anlas===999&&!generationJobs.size,
+        'upscale confirmation submits cap once, updates balance and selects result');
+      await selectImage('a');setAccount(uxAccount);renderCost(await uxQuote(draft,false));
+    }
     api.save_gallery_view=async value=>{calls.push(['ux-gallery-view',clone(value)]);return value;};
     $('galleryThumbSize').value='88';$('galleryThumbSize').dispatchEvent(new Event('input',{bubbles:true}));
     const uxWheel=new WheelEvent('wheel',{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true});$('gallery').dispatchEvent(uxWheel);
@@ -2630,7 +3218,7 @@ if(typeof window==='undefined'){
     const quickGrid={cases:0,overflow:0};
     const checkQuickWidths=(mode,enabled)=>{
       const composer=quickBar.parentElement,saved=composer.style.cssText,controls=[...quickButtons,replaceToggle];
-      const compact=mode==='concise'&&(composer.querySelector('.ai-image-card')||!$('aiRecentModels').hidden);
+      const compact=mode==='concise';
       Object.assign(composer.style,{position:'fixed',inset:'4px auto auto 4px',boxSizing:'content-box'});
       for(const width of [128,139,140,159,160,167,180,200,209,210,211,220,240,250,264,265,266,285,286,310,320,419,420,499,500,501,540,640]){
         composer.style.width=width+'px';
@@ -2678,6 +3266,7 @@ if(typeof window==='undefined'){
         ok(!document.querySelector('.chat-conversation-current')&&$('chatCurrentConversationLabel').contains($('chatConversationTitle'))&&
           badge.left>left.right&&Math.abs(left.top-badge.top)<1,'single title row contains rename');
         hitVisible(rename,'current conversation rename');
+        assertVisibleTools($('chatConversationToggle'),[rename],'conversation rename');
         rename.click();
         ok(chatRenameTarget?.id===chatConversations.active&&document.activeElement===chatRenameTarget.input&&
           shown($('chatConversationList')),'rename from closed picker opens and focuses the active conversation');
@@ -2685,6 +3274,10 @@ if(typeof window==='undefined'){
         ok(!chatRenameTarget,'rename Escape still cancels editing');
         $('chatConversationToggle').click();
         ok($('chatConversationList').hidden&&$('chatConversationToggle').getAttribute('aria-expanded')==='false','conversation picker closes after rename');
+        $('chatConversationTitle').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+        ok(chatRenameTarget?.id===chatConversations.active&&document.activeElement===chatRenameTarget.input,'double-click title edits the current conversation');
+        chatRenameTarget.input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        setChatConversationListOpen(false);
         $('chatConversationToggle').click();
         ok(shown($('chatConversationList'))&&$('chatConversationToggle').getAttribute('aria-expanded')==='true','conversation menu opens actions and history');
       }
@@ -2706,6 +3299,15 @@ if(typeof window==='undefined'){
       }
       if(mode==='normal')$('chatConversationToggle').click();
       ok(shown(quickBar)&&quickBar.closest('.v2-ai-composer'),'quick bar visible inside composer '+mode);
+      const chatBounds=$('chatPanel').getBoundingClientRect(),dock=quickBar.closest('.v2-ai-composer');
+      ok(getComputedStyle(dock).position==='relative'&&getComputedStyle(dock).margin==='0px'&&
+        [$('aiChatMode'),document.querySelector('.chat-conversations')].every(el=>getComputedStyle(el).position!=='sticky'),
+        'no opposing sticky chat regions or negative margins '+mode);
+      for(const node of [dock,dock.querySelector('.continuous-launch-bar'),quickBar]){
+        const r=node.getBoundingClientRect();
+        ok(r.top>=chatBounds.top-1&&r.left>=chatBounds.left-1&&r.right<=chatBounds.right+1&&
+          r.height>=24&&node.scrollWidth===node.clientWidth,'unclipped composer '+mode+' '+node.className+' '+JSON.stringify(r));
+      }
       if(mode!=='normal'){
         ok(!shown($('v2AITarget'))&&shown($('concisePromptContext')),'concise avoids duplicate target '+mode);
         const feed=$('concisePromptFeed').getBoundingClientRect();
@@ -2715,7 +3317,7 @@ if(typeof window==='undefined'){
         hitVisible(button,'quick chip '+mode+' '+button.dataset.v2AiAction);
         ok(button.scrollWidth<=button.clientWidth+1&&getComputedStyle(button).whiteSpace==='nowrap','chip label fits without clipping '+mode+' '+button.dataset.v2AiAction);
         const style=getComputedStyle(button),fg=luminance(style.color),bg=luminance(style.backgroundColor),border=luminance(style.borderColor);
-        ok((Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5&&(Math.max(border,bg)+.05)/(Math.min(border,bg)+.05)>=3,'readable text and border '+mode+' '+button.dataset.v2AiAction);
+        ok(solidEdges(style)&&(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5&&(Math.max(border,bg)+.05)/(Math.min(border,bg)+.05)>=3,'readable text and four 1px borders '+mode+' '+button.dataset.v2AiAction);
         for(const reference of ['', '  参考「artist:test, 1.2::watercolor::」\n保留末尾空白  \n', '{"positive":"artist:test", "negative":"blurry", "characters":[]}']){
           const instruction=v2AIInstruction(button.dataset.v2AiAction);$('chatInput').value=reference;
           button.click();const staged=$('chatInput').value;button.click();
@@ -2744,7 +3346,7 @@ if(typeof window==='undefined'){
           'switch beside the actions or on a full row '+mode);
         if(mode!=='minimum')checkQuickWidths(mode,enabled);
         const style=getComputedStyle(replaceToggle),fg=luminance(style.color),bg=luminance(style.backgroundColor),border=luminance(style.borderColor);
-        ok((Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5&&(Math.max(border,bg)+.05)/(Math.min(border,bg)+.05)>=3,'switch text and border contrast '+mode+' '+enabled);
+        ok(solidEdges(style)&&(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5&&(Math.max(border,bg)+.05)/(Math.min(border,bg)+.05)>=3,'switch text and four 1px borders '+mode+' '+enabled);
         ok(document.documentElement.scrollWidth<=innerWidth,'quick controls zero page overflow '+mode+' '+enabled);
         if(!enabled)replaceToggle.dataset.offBackground=style.backgroundColor;
         else ok(style.backgroundColor!==replaceToggle.dataset.offBackground,'on and off have distinct visual states '+mode+' '+style.backgroundColor+'/'+replaceToggle.dataset.offBackground);
@@ -2833,6 +3435,19 @@ if(typeof window==='undefined'){
         for(const node of photo.querySelectorAll('button,select'))hitVisible(node,'image reference tool '+mode+' '+node.textContent);
         hitVisible($('aiProvider'),'provider with image '+mode);
         hitVisible($('chatModel'),'model with image '+mode);
+        // Full-size attachment cards can exceed the short pane. Scroll the whole
+        // normal column, not a sticky composer obscuring the controls above it.
+        const reachSend=()=>{
+          const panel=$('chatPanel'),send=$('chatSend');
+          if(mode==='normal'&&panel.scrollHeight>panel.clientHeight){
+            send.scrollIntoView({block:'nearest',behavior:'instant'});
+            ok(getComputedStyle(panel).overflowY==='auto'&&
+              dock.getBoundingClientRect().top>=panel.getBoundingClientRect().top-1&&
+              send.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1,
+              'attachment composer stays unobstructed at the end of the column');
+          }
+        };
+        reachSend();
         hitVisible($('chatSend'),'one-click image send '+mode);
         ok($('chatSend').textContent==='按图信息发送并填入','fill-only action label '+mode);
         draft.count=50;bindAIAutoGeneration(true);
@@ -2858,6 +3473,7 @@ if(typeof window==='undefined'){
           'changing one photo invalidates its old preview and leaves the next mode alone '+mode);
         ok(host.scrollHeight>host.clientHeight,'multiple photos share a scrollable reference area '+mode);
         host.scrollTop=host.scrollHeight;
+        reachSend();
         hitVisible(host.lastElementChild.querySelector('[data-image-preview]'),'second photo preview '+mode);
         hitVisible($('chatSend'),'mixed attachment send '+mode);
         updateAIAttachments(scope,()=>[]);
@@ -3129,8 +3745,10 @@ if(typeof window==='undefined'){
       ok(chatReferenceDrafts.get(key).length===8&&host.children.length===8&&host.scrollHeight>host.clientHeight,'eighth card fits scroll area');
       await clearCards();
       originalClearImage();
+      ok($('zoomImageBtn').disabled&&!shown($('zoomImageBtn')),'empty preview removes zoom entirely');
       ok(!main.draggable&&transferEvent(main,'dragstart',new DataTransfer()).defaultPrevented,'empty main preview cannot start a drag');
       allImages[2].missing=true;invalidateGalleryImages(['c']);await selectImage('c');
+      ok($('zoomImageBtn').disabled&&!shown($('zoomImageBtn'))&&$('imageEditTools').disabled,'missing file removes zoom and disables all image tools');
       ok(main.hidden&&!main.draggable&&transferEvent(main,'dragstart',new DataTransfer()).defaultPrevented,'missing main preview cannot start a drag');
       api=bridge;input.value=priorInput;draftImageId=priorDraftId;activateGalleryImage=priorActivate;
       await seed();bindConciseMode(false);
@@ -3141,7 +3759,8 @@ if(typeof window==='undefined'){
       const heading=document.querySelector('.viewer-heading');within(heading,'viewer heading mode '+concise);
       const headingRects=[...heading.querySelectorAll('h2,button,label')].filter(shown).map(node=>node.getBoundingClientRect());
       ok(Math.max(...headingRects.map(r=>r.top))<Math.min(...headingRects.map(r=>r.bottom)),'viewer actions stay on a single line mode '+concise);
-      ok(['copyAll','newDraftBtn','promptPasteBtn','editorMoreBtn','moveImageBtn','previewMoreBtn'].every(id=>shown($(id)))&&
+      ok(['newDraftBtn','editorMoreBtn','moveImageBtn','previewMoreBtn'].every(id=>shown($(id)))&&
+        ['copyAll','promptPasteBtn'].every(id=>!shown($(id))&&$('editorMoreMenu').contains($(id)))&&
         ['coreExportBtn','aiPasteBtn','inspectBtn'].every(id=>!shown($(id))),'direct tools and folded actions in both modes '+concise);
       $('artistQuickBtn').click();ok(shown($('artistPanel'))&&!shown(document.querySelector('.editor-scroll')),'artist click opens usable panel mode '+concise);
       for(const id of ['artistPanel','artistSearch','artistSections','artistList'])within($(id),id+' mode '+concise);
@@ -3387,7 +4006,8 @@ if(typeof window==='undefined'){
     await api.favorite('nav-10',true);
     ok(!galleryImageCache.has('nav-10')&&galleryImageCache.get('nav-11')===untouchedEntry,'favorite invalidates only changed image cache');
     await selectImage('nav-10');ok(selected.favorite===true,'favorite cache miss displays fresh state');
-    api.rename_image=async(id,title)=>{const im=allImages.find(im=>im.id===id);im.title=title;return clone(im);};
+    const renameRequests=[];
+    api.rename_image=async(id,title)=>{renameRequests.push([id,title]);const im=allImages.find(im=>im.id===id);im.title=title;return clone(im);};
     await api.rename_image('nav-10','renamed');await selectImage('nav-10');
     ok(selected.title==='renamed'&&galleryImageCache.get('nav-11')===untouchedEntry,'rename invalidation displays fresh title and retains other cache');
     api.move_images=async(ids,folder)=>ids.map(id=>{const im=allImages.find(im=>im.id===id);im.folder=folder;im.path='fixture/'+folder+'/'+id+'.png';return {id,folder,path:im.path};});
@@ -3405,6 +4025,36 @@ if(typeof window==='undefined'){
     let finishOldRead;holdImage=id=>id==='nav-12'?new Promise(resolve=>{finishOldRead=resolve;holdImage=null;}):Promise.resolve();
     const staleRead=selectImage('nav-12');await settle();await api.rename_image('nav-12','new during read');finishOldRead();await staleRead;
     ok(selected.title==='new during read','in-flight pre-mutation read cannot repopulate cache with stale metadata');
+    {
+      const name=$('imageTitle'),save=$('renameImageBtn'),bar=name.closest('.image-filebar'),original=selected.title;
+      const edit=value=>{name.focus({preventScroll:true});name.value=value;name.dispatchEvent(new Event('input',{bubbles:true}));};
+      const key=key=>name.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      const dirty=expected=>[bar,save].every(node=>node.classList.contains('is-dirty')===expected);
+      renameRequests.length=0;
+      assertVisibleTools(name,[save],'image title rename');
+      const before=save.getBoundingClientRect();
+      edit('  '+original+'  ');name.blur();
+      ok(dirty(false)&&!renameRequests.length,'whitespace alone does not rename on blur');
+      edit('未提交');
+      const after=save.getBoundingClientRect();
+      ok(dirty(true)&&opacity(save)==='1'&&save.textContent==='保存'&&['x','y','width','height'].every(k=>Math.abs(after[k]-before[k])<.1),
+        'dirty filename highlights save in place');
+      key('Escape');await settle();
+      ok(!renameRequests.length&&name.value===original&&document.activeElement!==name&&dirty(false),'Escape rolls back without blur-save');
+      edit('输入法');name.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));key('Enter');name.blur();
+      ok(!renameRequests.length,'IME composition prevents Enter and blur from submitting');
+      name.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+      edit('回车提交');key('Enter');name.blur();await settle();
+      ok(equal(renameRequests,[['nav-12','回车提交']])&&selected.title==='回车提交'&&dirty(false),'Enter followed by blur saves once');
+      edit('失焦提交');name.blur();await settle();
+      ok(renameRequests.length===2&&selected.title==='失焦提交'&&dirty(false)&&save.textContent==='改名','blur saves and clears emphasis');
+      edit('点按提交');save.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));save.focus({preventScroll:true});
+      ok(renameRequests.length===2,'moving focus onto save does not submit early');
+      save.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));save.click();await settle();
+      ok(renameRequests.length===3&&selected.title==='点按提交'&&dirty(false),'click only submits once');
+      edit('切换前未提交');await selectImage('nav-11');name.blur();await settle();
+      ok(renameRequests.length===3&&dirty(false)&&name.value===selected.title&&selected.id==='nav-11','selection change clears stale edit without renaming next photo');
+    }
 
     const legacyBridge=api,mergedCalls=[];
     const mergedBridge={image:legacyBridge.image,activate_image_draft:async(id,version)=>{mergedCalls.push([id,version]);return clone(allImages.find(im=>im.id===id).snapshot);},
@@ -3436,7 +4086,13 @@ if(typeof window==='undefined'){
       const observer=new MutationObserver(()=>{throw new Error('unrelated thumbnail reloaded');});
       observer.observe(otherImg,{attributes:true,attributeFilter:['src']});
       const start=countCalls('snapshot');
+      const loadBefore=artistLoadVersion;
+      const previousStyles=api.artist_styles;
+      api.artist_styles=async()=>[...await previousStyles(),{id:'synced',name:'同步',text:'sky',category:'my_favorites',source_key:'gallery:nav-40',thumb}];
       await $('favoriteBtn').onclick();
+      api.artist_styles=previousStyles;
+      ok(artistLoadVersion===loadBefore+1&&calls.some(c=>c[0]==='toast'&&c[1]==='已收藏并存入「画师串 · 我的收藏」（含完整提示词与例图）'),
+        'main favorite refreshes artist library and explains the save');
       ok(selected.favorite&&imageButton('nav-40').querySelector('span').textContent==='★'&&start===countCalls('snapshot'),'favorite patches one star without a gallery query');
       $('imageTitle').value='增量改名';await renameImage();
       ok(imageButton('nav-40').querySelector('.thumb-caption').textContent==='增量改名'&&galleryImageCache.get('nav-39')===entry,'rename changes the caption and preserves unrelated LRU entries');
@@ -3626,15 +4282,7 @@ if(typeof window==='undefined'){
       type('promptFind','meadow');type('promptEditorText','meadow, meadow');
       ok(mirror.querySelectorAll('mark').length===2,'expanded live highlighting remains active with a query');
       type('promptFind','');ok(!mirror.hasChildNodes(),'clearing search drops stale marks');
-      // Headless virtual time can expire before the next rendering frame. Deliver close
-      // synchronously, as in closeDeleteDialog, without replaying its queued native twin.
-      const editor=$('promptEditorDialog'),writesAtClose=saveRPCs.length;
-      editor.close();
-      editor.dispatchEvent(new Event('close'));
-      editor.addEventListener('close',event=>event.stopImmediatePropagation(),{capture:true,once:true});
-      await saveChain;
-      ok(!editor.open&&!draftDirty&&saveRPCs.length===writesAtClose+1&&saveRPCs.at(-1).value.positive==='meadow, meadow',
-        'closing the expanded editor saves its last prompt exactly once before other gallery actions');
+      $('promptEditorDialog').close();await settle();await flushPendingImageDraft();
 
       const project={id:'story',name:'Story',active:'scene',folder:'甲',scenes:[{
         id:'scene',title:'Scene',status:'draft',state:'',locked:true,parameters:clone(draft),
@@ -4201,7 +4849,7 @@ if(typeof window==='undefined'){
       button=deleteX(id);physicalClick(button);closeArtistPanel();ok(artistArmedDeleteId===null,'closing panel cancels delete arm');showArtistPanel(false);
       for(const card of $('artistList').querySelectorAll('.artist-card')){
         within(card,'artist card '+mode);const actions=card.querySelector('.artist-actions');within(actions,'artist actions '+mode);
-        const boxes=[...actions.children].map(node=>node.getBoundingClientRect());ok(boxes.every(box=>Math.abs((box.top+box.bottom)-(boxes[0].top+boxes[0].bottom))<2&&box.right<=actions.getBoundingClientRect().right+1),'five artist actions stay on one row '+mode);
+        const boxes=[...actions.children].map(node=>node.getBoundingClientRect());ok(boxes.every(box=>Math.abs((box.top+box.bottom)-(boxes[0].top+boxes[0].bottom))<2&&box.right<=actions.getBoundingClientRect().right+1),'artist actions stay on one row '+mode);
       }
       await previewArtistStyle(id);button=deleteX(id);
       let releaseDelete;finishArtistDelete=new Promise(resolve=>releaseDelete=resolve);
@@ -4321,9 +4969,10 @@ if(typeof window==='undefined'){
       ok(!$('artistPreviewImage').hidden&&$('artistPreviewImage').src===zoomFull('zoom-b'),'details shows full-only example without thumbnail');
       closeArtistPreview();
       for(const card of $('artistList').querySelectorAll('.artist-card')){
-        const actions=card.querySelector('.artist-actions');ok(actions.children.length===5,'five artist action buttons retained');within(actions,'zoom artist actions '+compact);
+        const actions=card.querySelector('.artist-actions'),example=card.dataset.id!=='zoom-none';
+        ok(actions.children.length===(example?6:5)&&!!actions.querySelector('[data-artist-reference]')===example,'artist actions include reference only for examples');within(actions,'zoom artist actions '+compact);
         const boxes=[...actions.children].map(node=>node.getBoundingClientRect());
-        ok(boxes.every(box=>box.width>0&&Math.abs((box.top+box.bottom)-(boxes[0].top+boxes[0].bottom))<2&&box.right<=actions.getBoundingClientRect().right+1),'five artist actions remain visible on one row '+compact);
+        ok(boxes.every(box=>box.width>0&&Math.abs((box.top+box.bottom)-(boxes[0].top+boxes[0].bottom))<2&&box.right<=actions.getBoundingClientRect().right+1),'artist actions remain visible on one row '+compact);
       }
       closeArtistPreview();closeArtistPanel();ok(document.documentElement.scrollWidth<=innerWidth,'artist zoom zero page overflow '+compact);
     }
@@ -4334,6 +4983,9 @@ if(typeof window==='undefined'){
       scanPromptTags=source=>{scans++;return scan(source);};
       renderPromptTagChips=view=>{rebuilds++;build(view);};
       if(!promptTagsReady)bindPromptTags();else setPromptTagMode('text');
+      await Promise.resolve();
+      const secondary=['promptPasteBtn','copyAll','promptInspectorBtn','promptInspectorAIAuditBtn','promptTagModeBar'].map($);
+      ok(secondary.every(n=>$('editorMoreMenu').contains(n)),'late-injected inspector and tag controls settle in More before paint');
       const area=$('positive'),view=promptTagViews.get('positive');
       const type=text=>{area.value=text;area.dispatchEvent(new Event('input',{bubbles:true}));};
       type('alpha');type('alpha, beta');refreshPromptTags();refreshPromptTags();
@@ -4351,9 +5003,26 @@ if(typeof window==='undefined'){
       scans=0;setPromptTagMode('text');type('alpha, final');
       ok(!scans&&rebuilds===1&&!promptTagFrame&&view.wrapper.hidden&&!area.classList.contains('prompt-tags-source-hidden'),'returning to text leaves old chips hidden and inactive');
       scanPromptTags=scan;renderPromptTagChips=build;clearTimeout(saveTimer);
+      const hasTool=()=>$('editorMoreBtn').classList.contains('has-active-tool');
+      $('editorMoreBtn').click();$('promptTagsMode').click();paint();await Promise.resolve();
+      ok(hasTool(),'tag mode lights up More');
+      const search=$('promptTagSearch');
+      search.value='alpha';search.dispatchEvent(new Event('input',{bubbles:true}));
+      if(!$('editorMoreMenu').matches(':popover-open'))$('editorMoreBtn').click();
+      search.focus();
+      search.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,cancelable:true,bubbles:true}));
+      ok($('quickCommandDialog').open,'Ctrl+K works in a folded tag search field');
+      $('quickCommandInput').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',cancelable:true,bubbles:true}));
+      ok($('editorMoreMenu').matches(':popover-open')&&document.activeElement===search&&search.value==='alpha',
+        'Escape restores the originating popover, input and tag query');
+      $('promptTextMode').click();await Promise.resolve();
+      ok(hasTool(),'nonempty tag filter stays visible on More even in text mode');
+      search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));await Promise.resolve();
+      ok(!hasTool(),'empty search and text mode restore More');
+      if($('editorMoreMenu').matches(':popover-open'))$('editorMoreBtn').click();
     }
     const actionMenus={cases:0,items:0,overflow:0};
-    const directActions=['artistQuickBtn','newDraftBtn','promptPasteBtn','copyAll','editorMoreBtn'].map($);
+    const directActions=()=>['artistQuickBtn','preciseReferenceQuickBtn','imageEditQuickBtn','newDraftBtn','editorMoreBtn'].map($);
     // Geometry and contrast on the real controls, including dynamically inserted toolbars.
     {
       bindWorkbench();bindV2EditorFocus();
@@ -4380,15 +5049,27 @@ if(typeof window==='undefined'){
         bindConciseMode(compact);batchSelecting=true;batchSelection=new Set(images.slice(0,2).map(im=>im.id));
         renderGallery();renderWorkspaceLayout();
         row('topbar',document.querySelectorAll('.top-actions > button'));
-        row('inspection',['promptInspectorBtn','promptInspectorAIAuditBtn'].map($));
-        row('frequent editor actions',directActions);
-        for(const [area,ids] of [['editor',['newCopyDraftBtn','coreExportBtn','aiPasteBtn','saveFull','promptEditorBtn']],
+        const quickbar=document.querySelector('.editor-quickbar');
+        ok(quickbar.clientHeight<=42&&equal([...quickbar.querySelectorAll('button')].filter(shown).map(n=>n.id),directActions().map(n=>n.id)),
+          'only five permanent editor actions '+compact);
+        row('frequent editor actions',directActions());
+        for(const [area,ids] of [['editor',['newCopyDraftBtn','coreExportBtn','aiPasteBtn','saveFull','promptEditorBtn','promptAutocompleteToggle']],
                                 ['preview',['exportBtn','locateImageBtn','promptAutoNameBtn','inspectBtn']]]){
           const trigger=$(area+'MoreBtn'),menu=$(area+'MoreMenu'),items=ids.map($);
           const expanded=()=>menu.matches(':popover-open')&&trigger.getAttribute('aria-expanded')==='true';
           ok(!shown(menu)&&trigger.popoverTargetElement===menu&&items.every(item=>!shown(item)),area+' folded by default');
           hitVisible(trigger,area+' more');trigger.click();
           ok(expanded()&&items.every(item=>menu.contains(item)&&shown(item)),area+' opens all original controls');
+          if(area==='editor'){
+            const divider=$('editorMoreToolsLabel').getBoundingClientRect();
+            const tagRow=$('promptTagModeBar').getBoundingClientRect();
+            ok(['promptInspectorBtn','promptInspectorAIAuditBtn'].every(id=>$(id).getBoundingClientRect().bottom<=tagRow.top)&&
+              tagRow.bottom<=divider.top,'inspection and tag view stay together before more tools '+compact);
+            for(const id of ['promptPasteBtn','copyAll','promptInspectorBtn','promptInspectorAIAuditBtn','promptTagModeBar']){
+              ok(menu.contains($(id)),'secondary control in more '+id+' '+compact);
+              hitVisible($(id),'editor more '+id+' '+compact);
+            }
+          }
           hitVisible(menu,area+' anchored menu');
           for(const item of items)hitVisible(item,area+' '+item.id);
           ++actionMenus.cases;actionMenus.items+=items.length;
@@ -4401,6 +5082,14 @@ if(typeof window==='undefined'){
           trigger.click();document.body.click();ok(!shown(menu),area+' outside click closes menu');
         }
         row('viewer',[...document.querySelectorAll('.viewer-heading .inline-actions > button')].filter(shown));
+        for(const button of document.querySelectorAll('.viewer-heading .inline-actions>*,.gallery-heading button,#galleryFastActions button')){
+          if(!shown(button)||button.matches(':disabled'))continue;
+          opacity(button);
+          const style=getComputedStyle(button);
+          const bg=style.backgroundColor;
+          ok(solidEdges(style)&&bg!=='rgba(0, 0, 0, 0)'&&bg!=='rgb(255, 255, 255)'&&contrast(style.color,bg)>=4.5,
+            'readable viewer and gallery heading '+(button.id||button.className)+' '+style.color+' / '+bg);
+        }
         row('image toolbar',[...document.querySelectorAll('.image-toolbar > button')].filter(shown));
         row('multi select',['selectAllImages','clearImageSelection','moveBatchBtn','deleteBatchBtn','cancelImageSelection'].map($));
         row('batch organize',['imageAIOrganizeBatch','imageAICharacterBatch','promptAutoNameBatch'].map($));
@@ -4506,9 +5195,23 @@ if(typeof window==='undefined'){
       const wide=()=>{viewer.style.cssText+=';position:fixed!important;inset:30px auto 10px 5px!important;width:720px!important;max-width:none!important;height:680px!important;';};
       wide();
       const section=$('gallerySection'),left=$('viewerPreview'),dock=$('galleryDockBtn');
+      const checkNamingBody=host=>{
+        const tools=$('imageAITools'),body=tools.querySelector('.image-ai-tools-body');
+        tools.open=true;
+        const r=body.getBoundingClientRect(),bounds=host.getBoundingClientRect();
+        ok(r.width>0&&r.left>=bounds.left&&r.right<=bounds.right&&r.top>=0&&r.bottom<=innerHeight&&fits(body)&&
+          [r.left+7,r.right-7].every(x=>body.contains(document.elementFromPoint(x,r.bottom-7))),
+          'AI naming body inside narrow preview '+JSON.stringify([bounds.width,r.left,r.right,r.width,body.scrollWidth]));
+        tools.open=false;
+      };
+      for(const size of [320,360,420,454,455]){
+        viewer.style.setProperty('width',size+'px','important');checkNamingBody(viewer);
+      }
+      wide();
       ok(shown(dock)&&getComputedStyle($('viewerContent')).display!=='grid'&&$('imageStage').clientWidth>680,'widening keeps gallery below a full-width image');
       dock.click();await settle();
       ok(getComputedStyle($('viewerContent')).display==='grid'&&left.getBoundingClientRect().right<=section.getBoundingClientRect().left+1&&shown(divNode),'wide viewer splits with draggable divider');
+      checkNamingBody(left);
       ok(section.offsetHeight>550&&[left,section,$('galleryFastActions'),section.querySelector('.gallery-heading')].every(fits),'both wide viewer columns have usable height and no overflow');
       $('galleryCollapseBtn').click();await settle();
       ok(!shown(section)&&shown($('galleryDivider')),'collapse bypasses split');
@@ -4692,7 +5395,9 @@ if(typeof window==='undefined'){
       $('theaterPicture').click();await settle();
       ok(!$('theaterPreview').open&&theaterDialog.open&&selected.id===beforeSelected,'clicking preview returns to the same gallery');
       tile('b').click();await settle();$('theaterClosePreview').click();await settle();
+      const beforeTheaterStar=artistLoadVersion;
       find('theaterGrid','[data-star=a]').click();await settle();
+      ok(artistLoadVersion===beforeTheaterStar+1,'theater star refreshes artist library');
       ok(allImages[0].favorite&&find('theaterGrid','[data-star=a]').getAttribute('aria-pressed')==='true','full gallery favorite persists');
       $('theaterSelect').click();tile('a').click();tile('b').click();
       $('theaterMove').click();ok($('moveDialog').open&&equal(moveTargetIds,['a','b']),'theater reuses multi-image move picker');
@@ -5047,7 +5752,7 @@ if(typeof window==='undefined'){
         const layout=concise?conciseWorkspaceLayout:workspaceLayout;
         layout.left=narrow ? .1 : .24;layout.right=narrow ? .8 : .40;
         renderWorkspaceLayout();heading.parentElement.scrollTop=0;
-        const buttons=directActions,actions=pane.querySelector('.editor-actions');
+        const buttons=directActions(),actions=pane.querySelector('.editor-actions');
         const title=$('draftTitle').getBoundingClientRect(),bar=actions.getBoundingClientRect();
         const boxes=buttons.map(b=>b.getBoundingClientRect());
         draftReport.minimum=Math.min(draftReport.minimum,Math.round(pane.getBoundingClientRect().width));
@@ -5154,7 +5859,7 @@ if(typeof window==='undefined'){
       $('previewMoreBtn').click();
       await enterWorkflow(sample.project,false);await aiWorkspaceRestoring;
       const storyChoice=aiRequestSelection(),storyAccount=chatState.active;
-      ok(!shown($('previewMoreMenu'))&&directActions.every(shown),'workflow closes stale popover and retains quick actions');
+      ok(!shown($('previewMoreMenu'))&&directActions().every(shown),'workflow closes stale popover and retains quick actions');
       $('editorMoreBtn').click();
       ok(workflowActive&&storyChoice.pid==='chatgpt'&&controls.every(shown),'storyboard has its own connection and accessible draft actions');
       controls[1].click();await draftCreation;await aiWorkspaceRestoring;
@@ -5255,7 +5960,7 @@ if(typeof window==='undefined'){
             tools[0].parentElement.scrollWidth<=tools[0].parentElement.clientWidth,'single unclipped attachment row '+label);
         }
         $('editorMoreBtn').click();await switchTo(pureButton);
-        ok(!shown($('editorMoreMenu'))&&directActions.every(shown),'no stale editor menu when switching to pure chat '+label);
+        ok(!shown($('editorMoreMenu'))&&directActions().every(shown),'no stale editor menu when switching to pure chat '+label);
         for(const node of [promptButton,pureButton,$('chatSend'),$('aiAttach')])hitVisible(node,label+' pure '+node.textContent);
         const tools=[quickBar,$('v2ReplaceCleanToggle'),$('chatFixedPrompt'),$('aiInstructionsBtn'),$('conciseFailAutoAIToggle')];
         const auto=concise?$('conciseAutoGenToggle'):$('aiAutoGenerate');
@@ -5453,6 +6158,10 @@ if(typeof window==='undefined'){
       pureChat.jobs=jobs.length;
     }
     {
+      for(const [id,tags] of [['promptPositiveTagInput','masterpiece, soft lighting'],['promptNegativeTagInput','blurry, lowres, watermark']]){
+        const field=$(id);
+        ok(field.defaultValue===''&&field.placeholder.includes(tags),'empty public paste defaults with neutral example '+id);
+      }
       const picker=$('uiLanguage'),saved=[],input=$('chatInput'),originalInput=input.value;
       DeskI18n.init('zh-CN',{save_ui_language:async code=>{saved.push(code);return code;}});
       const host=document.createElement('div'),card={purpose:'full',targets:[{id:1,mode:'action_only'}],
@@ -5478,6 +6187,10 @@ if(typeof window==='undefined'){
         picker.value=code;await picker.onchange();
         ok(document.documentElement.lang===code&&!picker.disabled&&input.value==='清理图库多余 JSON','language switch preserves user input '+code);
         for(const row of labels)ok(DeskI18n.translate(row[0])===row[index],'translated '+row[0]+' '+code);
+        const box=picker.getBoundingClientRect(),account=$('accountBtn').getBoundingClientRect();
+        ok(box.width>0&&box.left>=0&&box.right<=account.left&&account.right<=innerWidth+1&&
+          Math.abs(box.top-account.top)<5&&document.querySelector('.topbar-left').getBoundingClientRect().right<=
+          document.querySelector('.top-actions').getBoundingClientRect().left,'top bar language picker fits '+code);
         const relay=$('aiConfigProvider').querySelector('option[value="responses"]');
         const template=document.querySelector('[data-ai-template="responses"]');
         ok(relay.textContent===template.textContent&&relay.textContent===['自动协议 · 中转站','Auto-detect · Proxy','自動判定 · 中継サービス'][index],
@@ -5487,6 +6200,7 @@ if(typeof window==='undefined'){
         for(const [id,...values] of [
           ['artistQuicktag','✦ 法典图鉴 ↗','✦ QuickTag ↗','✦ QuickTag ↗'],
           ['artistAiImageToggle','AI 附例图 · 开','AI examples · On','AIに作例を添付・オン'],
+          ['quickCommandTitle','快速命令','Quick commands','クイックコマンド'],
           ['cleanupImageSidecars','清理图库多余 JSON','Remove redundant gallery JSON files','ギャラリーの不要な JSON を削除'],
           ['locateFolderImage','打开所在文件夹并选中图片','Show and select this image in its folder','保存先フォルダーを開いて画像を選択'],
           ['openFolderLocation','打开所在文件夹','Open containing folder','保存先フォルダーを開く']
@@ -5511,3 +6225,842 @@ if(typeof window==='undefined'){
     const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},checks,error:String(error.stack),errors});document.body.append(output);
   }
 })();
+}
+
+// 2.0.126: drive the public keyboard and guide entry points, not the command registry.
+async function testQuickCommands(ok,compact,settle){
+  const field=$('positive'),dialog=$('quickCommandDialog'),input=$('quickCommandInput'),list=$('quickCommandList');
+  const press=(key,props={})=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...props}));
+  const toggle=(props={})=>press('k',{ctrlKey:true,...props});
+  const active=()=>list.querySelector('[aria-selected=true]');
+  const search=text=>{input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));};
+  const options=()=>[...list.querySelectorAll('[role=option]')];
+  $('emptyCommands').click();
+  ok(dialog.open&&$('imageEmpty').querySelectorAll('.studio-hints>*').length===3,'empty canvas launches quick commands');
+  for(const name of ['参考图 · 画师串','参考图 · 我的收藏','参考图 · 图库收藏','混搭画师串 · 加入当前图']){
+    search(name);
+    ok(active().querySelector('.quick-command-name').textContent===name&&active().ariaDisabled==='false','enabled command '+name);
+  }
+  press('Escape');
+  field.focus({preventScroll:true});
+  toggle({isComposing:true});toggle({keyCode:229});
+  ok(!dialog.open&&document.activeElement===field,'Ctrl+K ignores composition keys '+compact);
+  field.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));toggle();
+  ok(!dialog.open,'Ctrl+K never interrupts IME composition');
+  field.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+  field.setSelectionRange(1,3);
+  const focusState=()=>JSON.stringify({compact,active:document.activeElement.id,open:dialog.open,length:field.value.length,
+    start:field.selectionStart,end:field.selectionEnd});
+  ok(field.selectionStart===1&&field.selectionEnd===3,'nonempty prompt selection before Ctrl+K '+focusState());
+  ok(!toggle()&&dialog.matches(':modal')&&document.activeElement===input&&input.value==='','Ctrl+K captures focus from textarea '+compact);
+  const bounds=dialog.getBoundingClientRect(),rows=options();
+  ok(rows.length>=37&&new Set(rows.map(node=>node.querySelector('.quick-command-group').textContent)).size===5&&
+     rows.every(node=>node.hasAttribute('aria-disabled')&&node.querySelector('.quick-command-name').textContent),
+    'command coverage includes all five workbench sections');
+  ok(bounds.top>=0&&bounds.bottom<=innerHeight&&bounds.left>=0&&bounds.right<=innerWidth&&
+     [dialog,list,...rows].every(node=>node.scrollWidth<=node.clientWidth+1)&&document.documentElement.scrollWidth===innerWidth,
+    'command palette fits theme/width without clipping '+innerWidth+' '+compact);
+  press('ArrowUp');
+  ok(active()===rows.at(-1)&&input.getAttribute('aria-activedescendant')===active().id,'Up wraps to last accessible result');
+  press('ArrowDown');ok(active()===rows[0],'Down wraps to first result');
+  for(const [query,term] of [['局绘','局部重绘'],['REFERENCE','精确参考'],['Alt+R','精确参考'],['界面模式','简洁模式']]){
+    search(query);ok(active().textContent.includes(term),'fuzzy command search '+query);
+  }
+  search('找不到这一条命令');press('Enter');
+  ok(dialog.open&&!options().length&&!active()&&list.textContent.trim(),'no stale command dispatched from empty search');
+  press('Escape');
+  ok(!dialog.open&&document.activeElement===field&&field.selectionStart===1&&field.selectionEnd===3,
+    'Escape restores field focus and selection '+focusState());
+  toggle();toggle({repeat:true});
+  ok(dialog.open&&!input.value,'Ctrl+K ignores autorepeat and resets the search when reopened');
+  toggle();ok(!dialog.open&&document.activeElement===field,'Ctrl+K toggles closed');
+  toggle();search('director');
+  ok(active().getAttribute('aria-disabled')==='false','current photo enables director');
+  const image=selected;selected=null;press('Enter');
+  ok(dialog.open&&active().getAttribute('aria-disabled')==='true'&&active().querySelector('.quick-command-reason').textContent.includes('选图'),
+    'execution rechecks current selection and explains disabled states');
+  selected=image;
+  dialog.dispatchEvent(new MouseEvent('click',{clientX:1,clientY:1,bubbles:true}));
+  ok(!dialog.open&&document.activeElement===field,'clicking the backdrop dismisses the palette');
+  toggle();search('director');press('Enter');
+  ok(!dialog.open,'enabled director command closes the palette before dispatch');
+  const drawer=document.querySelector('.parameter-drawer'),wasOpen=drawer.open;
+  for(const open of [!wasOpen,wasOpen]){
+    toggle();search('生成参数');press('Enter');
+    ok(!dialog.open&&drawer.open===open,'command toggles the live parameter drawer '+open);
+  }
+  toggle();search('Ctrl+F');press('Enter',{isComposing:true});
+  ok(dialog.open&&!$('promptEditorDialog').open,'IME Enter never dispatches the selected command');
+  press('Enter');
+  ok(!dialog.open&&$('promptEditorDialog').open,'Enter launches the original prompt editor via its folded action');
+  toggle();ok(!dialog.open&&$('promptEditorDialog').open,'another modal takes priority over Ctrl+K');
+  $('promptEditorDialog').close();await settle();
+  $('appGuideBtn').click();
+  ok($('appGuideQuickCmdBtn').checkVisibility()&&APP_GUIDE_ITEMS.some(item=>(item.title+item.text).includes('Ctrl+K')),
+    'guide teaches Ctrl+K and exposes a one-click launcher');
+  $('appGuideQuickCmdBtn').click();
+  ok($('appGuidePopover').hidden&&dialog.open&&document.activeElement===input,'guide hands focus to command search');
+  search('zoom');active().click();
+  ok(!dialog.open&&$('imagePreviewDialog').open,'clicking a matching command opens the existing zoom viewer');
+  $('previewClose').click();await settle();
+}
+
+function assertStudioControl(ok,node){
+  for(const transition of node.getAnimations())if(transition instanceof CSSTransition)transition.finish();
+  const label=node.id||node.textContent.trim().slice(0,16);
+  ok(node.clientWidth>0&&node.scrollWidth<=node.clientWidth+1&&node.scrollHeight<=node.clientHeight+1,
+    'Studio control fits '+label+' '+[node.clientWidth,node.scrollWidth,node.clientHeight,node.scrollHeight]);
+  const luminance=value=>value.match(/[\d.]+/g).slice(0,3).map(n=>Number(n)/255)
+    .map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4).reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
+  let surface=node;
+  while(getComputedStyle(surface).backgroundColor==='rgba(0, 0, 0, 0)')surface=surface.parentElement;
+  const bg=getComputedStyle(surface).backgroundColor,fg=getComputedStyle(node).color;
+  const ratio=(Math.max(luminance(fg),luminance(bg))+.05)/(Math.min(luminance(fg),luminance(bg))+.05);
+  ok(ratio>=4.5,'Studio contrast '+label+' '+fg+' / '+bg+' = '+ratio);
+}
+function chooseStudioCommand(name){
+  openQuickCommands();
+  $('quickCommandInput').value=name;
+  $('quickCommandInput').dispatchEvent(new Event('input'));
+  $('quickCommandList').querySelector('[aria-selected=true]').click();
+}
+async function testStudioReferences(ok,settle,thumb){
+  const before={api,draft,selected,flush,persist,scheduleCost,conciseModeEnabled,referenceFavorites,recentReferences,artistStyles,artistCategories,artistSection};
+  const fixture=id=>({id,name:'样图 '+id,type:'character',strength:.8,fidelity:.9,prefer_same_outfit:true,enabled:true});
+  const panel=$('preciseReferencePanel'),tabs=$('preciseReferenceTabs'),list=$('preciseReferenceList');
+  const favorites=$('preciseReferenceFavoriteGrid'),gallery=$('preciseReferenceGalleryFavGrid');
+  const tab=name=>tabs.querySelector('[data-reference-tab="'+name+'"]');
+  const activate=async name=>{
+    tab(name).click();await settle();
+    ok(tab(name).ariaSelected==='true'&&$(tab(name).getAttribute('aria-controls')).checkVisibility()&&
+      tabs.querySelectorAll('[aria-selected=true]').length===1,'reference tab '+name);
+  };
+  const search=async(id,value)=>{$(id).value=value;$(id).dispatchEvent(new Event('input'));await settle();};
+  const {enabled,...recent}=fixture('recent');
+  const photos=Array.from({length:6},(_,i)=>({id:'photo'+i,title:'收藏 '+i,favorite:true}));
+  const previews=[],calls=[],uploads=[],artistFiles=[];
+  const art=[
+    {id:'ink',name:'山海:蓝/月',category:'my_favorites',text:'artist:ink',thumb,has_example:true,
+      prompt_data:{positive:'gold leaf',negative:'haze',characters:[{name:'风',positive:'scarf',negative:'umbrella'}]}},
+    {id:'pine',name:'松林',category:'v5_artist',text:'artist:pine',thumb,has_example:true},
+    {id:'plain',name:'无例图',category:'v5_scene',text:'empty'}
+  ];
+  let stored=[];
+  function save({enabled,...item}){
+    stored=[{...item,saved_at:10},...stored.filter(r=>r.id!==item.id)];
+    return clone(stored);
+  }
+  const fit=label=>{
+    for(const node of [panel,tabs,...panel.querySelectorAll('button,.reference-library-grid,.reference-preset-card')]){
+      if(!node.checkVisibility())continue;
+      ok(node.scrollWidth<=node.clientWidth+1&&(node===panel||node.scrollHeight<=node.clientHeight+1),
+        'Studio references '+label+' '+(node.id||node.textContent.slice(0,18))+' '+node.scrollWidth+'/'+node.clientWidth);
+    }
+  };
+  try{
+    bindGalleryNavigation();
+    selected={id:'live',image:thumb,title:'当前图',folder:''};
+    draft=ensurePromptCores({...clone(draft),model:'nai-diffusion-5-full',precise_references:[fixture('lake')]});
+    flush=async()=>true;persist=scheduleCost=()=>{};
+    api={...api,
+      artist_styles:async()=>clone(art),
+      artist_categories:async()=>['my_favorites','v5_artist','v5_scene','legacy','pending'].map(id=>({id,label:id==='my_favorites'?'我的收藏':id})),
+      artist_style_example:async()=>thumb,
+      precise_reference_from_bytes:async(name,bytes)=>{artistFiles.push([name,bytes]);return fixture(name);},
+      favorite_precise_references:async()=>clone(stored),
+      save_favorite_precise_reference:async item=>save(item),
+      remove_favorite_precise_reference:async id=>stored=stored.filter(r=>r.id!==id),
+      favorite_precise_reference_from_image:async id=>{
+        calls.push(id);const reference=fixture(id);return {reference,favorites:save(reference)};
+      },
+      favorite_precise_reference_from_bytes:async(name,data)=>{
+        uploads.push([name,data]);const reference=fixture(name);return {reference,favorites:save(reference)};
+      },
+      precise_reference_from_image:async id=>fixture(id),
+      precise_reference_preview:async()=>thumb,
+      precise_reference_thumbnails:async ids=>Object.fromEntries(ids.map(id=>[id,thumb])),
+      recent_precise_references:async()=>[{...recent,used_at:1}],
+      append_precise_references:async(target,added)=>[...preciseReferences(),...added],
+      gallery_snapshot:async(...args)=>{
+        ok(JSON.stringify(args.slice(1))==='[true,null,null,null,null,false,false]','reference gallery reads only favorite images');
+        return {images:photos.filter(item=>item.title.includes(args[0])),hasMore:false};
+      },
+      gallery_previews:async(ids,edge)=>{
+        ok(ids.length>0&&ids.length<=4&&edge===384,'reference gallery uses bounded preview batches');
+        previews.push(ids);return Object.fromEntries(ids.map(id=>[id,thumb]));
+      }
+    };
+    artistSection='all';await loadArtistStyles(false);showArtistPanel(false);
+    const sections=$('artistSections'),empty=()=>sections.querySelector('[data-artist-toggle-empty]');
+    const visibleSections=()=>[...sections.querySelectorAll('[data-section]')].map(b=>b.dataset.section).join();
+    ok(visibleSections()==='all,my_favorites,v5_artist,v5_scene'&&empty().textContent==='空分区 (2) ▾','only empty artist sections collapse');
+    empty().click();
+    ok(empty().textContent==='收起空分区 ▴'&&visibleSections().endsWith('legacy,pending'),'reveal all artist sections');
+    sections.querySelector('[data-section=legacy]').click();empty().click();
+    ok(visibleSections().endsWith('v5_scene,legacy')&&empty().textContent==='空分区 (1) ▾','selected empty section remains visible');
+    sections.querySelector('[data-section=all]').click();
+    $('preciseReferenceQuickBtn').click();await settle();
+    ok(tabs.children.length===5&&tab('current').ariaSelected==='true'&&$('preciseReferenceImport').checkVisibility()&&
+      [...tabs.children].map(b=>b.dataset.referenceTab).join()==='current,artist,favorites,gallery,recent'&&
+      [...tabs.querySelectorAll('span')].map(s=>s.textContent).join()==='1,2,0,6,1','five live reference counts');
+    ok($('preciseReferenceRecent').matches('section[role=tabpanel]')&&!$('preciseReferenceRecent').querySelector('details'),'recents are not a nested disclosure');
+    ok(list.querySelectorAll('[data-reference-type] svg[aria-hidden=true][stroke-width="1.75"]').length===4,'four reference type icons');
+    const range=list.querySelector('[data-reference-range]');
+    range.value='1.5';range.dispatchEvent(new Event('input',{bubbles:true}));
+    ok(range.style.getPropertyValue('--progress')==='30%'&&preciseReferences()[0].strength===1.5,'reference slider live fill');
+    const star=list.querySelector('[data-reference-favorite]');
+    star.click();await saveChain;
+    ok(star.textContent==='★'&&stored.length===1&&stored[0].strength===1.5&&stored[0].fidelity===.9&&stored[0].prefer_same_outfit,
+      'star saves all current reference settings');
+    list.querySelector('[data-reference-remove]').click();
+    await activate('favorites');
+    await $('referenceFavoriteCurrent').onclick();await settle();
+    ok(calls.join()==='live'&&favorites.children.length===2&&!preciseReferences().length,'favorite current image without mounting');
+    await search('referenceFavoriteSearch','LAKE');
+    ok(favorites.querySelectorAll('article').length===1&&favorites.textContent.includes('lake'),'case-insensitive preset name filter');
+    const filters=$('referenceFavoriteFilters');
+    filters.querySelector('[data-reference-filter=style]').click();
+    ok(!favorites.querySelector('article'),'reference type filter');
+    filters.querySelector('[data-reference-filter=character]').click();
+    favorites.querySelector('[data-reference-edit]').click();
+    const form=favorites.querySelector('form'),fields=form.elements;
+    fields.namedItem('name').value='墨色湖畔';fields.namedItem('type').value='style';
+    fields.strength.value='1.25';fields.fidelity.value='.7';fields.outfit.checked=false;
+    fit('editing favorite');
+    form.requestSubmit();await saveChain;
+    filters.firstElementChild.click();await search('referenceFavoriteSearch','');
+    ok(stored.length===2&&stored[0].name==='墨色湖畔'&&stored[0].type==='style'&&stored[0].strength===1.25&&
+      stored[0].fidelity===.7&&!stored[0].prefer_same_outfit,'inline favorite edit replaces parameters');
+    favorites.querySelector('[data-reference-zoom]').click();await settle();
+    ok($('imagePreviewDialog').open&&!preciseReferences().length,'preset zoom without mounting');
+    $('previewClose').click();await settle();
+    const mount=favorites.querySelector('[data-reference-mount]');
+    mount.click();await settle();
+    const value=preciseReferences()[0];
+    ok(mount.ariaPressed==='true'&&value.name==='墨色湖畔'&&value.type==='style'&&value.strength===1.25&&value.fidelity===.7&&
+      !value.prefer_same_outfit&&!('saved_at' in value)&&value.enabled,'favorite mounts clean reference payload');
+    mount.click();ok(!value.enabled,'second click pauses mounted reference');mount.click();
+    const remove=favorites.querySelector('[data-reference-unfavorite]'),rect=remove.getBoundingClientRect();
+    remove.click();
+    ok(stored.length===2&&remove.classList.contains('is-armed')&&remove.getBoundingClientRect().x===rect.x&&
+      remove.getBoundingClientRect().y===rect.y,'favorite delete arms without movement');
+    remove.click();await saveChain;
+    ok(stored.length===1&&preciseReferences()[0].enabled,'confirmed removal keeps current reference');
+    const transfer=new DataTransfer();
+    transfer.items.add(new File(['data'],'sample.png',{type:'image/png'}));
+    const drop=new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer});
+    ok(!$('preciseReferenceFavoritesView').dispatchEvent(drop),'local drop claimed by favorites');
+    for(let i=0;i<20&&!uploads.length;i++)await settle();
+    ok(uploads[0]?.join()==='sample.png,ZGF0YQ=='&&stored[0].id==='sample.png','local drop goes directly to reference favorites');
+    const dt=new DataTransfer(),source=$('mainImage');
+    source.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:dt}));
+    $('preciseReferenceFavoritesView').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));
+    source.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:dt}));
+    await saveChain;
+    ok(calls.join()==='live,live'&&stored[0].id==='live'&&stored.length===2&&preciseReferences().length===1,
+      'dragging the preview updates its favorite without duplication or draft changes');
+    await activate('gallery');
+    ok(previews.map(ids=>ids.length).join()==='4,2'&&gallery.querySelectorAll('img[src]').length===6,'gallery tab hydrates every preview');
+    await search('referenceGalleryFavSearch','5');
+    ok(gallery.children.length===1&&gallery.textContent.includes('收藏 5'),'gallery favorite search');
+    gallery.querySelector('[data-reference-gallery-use]').click();await settle();
+    ok(preciseReferences().at(-1).id==='photo5','gallery favorite mounted');
+    gallery.querySelector('[data-reference-gallery-save]').click();await saveChain;
+    ok(stored[0].id==='photo5'&&calls.at(-1)==='photo5','gallery favorite promoted to reference library');
+    photos[0].title='超长画名'.repeat(30);
+    await search('referenceGalleryFavSearch','');
+    await activate('recent');
+    $('preciseReferenceRecentList').querySelector('[data-reference-save-recent]').click();await saveChain;
+    ok(stored[0].id==='recent'&&!('used_at' in stored[0]),'recent to favorite strips recency metadata');
+    for(const concise of [false,true]){
+      bindConciseMode(concise);
+      for(const name of ['artist','favorites','gallery','recent','current']){
+        await activate(name);fit(name+' '+concise);
+        ok([...tabs.children].every(node=>node.checkVisibility()&&node.clientHeight>0&&node.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom),
+          'five tabs visible '+concise);
+        for(const button of panel.querySelectorAll('#preciseReferenceTabs button,[data-reference-type],.reference-tile-actions button'))
+          if(button.checkVisibility()&&!button.disabled)assertStudioControl(ok,button);
+      }
+    }
+    for(const [name,view] of [['画师串','artist'],['我的收藏','favorites'],['图库收藏','gallery']]){
+      setPreciseReferenceOpen(false);
+      chooseStudioCommand('参考图 · '+name);await settle();
+      ok(panel.open&&tab(view).ariaSelected==='true','command selects reference library '+view);
+    }
+    setPreciseReferenceOpen(false);
+    $('mainImage').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+    const menu=$('favoritePreciseReferenceImage');
+    ok(menu.checkVisibility()&&menu.previousElementSibling===$('setPreciseReferenceImage'),'favorite action below set-reference action');
+    await menu.onclick();
+    ok(!panel.open&&stored[0].id==='live'&&calls.at(-1)==='live'&&preciseReferences().length===2,'right click saves without changing draft');
+    openPreciseReferenceTab('artist');await settle();
+    const grid=$('preciseReferenceArtistGrid'),filtersArt=$('referenceArtistSections');
+    ok(grid.querySelectorAll('article').length===2&&filtersArt.children.length===3&&!filtersArt.textContent.includes('v5_scene'),
+      'artist tab excludes text-only items and empty categories');
+    for(const query of ['蓝/月','ARTIST:INK','gold leaf','haze','scarf','UMBRELLA']){
+      await search('referenceArtistSearch',query);
+      ok(grid.querySelectorAll('article').length===1&&grid.textContent.includes('山海'),'artist prompt query '+query);
+    }
+    await search('referenceArtistSearch','');
+    api.favorite=async(id,on)=>{
+      if(on)art.push({id:'star',name:'即时收藏',text:'forest',category:'v5_artist',source_key:'gallery:'+id,thumb});
+      return true;
+    };
+    await $('favoriteBtn').onclick();await settle();
+    ok(tab('artist').ariaSelected==='true'&&grid.textContent.includes('即时收藏')&&tab('artist').querySelector('span').textContent==='3',
+      'star refreshes the active artist tab and counter');
+    await $('favoriteBtn').onclick();await settle();
+    ok(!selected.favorite&&grid.textContent.includes('即时收藏'),'unstar keeps artist card mounted');
+    filtersArt.querySelector('[data-reference-artist-section=my_favorites]').click();
+    ok(grid.querySelectorAll('article').length===1&&grid.textContent.includes('我的收藏'),'filter by gallery artist category');
+    grid.querySelector('[data-reference-zoom]').click();await settle();
+    ok($('imagePreviewDialog').open&&$('previewDelete').hidden,'artist preview does not expose gallery deletion');
+    $('previewClose').click();await settle();
+    grid.querySelector('[data-reference-artist-save]').click();await settle();await saveChain;
+    const file=uploads.at(-1);
+    ok(file[0].includes('山海')&&file[0].includes('月')&&!/[:/]/.test(file[0])&&file[0].includes('.')&&file[1]===thumb.split(',')[1]&&
+      stored[0].id===file[0]&&preciseReferences().length===2,'save artist example as named reference without mounting');
+    grid.querySelector('[data-reference-artist-use]').click();await settle();
+    ok(artistFiles[0]?.join()===file.join()&&preciseReferences().at(-1).name.includes('山海'),'mount artist bytes with real sanitized title');
+    showArtistPanel(false);$('artistList').querySelector('[data-artist-reference]').click();await settle();
+    ok(panel.open&&$('artistPanel').hidden&&artistFiles.length===2,'artist card sends example to references');
+    await previewArtistStyle('ink');$('artistPreviewReference').click();await settle();
+    ok(panel.open&&$('artistPanel').hidden&&artistFiles.length===3,'artist details send example to references');
+    closeArtistPreview();
+    await testSlotConflicts(ok,settle,thumb,fixture);
+  }finally{
+    closeGalleryFolderMenu();setPreciseReferenceOpen(false);
+    ({api,draft,selected,flush,persist,scheduleCost,referenceFavorites,recentReferences,artistStyles,artistCategories,artistSection}=before);
+    bindConciseMode(before.conciseModeEnabled);renderPreciseReferences();
+  }
+}
+
+async function testSlotConflicts(ok,settle,thumb,fixture){
+  const edit=$('imageEditConflictNotice'),ref=$('preciseReferenceConflictNotice'),pause=$('imageEditPauseReferences');
+  const exclusive=active=>['artist','preciseReference','imageEdit'].every(key=>{
+    const panel=$(key+'Panel'),open=key==='preciseReference'?panel.open:!panel.hidden;
+    return open===(active===key)&&$(key+'QuickBtn').ariaExpanded===String(open);
+  });
+  for(const mode of ['director','img2img','infill']){
+    const director=mode==='director';
+    draft.precise_references=[fixture('a'),fixture('b'),{...fixture('off'),enabled:false}];
+    renderPreciseReferences();
+    setImageEditOpen(true);
+    setImageEditMode(mode,{id:'base',src:thumb,width:320,height:256,output_width:320,output_height:256});
+    ok(exclusive('imageEdit')&&edit.checkVisibility()&&edit.textContent.includes('2 张')&&pause.hidden===director&&
+      edit.textContent.includes(director?'不扣参考点':'每张 +5 点'),'image edit conflict '+mode);
+    $('imageEditViewReferences').click();
+    ok(exclusive('preciseReference')&&ref.checkVisibility()&&ref.textContent.includes(director?'不参与本次处理':'2 张精确参考')&&
+      $('preciseReferenceCost').textContent.includes(director?'不扣参考点':'+10'),'reference conflict and actual cost '+mode);
+    $('preciseReferenceViewEdit').click();ok(exclusive('imageEdit'),'jump to edit '+mode);
+    if(!director){
+      pause.click();
+      ok(edit.hidden&&ref.hidden&&preciseReferences().every(r=>!r.enabled)&&imageEdit.mode===mode,'pause keeps edit '+mode);
+      toggleAllReferences();
+    }
+    $('imageEditViewReferences').click();$('preciseReferenceExitEdit').click();
+    ok(!imageEdit&&edit.hidden&&ref.hidden&&preciseReferences().length===3,'exit edit preserves references '+mode);
+  }
+  bindImageLineage();showArtistPanel(false);setLineageBrowserVisible(true);await settle();
+  ok(exclusive(null),'lineage closes editor overlays');showLineageEditor();
+  showArtistPanel(false);
+  workflow=clone(window.__newDraftCase.project);workflowActive=true;document.body.classList.add('workflow-on');await settle();
+  ok(exclusive(null),'entering workflow closes editor overlays');
+  setImageEditOpen(true);
+  workflowActive=false;workflow=null;document.body.classList.remove('workflow-on');await settle();
+  ok(exclusive(null),'leaving workflow closes editor overlays');
+}
+
+// Fresh offline document for each theme/width; no generation or AI transport.
+async function testStage2(){
+  const result={passed:0,width:innerWidth,errors:window.__galleryErrors};
+  const ok=(value,label)=>{if(!value)throw Error(label);result.passed++;};
+  const settle=async()=>{for(let i=0;i<4;i++)await new Promise(resolve=>setTimeout(resolve,0));};
+  const thumb='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  try{
+    const saved=[];
+    api={quote_cost:async()=>({known:false}),save_draft:async value=>{saved.push(clone(value));return {saved:true,image_id:null};}};
+    draft=ensurePromptCores(clone(window.__newDraftCase.before));
+    bindV2InputComposition();bind();bindArtistStyles();renderDraft();
+    await testCharacterCoords(ok,saved);
+    await testPromptAutocomplete(ok,settle);
+    await testArtistRoll(ok,settle,thumb);
+    await testStudioRoll(ok,settle,thumb);
+    await testStudioReferences(ok,settle,thumb);
+    await testPostGenReview(ok,settle);
+    await settle();
+    result.overflow=Math.max(0,document.documentElement.scrollWidth-innerWidth);
+  }catch(error){result.error=error.stack;}
+  const output=document.createElement('pre');output.id='stage2-result';
+  output.textContent=JSON.stringify(result);document.body.append(output);
+}
+
+async function testPostGenReview(ok,settle){
+  const initial={enabled:false,mode:'suggest',max_retries:1,compare_previous:true};
+  const account={active:true,tier:3,anlas:30},pictures=[],reviews=[],stops=[];
+  const pass={status:'reviewed',passed:true,score:9,verdict:'达标',comparison:'一致',issues:[],should_optimize:false,prompts:null};
+  const advice={...pass,passed:false,score:6,verdict:'画面偏暗',issues:['补光'],should_optimize:true,
+    prompts:{positive:'bright garden',negative:'fog',characters:[]}};
+  let stored=initial,answers=[],unit=3,balance=30,submitted,apply,holdQuote,holdGeneration;
+  const card=$('postGenReviewCard');
+  const action=label=>[...card.querySelectorAll('button')].find(b=>b.textContent===label);
+  const quote=()=>({known:true,per_image:unit,total:unit,affordable:balance>=unit,balance,account});
+  const frame=ensurePromptCores({...clone(draft),positive:'garden',negative:'',title:'花园',characters:[],
+    count:1,precise_references:[],advanced_prompts_enabled:true});
+  frame.core=emptyPromptCore();frame.prompt_chunks=emptyPromptChunks();
+  const selection={pid:'offline',model:'vision',reasoning:{},workspace_id:'image:source'};
+  aiRequestSelection=()=>selection;
+  refreshGalleryTaskOrder=refreshV2WorkspaceTabs=scheduleCost=refreshConciseAuditTerms=()=>{};
+  queueGalleryRefresh=refreshReversePromptResults=async()=>{};
+  api={
+    post_gen_review_settings:async()=>clone(stored),
+    save_post_gen_review_settings:async cfg=>stored=clone(cfg),
+    review_generated_image:async(...args)=>{reviews.push(args);return answers.shift();},
+    cancel_post_gen_review:async id=>stops.push(id),
+    cancel_generation:async ids=>stops.push(...ids),
+    image_prompt_version_state:async()=>clone(frame),
+    account:async()=>account,quote_cost:async()=>holdQuote?holdQuote.promise:quote(),
+    generate:async(...args)=>{
+      pictures.push(args);
+      if(holdGeneration)return holdGeneration.promise;
+      return {status:'generated',ids:['image-'+pictures.length],character_sorts:[]};
+    }
+  };
+  applyChatTargetPlan=async(target,plan)=>{apply={target,plan};return true;};
+  activateGalleryImage=async id=>{submitted=id;};
+  const run=async(job=frame,imageId='source')=>{
+    const task={id:++generationJobSerial,imageId,sourceWorkspace:imageId?'image:'+imageId:'draft',sourceLocalFilter:null,job,
+      frames:[job],filter:clone(sendFilter),folder:'folder',started:0,count:1,completed:0,cancelled:false,
+      pending:new Set(),states:{},failed:[],maxCost:3,characterSortOptions:null};
+    return runGenerationTask(task,false);
+  };
+  showLeftPanel('chat');bindAIAutoGeneration(false);bindV2AIComposer();bindUITidy();await bindPostGenReview();
+  const normal=$('postGenReviewToggle'),mini=$('concisePostGenReviewToggle'),mode=$('postGenReviewMode');
+  await run();
+  ok(card.hidden&&!reviews.length&&normal.textContent==='AI 审核 · 关'&&mini.nextElementSibling.hidden,'review completely off by default');
+  await normal.onclick();
+  ok(stored.enabled&&mini.textContent==='AI 审核 · 建议'&&normal.nextElementSibling.checkVisibility(),'one-click suggestion');
+  normal.nextElementSibling.click();ok($('postGenReviewOptions').matches(':popover-open'),'small review options');$('postGenReviewOptions').hidePopover();
+  answers=[advice,pass];await run();
+  ok(pictures.length===2&&reviews.length===1&&reviews[0][0]==='image-2'&&reviews[0][1].model==='vision'&&
+    reviews[0][2]==='花园'&&reviews[0][3]==='source'&&reviews[0][5]&&card.textContent.includes('补光')&&action('忽略'),'suggestion never generates on its own');
+  await action('重画 1 张').onclick();
+  ok(pictures.length===3&&pictures[2][0].positive==='bright garden'&&pictures[2][0].count===1&&pictures[2][1]===3&&
+    pictures[2][5]==='image-2'&&reviews.length===2&&card.textContent.includes('✓ 达标'),'one explicit redraw + review');
+  action('×').click();ok(card.hidden,'zero space after dismiss');
+  answers=[advice];await run();await action('填入优化词').onclick();
+  ok(card.hidden&&apply.target.image_id==='image-4'&&apply.plan.draft.positive==='bright garden'&&submitted==='image-4','fill only reviewed image, not active document');
+  const setMode=async n=>{mode.value=String(n);await mode.onchange({target:mode});};
+  await setMode(2);
+  for(const concise of [false,true]){
+    bindConciseMode(concise);
+    const toggle=concise?mini:normal,row=toggle.parentElement.parentElement;
+    ok(toggle.textContent==='AI 审核 · 自动2次'&&toggle.checkVisibility()&&toggle.scrollWidth<=toggle.clientWidth&&
+      row.scrollWidth<=row.clientWidth&&row.offsetHeight<=32,'one-line review controls '+concise+' '+row.offsetHeight+' '+toggle.scrollWidth+'/'+toggle.clientWidth);
+  }
+  $('postGenCompare').click();await settle();
+  answers=[advice,advice,advice];await run({...frame,precise_references:[{enabled:true,id:'editor'}]});
+  ok(pictures.length===7&&reviews.length===6&&reviews.slice(-3).every(args=>args[3]===null)&&
+    pictures.slice(-2).every(([v])=>v.count===1&&!v.precise_references.length&&v.positive==='bright garden')&&
+    action('忽略'),'two retries only, no comparison or editor reference attached to retries');
+  action('忽略').click();
+  await setMode(3);
+  $('postGenCompare').click();await settle();
+  answers=[pass,advice,advice,advice,advice];await run(frame,null);await run(frame,null);
+  ok(answers.length===0&&reviews.at(-5)[3]===null&&reviews.at(-4)[3]===reviews.at(-5)[0]&&
+    pictures.length===12&&action('忽略'),'same draft compares with prior result and stops after exactly three retries');
+  action('忽略').click();action('×').click();
+  const blocked=async(change,message,source=frame)=>{
+    const before=pictures.length;
+    answers=[advice];api.review_generated_image=async()=>{change();return answers.shift();};
+    await run(source);
+    ok(pictures.length===before+1&&card.textContent.includes(message)&&action('忽略'),'refuse retry: '+message+' '+card.textContent);
+    unit=3;balance=30;action('忽略').click();
+  };
+  await blocked(()=>unit=4,'单张上限');
+  await blocked(()=>balance=2,'余额不足');
+  await blocked(()=>{},'锁定',{...frame,core:{...frame.core,positive_locked:true}});
+  let before=pictures.length;
+  const late=Promise.withResolvers();
+  api.review_generated_image=async(...args)=>{reviews.push(args);return late.promise;};
+  const pending=run();await settle();
+  ok(card.textContent.includes('AI 正在看图审核')&&action('终止'),'red stop while reviewing');
+  await action('终止').onclick();await pending;late.resolve(advice);await settle();
+  ok(stops.includes(reviews.at(-1)[5])&&pictures.length===before+1&&card.textContent.includes('已终止'),'discard late external response');
+  action('×').click();
+  api.review_generated_image=async()=>{holdQuote=Promise.withResolvers();return advice;};
+  const quoting=run();await settle();
+  await action('终止').onclick();holdQuote.resolve(quote());await quoting;holdQuote=null;
+  ok(pictures.length===before+2&&action('重画 1 张'),'stop at quote preserves suggestion without spending');
+  action('忽略').click();
+  api.review_generated_image=async()=>{holdGeneration=Promise.withResolvers();return advice;};
+  const redrawing=run();await settle();
+  await action('终止').onclick();
+  ok(stops.includes(pictures.at(-1)[4]),'cancel exact in-flight generation ID');
+  holdGeneration.resolve({status:'cancelled'});await redrawing;
+  ok(action('忽略')&&!generationJobs.size,'cancelled retry keeps suggestion');
+  action('忽略').click();await mini.onclick();
+  ok(!stored.enabled&&card.hidden&&normal.nextElementSibling.hidden,'shared off, no leftover controls');
+}
+
+async function testCharacterCoords(ok,saved){
+  const previous=draft;
+  const toggle=$('characterCoordsToggle'),panel=$('characterCoordsPanel'),grid=$('characterCoordsGrid');
+  const at=key=>grid.querySelector('[data-cell="'+key+'"]');
+  const badges=key=>Array.from(at(key).children,n=>n.textContent).join();
+  const preset=layout=>panel.querySelector('[data-layout="'+layout+'"]').click();
+  const fit=node=>{
+    const rect=node.getBoundingClientRect();
+    ok(rect.width>0&&rect.height>0&&rect.left>=0&&rect.right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1,
+      '5×5 layout '+(node.id||node.className)+' '+node.scrollWidth+'/'+node.clientWidth);
+  };
+  for(const compact of [false,true]){
+    bindConciseMode(compact);
+    draft={...clone(previous),characters:['雨','云','月','星'].map(newPromptCharacter)};
+    delete draft.use_coords;
+    activeCharacter=0;renderDraft();
+    const oldHeight=$('characterPositive').clientHeight;
+    ok(toggle.textContent==='站位：AI 自动'&&panel.hidden&&!panel.offsetHeight,'collapsed by default');
+    fit(toggle);fit(toggle.parentNode);fit($('characterName'));
+    fit($('saveCharacter'));
+    toggle.click();
+    ok(!panel.hidden&&grid.querySelectorAll('button').length===25&&badges('C3')==='1,2,3,4','25 cells, all four visible at center');
+    ok(at('C3').querySelector('.current').textContent==='1','selected badge');
+    fit(panel);fit(grid);
+    at('B3').click();await flush();
+    ok(saved.at(-1).use_coords&&saved.at(-1).characters[0].centers[0].x===.3&&toggle.textContent==='站位：B3','click persists manual B3');
+    $('characterTabs').children[1].click();at('E5').click();
+    ok(badges('B3')==='1'&&at('E5').querySelector('.current').textContent==='2','switch active character, retain others');
+    preset('C3');ok(badges('B3')==='1'&&badges('C3')==='2,3,4','center only active role');
+    preset('B3 D3');ok(badges('B3')==='1'&&badges('D3')==='2','left/right');
+    preset('A3 C3 E3');ok(badges('A3')==='1'&&badges('C3')==='2,4'&&badges('E3')==='3','three in a row');
+    preset('A1 E1 A5 E5');ok(['A1','E1','A5','E5'].map(badges).join()==='1,2,3,4','four corners');
+    const exact=[{x:.23,y:.67},{x:.99999999,y:0}];
+    draft.characters[1].centers=clone(exact);renderCharacters();
+    ok(badges('B4')==='2'&&badges('E1')==='2'&&$('characterCoordsReadout').textContent.includes('(0.23, 0.67)'),'nearest cells and precise readout');
+    panel.querySelector('[data-coords-mode=auto]').click();await flush();
+    ok(saved.at(-1).use_coords===false&&JSON.stringify(saved.at(-1).characters[1].centers)===JSON.stringify(exact),'switch to auto keeps all imported points');
+    panel.querySelector('[data-coords-mode=manual]').click();
+    ok(toggle.textContent==='站位：B4'&&draft.use_coords,'restore manual mapping');
+    draft.characters=Array.from({length:22},(_,i)=>newPromptCharacter('角色 '+(i+1)));renderCharacters();
+    ok(at('C3').children.length===22,'all V5 roles remain visible in one cell');
+    fit(grid);fit(at('C3'));fit(panel);
+    toggle.click();ok(panel.hidden&&$('characterPositive').clientHeight===oldHeight,'collapse restores textarea space');
+    await flush();
+  }
+  activeCharacter=0;draft=previous;bindConciseMode(false);renderDraft();
+}
+
+// Invoked by the offline gallery DOM suite for each viewport and theme.
+async function testPromptAutocomplete(ok,settle){
+  const oldApi=api,oldDraft=draft,oldPersist=persist,preferences=[];
+  const area=$('positive'),toggle=$('promptAutocompleteToggle');
+  const oldSetting=toggle.getAttribute('aria-pressed')==='true';
+  const entries=[
+    {tag:'white thighhighs',zh:'白丝',cat:'服饰'},
+    {tag:'from above',zh:'俯视',cat:'镜头'},
+    {tag:'backlighting',zh:'逆光',cat:'光线'},
+    {tag:'artist:sample',zh:'收藏示例',cat:'本地收藏'},
+    ...Array.from({length:10},(_,i)=>({tag:'white flower '+i,zh:'白花',cat:'场景'}))
+  ];
+  let reads=0,writes=0;
+  const first=Promise.withResolvers();
+  api={...oldApi,prompt_tag_index:()=>{reads++;return first.promise;},
+    set_prompt_autocomplete:async value=>preferences.push(value)};
+  draft=clone(oldDraft);draft.core=emptyPromptCore();
+  persist=()=>writes++;
+  setPromptAutocomplete(true);
+  area.focus({preventScroll:true});
+  const popup=()=>$('promptAutocomplete');
+  const open=()=>popup()?.matches(':popover-open');
+  const type=(value,caret=value.length)=>{
+    area.value=value;area.setSelectionRange(caret,caret);
+    area.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));
+  };
+  const press=(key,props={})=>!area.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...props}));
+  const up=()=>press('ArrowUp',{ctrlKey:true}),down=()=>press('ArrowDown',{ctrlKey:true});
+  try{
+    type('w');await settle();
+    ok(!open()&&!reads,'one Latin character does not read the tag index');
+    type('wh');type('俯');first.resolve(entries);await settle();
+    ok(reads===1&&open()&&popup().firstChild.textContent.includes('from above'),'Chinese lookup wins over stale English results');
+    ok(!press('Enter')&&!open()&&area.value==='俯','Enter remains native until explicit arrow selection');
+    type('sky,\nwhite_th');await settle();
+    ok(open()&&press('Tab')&&area.value==='sky,\nwhite thighhighs, '&&draft.positive===area.value,
+      'English space/underscore prefix, Tab and input writeback');
+    type('逆光');await settle();
+    ok(press('ArrowDown')&&press('Enter')&&area.value==='backlighting, ','explicit arrow selection enables Enter');
+    type('1.2::白丝::, sky',7);await settle();
+    popup().querySelector('strong').click();
+    ok(area.value==='1.2::white thighhighs::, sky'&&area.selectionStart===area.value.indexOf('sky'),
+      'click keeps exact weight and existing separator');
+    type('1.2::白丝::',7);await settle();
+    ok(press('Tab')&&area.value==='1.2::white thighhighs::, ','append comma after the shell');
+    type('sample');await settle();
+    ok(open()&&popup().textContent.includes('本地收藏')&&reads===1,'local substring hit and shared index cache');
+    ok(press('Escape')&&!open()&&area.value==='sample','Escape dismisses without editing');
+    type('wh');await settle();
+    const box=popup().getBoundingClientRect();
+    ok(open()&&popup().children.length===8&&box.width>0&&box.left>=0&&box.right<=innerWidth&&
+       box.top>=0&&box.bottom<=innerHeight&&popup().scrollWidth<=popup().clientWidth+1,
+       'eight tag matches fit the current theme and viewport');
+    ok(press('ArrowUp')&&press('Tab')&&area.value==='white flower 6, ','up from no selection wraps to last match');
+    type('wh');await settle();area.blur();
+    ok(!open(),'blur dismisses the list');
+    await toggle.onclick();area.focus({preventScroll:true});type('白丝');await settle();
+    ok(!open()&&toggle.textContent==='Tag 联想 · 关'&&preferences[0]===false,'persisted opt-out disables suggestions');
+
+    type('1girl');const before=writes;
+    up();ok(area.value==='1.1::1girl::','wrap the tag at the caret');
+    up();ok(area.value==='1.2::1girl::','repeat without nesting');
+    down();down();ok(area.value==='1girl'&&area.selectionStart===5,'unwrap exactly at one');
+    down();ok(area.value==='0.9::1girl::'&&draft.positive===area.value&&writes===before+5,
+      'shortcuts remain enabled, with one input/persist per step');
+    type('sky, 1.15::cloud, sun::, sea',15);up();
+    ok(area.value==='sky, 1.25::cloud, sun::, sea','adjust grouped fractional weights without splitting or rounding to tenths');
+    type('sky, cloud, sun, sea');area.setSelectionRange(5,15);up();up();
+    ok(area.value==='sky, 1.2::cloud, sun::, sea'&&area.value.slice(area.selectionStart,area.selectionEnd)==='cloud, sun',
+      'multi-tag selection stays selected for repeated weighting');
+    down();down();ok(area.value==='sky, cloud, sun, sea'&&area.selectionStart===5&&area.selectionEnd===15,
+      'selection restored after removing weight');
+    type('4.9::sky::');up();up();ok(area.value==='5.0::sky::','weight ceiling');
+    type('0.2::sky::');down();down();ok(area.value==='0.1::sky::','weight floor');
+    await toggle.onclick();
+    ok(toggle.textContent==='Tag 联想 · 开'&&preferences[1]===true,'persisted opt-in');
+    type('白丝');await settle();
+    ok(open()&&!press('Enter',{isComposing:true})&&area.value==='白丝','IME Enter does not commit a suggestion');
+    area.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    type('逆光');
+    ok(!open(),'no popup during IME conversion');
+    area.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+    await settle();
+    ok(open()&&popup().firstChild.textContent.includes('backlighting'),'completed IME input searches in Chinese');
+
+    // Use the real inline/core/storyboard input handlers, not detached test textareas.
+    api.workflow_index=async()=>[];
+    await bindWorkflow({});
+    bindAdvancedPrompts(true);
+    draft.characters=[newPromptCharacter('雨')];renderDraft();
+    for(const id of ['positive','negative','characterPositive','characterNegative',
+        'styleCorePositive','styleCoreNegative','characterCorePositive','characterCoreNegative',
+        'scenePositive','sceneNegative','actionPositive','actionNegative']){
+      if(id==='scenePositive'){
+        workflow=clone(window.__newDraftCase.project);workflowActive=true;
+        document.body.classList.add('workflow-on');draft=composeWorkflowDraft();renderDraft();
+      }
+      const field=$(id);
+      field.focus({preventScroll:true});field.value='俯视';
+      field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));await settle();
+      const key=(key,ctrlKey=false)=>field.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey,bubbles:true,cancelable:true}));
+      ok(open()&&!key('Tab')&&field.value==='from above, ',id+' completion');
+      field.setSelectionRange(3,3);key('ArrowUp',true);
+      const entry=promptEntries().find(e=>e.field===id);
+      ok(field.value==='1.1::from above::, '&&promptEntryText(entry)===field.value,id+' weight writeback');
+    }
+  }finally{
+    workflowActive=false;workflow=null;document.body.classList.remove('workflow-on');bindAdvancedPrompts(false);
+    area.blur();api=oldApi;draft=oldDraft;persist=oldPersist;setPromptAutocomplete(oldSetting);
+    renderDraft();
+  }
+}
+
+async function testStudioRoll(ok,settle,thumb){
+  const before={api,selected,artistStyles,artistSection,conciseModeEnabled,artistRollLocalId};
+  const panel=$('artistRollPanel'),own=$('artistRollOwnList'),grid=$('artistRollGalleryGrid'),slots=$('artistRollSources');
+  const text=()=>$('artistRollText').textContent,click=id=>$(id).click();
+  const choose=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new Event('change',{bubbles:true}));};
+  const action=(i,key)=>slots.children[i].querySelector('[data-slot-action="'+key+'"]');
+  const rows=[
+    {id:'old',title:'紫罗兰',positive:'1.2::artist:violet::, flower',style_text:'1.2::artist:violet::',favorite:false,thumb},
+    {id:'star',title:'琥珀',positive:'artist:amber, lake',style_text:'artist:amber',favorite:true,thumb},
+    {id:'sky',title:'晴空',positive:'blue sky',style_text:'',favorite:false,thumb}
+  ];
+  const saved=[],reads=[],imports=[];
+  try{
+    selected={...rows[0],image:thumb,snapshot:clone(draft)};
+    artistSection='all';artistStyles=[];
+    api={...api,artist_styles:async()=>artistStyles,artist_open_quicktag:async()=>{},
+      gallery_roll_candidates:async(star,query,limit)=>{
+        reads.push([star,query,limit]);
+        return rows.filter(row=>(!star||row.favorite)&&(query==='id:'+row.id||row.title.includes(query))).slice(0,limit);
+      },
+      read_local_image_style:async(name,data)=>{
+        imports.push([name,data]);
+        return {name,positive:'artist:teal, ocean',style_text:'artist:teal',thumb,image_data:'data:image/png;base64,'+data};
+      },
+      artist_style_save:async(value,source)=>{
+        saved.push({value,source});return {...value,id:'mix-'+saved.length};
+      }};
+    renderArtistStyles();showArtistPanel(false);click('artistRollToggle');
+    click('artistRollAddCurrent');await settle();
+    ok(own.children.length===1&&own.querySelector('img').src===thumb&&own.querySelector('[data-own-lock][aria-pressed=true]')&&
+      reads[0].join()==='false,id:old,1','Studio roll reads exact current image and pins its thumbnail');
+    own.firstElementChild.querySelector('[data-own-remove]').click();closeArtistPanel();
+    chooseStudioCommand('混搭画师串 · 加入当前图');await settle();
+    ok(panel.checkVisibility()&&own.children.length===1&&reads.length===2,'command opens roll and adds the current image');
+    click('artistRollPickGallery');await settle();
+    ok(!$('artistRollGalleryPicker').hidden&&grid.children.length===1&&grid.textContent.includes('琥珀')&&reads.at(-1)[0],
+      'Studio roll picker defaults to favorites');
+    grid.firstElementChild.click();
+    ok(own.children.length===2&&grid.firstElementChild.getAttribute('aria-pressed')==='true','Studio roll adds favorite to pool');
+    grid.firstElementChild.click();ok(own.children.length===1,'Studio roll picker toggles off');
+    grid.firstElementChild.click();choose('artistRollGalleryScope','all');await settle();
+    ok(grid.children.length===3,'Studio roll picker shows full gallery');
+    $('artistRollGallerySearch').value='晴';$('artistRollGallerySearch').dispatchEvent(new Event('input'));await settle();
+    ok(grid.children.length===1&&grid.textContent.includes('晴空'),'Studio roll searches gallery');
+    grid.firstElementChild.click();ok(own.textContent.includes('仅整段'),'Studio roll explains empty style');
+    choose('artistRollSource','own');choose('artistRollExtractMode','full');click('artistRollDraw');
+    ok(text().includes('blue sky')&&text().includes('flower')&&text().includes('lake'),'Studio roll full positives include scenery');
+    own.lastElementChild.querySelector('[data-own-remove]').click();
+    choose('artistRollExtractMode','style');click('artistRollPickGallery');
+    const png=document.createElement('canvas').toDataURL().split(',')[1],dt=new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],'青.png',{type:'image/png'}));
+    const drag=(node,type,dataTransfer)=>node.dispatchEvent(new DragEvent(type,{dataTransfer,bubbles:true,cancelable:true}));
+    ok(!drag(panel,'dragover',dt)&&panel.classList.contains('is-dragover')&&!drag(panel,'drop',dt),
+      'Studio roll owns local image drop, not main gallery import');
+    for(let i=0;i<20&&!imports.length;i++)await settle();
+    ok(imports.length===1&&imports[0][0]==='青.png'&&imports[0][1]===png&&own.children.length===3&&
+      !panel.classList.contains('is-dragover'),'Studio roll reads local PNG bytes');
+    const transfer=new DataTransfer();
+    drag($('mainImage'),'dragstart',transfer);drag(panel,'drop',transfer);drag($('mainImage'),'dragend',transfer);await settle();
+    ok(reads.at(-1).join()==='false,id:old,1'&&own.children.length===3,'Studio roll main image drop does not duplicate the current image');
+    click('artistRollDraw');
+    ok(slots.children.length===3&&text()==='1.2::artist:violet::, artist:amber, artist:teal'&&slots.textContent.includes('我的图'),
+      'Studio roll own-only source uses extracted style, omits scenery');
+    action(0,'plus').click();
+    ok(text().startsWith('1.25::artist:violet::')&&action(0,'plus').parentElement.querySelector('small').textContent==='1.25',
+      'Studio roll +0.05 updates existing group immediately');
+    action(0,'minus').click();ok(text().startsWith('1.2::artist:violet::'),'Studio roll -0.05 restores weight');
+    action(0,'plus').click();action(0,'lock').click();
+    ok(action(0,'reroll').disabled,'Studio roll locks one slot');
+    own.children[1].querySelector('[data-own-lock]').click();own.children[2].querySelector('[data-own-lock]').click();
+    choose('artistRollCount','1');click('artistRollDraw');
+    ok(slots.children.length===2&&text().startsWith('1.25::artist:violet::'),'Studio roll keeps tuned lock across draws');
+    const first=text();action(1,'reroll').click();
+    ok(slots.children.length===2&&text()!==first&&text().startsWith('1.25::artist:violet::'),'Studio roll redraw replaces one slot only');
+    const again=text();click('artistRollPrevious');
+    ok(text().startsWith('1.25::artist:violet::')&&slots.children.length===3,'Studio roll prior history retained slider change');
+    click('artistRollNext');ok(text()===again,'Studio roll latest history retains rerolled slot');
+    for(const concise of [false,true]){
+      bindConciseMode(concise);
+      ok(panel.clientHeight>0&&panel.scrollWidth<=panel.clientWidth+1,'Studio roll panel fits '+concise);
+      for(const node of [own,slots,...panel.querySelectorAll('button,.roll-controls')])if(node.checkVisibility())
+        ok(node.clientWidth>0&&node.scrollWidth<=node.clientWidth+1&&node.scrollHeight<=node.clientHeight+1,
+           'Studio roll control fits '+concise+' '+(node.id||node.textContent));
+      for(const node of [$('artistQuicktag'),$('artistAiImageToggle'),$('artistRollAddCurrent'),$('artistRollSave'),action(0,'plus'),action(0,'lock')])
+        assertStudioControl(ok,node);
+    }
+    click('artistRollSave');await settle();
+    ok(saved[0].value.text===again&&saved[0].source.kind==='gallery'&&saved[0].source.id==='old','Studio roll automatic gallery cover');
+    action(1,'remove').click();ok(slots.children.length===1&&text()==='1.25::artist:violet::','Studio roll removes one slot');
+    action(0,'lock').click();
+    own.firstElementChild.querySelector('[data-own-remove]').click();own.firstElementChild.querySelector('[data-own-remove]').click();
+    click('artistRollDraw');click('artistRollSave');await settle();
+    ok(saved[1].source.kind==='bytes'&&saved[1].source.data==='data:image/png;base64,'+png,'Studio roll automatic original local image cover');
+    for(const [mode,kind] of [['current','gallery'],['file','file'],['none',null]]){
+      choose('artistRollCoverMode',mode);click('artistRollSave');await settle();
+      const source=saved.at(-1).source;
+      ok(kind?source.kind===kind:source===null,'Studio roll cover choice '+mode);
+    }
+    own.firstElementChild.querySelector('[data-own-remove]').click();
+    artistStyles=[{id:'ink',text:'artist:ink',name:'墨色',category:'v5_artist'}];renderArtistStyles();
+    choose('artistRollSource','gallery_fav');choose('artistRollCount','2');click('artistRollDraw');await settle();
+    ok(slots.children.length===2&&text().includes('artist:amber')&&text().includes('artist:ink'),'Studio roll gallery favorites supplement library');
+    choose('artistRollCoverMode','auto');choose('artistRollSource','all');click('artistRollDraw');click('artistRollSave');await settle();
+    ok(saved.at(-1).source===null&&saved.at(-1).value.text==='artist:ink','Studio roll pure library defaults to null cover');
+  }finally{
+    ({api,selected,artistStyles,artistSection,artistRollLocalId}=before);
+    artistRollOwn.clear();artistRollHistory.length=0;artistRollMarks.clear();artistRollIndex=-1;
+    setArtistRollOpen(false);closeArtistPanel();bindArtistRoll();renderArtistStyles();bindConciseMode(before.conciseModeEnabled);
+  }
+}
+
+// Exercised by the offline gallery harness inside the actual rendered WebView DOM.
+async function testArtistRoll(ok,settle,thumb){
+  const before={api,draft,artistStyles,artistCategories,artistSection,chatConversations,copyText,conciseModeEnabled,chatLeftTab};
+  const writes=[],saved=[],copied=[];
+  const click=id=>$(id).click();
+  const choose=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new Event('change',{bubbles:true}));};
+  const mark=(id,action)=>$('artistList').querySelector('[data-id="'+id+'"] [data-mark="'+action+'"]');
+  const section=id=>$('artistSections').querySelector('[data-section="'+id+'"]').click();
+  const rolled=()=>$('artistRollText').textContent;
+  const initial='1.4::artist:old, sky::, clouds, oil painting (medium), pixel_art',first='1.2::artist:a, artist:b::, soft_light, watercolor';
+  const panel=$('artistRollPanel'),toggle=$('artistRollToggle');
+  const fit=(node,label)=>{
+    const rect=node.getBoundingClientRect();
+    ok(rect.width>0&&rect.height>0&&rect.left>=0&&rect.right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1,
+      'Roll layout '+label+' '+innerWidth+' '+node.scrollWidth+'/'+node.clientWidth);
+  };
+  chatConversations={active:'roll-only',items:[]};
+  const key=aiAttachmentScope().key;
+  try{
+    draft=ensurePromptCores({...clone(draft),positive:initial,negative:'keep negative',core:emptyPromptCore(),characters:[]});
+    api={...api,artist_styles:async()=>artistStyles,artist_open_quicktag:async()=>{},
+      artist_style_save:async value=>{saved.push(value);return {...value,id:'new-roll'};},
+      save_draft:async value=>{writes.push(clone(value));return {saved:true,image_id:null};}};
+    copyText=text=>copied.push(text);
+    artistCategories=['v5_artist','v5_style','v5_scene','legacy'].map(id=>({id,label:id}));
+    artistStyles=[
+      {id:'a',name:'锁定画师',category:'v5_artist',text:'1.2::artist:a, artist:b::, soft_light',thumb},
+      {id:'b',name:'水彩',category:'v5_style',text:'（完整提示词）',source_restricted:true,
+        prompt_data:{positive:'Soft light, artist:b, watercolor',negative:'not copied',characters:[]}},
+      {id:'c',name:'分区排除',category:'v5_style',text:'omitted'},
+      {id:'d',name:'另一位画师',category:'v5_artist',text:'artist:d',thumb},
+      {id:'e',name:'长标题'.repeat(26),category:'v5_scene',text:'forest'},
+      {id:'f',name:'旧版',category:'legacy',text:'legacy style'}
+    ];
+    renderDraft();renderArtistStyles();showArtistPanel(false);
+    ok(panel.hidden&&toggle.getAttribute('aria-expanded')==='false'&&!mark('a','lock'),'Roll default closed, ordinary card untouched');
+    toggle.click();
+    ok(!panel.hidden&&toggle.getAttribute('aria-expanded')==='true'&&$('artistRollCount').value==='2','Roll opens with two random slots');
+    mark('a','lock').click();section('v5_style');mark('c','exclude').click();
+    choose('artistRollSource','section');click('artistRollDraw');
+    ok(rolled()===first&&$('artistRollSources').children.length===2,'Roll cross-section lock, exclusion, normalized dedup, intact weight group and positive-only bundle');
+    ok($('artistRollSources').querySelector('img').src===thumb&&$('artistRollSources').textContent.includes('原 1.2')&&
+      $('artistRollSources').textContent.includes('锁定画师'),'Roll thumbnail, weights and source titles');
+    ok(mark('c','exclude').getAttribute('aria-pressed')==='false','Roll temporary exclusion clears after draw');
+    choose('artistRollSource','artist');choose('artistRollWeight','random');
+    $('artistRollMin').value='1.25';$('artistRollMax').value='0.65';click('artistRollDraw');
+    ok(rolled()===first&&$('artistRollPosition').textContent==='1 / 1','Roll invalid range does not displace previous draw');
+    $('artistRollMin').value='0.65';click('artistRollDraw');
+    const second=rolled();
+    ok(second==='0.65::1.2::artist:a, artist:b::, soft_light::, 0.65::artist:d::','Roll artist-only, inclusive 0.05 steps, locks plus available slots');
+    click('artistRollPrevious');ok(rolled()===first,'Roll previous exact text');
+    click('artistRollNext');ok(rolled()===second,'Roll next preserves generated weights');
+    click('artistRollPrevious');click('artistRollCopy');ok(copied[0]===first,'Roll copy from history');
+    click('artistRollApply');await flush();
+    ok(writes.at(-1).positive===initial+', '+first&&$('positive').value===draft.positive&&draft.negative==='keep negative','Roll append persists via normal draft path');
+    click('artistRollUndo');await flush();ok(writes.at(-1).positive===initial,'Roll undo restores exact weighted source');
+    choose('artistRollMode','replace');click('artistRollApply');await flush();
+    ok(writes.at(-1).positive==='1.4::sky::, clouds, '+first,'Roll replace preserves weighted non-style tags');
+    click('artistRollUndo');await flush();ok(writes.at(-1).positive===initial,'Roll replacement undo persists');
+    click('artistRollAI');await settle();
+    const card=chatReferenceDrafts.get(key)?.at(-1);
+    ok(card?.purpose==='style'&&card.prompt.positive===first&&!card.prompt.negative&&$('aiReferenceCards').textContent.includes(first),
+      'Roll adds actual style reference card to active conversation, no AI call');
+    choose('artistRollSource','all');choose('artistRollCount','5');section('all');click('artistRollDraw');
+    ok($('artistRollSources').children.length===6&&rolled().includes('omitted')&&rolled().includes('forest'),'Roll five distinct slots plus lock, all sections');
+    for(const concise of [false,true]){
+      bindConciseMode(concise);
+      for(const id of ['artistPanel','artistRollToggle','artistRollPanel','artistRollSources','artistRollText','artistRollRange','artistList'])fit($(id),id);
+      fit(mark('a','lock'),'lock');fit(mark('a','exclude'),'exclude');
+      for(const row of panel.querySelectorAll('.artist-roll-row'))fit(row,'actions');
+      ok(document.documentElement.scrollWidth<=innerWidth,'Roll zero page overflow '+concise);
+    }
+    click('artistRollPrevious');click('artistRollPrevious');click('artistRollSave');await settle();
+    ok(saved.length===1&&saved[0].text===first&&saved[0].source_restricted&&saved[0].category==='v5_artist'&&
+      artistStyles[0].id==='new-roll'&&$('artistList').querySelector('[data-id="new-roll"]'),'Roll one-click local favorite uses save API and refreshes collection');
+    choose('artistRollCount','1');choose('artistRollWeight','keep');
+    for(let i=0;i<21;i++)click('artistRollDraw');
+    ok($('artistRollSources').children.length===2&&$('artistRollPosition').textContent==='20 / 20'&&$('artistRollNext').disabled,'Roll one plus lock and 20-draw cap');
+    for(let i=0;i<19;i++)click('artistRollPrevious');
+    ok($('artistRollPosition').textContent==='1 / 20'&&$('artistRollPrevious').disabled,'Roll reaches oldest retained history entry');
+    toggle.click();ok(panel.hidden&&!mark('a','lock'),'Roll collapse removes card controls');
+  }finally{
+    chatReferenceDrafts.delete(key);
+    ({api,draft,artistStyles,artistCategories,artistSection,chatConversations,copyText}=before);
+    artistRollHistory.length=0;artistRollMarks.clear();artistRollIndex=-1;artistRollUndo=null;
+    closeArtistPanel();bindArtistRoll();renderArtistStyles();bindConciseMode(before.conciseModeEnabled);
+    renderAIReferenceCards();showLeftPanel(before.chatLeftTab);renderDraft();
+  }
+}

@@ -21,8 +21,16 @@
     "artist-styles.css",
     "ui-tidy.css",
     "continuous-generation.css",
+    "post-gen-review.css",
     "app-guide.css",
     "gallery-organizer.css",
+    "inpaint-mask.css",
+    "image-edit.css",
+    "upscale.css",
+    "character-coords.css",
+    "prompt-autocomplete.css",
+    "artist-roll.css",
+    "ui-seamless.css",
     "locale.css"
   ],
   "scripts": [
@@ -147,6 +155,10 @@
       "preset-undo.js"
     ],
     [
+      "POST_GEN_REVIEW_JS",
+      "post-gen-review.js"
+    ],
+    [
       "AI_AUTO_GENERATION_JS",
       "ai-auto-generation.js"
     ],
@@ -193,6 +205,34 @@
     [
       "APP_GUIDE_JS",
       "app-guide.js"
+    ],
+    [
+      "INPAINT_MASK_JS",
+      "inpaint-mask.js"
+    ],
+    [
+      "IMAGE_EDIT_JS",
+      "image-edit.js"
+    ],
+    [
+      "UPSCALE_JS",
+      "upscale.js"
+    ],
+    [
+      "CHARACTER_COORDS_JS",
+      "character-coords.js"
+    ],
+    [
+      "PROMPT_AUTOCOMPLETE_JS",
+      "prompt-autocomplete.js"
+    ],
+    [
+      "ARTIST_ROLL_JS",
+      "artist-roll.js"
+    ],
+    [
+      "UI_SEAMLESS_JS",
+      "ui-seamless.js"
     ]
   ]
 }

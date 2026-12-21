@@ -2,11 +2,15 @@
 const DeskI18n = (() => {
   'use strict';
   const messages = new Map(), patterns = new Map(), variableFirst = [];
-  const attrs = ['title', 'aria-label', 'placeholder', 'alt', 'label'];
+  const attrs = ['title', 'aria-label', 'placeholder', 'alt', 'label', 'aria-description', 'data-points'];
   const sources = new WeakMap();
   const skip = [
     'script', 'style', 'pre', 'code', '[contenteditable]', '[translate=no]', '#uiLanguage option',
     '.chat-message.user', '.pure-chat-text', '.concise-prompt-snippet', '.chat-file', '.chat-request-settings',
+    '#promptAutocomplete [data-match]', '#directorSummary', '.precise-reference-enabled span',
+    '.reference-tile-name', '#preciseReferencePanel img', '#imageEditFavPicker button[title]',
+    '#characterCoordsGrid [data-cell]', '#artistRollText', '.roll-source > span', '[data-roll-image] > span',
+    '#postGenReviewCard > p:not(.review-warning)', '#postGenReviewCard > ul',
     '.prompt-tag-label', '.prompt-tags-raw', '.prompt-chunk-text',
     '.thumb-caption', '.thumbnail img', '.v2-workspace-title',
     '#aiQuickManagedInstruction', '.concise-prompt-chips button', '#aiSavedInstruction option',
@@ -97,11 +101,15 @@ const DeskI18n = (() => {
     const raw = source(node, attr, value);
     if (attr === 'data') {
       const el = node.parentElement;
+      if (el.matches('.review-source') && raw !== '查看成品') return;
+      if (el.matches('[data-own-id] > span') && !raw.startsWith('仅整段 · ')) return;
       if (el.matches('.ai-skill-title-btn')) return;
       if (el.matches('[data-char]') && !/^角色 [0-9]+$/.test(raw)) return;
       if (el.matches('.chat-conversation-name') && raw !== '新对话') return;
       if (el.id === 'chunkEditTitle' && raw !== '提示词块') return;
     }
+    if (attr === 'title' && (node.matches('[data-slot]') ||
+        (node.matches('[data-own-id],[data-roll-image]') && !/(^|\n)无独立画风词/.test(raw)))) return;
     const shown = node.parentElement?.id === 'sequenceQuoteNote' ? translateQuote(raw) : translate(raw);
     if (shown === value) return;
     if (!sources.has(node)) sources.set(node, {});
@@ -154,6 +162,7 @@ const DeskI18n = (() => {
     document.getElementById('uiLanguage').value = code;
     visit(document.body);
     observe();  // Detached tabs may be reattached after switching back to Chinese.
+    document.dispatchEvent(new Event('desk-language-change'));
   }
   function init(code, api) {
     const bySpecificity = (a, b) => b.weight - a.weight;

@@ -32,6 +32,7 @@ import zipfile
 
 from PIL import Image, ExifTags
 import gallery_png
+import image_edit
 from send_filter import filter_prompt_tags
 from network_transport import open_response
 from gallery_folders import FOLDER_SQL
@@ -42,7 +43,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.119-public.1'
+VERSION = '2.0.128-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -51,7 +52,7 @@ MODELS = {
     'nai-diffusion-5-curated': 'V5 Curated',
 }
 DEFAULT = {
-    'title': '', 'positive': '', 'negative': '', 'characters': [],
+    'title': '', 'positive': '', 'negative': '', 'characters': [], 'use_coords': False,
     'model': 'nai-diffusion-4-5-full', 'width': 832, 'height': 1216,
     'steps': 28, 'scale': 5, 'seed': '', 'sampler': 'k_euler_ancestral',
     'noise_schedule': 'karras', 'cfg_rescale': 0, 'count': 1, 'precise_references': [],
@@ -99,14 +100,14 @@ def crypt(data, decrypt=False):
     return output
 
 
-def read_metadata(data):
+def read_metadata(data, *, jpeg_exif=False):
     with Image.open(io.BytesIO(data)) as im:
         im.load()
         meta = {k: im.info[k] for k in ('Description', 'Comment', 'Software', 'Source', 'Title', 'Generation time') if k in im.info}
         desk = json.loads(im.info['NovelAI Desk']) if 'NovelAI Desk' in im.info else None
         if 'NovelAI Desk' in im.info and not isinstance(desk, dict):
             raise ValueError('Desk 快照格式无效')
-        if 'Comment' not in meta and im.format == 'WEBP':
+        if 'Comment' not in meta and (im.format == 'WEBP' or (jpeg_exif and im.format == 'JPEG')):
             exif = im.getexif()
             meta['Description'] = exif.get(270, '')
             meta['Source'] = exif.get(305, '')
@@ -157,13 +158,18 @@ def read_metadata(data):
         return meta, im.size, im.format
 
 
+def _oriented_size(source):
+    # Match ImageOps.exif_transpose when quoting or previewing without decoding the bitmap.
+    swap = source.getexif().get(ExifTags.Base.Orientation) in (5, 6, 7, 8)
+    return source.size[::-1] if swap else source.size
+
+
 def normalize_generation_size(draft):
     """Align an image-derived draft, not the source pixels or its recorded metadata."""
     result = draft.copy()
     for key in ('width', 'height'):
         if key in result:
-            # Round ties up like Math.round in the editor (1440 -> 1472).
-            result[key] = max(64, min(2048, (int(result[key]) + 32) // 64 * 64))
+            result[key] = image_edit.align_dimension(result[key])
     return result
 
 
@@ -171,18 +177,25 @@ def _restore_image_draft(key, value):
     # A prompt switch saves the working copy before returning. Align it on read,
     # whether it comes from saved edits or the original gallery snapshot.
     if key.startswith('image_draft:') and value is not None:
-        return normalize_generation_size(value)
+        draft = normalize_generation_size(value)
+        # Archived edit settings describe the last job, not an active input.
+        for name in ('image_edit', 'upscaled_from', 'upscale_scale', 'director_tool'):
+            draft.pop(name, None)
+        return draft
     return value
 
 
 def draft_from_metadata(meta, size):
+    c = meta['Comment'] if isinstance(meta.get('Comment'), dict) else {}
+    positive = c.get('v4_prompt') or {}
     if 'Desk' in meta:
         draft = copy.deepcopy(meta['Desk'].get('draft', meta['Desk']['snapshot']))
         draft['model'] = normalize_model_id(draft['model'])
         draft.setdefault('precise_references', [])
+        draft.setdefault('use_coords', positive.get('use_coords', False))
         return normalize_generation_size(draft)
-    c = meta['Comment'] if isinstance(meta['Comment'], dict) else {}
     draft = copy.deepcopy(DEFAULT)
+    draft['use_coords'] = positive.get('use_coords', False)
     draft['positive'] = c.get('prompt', meta.get('Description', ''))
     draft['negative'] = c.get('uc', c.get('negative_prompt', ''))
     draft['width'], draft['height'] = c.get('width', size[0]), c.get('height', size[1])
@@ -287,6 +300,9 @@ def normalize_prompt_tag(value):
 
 def build_request(draft, send_filter=None, reference_root=None):
     from prompt_core import validate_core_output, compose_prompt_cores
+    use_coords = draft.get('use_coords', False)
+    if type(use_coords) is not bool:
+        raise ValueError('角色站位开关 use_coords 须为布尔值')
     enabled = draft.get('advanced_prompts_enabled', True)
     if type(enabled) is not bool:
         raise ValueError('高级提示词开关须为布尔值')
@@ -309,10 +325,18 @@ def build_request(draft, send_filter=None, reference_root=None):
     characters = draft['characters']
     if len(characters) > (22 if draft['model'].startswith('nai-diffusion-5-') else 6):
         raise ValueError('角色数量超出模型上限')
+    for index, character in enumerate(characters, 1):
+        centers = character.setdefault('centers', [{'x': .5, 'y': .5}])
+        if not isinstance(centers, list) or not centers or not all(
+                isinstance(point, dict) and all(type(point.get(axis)) in (int, float)
+                                                and 0 <= point[axis] <= 1 for axis in ('x', 'y'))
+                for point in centers):
+            raise ValueError(f'角色 {index} 的 centers 须为非空坐标列表，x、y 须为 0 到 1 的数值')
+
     def caption(key):
         return {'caption': {'base_caption': draft[key], 'char_captions': [
             {'char_caption': c[key], 'centers': c['centers']} for c in characters
-        ]}, 'use_coords': False, 'use_order': True}
+        ]}, 'use_coords': use_coords, 'use_order': True}
     p = {
         'params_version': 3, 'width': width, 'height': height,
         'scale': float(draft['scale']), 'steps': int(draft['steps']),
@@ -329,7 +353,8 @@ def build_request(draft, send_filter=None, reference_root=None):
         if reference_root is None:
             raise ValueError('参考图片库未指定')
         p.update(ReferenceImages(reference_root).parameters(references, draft['model']))
-    return {'input': draft['positive'], 'model': draft['model'], 'action': 'generate', 'parameters': p}
+    request = {'input': draft['positive'], 'model': draft['model'], 'action': 'generate', 'parameters': p}
+    return image_edit.apply_edit(request, draft)
 
 
 def estimate_cost(draft, account):
@@ -352,11 +377,15 @@ def estimate_cost(draft, account):
     pixels = width * height
     base = math.ceil(2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * steps)
     v5 = draft['model'].startswith('nai-diffusion-5-')
-    paid = max(math.ceil(base * (1.5 if v5 else 1)), 2)
+    edit = image_edit.settings(draft)
+    paid = max(math.ceil(base * (1.5 if v5 else 1) * (edit['strength'] if edit else 1)), 2)
     eligible = account['active'] and account['tier'] >= 3 and pixels <= 1048576 and steps <= 28
     mode, price, reason = 'paid', paid, '按当前模型、尺寸和步数计点'
     usage = account['usage']
-    if eligible and not v5:
+    if edit:
+        name = '图生图' if edit['mode'] == 'img2img' else '局部重绘'
+        reason = f"{name}（强度 {edit['strength']:.2f}）按模型、尺寸与步数计点"
+    elif eligible and not v5:
         mode, price, reason = 'free', 0, 'Opus · 标准尺寸且不超过 28 Steps'
     elif eligible and usage is not None and not usage['isNegative']:
         mode, price, reason = 'allowance', 0, 'V5 额度内 · 耗尽后按点数计费'
@@ -374,6 +403,10 @@ def estimate_cost(draft, account):
         reason += f' · 精确参考 {reference_count} 张 × {REFERENCE_POINTS} 点'
         if mode in ('free', 'allowance'):
             mode = 'reference'
+    if edit and edit['mode'] == 'infill' and v5 and reference_count:
+        reason += ' · V5 局部重绘可能不支持精确参考，可改用 V4.5'
+    if pixels > 3 * 1024 * 1024:
+        reason += ' · 超过官网 3,145,728 像素范围，建议调小尺寸'
     total = price * int(count)
     return {'known': True, 'model': draft['model'], 'mode': mode, 'reason': reason, 'per_image': price, 'total': total,
             'paid_per_image': paid, 'reference_count': reference_count, 'reference_cost_per_image': reference_cost,
@@ -460,6 +493,7 @@ class Store:
         self._naming_lock = threading.Lock()
         self._naming_index = None
         self._lineage_index = None
+        self._prompt_tag_cache = None
         self.run('CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
         self.run('CREATE TABLE IF NOT EXISTS presets (id TEXT PRIMARY KEY, kind TEXT, name TEXT, payload TEXT, updated REAL)')
         self.run('CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, filename TEXT, title TEXT, snapshot TEXT, metadata TEXT, favorite INTEGER DEFAULT 0, created REAL)')
@@ -1299,6 +1333,14 @@ class Store:
                     else:
                         gallery_png.merge_parameters(meta, extra)
             existing = self.run('SELECT * FROM images WHERE id=?', (digest,))
+            edit_keys = ('image_edit', 'upscaled_from', 'director_tool')
+            if existing and snapshot is not None and any(key in snapshot for key in edit_keys):
+                # Identical pixels can be returned for multiple edits. Never move the
+                # old gallery item or lose this paid result's snapshot and parent.
+                unique = dict(snapshot, edit_result_id=secrets.token_hex(16))
+                data = image_with_snapshot(data, unique, meta, title)
+                digest = hashlib.sha256(data).hexdigest()
+                existing = []
             if existing:
                 if sidecar is not None and not embedded:
                     expected = snapshot if snapshot is not None else draft_from_metadata(meta, size)
@@ -1319,6 +1361,11 @@ class Store:
                 meta = meta['Desk']['metadata']
             snapshot = (draft_from_metadata(meta, size) if snapshot is None
                         else normalize_generation_size(copy.deepcopy(snapshot)))
+            if 'upscaled_from' in snapshot or 'director_tool' in snapshot:
+                snapshot['width'], snapshot['height'] = size
+            if (snapshot.get('precise_references') or any(key in snapshot for key in edit_keys)) and isinstance(meta.get('Comment'), dict):
+                for key in ('image', 'mask', 'director_reference_images'):
+                    meta['Comment'].pop(key, None)
             folder = archive_destination(self, self.character_folder(snapshot) if folder is None else folder)
             destination = self.folder_path(folder)
             destination.mkdir(parents=True, exist_ok=True)
@@ -1382,6 +1429,7 @@ def _close_stores():
 
 def workflow_scene(draft, title):
     draft = copy.deepcopy(draft)
+    draft.setdefault('use_coords', False)
     draft.setdefault('precise_references', [])
     if 'workflow' in draft:
         scene = copy.deepcopy(draft['workflow']['scene'])
@@ -1407,6 +1455,7 @@ def workflow_scene(draft, title):
 def compose_workflow(project, scene_id):
     index = next(i for i, scene in enumerate(project['scenes']) if scene['id'] == scene_id)
     scene = copy.deepcopy(project['scenes'][index])
+    scene['parameters'].setdefault('use_coords', False)
     scene['parameters'].setdefault('precise_references', [])
     basis = scene['basis']
     join = lambda left, right: ', '.join(value.strip() for value in (left, right) if value.strip())
@@ -1441,6 +1490,7 @@ class Workflows:
             raise ValueError('故事工作流不存在')
         project = json.loads(rows[0]['payload'])
         for scene in project['scenes']:
+            scene['parameters'].setdefault('use_coords', False)
             scene['parameters'].setdefault('precise_references', [])
         return project
 
@@ -1457,6 +1507,7 @@ class Workflows:
             raise ValueError('分镜列表或当前分镜无效')
         from precise_reference import validate_references
         for scene in project['scenes']:
+            scene['parameters'].setdefault('use_coords', False)
             scene['parameters'].setdefault('precise_references', [])
             validate_references(scene['parameters']['precise_references'])
             if not isinstance(scene['locked'], bool):
@@ -1568,6 +1619,20 @@ class Workflows:
         return project['folder']
 
 
+ROLL_IMAGE_LIMIT = 50 * 1024 * 1024
+
+
+def _roll_style_text(positive):
+    """Keep the weights around style tags, not poses or outfits in the same group."""
+    from send_filter import _leaves, _render
+    styles = {'watercolor', 'oil painting', 'ink wash painting', 'anime style', 'anime coloring',
+              'manga', 'pixel art', 'digital art', 'digital painting', 'traditional media', 'sketch',
+              'lineart', 'cel shading', 'painterly', 'retro artstyle', 'ukiyo-e'}
+    return _render([leaf for leaf in _leaves(positive)
+                    if leaf['key'] in styles or re.search(r'^(artist|style)\s*[:：]\s*\S|\((style|medium)\)$',
+                                                        leaf['key'])])
+
+
 class Api:
     def __init__(self, root):
         self._store = Store(root)
@@ -1590,6 +1655,8 @@ class Api:
         self._image_actions = set()
         from continuous_generation import ContinuousGeneration
         self._continuous = ContinuousGeneration(self)
+        from post_gen_review import PostGenReview
+        self._post_gen_review = PostGenReview(self)
         self._research_jobs = {}
         self._research_closing = False
         self._agy_requests = {}
@@ -1619,6 +1686,7 @@ class Api:
         gallery = self.gallery_snapshot('', False, gallery_folder)
         return {'version': VERSION, 'ui_language': self._store.get('ui_language', 'zh-CN'),
                 'draft': self._store.get('draft', DEFAULT),
+                'prompt_autocomplete': self._store.get('prompt_autocomplete', True),
                 'advanced_prompts_enabled': self._store.get('advanced_prompts_enabled', False),
                 'concise_mode': bool(self._store.get('concise_mode_enabled', False)),
                 'concise_workspace_ui': self._store.get('concise_workspace_ui', {'left': 0.19, 'right': 0.54}),
@@ -1695,6 +1763,16 @@ class Api:
                             allow_empty=has_outbound_protection(context, settings),
                             pure_chat=self.ai_chat_mode() == 'pure_chat')
 
+    def prompt_tag_index(self):
+        from prompt_lexicon import prompt_tag_index
+        return prompt_tag_index(self._store)
+
+    def set_prompt_autocomplete(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('Tag 联想开关须为布尔值')
+        self._store.put('prompt_autocomplete', enabled)
+        return enabled
+
     def save_advanced_prompts(self, enabled):
         if type(enabled) is not bool:
             raise ValueError('核心锁定开关值无效')
@@ -1762,6 +1840,9 @@ class Api:
 
     def continuous_generate(self, run_id, draft, request_id):
         return self._continuous.generate(run_id, draft, request_id)
+
+    def continuous_refine(self, run_id, image_id, draft, request_id):
+        return self._continuous.refine(run_id, image_id, draft, request_id)
 
     def continuous_stop(self, run_id):
         return self._continuous.stop(run_id)
@@ -1873,6 +1954,18 @@ class Api:
             raise ValueError('生图自动命名整理选项须为布尔值')
         self._store.put('generated_auto_organize', enabled)
         return enabled
+
+    def post_gen_review_settings(self):
+        return self._post_gen_review.settings()
+
+    def save_post_gen_review_settings(self, settings):
+        return self._post_gen_review.save(settings)
+
+    def review_generated_image(self, image_id, selection, goal='', compare_image_id=None, send_filter=None, review_id=None):
+        return self._post_gen_review.review(image_id, selection, goal, compare_image_id, send_filter, review_id)
+
+    def cancel_post_gen_review(self, review_id):
+        return self._post_gen_review.cancel(review_id)
 
     def ai_review_settings(self):
         from ai_review import settings
@@ -2746,6 +2839,9 @@ class Api:
     def save_draft(self, draft, image_id=None, advanced_enabled=None):
         from prompt_core import validate_core_change
         from precise_reference import validate_references
+        if 'image_edit' in draft:
+            draft = draft.copy()
+            draft.pop('image_edit')
         draft.setdefault('precise_references', [])
         validate_references(draft['precise_references'])
         with self._store.draft_transaction() as store:
@@ -2788,7 +2884,7 @@ class Api:
             store = _DraftTransaction(conn)
             before = store.get('draft', DEFAULT) if snapshot is None else snapshot
             if (not isinstance(before, dict) or not isinstance(before.get('characters'), list)
-                    or not (DEFAULT.keys() - {'precise_references'}) <= before.keys()):
+                    or not (DEFAULT.keys() - {'precise_references', 'use_coords'}) <= before.keys()):
                 raise ValueError('画稿快照无效')
             # Only editor content crosses the boundary, never an image branch,
             # workflow, lineage or continuous-generation identity.
@@ -2796,10 +2892,10 @@ class Api:
             draft['core'] = {'positive': '', 'negative': '', 'positive_locked': False, 'negative_locked': False}
             draft['prompt_chunks'] = {'positive': [], 'negative': []}
             for key in WORKFLOW_PARAMETERS:
-                if key != 'precise_references':
+                if key not in ('precise_references', 'use_coords'):
                     draft[key] = before[key]
             if mode == 'copy':
-                for key in (*FIELDS, 'precise_references'):
+                for key in (*FIELDS, 'precise_references', 'use_coords'):
                     if key in before:
                         draft[key] = copy.deepcopy(before[key])
                 validate_references(draft['precise_references'])
@@ -3014,6 +3110,9 @@ class Api:
             user.CloseClipboard()
 
     def checkpoint(self, draft, label):
+        if 'image_edit' in draft:
+            draft = draft.copy()
+            draft.pop('image_edit')
         self._store.run('INSERT INTO revisions (label,payload,created) VALUES (?,?,?)', (label, dumps(draft), time.time()))
         return True
 
@@ -3689,7 +3788,9 @@ class Api:
             row = self._store.run('SELECT filename,title,snapshot,metadata,favorite FROM images WHERE id=?', (iid,))[0]
             path = self._store.root / 'images' / row['filename']
             missing = not path.is_file()
-            snapshot = normalize_generation_size(json.loads(row['snapshot']))
+            snapshot = json.loads(row['snapshot'])
+            if 'upscaled_from' not in snapshot and 'director_tool' not in snapshot:
+                snapshot = normalize_generation_size(snapshot)
             versions = self._store.gallery_versions()
             characters = self._gallery_names([iid], versions['characters'])
             item = {'id': iid, 'title': row['title'], 'snapshot': snapshot,
@@ -3703,6 +3804,13 @@ class Api:
 
     def favorite(self, iid, enabled):
         self._store.run('UPDATE images SET favorite=? WHERE id=?', (int(enabled), iid))
+        if enabled:
+            try:
+                self.artist_style_save_from_gallery(iid)
+            except Exception as error:
+                # A damaged or unavailable archive must not undo the gallery star.
+                import logging
+                logging.getLogger(__name__).warning('图库标星已保存，画师串同步失败：%s', error)
         return True
 
     def delete_image(self, iid, cleanup_empty=None):
@@ -3731,6 +3839,111 @@ class Api:
     def restore_image(self, tid):
         return self._store.restore_image(tid)
 
+    def recent_precise_references(self):
+        from precise_reference import ReferenceImages
+        assets = ReferenceImages(self._store.root)
+        return [item for item in self._store.get('recent_precise_references', [])
+                if assets.path(item['id']).is_file()]
+
+    def _remember_precise_references(self, references):
+        from precise_reference import ReferenceImages
+        assets = ReferenceImages(self._store.root)
+        with self._store.lock:
+            recent = {item['id']: item for item in reversed(self.recent_precise_references())}
+            for reference in references:
+                key = reference['id']
+                if assets.path(key).is_file():
+                    recent.pop(key, None)
+                    item = reference.copy()
+                    del item['enabled']
+                    recent[key] = dict(item, used_at=time.time())
+            self._store.put('recent_precise_references', list(reversed(recent.values()))[:16])
+
+    def update_recent_precise_reference(self, reference):
+        from precise_reference import validate_references
+        validate_references([reference])
+        with self._store.lock:
+            recent = self.recent_precise_references()
+            for item in recent:
+                if item['id'] == reference['id']:
+                    for field in ('type', 'strength', 'prefer_same_outfit', 'fidelity'):
+                        item[field] = reference[field]
+                    self._store.put('recent_precise_references', recent)
+                    break
+
+    def remove_recent_precise_reference(self, ref_id):
+        with self._store.lock:
+            recent = [item for item in self.recent_precise_references() if item['id'] != ref_id]
+            self._store.put('recent_precise_references', recent)
+            return recent
+
+    def favorite_precise_references(self):
+        from precise_reference import ReferenceImages
+        assets = ReferenceImages(self._store.root)
+        with self._store.lock:
+            return [item for item in self._store.get('favorite_precise_references', [])
+                    if assets.path(item['id']).is_file()]
+
+    def save_favorite_precise_reference(self, reference):
+        from precise_reference import ReferenceImages, validate_references
+        if not isinstance(reference, dict):
+            raise ValueError('参考收藏须为对象')
+        item = {'enabled': True, **reference}
+        item.pop('saved_at', None)
+        item.pop('used_at', None)
+        validate_references([item])
+        if not 0 <= item['fidelity'] <= 1:
+            raise ValueError('参考图保真度范围 0–1')
+        del item['enabled']
+        item['name'] = item['name'].strip()[:120] or '参考图'
+        with self._store.lock:
+            if not ReferenceImages(self._store.root).path(item['id']).is_file():
+                raise ValueError('参考图缺失，请重新导入')
+            item['saved_at'] = time.time()
+            favorites = [item] + [ref for ref in self.favorite_precise_references() if ref['id'] != item['id']]
+            self._store.put('favorite_precise_references', favorites)
+            return favorites
+
+    def remove_favorite_precise_reference(self, ref_id):
+        from precise_reference import ReferenceImages
+        ReferenceImages(self._store.root).path(ref_id)  # Validate only; other drafts may still use this asset.
+        with self._store.lock:
+            favorites = [ref for ref in self.favorite_precise_references() if ref['id'] != ref_id]
+            self._store.put('favorite_precise_references', favorites)
+            return favorites
+
+    def favorite_precise_reference_from_image(self, image_id):
+        if not isinstance(image_id, str) or not re.fullmatch(r'[0-9a-f]{64}', image_id):
+            raise ValueError('图库图片编号无效')
+        with self._store.lock:
+            reference = self._reference_from_gallery(image_id, use_title=True)
+            return {'reference': reference, 'favorites': self.save_favorite_precise_reference(reference)}
+
+    def favorite_precise_reference_from_bytes(self, filename, data_base64):
+        with self._store.lock:
+            reference = self._reference_from_bytes(filename, data_base64)
+            return {'reference': reference, 'favorites': self.save_favorite_precise_reference(reference)}
+
+    def precise_reference_preview(self, ref_id):
+        from precise_reference import ReferenceImages
+        path = ReferenceImages(self._store.root).path(ref_id)
+        if not path.is_file():
+            raise ValueError('参考图缺失，请重新导入')
+        return data_url(path.read_bytes())
+
+    def _reference_from_bytes(self, filename, data_base64):
+        from precise_reference import MAX_REFERENCE_BYTES, ReferenceImages
+        if not isinstance(filename, str) or not Path(filename).name.strip() or not isinstance(data_base64, str):
+            raise ValueError('参考图片文件名或内容无效')
+        if len(data_base64) > 4 * ((MAX_REFERENCE_BYTES + 2) // 3):
+            raise ValueError('单张参考图片限 50 MB')
+        return ReferenceImages(self._store.root).import_image(filename, base64.b64decode(data_base64, validate=True))
+
+    def precise_reference_from_bytes(self, filename, data_base64):
+        reference = self._reference_from_bytes(filename, data_base64)
+        self._remember_precise_references([reference])
+        return reference
+
     def import_precise_references(self):
         import webview
         from precise_reference import ReferenceImages
@@ -3739,17 +3952,73 @@ class Api:
         if not paths:
             return []
         assets = ReferenceImages(self._store.root)
-        return [assets.import_image(Path(path).name, Path(path).read_bytes()) for path in paths]
+        references = [assets.import_image(Path(path).name, Path(path).read_bytes()) for path in paths]
+        self._remember_precise_references(references)
+        return references
+
+    def _reference_from_gallery(self, image_id, *, use_title):
+        from precise_reference import ReferenceImages
+        rows = self._store.run('SELECT id,title,filename FROM images WHERE id=?', (image_id,))
+        if not rows:
+            raise ValueError('要参考的图片已删除')
+        row = rows[0]
+        path = self._store.image_paths(row)['image.png']
+        reference = ReferenceImages(self._store.root).import_image(path.name, path.read_bytes())
+        if use_title and row['title'].strip():
+            reference['name'] = row['title'].strip()[:120]
+        return reference
 
     def precise_reference_from_image(self, image_id):
-        from precise_reference import ReferenceImages
         with self._store.lock:
-            rows = self._store.run('SELECT id,title,filename FROM images WHERE id=?', (image_id,))
-            if not rows:
-                raise ValueError('要参考的图片已删除')
-            row = rows[0]
-            path = self._store.image_paths(row)['image.png']
-            return ReferenceImages(self._store.root).import_image(path.name, path.read_bytes())
+            reference = self._reference_from_gallery(image_id, use_title=False)
+            self._remember_precise_references([reference])
+            return reference
+
+    def gallery_roll_candidates(self, favorite_only=False, query='', limit=60):
+        if type(favorite_only) is not bool or not isinstance(query, str) or type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError('混搭图库筛选无效，读取数量须为 1–200')
+        query = query.strip()
+        sql = """SELECT id,title,favorite,json_extract(snapshot,'$.positive') AS positive
+                 FROM images WHERE typeof(positive)='text' AND trim(positive,char(9,10,13,32,12288))<>''"""
+        args = []
+        if favorite_only:
+            sql += ' AND favorite=1'
+        # Direct selection and drops can come from outside the latest page.
+        if re.fullmatch(r'id:[0-9a-f]{64}', query):
+            sql += ' AND id=?'
+            args.append(query[3:])
+        elif query:
+            sql += ' AND (instr(lower(title),lower(?)) OR instr(lower(positive),lower(?)))'
+            args.extend([query, query])
+        with self._store.lock:
+            rows = self._store.run(sql + ' ORDER BY created DESC,id LIMIT ?', [*args, limit])
+            thumbs = self.image_lineage_thumbnails([row['id'] for row in rows])
+        return [dict(row, favorite=bool(row['favorite']), style_text=_roll_style_text(row['positive']),
+                     thumb=thumbs[row['id']]) for row in rows]
+
+    def read_local_image_style(self, filename, data_base64):
+        from PIL import ImageOps
+        if not isinstance(filename, str) or not Path(filename).name.strip() or not isinstance(data_base64, str):
+            raise ValueError('混搭图片文件名或内容无效')
+        encoded = re.sub(r'^data:image/(?:png|jpeg|jpg|webp);base64,', '', data_base64, count=1, flags=re.I)
+        if len(encoded) > 4 * ((ROLL_IMAGE_LIMIT + 2) // 3):
+            raise ValueError('单张混搭图片限 50 MB')
+        data = base64.b64decode(encoded, validate=True)
+        if len(data) > ROLL_IMAGE_LIMIT:
+            raise ValueError('单张混搭图片限 50 MB')
+        try:
+            with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG', 'WEBP')) as source:
+                meta, size, fmt = read_metadata(data, jpeg_exif=True)
+                source.thumbnail((192, 192), Image.Resampling.LANCZOS)
+                output = io.BytesIO()
+                ImageOps.exif_transpose(source).convert('RGB').save(output, 'JPEG', quality=85)
+        except OSError as error:
+            raise ValueError('混搭图片仅支持完好的 PNG、JPEG 和 WebP') from error
+        positive = draft_from_metadata(meta, size)['positive']
+        if not isinstance(positive, str):
+            raise ValueError('图片正面提示词须为文本')
+        return {'name': Path(filename).name, 'positive': positive, 'style_text': _roll_style_text(positive),
+                'thumb': data_url(output.getvalue(), 'image/jpeg'), 'image_data': data_url(data, Image.MIME[fmt])}
 
     def _artist_styles(self):
         from artist_styles import ArtistStyles
@@ -3815,9 +4084,30 @@ class Api:
         record = self.image(iid)
         return {'id': iid, 'title': record['title'], 'folder': record['folder'], 'existed': existed}
 
+    def artist_style_save_from_gallery(self, image_id, category='my_favorites'):
+        from artist_styles import MAX_UPLOAD, resize_example
+        if not isinstance(image_id, str) or not re.fullmatch(r'[0-9a-f]{64}', image_id):
+            raise ValueError('图库图片编号无效')
+        with self._store.lock:
+            rows = self._store.run('SELECT id,title,filename,snapshot FROM images WHERE id=?', (image_id,))
+            if not rows:
+                raise ValueError('选中的图片已删除')
+            row = rows[0]
+            path = self._store.image_paths(row)['image.png']
+            data = path.read_bytes() if path.is_file() else None
+        # Use the archive, not a later edited draft or the active workspace.
+        snapshot = json.loads(row['snapshot'])
+        if data and not {'positive', 'negative', 'characters'} <= snapshot.keys():
+            meta, size, _ = read_metadata(data)
+            snapshot = meta['Desk']['snapshot'] if 'Desk' in meta else draft_from_metadata(meta, size)
+        if data and len(data) > MAX_UPLOAD:
+            data = resize_example(data)
+        return self._artist_styles().save_from_gallery(image_id, row['title'], snapshot, category, data)
+
     def artist_style_save(self, value, image_source=None):
         data = None
         if image_source is not None:
+            from artist_styles import MAX_UPLOAD, resize_example
             if not isinstance(image_source, dict):
                 raise ValueError('例图来源无效')
             kind = image_source.get('kind')
@@ -3841,6 +4131,10 @@ class Api:
                 data = base64.b64decode(encoded.split(',', 1)[-1], validate=True)
             else:
                 raise ValueError('例图来源无效')
+            # The roll accepts 50 MB, while the style library accepts 40 MB.
+            # Reduce only oversized covers to the library's own display size.
+            if MAX_UPLOAD < len(data) <= ROLL_IMAGE_LIMIT:
+                data = resize_example(data)
             value = {**value, 'image': 'replace'}
         return self._artist_styles().save(value, data)
 
@@ -3978,7 +4272,7 @@ class Api:
         return ReferenceImages(self._store.root).thumbnails(ids)
 
     def append_precise_references(self, target, references):
-        from precise_reference import validate_references
+        from precise_reference import merge_references, validate_references
         if not isinstance(target, dict) or target.get('kind') not in ('image', 'draft', 'workflow'):
             raise ValueError('精确参考的目标工作区无效')
         validate_references(references)
@@ -3989,7 +4283,7 @@ class Api:
                 if scene is None:
                     raise ValueError('精确参考对应的分镜已删除')
                 current = scene['parameters']
-                current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
+                current['precise_references'] = merge_references(current['precise_references'], references)
                 self._workflows.write(project)
         else:
             with self._store.draft_transaction() as store:
@@ -4002,11 +4296,14 @@ class Api:
                     key = 'ordinary_draft'
                     active = store.get('draft_image_id', None) is None
                     current = store.get(key, store.get('draft', DEFAULT) if active else DEFAULT)
-                current['precise_references'] = current.get('precise_references', []) + copy.deepcopy(references)
+                current = dict(current, precise_references=merge_references(current.get('precise_references', []), references))
                 store.put(key, current)
                 if active:
                     store.put('draft', current)
-        return copy.deepcopy(current['precise_references'])
+        merged = current['precise_references']
+        added_ids = {reference['id'] for reference in references}
+        self._remember_precise_references(item for item in merged if item['id'] in added_ids)
+        return copy.deepcopy(merged)
 
     def import_images(self):
         import webview
@@ -4086,31 +4383,61 @@ class Api:
     def _request(self, url, payload=None, token=None):
         if token is None:
             token = self._token()
+        image_request = url in ('https://image.novelai.net/ai/generate-image',
+                                image_edit.UPSCALE_URL, image_edit.DIRECTOR_URL)
         request = urllib.request.Request(url, data=None if payload is None else dumps(payload).encode('utf-8'),
                                          headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
                                                   'Accept': 'application/zip' if payload is not None else 'application/json',
                                                   'User-Agent': 'NovelAI-Desk/' + VERSION})
         try:
             with open_response(request, timeout=180) as response:
-                if url == 'https://image.novelai.net/ai/generate-image':
+                if image_request:
                     from network_transport import read_generation_response
                     return read_generation_response(response)
                 return response.read()
         except urllib.error.HTTPError as error:
             detail = error.read(16384).decode('utf-8', errors='replace').replace(token, '[Token]')
-            if url == 'https://image.novelai.net/ai/generate-image':
+            if image_request:
                 from generation_queue import generation_lock_error
                 locked = generation_lock_error(error.code, detail, error.headers)
                 if locked is not None:
                     raise locked from None
-            raise RuntimeError(f'NovelAI {error.code}: {detail[:400]}') from None
+            hint = {
+                400: '参数未被接受，请核对模型和图片尺寸',
+                401: '账号授权无效或已过期，请重新连接 NovelAI',
+                402: '点数不足，请刷新余额后再试',
+                403: '当前账号没有使用权限，请检查订阅',
+                404: '未找到接口，请检查工作台版本和网络代理',
+                429: '请求过于频繁，请稍后再试',
+            }.get(error.code)
+            try:
+                body = json.loads(detail)
+            except json.JSONDecodeError:
+                body = None
+            if isinstance(body, dict) and isinstance(body.get('message'), str):
+                detail = body['message'].replace(token, '[Token]')
+            message = ' · '.join(part for part in (hint, detail[:400]) if part)
+            raise RuntimeError(f'NovelAI {error.code}: {message}') from None
 
     def account(self, token=None):
-        account = json.loads(self._request('https://image.novelai.net/user/subscription', token=token))
-        balance = account['trainingStepsLeft']
+        raw = self._request('https://image.novelai.net/user/subscription', token=token)
+        try:
+            account = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise ValueError('NovelAI 余额响应不是有效的 JSON，请稍后刷新') from None
+        if (not isinstance(account, dict) or type(account.get('tier')) is not int
+                or type(account.get('active')) is not bool):
+            raise ValueError('NovelAI 订阅信息不完整，请刷新余额')
+        balance = account.get('trainingStepsLeft')
+        if (not isinstance(balance, dict) or type(balance.get('fixedTrainingStepsLeft')) is not int
+                or type(balance.get('purchasedTrainingSteps')) is not int):
+            raise ValueError('NovelAI 余额信息不完整，请稍后刷新')
+        usage = account.get('usage')
+        if usage is not None and (not isinstance(usage, dict) or type(usage.get('isNegative')) is not bool):
+            raise ValueError('NovelAI V5 额度信息不完整，请刷新余额')
         result = {'tier': account['tier'], 'active': account['active'],
                 'anlas': balance['fixedTrainingStepsLeft'] + balance['purchasedTrainingSteps'],
-                'usage': account.get('usage')}
+                'usage': usage}
         self._account = result
         return result
 
@@ -4129,6 +4456,159 @@ class Api:
 
     def cancel_generation(self, request_ids):
         return self._generation_queue.cancel(request_ids)
+
+    def image_edit_source(self, image_id):
+        with self._store.lock:
+            data = self._gallery_image_path(image_id).read_bytes()
+        with Image.open(io.BytesIO(data)) as source:
+            width, height = _oriented_size(source)
+        w, h = image_edit.align_size(width, height)
+        return dict(src=data_url(data), width=width, height=height, output_width=w, output_height=h)
+
+    def _director_source(self, image_id, image_data):
+        if image_id:
+            with self._store.lock:
+                return self._gallery_image_path(image_id).read_bytes()
+        if not isinstance(image_data, str) or not image_data:
+            raise ValueError('请先选择导演工具底图')
+        return image_edit.decode(image_data)
+
+    def _gallery_tool_size(self, image_id):
+        with self._store.lock, Image.open(self._gallery_image_path(image_id)) as source:
+            return _oriented_size(source)
+
+    def quote_director_tool(self, image_id, req_type, refresh=False, image_data=None):
+        if image_id:
+            size = self._gallery_tool_size(image_id)
+        else:
+            with Image.open(io.BytesIO(self._director_source(image_id, image_data))) as source:
+                size = _oriented_size(source)
+        account = self.account() if refresh else self._account
+        return image_edit.director_quote(*size, req_type, account)
+
+    def run_director_tool(self, image_id, req_type, prompt='', emotion='', defry=0, max_cost=0,
+                          folder=None, image_data=None, request_id=None):
+        if type(max_cost) not in (int, float) or not 0 <= max_cost < math.inf:
+            raise ValueError('确认点数须为非负数')
+        if folder is not None:
+            self._store.folder_path(folder)
+        token = self._token()
+        request_id = request_id or 'director:' + (image_id or 'external')
+
+        def execute():
+            # Read the source and recheck the price on every turn, including 429 retries.
+            if image_id:
+                with self._store.lock:
+                    data = self._director_source(image_id, image_data)
+                    row, = self._store.run('SELECT title,snapshot FROM images WHERE id=?', (image_id,))
+                    title, snapshot = row['title'], json.loads(row['snapshot'])
+                    destination = self.image_folder(image_id) if folder is None else folder
+            else:
+                data = self._director_source(image_id, image_data)
+                meta, size, _ = read_metadata(data)
+                snapshot = draft_from_metadata(meta, size)
+                title = meta.get('Title') or '本地图片'
+                destination = self._store.get('archive_folder', None) if folder is None else folder
+            image_edit.strip_input_pixels(snapshot)
+            with Image.open(io.BytesIO(data)) as source:
+                size = _oriented_size(source)
+            quote = image_edit.director_quote(*size, req_type, self.account(token))
+            if not quote['affordable']:
+                return {'status': 'insufficient', 'quote': quote}
+            if quote['total'] > max_cost:
+                return {'status': 'approval_required', 'quote': quote}
+            if self._generation_queue.cancel_requested(request_id):
+                return {'status': 'cancelled'}
+            # Only encode a fitted PNG after rechecking the approved cost.
+            payload = image_edit.director_payload(data, req_type, prompt=prompt, emotion=emotion, defry=defry)
+            if self._generation_queue.cancel_requested(request_id):
+                return {'status': 'cancelled'}
+            raw = self._request(image_edit.DIRECTOR_URL, payload, token)
+            ids = []
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive, self._store.lock:
+                images = [member for member in archive.infolist()
+                          if not member.is_dir() and Path(member.filename).suffix.lower() in ('.png', '.webp')]
+                if not images:
+                    raise ValueError('导演工具结果中没有图片')
+                for index, member in enumerate(images, 1):
+                    suffix = ' · ' + image_edit.DIRECTOR_TOOLS[req_type]
+                    if len(images) > 1:
+                        suffix += f' {index}/{len(images)}'
+                    name = title[:120 - len(suffix)].rstrip() + suffix
+                    result = dict(snapshot, title=name, director_tool=req_type)
+                    ids.append(self._store.archive(archive.read(member), name, result,
+                                                   folder=destination, parent_id=image_id or None))
+                if image_id:
+                    inherit_workspace_send_filters(self._store, 'image:' + image_id, ids)
+            return {'status': 'generated', 'ids': ids, 'folder': destination}
+
+        return self._run_image_tool(token, request_id, execute)
+
+    def quote_upscale(self, image_id, scale=2, refresh=False):
+        size = self._gallery_tool_size(image_id)
+        account = self.account() if refresh else self._account
+        return image_edit.upscale_quote(*size, scale, account)
+
+    def upscale_image(self, image_id, scale=2, max_cost=0, folder=None, fit_limit=False, request_id=None):
+        if type(max_cost) not in (int, float) or not 0 <= max_cost < math.inf:
+            raise ValueError('确认点数须为非负数')
+        if type(fit_limit) is not bool:
+            raise ValueError('请确认是否等比适配放大尺寸')
+        if folder is not None:
+            self._store.folder_path(folder)
+        token = self._token()
+        request_id = request_id or 'upscale:' + image_id
+
+        def execute():
+            # Recheck prices and input after queue waits, including a 429 retry.
+            with self._store.lock:
+                data = self._gallery_image_path(image_id).read_bytes()
+                row, = self._store.run('SELECT title,snapshot FROM images WHERE id=?', (image_id,))
+                destination = self.image_folder(image_id) if folder is None else folder
+            with Image.open(io.BytesIO(data)) as source:
+                size = _oriented_size(source)
+            quote = image_edit.upscale_quote(*size, scale, self.account(token))
+            if quote['exceeds_limit'] and not fit_limit:
+                return {'status': 'fit_required', 'quote': quote}
+            if not quote['affordable']:
+                return {'status': 'insufficient', 'quote': quote}
+            if quote['total'] > max_cost:
+                return {'status': 'approval_required', 'quote': quote}
+            if self._generation_queue.cancel_requested(request_id):
+                return {'status': 'cancelled'}
+            snapshot = json.loads(row['snapshot'])
+            image_edit.strip_input_pixels(snapshot)
+            width, height = quote['input_width'], quote['input_height']
+            payload = dict(image=image_edit.image_png(data, (width, height)),
+                           model='nai-diffusion-5-curated', declared_blur_sigma=0)
+            if self._generation_queue.cancel_requested(request_id):
+                return {'status': 'cancelled'}
+            raw = self._request(image_edit.UPSCALE_URL, payload, token)
+            suffix = f' · {scale}×放大'
+            title = row['title'][:120 - len(suffix)].rstrip() + suffix
+            snapshot.update(title=title, upscaled_from=image_id, upscale_scale=scale)
+            ids = []
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive, self._store.lock:
+                for name in archive.namelist():
+                    if Path(name).suffix.lower() in ('.png', '.webp'):
+                        ids.append(self._store.archive(archive.read(name), title, snapshot,
+                                                       folder=destination, parent_id=image_id))
+                if not ids:
+                    raise ValueError('放大结果中没有图片')
+                inherit_workspace_send_filters(self._store, 'image:' + image_id, ids)
+            return {'status': 'generated', 'ids': ids, 'folder': destination}
+
+        return self._run_image_tool(token, request_id, execute)
+
+    def _run_image_tool(self, token, request_id, execute):
+        result = self._generation_queue.run(token, request_id, execute)
+        if result['status'] == 'generated':
+            # A balance read failure must not turn a completed charge into a retry.
+            try:
+                result['account'] = self.account(token)
+            except (OSError, RuntimeError, ValueError) as error:
+                result['balance_error'] = str(error)
+        return result
 
     def generated_character_sort_options(self, state=None, settings=None, options_ready=True, cleanup_empty=None, auto_organize=None):
         settings = self.character_sort_settings() if settings is None else settings
@@ -4217,6 +4697,10 @@ class Api:
 
     def _generate(self, draft, max_cost, send_filter, destination, request_id, source_image_id, character_sort, expected_token=None, *, research=False, before_send=None, check_job=None):
         from image_lineage import capture_parent
+        edit = image_edit.settings(draft)
+        if edit:
+            source_image_id = draft['image_edit'].get('source_image_id', source_image_id)
+            edit['source_image_id'] = source_image_id
         try:
             parent_id = capture_parent(self._store, source_image_id)
         except ValueError as error:
@@ -4224,7 +4708,12 @@ class Api:
             raise SourceImageUnavailable(str(error)) from error
         character_sort = copy.deepcopy(character_sort)
         draft = copy.deepcopy(draft)
+        draft.setdefault('use_coords', False)
         draft.setdefault('precise_references', [])
+        if edit and source_image_id and not draft['image_edit'].get('image'):
+            with self._store.lock:
+                pixels = self._gallery_image_path(source_image_id).read_bytes()
+            draft['image_edit']['image'] = base64.b64encode(pixels).decode('ascii')
         send_filter = copy.deepcopy(send_filter)
         if destination is not None and (not isinstance(destination, dict) or set(destination) != {'folder'}
                 or destination['folder'] is not None and not isinstance(destination['folder'], str)):
@@ -4236,6 +4725,10 @@ class Api:
         if research and self._research_closing:
             raise ValueError('软件正在退出，未提交生图')
         request = build_request(draft, send_filter, reference_root=self._store.root)
+        if edit:
+            draft['image_edit'] = edit
+        else:
+            draft.pop('image_edit', None)
         if type(max_cost) not in (int, float) or not 0 <= max_cost < math.inf:
             raise ValueError('确认点数须为非负数')
         if 'workflow' in draft and draft.get('advanced_prompts_enabled', True) and draft['workflow']['scene']['locked']:
@@ -4274,9 +4767,9 @@ class Api:
                 self.checkpoint(draft, '生成前')
             else:
                 before_send(draft)
+            if self._generation_queue.cancel_requested(request_id):
+                return {'status': 'cancelled'}
             if research:
-                if self._generation_queue.cancel_requested(request_id):
-                    return {'status': 'cancelled'}
                 check_research()
             raw = self._request('https://image.novelai.net/ai/generate-image', request, token)
             snapshot = copy.deepcopy(draft)
@@ -4284,6 +4777,8 @@ class Api:
             snapshot['seed'] = request['parameters']['seed']
             snapshot['request'] = copy.deepcopy(request)
             snapshot['request']['parameters'].pop('director_reference_images', None)
+            snapshot['request']['parameters'].pop('image', None)
+            snapshot['request']['parameters'].pop('mask', None)
             if 'workflow' in snapshot:
                 snapshot['workflow']['scene']['parameters'] = {key: copy.deepcopy(snapshot[key]) for key in WORKFLOW_PARAMETERS}
             ids = []

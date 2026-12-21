@@ -7,6 +7,7 @@ body.workspace26.workspace-v2.ui-polish{
   color-scheme:light;
   --bg:#e9e3d8;--panel:#f5f0e6;--panel-2:#efe9dc;--field:#faf6ed;--overlay:#f7f2e8;
   --line:#cdc1ae;--line-soft:#ded5c5;--border:var(--line);--muted:#62594c;--text:#3a3027;
+  --btn-border-strong:#8a7c66;
   --gold:#78501b;--gold-soft:#ad762217;--gold-line:#b89966;--focus:#845616;
   --accent:#62451f;--accent-soft:#f1e3c7;--green:#275e48;--rose:#803f58;--danger:#98392c;
   --error-bg:#f5e2da;--success-bg:#e1ecdf;--primary-bg:#514236;--primary-fg:#faf5e8;
@@ -117,8 +118,6 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .chat-message.assistant{background:var(--panel-2);border-color:#e8e2d7;color:var(--text)}
 .workspace26.workspace-v2.ui-polish .v2-ai-composer{background:var(--panel);border-color:var(--line-soft);box-shadow:0 -14px 18px -14px #3c2d1433}
 .workspace26.workspace-v2.ui-polish .v2-ai-target{color:var(--gold)}
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{background:var(--field);border-color:var(--line);color:#4a443a}
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button:not(:disabled):hover{background:#fcf3e2;border-color:#e2c07f;color:#6c4a14}
 .workspace26.workspace-v2.ui-polish .reverse-prompt-panel{background:var(--panel-2);border-color:var(--line-soft)}
 .workspace26.workspace-v2.ui-polish #chatInput{background:var(--field);border-color:var(--line);color:var(--text);box-shadow:inset 0 1px 2px #3c2d140a}
 .workspace26.workspace-v2.ui-polish #chatInput:focus{border-color:#d3a14d;box-shadow:0 0 0 3px #e9b65a33}
@@ -135,6 +134,9 @@ body.workspace26.workspace-v2.ui-polish{
 
 /* ---------- 中栏 ---------- */
 .workspace26.workspace-v2.ui-polish .editor-quickbar{background:var(--panel-2);border-color:var(--line-soft)}
+.ui-polish #preciseReferencePanel .precise-reference-card{box-shadow:var(--shadow-card)}
+.ui-polish #preciseReferencePanel .precise-reference-warning{border-color:#c78773}
+.ui-polish #preciseReferencePanel .precise-reference-strength input[type=number]{background:var(--field);color:var(--ink)}
 .workspace26.workspace-v2.ui-polish .editor-quickbar>.prompt-tag-modebar{border-color:#e6dfd2}
 .workspace26.workspace-v2.ui-polish .editor-heading{border-color:var(--line-soft)}
 .workspace26.workspace-v2.ui-polish #draftTitle{color:var(--ink);background:transparent}
@@ -160,10 +162,10 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .character-tabs .empty-tab{color:var(--muted)}
 .workspace26.workspace-v2.ui-polish .character-name{border-color:var(--line-soft)}
 .workspace26.workspace-v2.ui-polish .character-name input{background:transparent;color:var(--ink)}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel){background:var(--panel-2);border-color:var(--line)}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel)>summary{color:#4a443a}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel)>summary:hover{color:#6c4a14}
-.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer,.precise-reference-panel)>summary::marker{color:var(--gold)}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer){background:var(--panel-2);border-color:var(--line)}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer)>summary{color:#4a443a}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer)>summary:hover{color:#6c4a14}
+.workspace26.workspace-v2.ui-polish :is(.send-filter-box,.parameter-drawer)>summary::marker{color:var(--gold)}
 .workspace26.workspace-v2.ui-polish .parameters{background:transparent}
 .workspace26.workspace-v2.ui-polish .parameters label{color:var(--muted)}
 .workspace26.workspace-v2.ui-polish .parameter-top .icon-btn{background:var(--field);border-color:var(--line);color:#5e574b}
@@ -302,9 +304,6 @@ body.workspace26.workspace-v2.ui-polish{--drop-line:#226549;--drop-bg:#d5f2e2;--
 .workspace26.workspace-v2.ui-polish #characterSendFilterPreview{background:var(--field);color:#423c32}
 
 .workspace26.workspace-v2.ui-polish #galleryBrowseDialog.gallery-browse-popover{background:var(--field);color:#302b24;box-shadow:0 8px 24px #392a1829}
-
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{color:#393126;border-color:#8d7d61;background:#fffaf1;opacity:1}
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button:not(:disabled):hover{color:#503509;border-color:#77551f;background:#f6ead2}
 
 .workspace26.workspace-v2.ui-polish .chat-new-replace-toggle{color:#393126;background:#fffaf1;border-color:#8d7d61}
 .workspace26.workspace-v2.ui-polish .chat-new-replace-toggle.is-on{color:#503509;background:#f3dfb5;border-color:#77551f}

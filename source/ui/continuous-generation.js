@@ -37,8 +37,9 @@ function setSequenceActiveView(mode,view){
   if(key==='continuous')continuousView=view;
 }
 function sequenceDefaultConfig(mode){
-  if(mode==='novel')return {mode:'novel',novel_text:'',guidance:'',count:5,use_image:true,use_prompt:true};
-  return {opening:'',ending:'',nodes:'',count:5,use_image:true,use_prompt:true};
+  const options={count:5,use_image:true,use_prompt:true,precise_ref_mode:'off'};
+  if(mode==='novel')return {mode:'novel',novel_text:'',guidance:'',...options};
+  return {opening:'',ending:'',nodes:'',...options};
 }
 function sequenceClampCount(value,meta){
   const parsed=Number(value);
@@ -59,9 +60,8 @@ function sequenceReadConfig(mode='continuous'){
   const rawCount=$(meta.countId).value.trim();
   const count=rawCount===''?NaN:Number(rawCount);
   const counts=$(mode+'AutoCount').checked?{count,auto_count:true}:{count};
-  const references={use_image:$(meta.useImageId).checked,use_prompt:$(meta.usePromptId).checked};
-  const precise=$(mode+'PreciseRef').value;
-  if(precise&&precise!=='off')references.precise_ref_mode=precise;
+  const references={use_image:$(meta.useImageId).checked,use_prompt:$(meta.usePromptId).checked,
+    precise_ref_mode:$(mode+'PreciseToggle').checked?$(mode+'PreciseRef').value:'off'};
   if(!references.use_image&&sequenceActiveView(mode).imagePreference)references.image_auto_disabled=true;
   if(mode==='novel'){
     return {mode:'novel',novel_text:$('novelText').value,guidance:$('novelGuidance').value,
@@ -74,7 +74,8 @@ function continuousConfig(){return sequenceReadConfig('continuous');}
 
 function sequenceConfigStamp(config){
   // Old records may omit defaults or store the same fields in a different order.
-  const values={...config,mode:config.mode||'continuous',auto_count:!!config.auto_count,precise_ref_mode:config.precise_ref_mode||'off'};
+  const values={...config,mode:config.mode||'continuous',auto_count:!!config.auto_count};
+  values.precise_ref_mode??='off';
   delete values.image_auto_disabled; // preference only; use_image is the effective switch
   return JSON.stringify(values,Object.keys(values).sort());
 }
@@ -118,8 +119,8 @@ function stashContinuousView(){
   stashSequenceView('novel');
 }
 function sequencePanelVisible(view){
-  if(view===sequenceActiveView(view.mode)&&view.open&&!$(sequenceMeta(view.mode).panelId).hidden&&!conciseModeEnabled&&
-    !document.body.classList.contains('ai-hidden')&&$('leftSidebar').dataset.tab==='chat')return true;
+  if(view===sequenceActiveView(view.mode)&&view.open&&!$(sequenceMeta(view.mode).panelId).hidden&&
+    !document.body.classList.contains('ai-hidden')&&($('leftSidebar').dataset.tab==='chat'||conciseModeEnabled&&!workflowActive))return true;
   view.dirty=true;
   return false;
 }
@@ -135,7 +136,7 @@ function renderSequenceView(view){
   const meta=sequenceMeta(mode),c=view.config;
   $(meta.panelId).hidden=!view.open;
   $(meta.openId).setAttribute('aria-expanded',String(view.open));
-  $(meta.openId).classList.toggle('is-running',!!view.busy);
+  syncSequenceQuickStops();
   if(!sequencePanelVisible(view))return;
   view.dirty=false;
   if(mode==='novel'){
@@ -153,7 +154,10 @@ function renderSequenceView(view){
   sequenceSyncCountUI(mode,displayCount);
   $(meta.useImageId).checked=!!c.use_image;
   $(meta.usePromptId).checked=!!c.use_prompt;
-  $(mode+'PreciseRef').value=c.precise_ref_mode||'off';
+  const precise=c.precise_ref_mode??'off',selector=$(mode+'PreciseRef');
+  $(mode+'PreciseToggle').checked=precise!=='off';
+  selector.hidden=precise==='off';
+  selector.value=selector.hidden?'previous':precise;
   $(meta.followId).checked=!!view.follow;
   sequenceRenderSteps(view.steps,view);
   sequenceResults(view.results,view);
@@ -307,7 +311,7 @@ function sequenceMissingField(mode,config){
 function sequenceNextText(view){
   const {mode,config,run,steps}=view,meta=sequenceMeta(mode);
   if(view.loading||view.busy&&view.stopRequested)return '';
-  if(view.busy)return '收起面板或切换图片、模型不会停止规划或生成。要结束请点「停止」。';
+  if(view.busy)return '切图或收起后任务仍继续。随时点红色「终止任务」。';
   if(workflowActive)return '请先返回普通画稿，再规划分镜。';
   const missing=sequenceMissingField(mode,config);
   if(missing==='novelText')return '粘贴小说后点「规划分镜」。AI 规划可能收费，不会直接出图。';
@@ -323,7 +327,7 @@ function sequenceNextText(view){
       ready&&sequenceConfigStamp(config)!==sequenceConfigStamp(run.config))
     return '设置已变，原分镜仍保留。请恢复设置或重新规划（AI 可能收费）。';
   if(view.emptySteps)return '请补齐第 '+(steps.findIndex(step=>!step.trim())+1)+' 张的分镜，无需重新规划。';
-  if(sequenceCanResume(run||view.results))return '继续剩余沿用本轮连接和设置，只采用未完成分镜的修改。重新再跑一遍从第 1 张开始。';
+  if(sequenceCanResume(run||view.results))return '继续剩余沿用本轮连接和设置，只采用未完成分镜的修改。重跑从第 1 张开始。';
   if(!ready)return '重跑从第 1 张开始，不是续跑。需重新确认点数，AI 费用另计。';
   return '可直接修改下方分镜。点「开始」核对点数，逐张 AI 费用另计。';
 }
@@ -346,10 +350,29 @@ function sequenceActions(view){
   resume.hidden=busy||!sequenceCanResume(record);
   if(!resume.hidden){
     const done=record.completed.length;
-    resume.textContent='继续剩余 '+(record.steps.length-done)+' 张（从第 '+(done+1)+' 张起）';
+    resume.textContent='继续剩余 '+(record.steps.length-done)+' 张 · 第 '+(done+1)+' 张起';
     resume.disabled=view.steps.length!==record.steps.length||view.steps.slice(done).some(text=>!text.trim());
   }
   updateSequenceNext(view);
+}
+function runningSequenceViews(mode){
+  const active=sequenceActiveView(mode);
+  return active?.busy?[active]:[...continuousViews.values()].filter(v=>v.mode===mode&&v.busy);
+}
+function syncSequenceQuickStops(){
+  for(const mode of ['continuous','novel']){
+    const meta=sequenceMeta(mode);
+    const running=runningSequenceViews(mode);
+    const activeRun=running.some(v=>!v.stopRequested&&!(v.pendingRun||v.run)?.stopping);
+    $(meta.openId).classList.toggle('is-running',running.length>0);
+    for(const id of [mode+'QuickStop',mode+'TopStop',meta.stopId]){
+      const button=$(id);
+      button.disabled=!activeRun;
+      button.classList.toggle('is-active-stop',activeRun);
+      if(id!==meta.stopId)button.hidden=!running.length;
+      button.textContent=running.length&&!activeRun?'终止中…':'终止任务';
+    }
+  }
 }
 function sequenceControls(view=continuousView){
   if(!view)return;
@@ -357,18 +380,19 @@ function sequenceControls(view=continuousView){
     view.wasBusy=!!view.busy;
     refreshGalleryTaskOrder();refreshV2WorkspaceTabs();
   }
+  syncSequenceQuickStops();
   const mode=view.mode||'continuous',meta=sequenceMeta(mode);
   if(view!==sequenceActiveView(mode))return;
-  $(meta.openId).classList.toggle('is-running',!!view.busy);
+  const busy=view.busy||view.loading;
   // Keep action state in sync for an explicitly open run, even in compact mode.
   if(view.open&&!$(meta.panelId).hidden){sequenceActions(view);syncSequenceAI(view);}
   if(!sequencePanelVisible(view))return;
-  const run=view.pendingRun||view.run,busy=view.busy||view.loading;
   renderOutboundDetails(meta.outboundDetailsId,meta.outboundTextId,(view.run||view.results).outbound);
   const ids=mode==='novel'
-    ? ['novelText','novelGuidance','novelPreciseRef',meta.usePromptId,meta.planId]
-    : ['continuousOpening','continuousEnding','continuousNodes','continuousPreciseRef',meta.usePromptId,meta.planId];
+    ? ['novelText','novelGuidance',meta.usePromptId,meta.planId]
+    : ['continuousOpening','continuousEnding','continuousNodes',meta.usePromptId,meta.planId];
   for(const id of ids)$(id).disabled=busy;
+  $(mode+'PreciseToggle').disabled=$(mode+'PreciseRef').disabled=busy;
   const auto=$(mode+'AutoCount'),reason=$(mode+'CountReason');
   auto.checked=!!view.config.auto_count;auto.disabled=busy;
   $(meta.countId).disabled=$(meta.rangeId).disabled=busy||auto.checked;
@@ -378,7 +402,6 @@ function sequenceControls(view=continuousView){
   reason.textContent=record.config?.auto_count&&record.steps.length
     ? 'AI 建议 '+record.config.count+' 张 · '+record.count_reason
     : '规划时由 AI 根据剧情决定（'+meta.minCount+'–'+meta.maxCount+' 张）';
-  $(meta.stopId).disabled=!view.busy||view.stopRequested||!!run?.stopping;
   for(const field of $(meta.stepsId).querySelectorAll('textarea'))field.disabled=busy;
   syncSequenceStepCardStates(view);
 }
@@ -495,11 +518,6 @@ function validateSequenceConfig(mode,config){
     if(!Number.isInteger(config.count)||config.count<2||config.count>50)throw new Error('总张数须为 2–50，包含开头与结尾');
   }
 }
-function validateSequenceReference(mode,model,sourceId){
-  if(!mode||mode==='off')return;
-  if(!/^nai-diffusion-(4-5|5)-/.test(model))throw new Error('生图精确参考仅支持 NovelAI V4.5 / V5 模型');
-  if(mode==='initial'&&!sourceId)throw new Error('请先选择图库中的起点首图，或改用「上一张成图」');
-}
 // Validate a delayed viewer lookup before taking a snapshot of the editor.
 function sequenceBinding(view){
   const workspace=editorAIWorkspace(),aiWorkspace=currentAIWorkspace(),pid=currentAI(),model=currentAIModel(),revision=aiWorkspaceRevision;
@@ -547,8 +565,13 @@ async function prepareSequence(view,config,steps=null,source=null){
   selection.workspace_id=fromDraft?'draft':workspace;
   if(source&&source.workspace_id!==selection.workspace_id)throw new Error('重跑工作区与原系列不一致');
   if(fromDraft&&!source.initial_draft)throw new Error('缺少起始画稿，未开始重跑');
-  const base=fromDraft?clone(source.initial_draft):{...clone(currentCoreReviewDraft()),advanced_prompts_enabled:advancedPromptsActive(),continuous_folder:archiveFolder};
-  validateSequenceReference(config.precise_ref_mode,base.model,sourceId);
+  const base=fromDraft?clone(source.initial_draft):{...clone(currentCoreReviewDraft()),precise_references:[],advanced_prompts_enabled:advancedPromptsActive(),continuous_folder:archiveFolder};
+  base.precise_references=[];
+  delete base.image_edit;
+  if(config.precise_ref_mode&&config.precise_ref_mode!=='off'){
+    if(!/^nai-diffusion-(4-5|5)-/.test(canonicalImageModel(base.model)))throw new Error('生图带参考仅支持 V4.5 / V5');
+    if(config.precise_ref_mode==='initial'&&!sourceId)throw new Error('请先选择首图，或改用「上一张」');
+  }
   if(config.use_image&&aiOptionsReady()&&aiOptions.image_input===false){
     config={...config,use_image:false,image_auto_disabled:true};
     toast('当前为纯文本模型，本轮不发送图片。切回看图模型后恢复原选择。');
@@ -653,8 +676,8 @@ async function confirmSequenceQuote(actionName,count,model,quote,studyNote){
   const title=unlimited?'开始持续反推？':`开始${actionName}${actionName.endsWith(quantity)?'':quantity}？`;
   const total=unlimited?`每轮预计 ${quote.total} 点 · 累计费用无上限`:`NovelAI 预计 ${quote.total} 点`;
   const balance=quote.balance??quote.account.anlas;
-  const unit=quote.precise_frames===undefined?`每张 ${quote.per_image} 点 × ${count} 张`:
-    `基础 ${quote.base_per_image} 点 × ${count} 张，含新增参考每张最高 ${quote.max_cost} 点`;
+  const unit=quote.precise_frames?`基础 ${quote.base_per_image} 点 × ${count} 张，含参考每张最高 ${quote.max_cost} 点`:
+    `每张 ${quote.per_image} 点 × ${count} 张`;
   const details=[unit,unlimited?`当前余额 ${balance} 点，这是每轮报价，不是总价。`:`余额 ${balance} 点，预计剩余 ${balance-quote.total} 点`,quote.reason].filter(Boolean).join('\n');
   const note=studyNote??(model===null?'按预览填入规则合并研究版和画稿锁定内容，沿用当前参数。不改画稿、不另调用 AI。':`每张另调用 ${model} 编写提示词，AI API 费用另计。\n本任务不调用角色识别或自动角色归档。`);
   // Offline clients can inject a synchronous approval stub; the app uses a native <dialog>.
@@ -705,20 +728,27 @@ async function startSequenceGeneration(mode='continuous', options={}){
     let sourceFilter=captureWorkspaceSendFilter(run.workspace_id||view.workspace);
     if(!resume&&sequenceConfigStamp(view.config)!==sequenceConfigStamp(run.config))throw new Error('设置已修改，请重新规划分镜后开始');
     if(resume&&(run.pid!==view.pid||(run.config.mode||'continuous')!==mode))throw new Error('请切回本轮原来的 AI 连接及分区');
+    if(resume&&(view.config.precise_ref_mode??'off')!==(run.config.precise_ref_mode??'off'))
+      throw new Error('生图参考已变。请恢复原设置再继续，或按新设置重跑');
     const done=run.completed.length;
     const steps=view.steps.map(t=>t.trim());
     if(resume)steps.splice(0,done,...run.steps.slice(0,done));
     if(steps.length!==run.config.count||steps.some(t=>!t))throw new Error('请补齐所有分镜');
     const remaining=steps.length-done;
+    const reviewSettings=typeof capturePostGenReview==='function'?capturePostGenReview():null;
     const quote=await api.continuous_quote(run.id);setAccount(quote.account);
     if(quote.count!==undefined&&quote.count!==remaining)throw new Error('任务进度已变化，请重新加载分镜并确认剩余费用');
     if(!quote.affordable)throw new Error(`点数不足：预计 ${quote.total} 点，余额 ${quote.balance} 点`);
-    if(run.stopping||view.stopRequested||!stillCurrent())return;
+    if(run.stopping||view.stopRequested){sequenceStatus('已终止，分镜已保留',false,view);return;}
+    if(!stillCurrent())return;
     const actionName=resume?`从第 ${done+1} 张继续剩余`:options.isRerun?(mode==='novel'?'按本轮分镜重新小说生图':'按本轮分镜重新连续生成'):(mode==='novel'?'小说生图':'连续生成');
     const subscription=run.pid==='local_codex'?'Codex':run.pid==='local_agy'?'Antigravity 订阅':'';
     const writer=subscription?'逐张用 '+sequenceAILabel(run.pid,run.model,run.options)+' 写提示词，消耗 '+subscription+' 额度。图片由 NovelAI 生成，不调用角色识别或自动归档。':
-      resume?`逐张用 ${run.model} 写提示词，AI API 费用另计。`:undefined;
-    const note=resume?`保留前 ${done} 张，只采用剩余分镜的修改。沿用原设置：AI 看图${run.config.use_image?'开启（会发送可用图片）':'关闭'}，提示词参考${run.config.use_prompt?'开启':'关闭'}。\n${writer}`:writer;
+      `逐张用 ${run.model} 写提示词，AI API 费用另计。不调用角色识别或自动归档。`;
+    let note=resume?`保留前 ${done} 张，只采用剩余分镜的修改。沿用原设置：AI 看图${run.config.use_image?'开启（会发送可用图片）':'关闭'}，提示词参考${run.config.use_prompt?'开启':'关闭'}。\n${writer}`:writer;
+    if(reviewSettings)note+='\nAI 审核（AI 用量另计）：'+(reviewSettings.mode==='auto_refine'
+      ? `每镜最多重画 ${reviewSettings.max_retries} 次，额外最多 ${quote.total*reviewSettings.max_retries} 点。`
+      : '仅给建议，不自动重画。');
     const approved=await confirmSequenceQuote(actionName,remaining,run.model,quote,note);
     if(!approved||run.stopping||view.stopRequested||!stillCurrent()){
       sequenceStatus('已取消，本轮未开始生图，分镜已保留',false,view);return;
@@ -749,6 +779,10 @@ async function startSequenceGeneration(mode='continuous', options={}){
         generateFrame:(value,approved,requestId)=>api.continuous_generate(run.id,value,requestId)};
       run.task=task;sequenceStatus(`第 ${prepared.index+1}/${steps.length} 张 · 正在生图…`+(prepared.notice?'\n'+prepared.notice:''),false,view);
       await runGenerationTask(task,false);
+      if(reviewSettings&&!view.stopRequested&&!run.stopping&&task.resultIds.length===1){
+        sequenceStatus(`第 ${prepared.index+1}/${steps.length} 张 · AI 正在看图审核…`,false,view);
+        await reviewSequenceFrame({view,run,prepared,task,settings:reviewSettings});
+      }
       run.task=null;Object.assign(run,await api.continuous_state(run.id));sequenceResults(run,view);sequenceControls(view);
       if(view===sequenceActiveView(mode)&&view.follow&&!run.stopping&&!workflowActive&&!switchingImage&&draftImageId===prepared.source_id&&chatEditorStamp()===followStamp&&task.resultIds.length===1){
         const id=task.resultIds[0],key=JSON.stringify(['image:'+id,view.pid,mode]);
@@ -759,7 +793,7 @@ async function startSequenceGeneration(mode='continuous', options={}){
       }
     }
     Object.assign(run,await api.continuous_state(run.id));sequenceResults(run,view);
-    sequenceStatus(`${run.status==='completed'?'已完成':'已停止'} · 已保存 ${run.completed.length}/${run.config.count} 张`+(run.notice?'\n'+run.notice:''),false,view);
+    sequenceStatus(`${run.status==='completed'&&!view.stopRequested?'已完成':'已停止'} · 已保存 ${run.completed.length}/${run.config.count} 张`+(run.notice?'\n'+run.notice:''),false,view);
     await syncAfterSequenceRun(run);
   }catch(error){
     let detail=error.message||String(error);
@@ -842,11 +876,12 @@ async function readViewerSeries(series,rerun){
     if(document.body.classList.contains('ai-hidden'))$('toggleAI').click();
     showLeftPanel('chat');
     setContinuousPanelVisible(true,mode);
-    const action=sequenceCanResume(run)?'可微调后继续剩余分镜，或从第 1 张重跑。':'可直接点击「重新再跑一遍」或微调分镜。';
+    const action=sequenceCanResume(run)?'可微调后继续剩余分镜，或从第 1 张重跑。':'可直接点「从头重跑」或微调分镜。';
     sequenceStatus(`已载入本轮 ${run.completed.length}/${run.config.count} 张分镜；${action}`,false,view);
     return;
   }
   let edits=matches(view)?view.steps.slice():null;
+  let precise=edits?view.config.precise_ref_mode:'off';
   if(sourceId!==null){
     if(!series.initial_source_present||run.series?.initial_source_present===false)throw new Error('起点首图已删除，未开始重跑');
     if(draftImageId!==sourceId){
@@ -860,11 +895,14 @@ async function readViewerSeries(series,rerun){
         selected?.id!==sourceId||selected.continuous_series?.run_id!==runId||selected.continuous_series.initial_source_id!==sourceId)return;
       view=viewerSequenceView(mode);
       if(view.busy||view.loading||view.editRevision!==sourceRevision)return;
-      if(!edits&&matches(view))edits=view.steps.slice();
+      if(!edits&&matches(view)){
+        edits=view.steps.slice();
+        precise=view.config.precise_ref_mode;
+      }
     }
     if(selected?.id!==sourceId||selected.missing)throw new Error('首图不可用，未开始重跑');
   }
-  await rerunSequenceGeneration(mode,{...run,steps:edits||run.steps});
+  await rerunSequenceGeneration(mode,{...run,config:{...run.config,precise_ref_mode:precise??'off'},steps:edits||run.steps});
 }
 async function openSeriesRunInPanel(series){return readViewerSeries(series,false);}
 async function rerunFromViewerSeries(series){return readViewerSeries(series,true);}
@@ -923,7 +961,7 @@ function renderContinuousViewerBar(){
       if(isRootOrFirst&&series.has_steps&&!runningStatus.has(series.status)){
         const rerunBtn=document.createElement('button');rerunBtn.type='button';rerunBtn.id='continuousViewerRerunBtn';
         rerunBtn.className='primary continuous-viewer-rerun';
-        rerunBtn.textContent=`↻ 重新再跑一遍 (${series.count}张)`;
+        rerunBtn.textContent=`↻ 从头重跑 (${series.count}张)`;
         rerunBtn.title='直接沿用本轮分镜设置从首图重新生成一轮（仍先确认点数报价）';
         rerunBtn.onclick=()=>rerunFromViewerSeries(series).catch(err=>toast(err.message||String(err),true));
         actions.append(rerunBtn);
@@ -933,13 +971,22 @@ function renderContinuousViewerBar(){
   }
 }
 
+async function stopRunningSequence(mode){
+  const targets=runningSequenceViews(mode);
+  if(!targets.length)return;
+  try{
+    await Promise.all(targets.map(view=>stopContinuousGeneration(view)));
+    toast('已发出终止任务指令，不会再继续生成后续图片');
+  }catch(error){toast('终止请求失败：'+error.message,true);}
+}
 async function stopContinuousGeneration(view=continuousView,run=view?.pendingRun||view?.run,id=run?.id){
   if(!view||!view.busy)return;
   view.stopRequested=true;
   if(run){run.stopping=true;if(run.task)run.task.cancelled=true;}
-  sequenceControls(view);sequenceStatus('停止后续中；已发送的请求可能仍会完成并计费。',false,view);
+  sequenceControls(view);sequenceStatus('正在终止任务；不会继续生成后续图片（已发出的单次请求可能仍会完成）。',false,view);
   if(id){
-    const state=await api.continuous_stop(id);
+    const [state]=await Promise.all([api.continuous_stop(id),
+      typeof cancelSequenceReview==='function'&&cancelSequenceReview(view)]);
     // A slow stop reply can predate the last in-flight save. Only a final
     // stop of this exact run can settle the panel, never a stale progress row.
     if((view.pendingRun||view.run)===run&&run.id===id&&state.status==='stopped'){
@@ -979,9 +1026,10 @@ function bindCountControls(mode){
   };
   $(meta.panelId).addEventListener('input',event=>{
     const field=event.target,view=sequenceActiveView(mode);
-    if(field===input||field===range||field===auto||field.closest('.sequence-ai'))return;
+    if(field===input||field===range||field===auto||field.id===mode+'Review'||field.closest('.sequence-ai'))return;
     if(field.id===meta.followId){view.follow=field.checked;return;}
     if(field.id===meta.useImageId)view.imagePreference=field.checked;
+    if(field.id===mode+'PreciseToggle')$(mode+'PreciseRef').hidden=!field.checked;
     ++view.editRevision;
     if(field.dataset.continuousStep!==undefined){
       const index=Number(field.dataset.continuousStep),empty=!field.value.trim(),previous=!view.steps[index].trim();
@@ -992,28 +1040,19 @@ function bindCountControls(mode){
       }
     }else {view.config=sequenceReadConfig(mode);updateSequenceNext(view);}
   });
-  $(mode+'PreciseRef').onchange=event=>{
-    const view=sequenceActiveView(mode);
-    try{
-      validateSequenceReference(event.target.value,draft.model,draftImageId);
-    }catch(error){
-      event.target.value='off';
-      sequenceStatus(error.message,true,view);
-    }
-    view.config=sequenceReadConfig(mode);sequenceActions(view);
-  };
   $(mode+'Resume').onclick=()=>startSequenceGeneration(mode,{resume:true});
 }
 function sequenceReferenceControls(mode){
-  return `<small id="${mode}ImageHint" hidden>当前为纯文本模型，新规划将暂停看图。切回看图模型后恢复原选择。</small>
-    <label class="sequence-precise">生图精确参考（额外计点）
-      <select id="${mode}PreciseRef" aria-describedby="${mode}PreciseHint">
-        <option value="off">关闭（仅文字 / 看图）</option>
-        <option value="previous">上一张成图（第 2 张起）</option>
-        <option value="initial">起点首图（每张）</option>
-      </select>
-      <small id="${mode}PreciseHint">NovelAI V4.5 / V5 · 每次额外参考 +5 点，保留画稿原有参考。</small>
-    </label>`;
+  return `<div class="sequence-options">
+    <label title="仅由 AI 看上一张/当前图写词，不扣 NovelAI 参考点"><input id="${mode}UseImage" type="checkbox" aria-label="AI 读图" checked><span>AI </span>读图</label>
+    <label title="让 AI 参考已有提示词和角色"><input id="${mode}UsePrompt" type="checkbox" aria-label="读提示词" checked>读<span>提示</span>词</label>
+    <label title="NovelAI 精确参考，仅 V4.5 / V5 可用，+5点/张"><input id="${mode}PreciseToggle" type="checkbox" aria-label="生图带参考" aria-controls="${mode}PreciseRef"><span>生图</span>带参考</label>
+    <select id="${mode}PreciseRef" hidden aria-label="生图参考来源" title="上一张：从第 2 张开始；首图：每张都用起点图。+5点/张">
+      <option value="previous">上一张 (+5点)</option><option value="initial">首图 (+5点)</option>
+    </select>
+    <label title="出图后由 AI 看图审核，与普通和简洁模式同步"><input id="${mode}Review" type="checkbox" data-post-gen-review aria-label="AI 审核"><span>AI </span>审核</label>
+  </div>
+  <small id="${mode}ImageHint" hidden>纯文本模型已暂停读图，换回看图模型自动恢复。</small>`;
 }
 async function bindContinuousGeneration(){
   if($('continuousOpen')){
@@ -1021,53 +1060,63 @@ async function bindContinuousGeneration(){
     return;
   }
   const launchBar=document.createElement('div');launchBar.className='continuous-launch-bar';
-  const open=document.createElement('button');open.id='continuousOpen';open.type='button';open.className='quiet continuous-launch';open.textContent='连续出图';
+  launchBar.setAttribute('role','group');launchBar.setAttribute('aria-label','创作扩展');
+  const open=document.createElement('button');open.id='continuousOpen';open.type='button';open.className='quiet continuous-launch';open.innerHTML='连续<span>出图</span>';
   open.setAttribute('aria-expanded','false');open.setAttribute('aria-controls','continuousPanel');
   open.title='展开连续出图；收起面板或切图不会停止后台任务';
 
-  const novelOpen=document.createElement('button');novelOpen.id='novelGenOpen';novelOpen.type='button';novelOpen.className='quiet continuous-launch';novelOpen.textContent='小说生图';
+  const novelOpen=document.createElement('button');novelOpen.id='novelGenOpen';novelOpen.type='button';novelOpen.className='quiet continuous-launch';novelOpen.innerHTML='小说<span>生图</span>';
   novelOpen.setAttribute('aria-expanded','false');novelOpen.setAttribute('aria-controls','novelGenPanel');
   novelOpen.title='自由粘贴小说文本，由 AI 自动拆分分镜并逐张生图';
+  const continuousQuickStop=document.createElement('button');continuousQuickStop.id='continuousQuickStop';continuousQuickStop.type='button';
+  continuousQuickStop.className='quiet continuous-quick-stop';continuousQuickStop.textContent='终止任务';continuousQuickStop.hidden=true;
+  continuousQuickStop.title='立即终止正在后台运行的连续出图任务，无需切回原图或展开面板';
+  const novelQuickStop=document.createElement('button');novelQuickStop.id='novelQuickStop';novelQuickStop.type='button';
+  novelQuickStop.className='quiet continuous-quick-stop';novelQuickStop.textContent='终止任务';novelQuickStop.hidden=true;
+  novelQuickStop.title='立即终止正在后台运行的小说生图任务，无需切回原图或展开面板';
   launchBar.append(open,novelOpen);
   bindReverseResearch(launchBar);
+  launchBar.append(continuousQuickStop,novelQuickStop);
 
   const panel=document.createElement('section');panel.id='continuousPanel';panel.className='continuous-panel';panel.hidden=true;panel.setAttribute('aria-label','连续出图');
-  panel.innerHTML=`<div class="continuous-window-title"><span class="continuous-title-group"><span class="continuous-mode-pill">连续系列</span><strong>连续出图</strong></span><button id="continuousClose" type="button" class="quiet continuous-close-btn" aria-label="收起连续出图面板">收起</button></div><div class="continuous-fields">
+  panel.innerHTML=`<div class="continuous-window-title"><span class="continuous-title-group"><span class="continuous-mode-pill">连续系列</span><strong>连续出图</strong></span><div class="continuous-title-actions"><button id="continuousTopStop" type="button" class="quiet continuous-top-stop" hidden>终止任务</button><button id="continuousClose" type="button" class="quiet continuous-close-btn" aria-label="收起连续出图面板">收起</button></div></div><div class="continuous-fields">
     <div class="continuous-next" id="continuousNext" aria-live="polite"></div>
     <label>开头<textarea id="continuousOpening" rows="2" placeholder="例如：清晨，帆船从小镇码头出发"></textarea></label>
     <label>结尾<textarea id="continuousEnding" rows="2" placeholder="例如：日落时，帆船抵达灯塔下"></textarea></label>
     <label>中间节点（可选）<textarea id="continuousNodes" rows="2" placeholder="例如：穿过薄雾，绕过礁石。留空由 AI 推演"></textarea></label>
     <div class="continuous-row continuous-count-row"><span>总张数</span><label><input id="continuousAutoCount" type="checkbox" aria-controls="continuousCountReason">AI 决定张数</label><small id="continuousCountReason" class="continuous-count-reason" aria-live="polite" hidden></small><button type="button" class="quiet" data-continuous-count="5">5 张</button><button type="button" class="quiet" data-continuous-count="10">10 张</button><button type="button" class="quiet" data-continuous-count="20">20 张</button><span class="continuous-custom-count"><input id="continuousCountRange" type="range" min="2" max="50" value="5" aria-label="自定义总张数滑块"><input id="continuousCount" type="number" min="2" max="50" value="5" aria-label="总张数"><small>2–50 张</small></span></div>
-    <div class="continuous-row"><span>参考上一张</span><label><input id="continuousUseImage" type="checkbox" checked>实际图片</label><label><input id="continuousUsePrompt" type="checkbox" checked>提示词</label></div>
     ${sequenceReferenceControls('continuous')}
-    <label class="continuous-follow"><input id="continuousFollow" type="checkbox" checked>生成后跟随新图（手动切图或编辑时不抢占）</label>
-    <div class="continuous-row continuous-actions-row"><button id="continuousPlan" type="button" class="accent-btn" aria-label="规划分镜">规划<span>分镜</span></button><button id="continuousStart" type="button" class="primary" disabled>开始连续出图</button><button id="continuousRerun" type="button" class="primary continuous-rerun-btn" hidden>重新再跑一遍</button><button id="continuousStop" type="button" class="quiet danger" aria-label="停止后续" disabled>停止<span>后续</span></button></div>
+    <label class="continuous-follow" title="手动切图或编辑时不抢占"><input id="continuousFollow" type="checkbox" checked>跟随新图</label>
+    <div class="continuous-row continuous-actions-row"><button id="continuousPlan" type="button" class="accent-btn" aria-label="规划分镜">规划<span>分镜</span></button><button id="continuousStart" type="button" class="primary" disabled>开始出图</button><button id="continuousRerun" type="button" class="primary continuous-rerun-btn" hidden>从头重跑</button><button id="continuousStop" type="button" class="quiet danger" disabled>终止任务</button></div>
     <button id="continuousResume" type="button" class="primary sequence-resume" hidden>继续剩余</button>
     <details id="continuousOutboundDetails" class="ai-request-panel" hidden><summary>最近一次发送正文</summary><pre id="continuousOutboundText"></pre></details>
     <div id="continuousStatus" role="status" aria-live="polite"></div><div id="continuousSteps"></div><div id="continuousResults" class="continuous-results-grid"></div>
     </div>`;
 
   const novelPanel=document.createElement('section');novelPanel.id='novelGenPanel';novelPanel.className='continuous-panel novel-gen-panel';novelPanel.hidden=true;novelPanel.setAttribute('aria-label','小说生图');
-  novelPanel.innerHTML=`<div class="continuous-window-title"><span class="continuous-title-group"><span class="continuous-mode-pill">小说分镜</span><strong>小说生图</strong></span><span id="novelBaseSource" class="novel-base-badge"></span><button id="novelGenClose" type="button" class="quiet continuous-close-btn" aria-label="收起小说生图面板">收起</button></div><div class="continuous-fields">
+  novelPanel.innerHTML=`<div class="continuous-window-title"><span class="continuous-title-group"><span class="continuous-mode-pill">小说分镜</span><strong>小说生图</strong></span><span id="novelBaseSource" class="novel-base-badge"></span><div class="continuous-title-actions"><button id="novelTopStop" type="button" class="quiet continuous-top-stop" hidden>终止任务</button><button id="novelGenClose" type="button" class="quiet continuous-close-btn" aria-label="收起小说生图面板">收起</button></div></div><div class="continuous-fields">
     <div class="continuous-next" id="novelNext" aria-live="polite"></div>
     <label class="novel-text-field"><span class="novel-label-row"><span>小说文本</span><small id="novelTextCount">0 字</small></span><textarea id="novelText" rows="6" placeholder="粘贴片段或章节。例如：雨停了，她合上伞，沿着倒映灯火的小路走向车站。"></textarea></label>
     <label>画面补充（可选）<textarea id="novelGuidance" rows="2" placeholder="例如：水彩风格，先拍街景，再特写伞尖的水滴"></textarea></label>
     <div class="continuous-row continuous-count-row"><span>分镜张数</span><label><input id="novelAutoCount" type="checkbox" aria-controls="novelCountReason">AI 决定张数</label><small id="novelCountReason" class="continuous-count-reason" aria-live="polite" hidden></small><button type="button" class="quiet" data-novel-count="3">3 张</button><button type="button" class="quiet" data-novel-count="5">5 张</button><button type="button" class="quiet" data-novel-count="10">10 张</button><button type="button" class="quiet" data-novel-count="20">20 张</button><span class="continuous-custom-count"><input id="novelCountRange" type="range" min="1" max="50" value="5" aria-label="自定义小说分镜张数滑块"><input id="novelCount" type="number" min="1" max="50" value="5" aria-label="小说分镜总张数"><small>1–50 张</small></span></div>
-    <div class="continuous-row"><span>接入当前图</span><label><input id="novelUseImage" type="checkbox" checked>实际画面（看图）</label><label><input id="novelUsePrompt" type="checkbox" checked>提示词 / 角色</label></div>
     ${sequenceReferenceControls('novel')}
-    <label class="continuous-follow"><input id="novelFollow" type="checkbox" checked>生成后跟随新图（手动切图或编辑时不抢占）</label>
-    <div class="continuous-row continuous-actions-row"><button id="novelPlan" type="button" class="accent-btn" aria-label="规划分镜">规划<span>分镜</span></button><button id="novelStart" type="button" class="primary" disabled>开始小说生图</button><button id="novelRerun" type="button" class="primary continuous-rerun-btn" hidden>重新再跑一遍</button><button id="novelStop" type="button" class="quiet danger" aria-label="停止后续" disabled>停止<span>后续</span></button></div>
+    <label class="continuous-follow" title="手动切图或编辑时不抢占"><input id="novelFollow" type="checkbox" checked>跟随新图</label>
+    <div class="continuous-row continuous-actions-row"><button id="novelPlan" type="button" class="accent-btn" aria-label="规划分镜">规划<span>分镜</span></button><button id="novelStart" type="button" class="primary" disabled>开始出图</button><button id="novelRerun" type="button" class="primary continuous-rerun-btn" hidden>从头重跑</button><button id="novelStop" type="button" class="quiet danger" disabled>终止任务</button></div>
     <button id="novelResume" type="button" class="primary sequence-resume" hidden>继续剩余</button>
     <details id="novelOutboundDetails" class="ai-request-panel" hidden><summary>最近一次发送正文</summary><pre id="novelOutboundText"></pre></details>
     <div id="novelStatus" role="status" aria-live="polite"></div><div id="novelSteps"></div><div id="novelResults" class="continuous-results-grid"></div>
     </div>`;
 
   $('reversePromptPanel').before(launchBar,panel,novelPanel);
+  if(typeof syncPostGenReviewUI==='function')syncPostGenReviewUI();
 
   open.onclick=()=>setContinuousPanelVisible(panel.hidden,'continuous');
   $('continuousClose').onclick=()=>setContinuousPanelVisible(false,'continuous');
   novelOpen.onclick=()=>setContinuousPanelVisible(novelPanel.hidden,'novel');
   $('novelGenClose').onclick=()=>setContinuousPanelVisible(false,'novel');
+  for(const mode of ['continuous','novel']){
+    $(mode+'QuickStop').onclick=$(mode+'TopStop').onclick=$(mode+'Stop').onclick=()=>stopRunningSequence(mode);
+  }
 
   $('novelText').addEventListener('input',updateNovelTextStats);
 
@@ -1078,12 +1127,10 @@ async function bindContinuousGeneration(){
   $('continuousPlan').onclick=()=>planSequenceGeneration('continuous');
   $('continuousStart').onclick=()=>startSequenceGeneration('continuous');
   $('continuousRerun').onclick=()=>rerunSequenceGeneration('continuous');
-  $('continuousStop').onclick=()=>{const view=sequenceActiveView('continuous');return stopContinuousGeneration(view).catch(error=>sequenceStatus('停止请求失败：'+error.message,true,view));};
 
   $('novelPlan').onclick=()=>planSequenceGeneration('novel');
   $('novelStart').onclick=()=>startSequenceGeneration('novel');
   $('novelRerun').onclick=()=>rerunSequenceGeneration('novel');
-  $('novelStop').onclick=()=>{const view=sequenceActiveView('novel');return stopContinuousGeneration(view).catch(error=>sequenceStatus('停止请求失败：'+error.message,true,view));};
 
   syncContinuousWorkspace();
   renderContinuousViewerBar();

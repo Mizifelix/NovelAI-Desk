@@ -1,13 +1,13 @@
-body.workspace26.workspace-v2.ui-polish .topbar { height: auto; flex-wrap: wrap; }
+body.workspace26.workspace-v2.ui-polish .topbar { flex-wrap: nowrap; }
 body.workspace26.workspace-v2.ui-polish .topbar .top-actions { flex-shrink: 0; }
 /* The language picker remains visible in both layouts, including narrow windows. */
 body.workspace26.workspace-v2.ui-polish .topbar #uiLanguage {
-  width: 94px;
+  width: 104px;
   height: 32px;
   flex: none;
   font: inherit;
   font-size: 12px;
-  padding-inline: 8px 22px;
+  padding-inline: 8px 18px;
   border-radius: 8px;
   cursor: pointer;
 }
@@ -22,13 +22,44 @@ html:lang(ja) body { font-family: "Yu Gothic UI", Meiryo, sans-serif; }
 @media (max-width: 1330px) {
   body.workspace26.workspace-v2.ui-polish .topbar .brand strong { display: none; }
   body.workspace26.workspace-v2.ui-polish .topbar :is(button,.advanced-prompts-toggle) { font-size: 11.5px; padding-inline: 5px; }
-  body.workspace26.workspace-v2.ui-polish .topbar #uiLanguage { width: 83px; padding-inline: 5px 18px; }
+  body.workspace26.workspace-v2.ui-polish .topbar #uiLanguage { width: 90px; padding-inline: 5px 16px; }
 }
 @media (max-width: 1190px) {
-  body.workspace26.workspace-v2.ui-polish .topbar { height: auto; flex-wrap: wrap; justify-content: center; padding-block: 4px; gap: 4px; }
-  body.workspace26.workspace-v2.ui-polish .topbar :is(.topbar-left,.top-actions) { flex-shrink: 0; }
+  body.workspace26.workspace-v2.ui-polish .topbar { gap: 3px; padding-inline: 5px; }
+  body.workspace26.workspace-v2.ui-polish .topbar :is(.topbar-left,.top-actions) { gap: 2px; }
+  body.workspace26.workspace-v2.ui-polish .topbar :is(button,.advanced-prompts-toggle) { padding-inline: 3px; font-size: 11px; }
+  body.workspace26.workspace-v2.ui-polish .topbar .studio-icon::before { display: none; }
 }
 
+/* Longer labels must not force an implicit fourth column in the AI pane. */
+html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish #chatPanel .v2-ai-quick-actions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish #chatPanel .v2-ai-quick-actions button {
+  white-space: normal;
+  line-height: 1.2;
+}
+html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish #v2ReplaceCleanToggle {
+  grid-column: 1 / -1;
+  grid-row: auto;
+}
+html:not(:lang(zh)) .sequence-options { flex-wrap: wrap; }
+html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish .generate-bar > #generateBtn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline: 5px;
+  font-size: 12px;
+  letter-spacing: 0;
+}
+@container editorpane (width < 530px) {
+  html:not(:lang(zh)) .generate-bar > #generateBtn span { display: none; }
+  html:not(:lang(zh)) .cost-heading { flex-wrap: wrap; gap: 2px; }
+}
+#imageEditThumb:enabled::after { content: attr(aria-label); }
+html:lang(en) #directorEmotions.no-matches::after { content: "No matching expressions. Try another keyword."; }
+html:lang(ja) #directorEmotions.no-matches::after { content: "表情が見つかりません。別の言葉で検索してください。"; }
+html:not(:lang(zh)) .continuous-launch-bar :is(#continuousOpen,#novelGenOpen) > span,
+html:not(:lang(zh)) .continuous-actions-row button > span { display: none; }
 html:not(:lang(zh)) #aiConnectCard :is(#aiSettings,#apiRefreshModels) {
   flex: 0 0 auto;
   min-width: 48px;
@@ -45,3 +76,4 @@ html:not(:lang(zh)) .continuous-launch-bar .continuous-launch {
   min-width: max-content;
   padding-inline: 4px;
 }
+html:lang(en) #quickRegenBtn .viewer-detail { margin-left: 0.28em; }

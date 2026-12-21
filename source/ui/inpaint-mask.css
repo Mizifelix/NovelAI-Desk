@@ -1,0 +1,48 @@
+#inpaintMaskDialog{
+  width:min(1400px,calc(100vw - 48px));height:calc(100vh - 48px);
+  max-width:none;max-height:none;overflow:hidden;padding:0;
+  color:var(--text);font-variant-numeric:tabular-nums;user-select:none
+}
+#inpaintMaskDialog[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr)}
+#inpaintMaskDialog :is(header,footer,.mask-tools,.mask-group){
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px
+}
+#inpaintMaskDialog :is(header,footer){padding:12px 18px}
+#inpaintMaskDialog :is(header,.mask-tools){border-bottom:1px solid var(--line)}
+#inpaintMaskDialog .panel-plain-tip{flex-basis:100%;margin:0}
+#inpaintMaskDialog :is(#inpaintMaskDimensions,.mask-hint){font-size:12px;color:var(--muted)}
+#inpaintMaskDialog .mask-tools{padding:10px 18px;background:var(--panel);gap:12px 20px}
+#inpaintMaskDialog .mask-group{gap:5px}
+#inpaintMaskDialog :is(header label,.mask-tools .mask-group:last-child,#inpaintCancel){margin-left:auto}
+#inpaintMaskDialog .quiet{font-size:12px;padding:5px 11px;min-height:32px;color:var(--text);border:1px solid var(--line)}
+#inpaintMaskDialog .quiet:not(:disabled):hover{border-color:var(--gold);color:var(--accent)}
+#inpaintMaskDialog .quiet[aria-pressed=true]{color:var(--accent);background:var(--accent-soft);border-color:var(--gold);font-weight:650}
+#inpaintMaskDialog :is(#inpaintZoom,#inpaintBrushValue){width:52px;text-align:center;font-size:12px}
+#inpaintMaskDialog :is(#inpaintBrushSize,#inpaintMaskOpacity){width:clamp(110px,14vw,220px);padding:0;margin:0 4px;cursor:pointer}
+#inpaintMaskDialog #inpaintOpacityValue{width:32px;font-size:12px}
+#inpaintMaskDialog .mask-tools label:has(:disabled){opacity:.55}
+#inpaintMaskViewport{
+  min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;
+  background:var(--bg);background-image:radial-gradient(var(--line) .7px,transparent 1px);background-size:14px 14px
+}
+#inpaintMaskDialog .mask-space{display:grid;place-items:center;width:max-content;height:max-content;min-width:100%;min-height:100%}
+#inpaintMaskStage{position:relative;overflow:hidden}
+#inpaintMaskStage :is(img,canvas){position:absolute;inset:0;width:100%;height:100%;display:block}
+#inpaintMaskSource{pointer-events:none}
+#inpaintMaskCanvas{cursor:crosshair;opacity:.55;touch-action:none;image-rendering:pixelated}
+#inpaintMaskViewport.pan-ready,#inpaintMaskViewport.pan-ready #inpaintMaskCanvas{cursor:grab}
+#inpaintMaskViewport.panning,#inpaintMaskViewport.panning #inpaintMaskCanvas{cursor:grabbing}
+#inpaintRectPreview{
+  position:absolute;pointer-events:none;border:2px dashed white;background:#ff1e8c28;
+  box-shadow:0 0 0 1px #0009,inset 0 0 0 1px #0009
+}
+#inpaintCursor{
+  position:absolute;transform:translate(-50%,-50%);pointer-events:none;border-radius:50%;
+  border:1px solid white;box-shadow:0 0 0 1px #0009,inset 0 0 0 1px #0006;background:#ff1e8c30
+}
+#inpaintCursor.eraser{background:#ffffff1a;border-style:dashed}
+#inpaintMaskDialog footer{border-top:1px solid var(--line)}
+#inpaintMaskCoverage{display:flex;align-items:center;gap:7px;font-weight:600;margin-right:12px}
+#inpaintMaskCoverage::before{content:"";width:10px;height:10px;background:#ff1e8c;border-radius:3px}
+#inpaintMaskDialog #inpaintDone{padding:7px 18px}
+@media(max-width:850px){#inpaintMaskDialog .mask-hint{display:none}}

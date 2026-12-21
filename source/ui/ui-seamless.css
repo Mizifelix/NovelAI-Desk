@@ -1,0 +1,354 @@
+/* 2.0.128 · 两种布局共用同一组控件和主题色板。 */
+body.ui-polish{
+  --btn-border-strong:#7d8586;
+  --seamless-fade:opacity .14s ease,color .14s ease,background-color .14s ease,border-color .14s ease;
+}
+
+/* 检查与标签由原模块创建；归入菜单前不参与首帧排版。 */
+body.ui-polish .editor-quickbar>:is(#promptInspectorBtn,#promptInspectorAIAuditBtn,#promptTagModeBar){display:none}
+body.workspace26.workspace-v2.ui-polish .editor-quickbar .editor-actions{
+  flex:1 1 100%;flex-wrap:nowrap;gap:4px
+}
+body.workspace26.workspace-v2.ui-polish .editor-quickbar .editor-actions>button[id]{
+  flex:1 1 auto;min-width:0;height:30px;padding-inline:4px;gap:2px;
+  border-radius:8px;font-size:12px;justify-content:center
+}
+body.ui-polish .editor-actions :is(#newDraftBtn,#editorMoreBtn)>span{display:inline}
+@container editorpane (max-width:410px){
+  body.workspace26.workspace-v2.ui-polish .editor-quickbar .editor-actions>button[id]{
+    padding-inline:2px;font-size:11px;letter-spacing:0
+  }
+}
+@container editorpane (max-width:320px){
+  body.workspace26.workspace-v2.ui-polish .editor-quickbar .editor-actions{gap:2px}
+  body.workspace26.workspace-v2.ui-polish .editor-quickbar .editor-actions>button[id]{
+    padding-inline:1px;font-size:10.5px;gap:0
+  }
+}
+#editorMoreBtn{position:relative}
+#editorMoreBtn.has-active-tool::after{
+  content:"";position:absolute;right:3px;top:3px;width:5px;height:5px;border-radius:50%;
+  background:var(--gold);box-shadow:0 0 0 2px var(--gold-soft)
+}
+body.ui-polish #editorMoreMenu{
+  --menu-width:336px;width:min(var(--menu-width),calc(100vw - 12px));
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 6px;padding:8px;overscroll-behavior:contain
+}
+#editorMoreMenu>:is(#promptInspectorBtn,#promptInspectorAIAuditBtn){order:0}
+#editorMoreMenu .seamless-menu-label{
+  grid-column:1/-1;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.5px;padding:3px 8px
+}
+#editorMoreMenu .seamless-menu-label:not(:first-child){
+  margin-top:3px;border-top:1px solid var(--line-soft);padding-top:7px
+}
+body.ui-polish #editorMoreMenu #promptTagModeBar{
+  display:grid;grid-column:1/-1;grid-template-columns:auto minmax(0,1fr);
+  gap:5px;padding:2px 6px;border:0
+}
+#editorMoreMenu #promptTagModeBar :is(#promptTagField,#promptTagSearch){width:100%;min-width:0}
+#editorMoreMenu #promptTagSearch{grid-column:1/-1}
+#editorMoreMenu .prompt-tag-modes button{color:var(--muted)}
+#editorMoreMenu .prompt-tag-modes button.active,
+#editorMoreMenu #promptInspectorAIAuditBtn.is-on{
+  color:var(--gold);border-color:var(--gold-line);background:var(--accent-soft)
+}
+
+/* 固定一行元信息、一行操作；不再按模式挪动按钮。 */
+body.workspace26.workspace-v2.ui-polish #viewerPreview .image-toolbar{
+  display:grid;grid-template-columns:repeat(5,minmax(max-content,1fr));
+  row-gap:3px;column-gap:4px;padding:4px 8px 5px
+}
+body.ui-polish #viewerPreview .image-toolbar .image-edit-row{
+  /* 长模型名和种子可截短，但不能参与下面五列按钮的最小宽度计算。 */
+  display:flex;grid-column:1/-1;contain:inline-size;line-height:1.3;color:var(--muted);border:0
+}
+#viewerPreview .image-edit-row #imageSummary{
+  white-space:nowrap;text-overflow:ellipsis;overflow:hidden;background:transparent;border:0
+}
+#viewerPreview .image-toolbar #previewEditBtn{display:inline-flex;align-items:center;justify-content:center}
+body.workspace26.workspace-v2.ui-polish #viewerPreview .image-toolbar>button[id]{
+  height:30px;padding-inline:4px;font-size:12px;letter-spacing:0
+}
+#viewerPreview .image-toolbar #reuseBtn{
+  color:var(--primary-fg);background:var(--primary-bg);border-color:var(--primary-bg);font-weight:600
+}
+#viewerPreview .image-toolbar #reuseBtn:not(:disabled):hover{border-color:var(--focus)}
+#viewerPreview #quickRegenBtn .viewer-detail{display:inline}
+@container viewerpane (max-width:375px){
+  body.workspace26.workspace-v2.ui-polish #viewerPreview .image-toolbar{column-gap:2px;padding-inline:5px}
+  body.workspace26.workspace-v2.ui-polish #viewerPreview .image-toolbar>button[id]{font-size:11px;padding-inline:2px}
+}
+@container viewerpane (max-width:300px){
+  body.workspace26.workspace-v2.ui-polish #viewerPreview .image-toolbar>button[id]{font-size:10px;padding-inline:1px}
+}
+body.ui-polish #previewEditMenu #imageEditTools{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:2px;border:0;background:transparent
+}
+body.ui-polish #previewEditMenu #imageEditTools button{
+  min-height:32px;text-align:left;font-size:12px;padding:4px 10px;color:var(--text)
+}
+#previewEditMenu #imageEditTools button:not(:disabled):is(:hover,:focus-visible){
+  background:var(--accent-soft);color:var(--gold);border-color:var(--gold-line)
+}
+#imageStage #zoomImageBtn{
+  position:absolute;top:9px;right:9px;z-index:1;padding:5px 11px;border-radius:999px;
+  background:color-mix(in srgb,var(--overlay) 94%,transparent);color:var(--text);
+  border-color:var(--line);box-shadow:var(--shadow-1)
+}
+#imageStage #zoomImageBtn:disabled,#imageStage:has(#mainImage[hidden]) #zoomImageBtn{display:none}
+
+/* 编辑操作始终可见，键盘、鼠标进入和离开时均不改变命中位置。 */
+body.ui-polish.concise-mode-on .editor :is(#saveBase,#saveCharacter,.prompt .feature-help-mark):not([hidden]){
+  display:inline-flex!important
+}
+body.ui-polish.concise-mode-on:has(#advancedPromptsToggle:checked) .editor .core-inline.core-locked{
+  display:flex!important
+}
+body.workspace26.workspace-v2.ui-polish :is(
+  .prompt :is(.copy,.prompt-expand,.feature-help-mark,.core-lock[aria-pressed=false]),
+  #saveBase,#saveCharacter,#removeCharacter,#chatRename,#renameImageBtn,#imageStage #zoomImageBtn,
+  #refreshBalance,#stepCostBtn
+){
+  opacity:1;transform:none;transition:var(--seamless-fade);
+  color:var(--text);background:var(--field);border:1px solid var(--line);box-shadow:var(--shadow-1);
+  &:is(:hover,:focus-visible){border-color:var(--gold-line);color:var(--gold);transform:none}
+}
+body.workspace26.workspace-v2.ui-polish :is(.thumb-delete,.workspace-pane-handle){
+  opacity:var(--show-tools,var(--touch-tools,0));transition:var(--seamless-fade);transform:none
+}
+body.ui-polish .prompt .core-lock[aria-pressed=true]{
+  opacity:1;color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
+}
+/* 沿用原有 .is-armed 红底金框，不让任何按压位移或淡入影响删除确认。 */
+body.workspace26.workspace-v2.ui-polish :is(#deleteImageBtn,#deleteBatchBtn,.thumb-delete){transform:none}
+body.workspace26.workspace-v2.ui-polish .thumb-item .thumb-delete:is(:focus-visible,.is-armed,.is-armed-mirror),
+body.workspace26.workspace-v2.ui-polish .thumb-item:is(:hover,:focus-within) .thumb-delete,
+body.ui-polish #imageStage #zoomImageBtn.starter-highlight{opacity:1;transition:none}
+body.ui-polish #galleryFastActions #galleryQuickFilters #galleryFilterReset:disabled{opacity:0;pointer-events:none}
+body.ui-polish #galleryFastActions #galleryQuickFilters #galleryFilterReset:enabled{
+  opacity:1;color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
+}
+
+/* 标题始终保持同一条基线。 */
+body.workspace26.workspace-v2.ui-polish .panel :is(#draftTitle,#imageTitle){
+  color:var(--text);background:transparent;border:1px solid transparent;box-shadow:none;
+  padding-inline:6px;transition:var(--seamless-fade)
+}
+body.workspace26.workspace-v2.ui-polish #draftTitle::placeholder{font-weight:400;opacity:.7}
+body.ui-polish .panel :is(#draftTitle,#imageTitle):not(:disabled):hover{background:var(--field)}
+body.workspace26.workspace-v2.ui-polish .panel :is(#draftTitle,#imageTitle):focus{
+  background:var(--field);border-color:var(--gold-line);outline:none
+}
+body.workspace26.workspace-v2.ui-polish #viewerPreview .image-filebar #renameImageBtn.is-dirty{
+  opacity:1;background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold);transition:none
+}
+body.workspace26.workspace-v2.ui-polish .editor .editor-footer{padding-block:6px;row-gap:3px}
+.editor-footer #costPanel{padding:3px 7px;line-height:1.35}
+#costPanel .cost-heading{gap:5px}
+#costPanel .cost-actions{margin:0;gap:2px 8px;flex-wrap:wrap}
+#costPanel :is(#refreshBalance,#stepCostBtn,#freePreset){padding-block:1px;font-size:10.5px}
+#costPanel #freePreset:not([hidden]){opacity:1;color:var(--gold)}
+
+/* 抓手的感应带固定 8px；提示胶囊绝对定位，不向下挤压工作区。 */
+body.workspace26.workspace-v2.ui-polish .workspace>[data-workspace-pane]>.workspace-pane-handle{
+  position:relative;z-index:2;flex:0 0 8px;height:8px;min-height:8px;margin:0;padding:0;
+  justify-content:center;font-size:0;background:transparent;border-color:transparent;color:var(--text)
+}
+.ui-polish .workspace-pane-handle>span{
+  position:absolute;top:0;margin:0;padding:0 10px;line-height:16px;opacity:1;pointer-events:none;
+  background:var(--overlay);color:var(--text);border:1px solid var(--line);border-radius:999px
+}
+.workspace-pane-handle>span::before{content:"⠿ ";color:var(--gold)}
+.ui-polish .workspace-pane-handle:is(:hover,:focus-visible),
+.ui-polish :is(.pane-drag-source,.pane-drop-target)>.workspace-pane-handle{--show-tools:1}
+
+/* L3 工具按键。保留主操作、删除确认、拖放目标和错误提示各自的专属状态。 */
+body.workspace26.workspace-v2.ui-polish :is(
+  .topbar .advanced-prompts-toggle,#toggleAI,#workflowToggle,#importBtn,#appGuideBtn,#topSendFilterSettingsBtn,
+  #aiConnectCard :is(#aiSettings,#apiRefreshModels,#aiRecentModels button),
+  #chatPanel :is(#chatNew,#chatConversationToggle,.continuous-launch,.chat-new-replace-toggle,
+                 .concise-chat-bar button,.concise-mini-toggle,.concise-audit-row button,
+                 .post-review-controls button,.ai-auto-generation,.ai-composer-tools :is(button,label)),
+  .editor-actions>button,.parameters button,#characterCoordsToggle,
+  #artistPanel :is(.panel-heading,.artist-search-row,.artist-actions,.artist-preview-actions) button,
+  #preciseReferencePanel :is(#preciseReferenceTabs,.reference-tile-actions,.precise-reference-toolbar,
+                             .reference-presets,.reference-type-choices,.reference-favorite-tools) button,
+  #imageEditPanel :is(#imageEditPresets,.edit-choices,#directorTools,#directorEmotions) button,
+  .viewer-heading .inline-actions>*,.image-toolbar>button:not(#reuseBtn),#imageAITools>summary,
+  .gallery-heading button,#galleryFastActions button,#batchBar button
+):not(.primary,.artist-codex-btn,.is-armed,.is-armed-mirror,.folder-drop-ready,.is-dragover,[data-state=warning]){
+  color:var(--text);background:var(--field);border:1px solid var(--line);box-shadow:var(--shadow-1);
+  transition:var(--seamless-fade);transform:none;
+  &:not(:disabled):is(:hover,:focus-visible,:has(:focus-visible)){
+    background:var(--panel-2);border-color:var(--gold-line)
+  }
+  &:is([aria-pressed=true],[aria-checked=true],[aria-expanded=true],[aria-selected=true],
+       :has(input:checked),.active,.is-replacing,[data-state=active],details[open]>summary,
+       .workflow-on #workflowToggle):not(.is-standby){
+    background:var(--accent-soft);border-color:var(--gold);color:var(--gold);font-weight:600
+  }
+  &.continuous-launch.is-running{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold-soft)}
+  &#imageEditQuickBtn:is([data-mode=img2img],[data-mode=infill],[data-mode=director]){
+    box-shadow:inset 0 -3px var(--edit-color,var(--gold));color:var(--gold);background:var(--accent-soft);border-color:var(--gold)
+  }
+  &.danger{color:var(--danger)}
+  &.danger:not(:disabled):hover{background:var(--error-bg);color:var(--danger)}
+}
+body.ui-polish :is(.seamless-delete-toggle,#imageAITools>summary){border-radius:7px;padding-inline:5px}
+body.ui-polish .topbar #saveStatus{opacity:.45;border-color:transparent;transition:var(--seamless-fade)}
+body.ui-polish .topbar #saveStatus.is-updated{opacity:1;color:var(--gold)}
+body.workspace26.workspace-v2.ui-polish .topbar .top-actions #accountBtn{
+  color:var(--primary-fg);background:var(--primary-bg);border-color:var(--primary-bg)
+}
+body.workspace26.workspace-v2.ui-polish .topbar .top-actions #accountBtn:hover{border-color:var(--focus)}
+
+/* 操作密集的 AI 指令使用独立的高对比边框，不在窄栏牺牲上下边界。 */
+body.ui-polish #chatPanel .v2-ai-quick-actions button{
+  background:var(--field);color:var(--text);border:1px solid var(--btn-border-strong);
+  border-radius:8px;box-shadow:var(--shadow-1);font-weight:550;opacity:1;transition:var(--seamless-fade)
+}
+body.ui-polish #chatPanel .v2-ai-quick-actions button:not(:disabled):is(:hover,:focus-visible){
+  background:var(--accent-soft);border-color:var(--gold);color:var(--gold)
+}
+body.ui-polish #chatPanel #v2ReplaceCleanToggle[aria-checked=true]{
+  background:var(--accent-soft);border:1px solid var(--gold);color:var(--gold);
+  font-weight:650;box-shadow:inset 3px 0 var(--gold),var(--shadow-1)
+}
+body.ui-polish #chatPanel #v2ReplaceCleanToggle[aria-checked=false]{
+  background:var(--field);color:var(--muted);border:1px solid var(--btn-border-strong);opacity:1
+}
+body.ui-polish #chatPanel #v2ReplaceCleanToggle[aria-checked=false]:is(:hover,:focus-visible){border-color:var(--gold)}
+
+/* 命令面板：名称列可收缩，长说明换行；仅结果区滚动。 */
+#quickCommandDialog{
+  width:min(560px,calc(100vw - 32px));max-height:min(680px,88dvh);padding:16px;overflow:hidden
+}
+#quickCommandDialog[open]{display:flex;flex-direction:column;gap:10px}
+#quickCommandDialog>header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#quickCommandDialog #quickCommandClose{
+  font-size:19px;line-height:1;padding:4px 8px;color:var(--muted)
+}
+#quickCommandDialog #quickCommandInput{
+  width:100%;min-height:38px;flex:none;padding:7px 12px;font-size:14px;border-radius:9px
+}
+#quickCommandList{min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px 3px;scroll-padding:3px}
+#quickCommandList>.quick-command-item{
+  display:grid;align-items:center;grid-template-columns:8em minmax(0,1fr) minmax(0,auto);gap:9px;
+  min-height:39px;padding:6px 9px;border:1px solid transparent;border-radius:8px;cursor:pointer;
+  overflow-wrap:anywhere;color:var(--text);transition:var(--seamless-fade)
+}
+#quickCommandList [aria-disabled=true]{cursor:not-allowed;color:var(--muted)}
+#quickCommandList .quick-command-group,#quickCommandList .quick-command-reason,
+#quickCommandDialog>footer,#quickCommandList kbd{font-size:11px;color:var(--muted)}
+#quickCommandList .quick-command-reason{max-width:13em}
+#quickCommandList kbd:not(:empty){
+  padding:1px 6px;background:var(--field);border:1px solid var(--line);border-radius:5px
+}
+#quickCommandList .quick-command-item:not([aria-disabled=true]):hover{background:var(--field)}
+#quickCommandList>.quick-command-item[aria-selected=true]{
+  color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
+}
+#quickCommandList>.quick-command-item[aria-disabled=true][aria-selected=true]{
+  background:var(--tile);color:var(--muted)
+}
+#quickCommandList .quick-command-empty{padding:24px 0;color:var(--muted);text-align:center}
+#quickCommandDialog>footer{padding:9px 3px 0;border-top:1px solid var(--line-soft)}
+#appGuideQuickCmdBtn{color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line);font-size:12px}
+
+/* SVG masks contain no text, including when a button rewrites its own label. */
+body.ui-polish .studio-icon::before{
+  content:"";display:inline-block;flex:none;width:14px;height:14px;vertical-align:-2px;
+  margin-right:3px;background:currentColor;mask:var(--studio-icon) center/contain no-repeat
+}
+body.ui-polish #viewerPreview .image-toolbar>.studio-icon,
+body.ui-polish .editor .editor-actions>.studio-icon{
+  display:inline-flex;align-items:center;justify-content:center;border-radius:9px;font-weight:550
+}
+#imageEditQuickBtn[data-mode=infill]{--edit-color:var(--rose)}
+#imageEditQuickBtn[data-mode=director]{--edit-color:var(--green)}
+.editor-scroll #characterCoordsPanel{
+  max-height:min(28vh,280px);overflow:auto;scrollbar-width:thin;overscroll-behavior:contain
+}
+body.ui-polish .editor-actions #newDraftBtn.studio-icon>span,
+body.ui-polish .editor-actions #editorMoreBtn.studio-icon>.studio-symbol{display:none}
+@container viewerpane (min-width:390px){
+  #previewMoreBtn.studio-icon>.studio-symbol{display:none}
+}
+@container viewerpane (width < 390px){
+  body.ui-polish #viewerPreview .studio-icon::before{display:none}
+}
+@container editorpane (width < 370px){
+  body.ui-polish .editor-actions .studio-icon::before{width:11px;height:11px;margin-right:1px}
+  body.ui-polish #generateBtn.studio-icon::before{display:none}
+}
+@container editorpane (width < 430px){
+  body.ui-polish #imageEditPanel .edit-modes button::before{display:block;margin:0 auto 3px}
+  #imageEditPanel .edit-modes button{font-size:11px}
+}
+@media(max-width:1280px){
+  body.ui-polish .topbar .studio-icon::before{display:none}
+}
+
+/* The surface lifts, not the hit target: toggle geometry stays invariant. */
+body.workspace26.workspace-v2.ui-polish button[aria-expanded]:not(:disabled):active{transform:none}
+body.ui-polish :is(.studio-icon,.primary,#chatSend,#accountBtn,#imageEditPresets button,#directorTools button,.continuous-launch):not(.is-armed){
+  transition:var(--seamless-fade),box-shadow .15s ease;
+  &:not(:disabled):hover{box-shadow:inset 0 1px #ffffff26,0 3px 7px #1e110f26;border-color:var(--gold-line)}
+  &:not(:disabled):active{box-shadow:inset 0 2px 5px #17131040}
+}
+body.workspace26.workspace-v2.ui-polish :is(#accountBtn,#chatSend,#reuseBtn,#generateBtn,#imageEmpty #emptyImport){
+  border-radius:10px;font-weight:650;box-shadow:var(--shadow-1),inset 0 1px #ffffff24
+}
+body.workspace26.workspace-v2.ui-polish .generate-bar>#generateBtn{
+  justify-content:center;gap:5px
+}
+body.workspace26.workspace-v2.ui-polish #costPanel{
+  border-radius:10px;box-shadow:inset 3px 0 var(--cost-tone,var(--line));padding-inline-start:10px
+}
+#costPanel.free{--cost-tone:var(--green)}
+#costPanel.paid{--cost-tone:var(--gold)}
+body.workspace26.workspace-v2.ui-polish #costPanel #costTotal{
+  color:var(--cost-tone,var(--text));font-variant-numeric:tabular-nums
+}
+#costPanel:is(.free,.paid) #costTotal::before{
+  content:"";display:inline-block;width:6px;height:6px;background:currentColor;border-radius:50%;margin:0 6px 2px 0
+}
+body.workspace26.workspace-v2.ui-polish :is(#aiChatMode,.lineage-major-tabs,#imageEditPanel .edit-modes){
+  background:var(--field);border:1px solid var(--line-soft);border-radius:20px;padding:3px;
+  box-shadow:inset 0 1px 3px #18120c12;
+  &>button{border-radius:17px;color:var(--text);background:var(--field);border:1px solid var(--line);box-shadow:var(--shadow-1)}
+  &>button:not(:disabled):hover{background:var(--panel-2);border-color:var(--gold-line)}
+  &>button:is([aria-pressed=true],.active){
+    background:var(--accent-soft);border-color:var(--gold);color:var(--gold);font-weight:600;
+    box-shadow:var(--shadow-1),inset 0 1px #ffffff24
+  }
+}
+
+#imageStage:has(#imageEmpty:not([hidden])){container:canvas / size}
+#imageStage #imageEmpty{
+  max-height:100%;width:min(94%,400px);padding:clamp(8px,5cqh,26px) 10px;gap:clamp(6px,3cqh,16px);
+  border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--gold);
+  box-shadow:var(--shadow-2);overflow:auto
+}
+#imageEmpty h3{font-size:16px;font-weight:600;letter-spacing:.04em;color:var(--text)}
+#imageEmpty .studio-hints{display:flex;flex-wrap:wrap;justify-content:center;gap:4px}
+#imageEmpty .studio-hints>*{
+  padding:3px 7px;border:1px solid var(--line-soft);border-radius:16px;background:var(--panel-2);color:var(--muted);font-size:11px
+}
+#imageEmpty #emptyCommands{color:var(--gold);border-color:var(--gold-line);background:var(--accent-soft)}
+#imageEmpty #emptyCommands:hover{text-decoration:underline}
+#imageEmpty .starter-empty-actions button{padding:6px 16px;font-size:12px;border-radius:9px}
+#imageEmpty #emptyImport{background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg)}
+@container canvas (height < 205px){
+  #imageEmpty>svg{display:none}
+}
+
+@media (hover:none){
+  body.ui-polish{--touch-tools:1}
+}
+@media (prefers-reduced-motion:reduce){
+  body.ui-polish{--seamless-fade:none}
+  body.ui-polish *,body.ui-polish *::before,body.ui-polish *::after{
+    transition:none!important;animation:none!important;scroll-behavior:auto!important
+  }
+}

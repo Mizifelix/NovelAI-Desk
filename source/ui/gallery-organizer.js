@@ -26,7 +26,8 @@ function renderCharacterStrip(){
     const folderChip=({name,count})=>chip(name,(pins.includes(name)?'★ ':'')+folderLabel(name,true)+' · '+count);
     const count=folders.find(f=>!f.name)?.count||0;
     const chips=[chip(null,'全部'),chip('','未分类 ('+count+')')];
-    for(const folder of folders.filter(f=>f.name&&!f.name.includes('/')).sort(compare)){
+    const roots=folders.filter(f=>f.name&&!f.name.includes('/')).sort(compare);
+    for(const folder of roots){
       chips.push(folderChip(folder));
       if(folder.name===parent){
         for(const child of folders.filter(f=>f.name.startsWith(parent+'/')).sort(compare)){
@@ -34,7 +35,7 @@ function renderCharacterStrip(){
         }
       }
     }
-    strip.replaceChildren(...chips);strip.hidden=false;
+    strip.replaceChildren(...chips);strip.hidden=!roots.length;
     if(focused)chips.find(b=>b.dataset.value===(changed?value:focused))?.focus({preventScroll:true});
   }
   strip.dataset.current=value;

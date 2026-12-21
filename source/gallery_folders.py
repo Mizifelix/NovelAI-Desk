@@ -514,7 +514,7 @@ def batch_rename_folder_character(store, folder, role_name=None):
                 if snapshot.get('characters'):
                     snapshot['characters'][0]['name'] = target
                 else:
-                    snapshot['characters'] = [{'name': target, 'positive': '', 'negative': '', 'centers': []}]
+                    snapshot['characters'] = [{'name': target, 'positive': '', 'negative': '', 'centers': [{'x': .5, 'y': .5}]}]
                 changes = [dict(index=0, before=previous.strip(), after=target)]
                 draft = draft_role_edits(row, changes, snapshot)
                 if draft:

@@ -517,6 +517,192 @@ STABILITY_CHECKS = r"""
 """
 
 
+REFERENCE_CHECKS = r"""
+(async()=>{
+  const report={passed:0,errors:window.__galleryErrors};
+  const ok=(value,label)=>{if(!value)throw Error(label);++report.passed;};
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  async function until(ready,label){
+    for(let i=0;i<60&&!ready();i++)await tick();
+    ok(ready(),label+' · '+$('toast').textContent);
+  }
+  const visible=node=>node.checkVisibility()&&node.offsetWidth&&node.offsetHeight;
+  const ref=id=>({id,name:id.repeat(50)+'.png',enabled:true,strength:1,fidelity:1,prefer_same_outfit:true,type:'character&style'});
+  const thumb='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const ids=()=>preciseReferences().map(r=>r.id).join();
+  const key=(name,props={})=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...props}));
+  const transfer=(node,type,dataTransfer)=>node.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+  const files=(...names)=>{
+    const dt=new DataTransfer();
+    for(const name of names)dt.items.add(new File(['data'],name,{type:'image/png'}));
+    return dt;
+  };
+  const paste=()=>document.activeElement.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:files('p.png')}));
+  try{
+    const panel=$('preciseReferencePanel'),quick=$('preciseReferenceQuickBtn'),zone=$('preciseReferenceDropZone');
+    const list=$('preciseReferenceList'),editor=document.querySelector('.editor-scroll'),footer=document.querySelector('.editor-footer');
+    const left=$('conciseUseCurrentImageToggle'),source=$('chatUseCurrentImage');
+    const first=selector=>list.querySelector(selector);
+    const recent=$('preciseReferenceRecent'),loads=[],writes=[],uploads=[];
+    let memory=[],costs=0;
+    draft=ensurePromptCores({positive:'garden',negative:'',characters:[],model:'nai-diffusion-5-full',precise_references:[]});
+    selected={id:'a',title:'湖畔',folder:'',image:thumb};
+    api={
+      precise_reference_thumbnails:async ids=>Object.fromEntries(ids.map(id=>[id,id==='missing'?null:thumb])),
+      precise_reference_preview:async id=>{loads.push(id);return thumb;},
+      precise_reference_from_image:async id=>ref(id),
+      precise_reference_from_bytes:async(name,data)=>{uploads.push([name,data]);return ref(name.split('.')[0]);},
+      append_precise_references:async(target,added)=>{
+        writes.push([target,added]);
+        const items=new Map(clone(preciseReferences()).map(r=>[r.id,r]));
+        for(const r of added){
+          if(!items.has(r.id))items.set(r.id,r);
+          items.get(r.id).enabled=true;
+        }
+        return [...items.values()];
+      },
+      recent_precise_references:async()=>clone(memory),
+      update_recent_precise_reference:async r=>{if(memory[0]?.id===r.id)memory[0].strength=r.strength;},
+      remove_recent_precise_reference:async id=>{memory=memory.filter(r=>r.id!==id);return memory;},
+      artist_styles:async()=>[{id:'art',name:'山',thumb,has_example:true,section_known:true}],
+      artist_categories:async()=>[],artist_style_example:async id=>thumb
+    };
+    flush=async()=>true;persist=()=>{};scheduleCost=()=>{costs++;};
+    bind();bindWorkbench();bindGalleryNavigation();bindArtistStyles();bindAIReferenceDrop();
+    renderPreciseReferences();await tick();
+    const fits=nodes=>{
+      for(const node of nodes)ok(visible(node)&&node.scrollWidth<=node.clientWidth+1,
+        (node.id||node.className)+' '+node.scrollWidth+'/'+node.clientWidth);
+    };
+    const checkLayout=()=>{
+      fits([quick,quick.parentElement,panel,zone,footer,$('count'),$('generateBtn'),$('costPanel')]);
+      ok(!visible(editor)&&footer.getBoundingClientRect().bottom<=innerHeight+1&&
+        panel.getBoundingClientRect().bottom<=footer.getBoundingClientRect().top+1,'reference scroll area keeps footer');
+    };
+    conciseWorkspaceLayout={left:.10,right:.80};
+    for(const concise of [false,true]){
+      bindConciseMode(concise);
+      ok(!visible(panel)&&visible(editor)&&visible(quick)&&quick.textContent==='参考图','quiet default '+concise);
+      quick.click();checkLayout();
+      $('artistQuickBtn').click();ok(!panel.open&&visible($('artistPanel')),'artist replaces references');
+      quick.click();ok($('artistPanel').hidden&&panel.open,'references replace artist');
+      $('preciseReferenceBack').click();ok(!panel.open&&visible(editor),'back to draft');
+      $('positive').focus();key('r',{altKey:true});ok(!panel.open,'text entry protected');
+      quick.focus();key('r',{altKey:true,isComposing:true});ok(!panel.open,'IME protected');
+      $('saveDialog').showModal();key('r',{altKey:true});ok(!panel.open,'dialog protected');$('saveDialog').close();
+      key('r',{altKey:true});ok(panel.open,'Alt+R');key('Escape');ok(!panel.open,'Esc');
+      panel.open=true;await until(()=>quick.ariaExpanded==='true','direct open synced');
+      panel.open=false;await until(()=>quick.ariaExpanded==='false','direct close synced');
+    }
+    ok(visible(left)&&!left.disabled,'concise image choice');
+    left.click();ok(source.checked&&left.ariaPressed==='true'&&left.textContent.endsWith('开'),'concise to original');
+    source.click();ok(!source.checked&&left.ariaPressed==='false','original to concise');
+    selected.missing=true;syncPreciseReferenceSource();ok(left.disabled,'unavailable current image');selected.missing=false;
+    syncPreciseReferenceSource();
+    const drop=async(node,dt,source=null)=>{
+      const n=writes.length;
+      ok(!transfer(node,'dragover',dt)&&node.classList.contains('is-dragover'),'highlight copy');
+      ok(!transfer(node,'drop',dt)&&!node.classList.contains('is-dragover'),'consume drop');
+      if(source)transfer(source,'dragend',dt);
+      await until(()=>writes.length===n+1,'one append');await tick();
+    };
+    const drag=node=>{const dt=new DataTransfer();ok(transfer(node,'dragstart',dt),'drag starts');return dt;};
+    await drop(quick,drag($('mainImage')),$('mainImage'));
+    ok(ids()==='a'&&panel.open&&quick.title.includes('+5'),'preview to button');
+    galleryLoadedView=JSON.stringify(galleryView());
+    const card=document.createElement('button'),tile=document.createElement('div');
+    tile.className='thumb-item';card.dataset.image='b';tile.append(card);$('gallery').append(tile);
+    batchSelecting=true;batchSelection=new Set(['b','c']);
+    const multi=drag(card);transfer($('chatPanel'),'dragover',multi);transfer($('chatPanel'),'dragleave',multi);
+    ok(!galleryDrag,'assistant temporarily clears gallery markers');
+    await drop(zone,multi,card);
+    ok(!galleryDrag&&ids()==='a,b,c'&&batchSelection.size===2&&!aiAttachments.length,'ordered batch isolated from assistant and move');
+    batchSelecting=false;batchSelection.clear();
+    await drop(zone,files('d.png','e.png'));
+    ok(ids()==='a,b,c,d,e'&&uploads.length===2&&uploads.every(x=>x[1]==='ZGF0YQ=='),'two files as raw base64');
+    ok($('draftTitle').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:files('ignore.png')})),'text field keeps paste');
+    quick.focus();ok(!paste(),'paste captured');
+    await until(()=>ids()==='a,b,c,d,e,p','image pasted only outside fields');
+    $('artistQuickBtn').click();
+    const artist=$('artistList').querySelector('.artist-card');
+    await drop(quick,drag(artist),artist);
+    ok(uploads.at(-1)[0]==='山.gif'&&uploads.at(-1)[1]===thumb.split(',')[1]&&!artistGalleryDrag&&$('artistPanel').hidden,'named artist drop');
+    checkLayout();fits([list,...list.children]);
+    const all=$('preciseReferenceToggleAll'),clear=$('preciseReferenceClear');
+    first('[data-reference-preset="1.5"]').click();
+    first('[data-reference-move="1"]').click();
+    ok(ids().startsWith('b,a,')&&preciseReferences()[1].strength===1.5,'move preserves strength');
+    list.children[1].querySelector('[data-reference-move="-1"]').click();
+    const saved=JSON.stringify(preciseReferences());
+    all.click();ok(preciseReferences().every(r=>!r.enabled)&&quick.textContent==='参考图 0/7','all paused');
+    all.click();ok(JSON.stringify(preciseReferences())===saved,'restore all parameters');
+    first('[data-reference-field="enabled"]').click();
+    await $('preciseReferenceCurrent').onclick();
+    ok(preciseReferences().length===7&&preciseReferences()[0].strength===1.5&&$('toast').textContent.includes('已为你启用'),'re-enable duplicate');
+    await $('preciseReferenceCurrent').onclick();
+    ok($('toast').textContent==='该图已在精确参考中'&&quick.title.includes('+35'),'no double billing');
+    clear.click();ok(preciseReferences().length===7,'first clear just arms');
+    clear.click();ok(!preciseReferences().length&&quick.textContent==='参考图','clear confirmed');
+    quick.click();
+    $('mainImage').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+    const action=$('setPreciseReferenceImage');
+    ok(visible(action)&&action.textContent==='设为精确参考图','context action');
+    await action.onclick();
+    ok(!panel.open&&quick.textContent==='参考图 1'&&$('toast').textContent.includes('已加入精确参考（共 1 张）'),'nonintrusive context append');
+    $('toast').querySelector('button').click();checkLayout();
+    quick.click();openImagePreview();
+    $('previewImage').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+    await action.onclick();
+    const notice=$('imagePreviewDialog').querySelector('.reference-notice');
+    ok(!panel.open&&visible(notice)&&notice.textContent.includes('该图已在精确参考中'),'modal stays open on duplicate');
+    notice.click();await tick();ok(!$('imagePreviewDialog').open&&panel.open,'explicit toast shortcut returns to panel');
+    first('.precise-reference-preview').click();await tick();
+    ok($('imagePreviewDialog').open&&loads.join()==='a'&&$('previewDelete').hidden,'HD without gallery deletion');
+    $('previewViewport').click();ok(!$('imagePreviewDialog').open&&panel.open,'backdrop closes preview');
+    const type=first('select');type.value='outfit';type.dispatchEvent(new Event('change',{bubbles:true}));
+    draft.model='nai-diffusion-4-5-full';renderPreciseReferences();
+    ok(quick.dataset.state==='warning'&&visible($('preciseReferenceWarning'))&&first('option[value=outfit]').disabled,'V4.5 outfit guard');
+    $('preciseReferenceFix').click();
+    ok(preciseReferences()[0].type==='character&style'&&$('preciseReferenceWarning').hidden,'repair incompatible type');
+    first('[data-reference-field="fidelity"]').closest('.precise-reference-strength').querySelector('[data-reference-preset="0.6"]').click();
+    ok(preciseReferences()[0].fidelity===.6,'fidelity preset');
+    draft.model='nai-diffusion-3';renderPreciseReferences();
+    ok(quick.dataset.state==='warning'&&$('preciseReferenceWarningText').textContent.includes('不支持'),'unsupported model warning');
+    $('preciseReferenceFix').click();ok(!preciseReferences()[0].enabled&&$('preciseReferenceWarning').hidden,'pause incompatible model');
+    memory=[{...ref('z'),strength:.8,type:'style',used_at:123}];delete memory[0].enabled;
+    const tabs=$('preciseReferenceTabs');
+    ok(tabs.children.length===5&&recent.matches('section[role=tabpanel]')&&recent.hidden,'recents tab panel starts hidden');
+    tabs.querySelector('[data-reference-tab=recent]').click();
+    await until(()=>document.querySelector('[data-reference-reuse]'),'load recents');
+    ok(visible(recent)&&visible(document.querySelector('[data-reference-reuse]')),'recent entries visible without nested disclosure');
+    document.querySelector('[data-reference-reuse]').click();
+    await until(()=>ids()==='a,z','reuse');
+    ok(preciseReferences()[1].strength===.8&&preciseReferences()[1].type==='style'&&!('used_at' in preciseReferences()[1]),'restore only reference fields');
+    list.children[1].querySelector('[data-reference-preset="0.6"]').click();await saveChain;
+    ok(memory[0].strength===.6,'remember edited settings');
+    document.querySelector('[data-reference-forget]').click();
+    await until(()=>!document.querySelector('[data-reference-reuse]'),'forget');
+    ok(!memory.length&&ids()==='a,z','forget keeps draft');
+    tabs.querySelector('[data-reference-tab=current]').click();
+    bindConciseMode(false);checkLayout();
+    if(visible(first('.reference-type-choices'))){
+      first('[data-reference-type="style"]').click();
+      ok(preciseReferences()[0].type==='style'&&first('select').value==='style','quick type and select synchronized');
+    }
+    workflowActive=true;workflow={id:'story',active:'B',scenes:[{id:'A',parameters:{}},{id:'B',parameters:{}}]};
+    document.body.classList.add('workflow-on');await tick();
+    ok(!panel.open&&quick.ariaExpanded==='false','workflow entry closes references');
+    const target=preciseReferenceTarget();
+    ok(!applyPreciseReferenceAppend({...target,scene_id:'A'},[ref('hidden')])&&!panel.open&&ids()==='a,z','late result stays on its own scene');
+    applyPreciseReferenceAppend(target,[ref('missing')]);checkLayout();
+    await until(()=>!first('[data-reference-missing]').hidden,'missing asset warning');
+    ok(workflowScene().parameters.precise_references[0].id==='missing'&&costs>5,'scene append and cost refresh');
+  }catch(error){report.error=error.stack;}
+  const out=document.createElement('pre');out.id='reference-result';out.textContent=JSON.stringify(report);document.body.append(out);
+})();
+"""
+
+
 RESEARCH_CHECKS = r"""
 (async()=>{
   const report={passed:0,width:innerWidth,errors:window.__galleryErrors};
@@ -777,7 +963,7 @@ SEQUENCE_CHECKS = r"""
   };
   try{
     const noop=()=>{},pid='relay',model='vision',account={tier:3,active:true,anlas:30};
-    const cancelled=[],starts=[],sends=[],frames=[];
+    const cancelled=[],starts=[],sends=[],frames=[],reviews=[];
     let saved=null,gate,chatGate,state;
     draft=ensurePromptCores({title:'原画稿',model:'nai-diffusion-5-full',positive:'blue sky',negative:'',
       characters:[],precise_references:[],count:1,advanced_prompts_enabled:true});
@@ -794,6 +980,15 @@ SEQUENCE_CHECKS = r"""
     flush=rememberSentAIInstruction=refreshChatConversations=queueGalleryRefresh=refreshReversePromptResults=async()=>{};
     applyChatTargetResult=async()=>{++chatEditorRevision;++draftDirtyRevision;return false;};
     api={
+      post_gen_review_settings:async()=>({enabled:false,mode:'suggest',max_retries:1,compare_previous:true}),
+      save_post_gen_review_settings:async settings=>clone(settings),
+      review_generated_image:async(...args)=>{
+        reviews.push(args);
+        if(args[0]==='run-novel6')return {status:'reviewed',passed:false,should_optimize:true,score:6,
+          verdict:'偏暗',comparison:'一致',issues:['增加光照'],prompts:{positive:'sunlight',negative:'',characters:[]}};
+        return {status:'reviewed',passed:true,should_optimize:false,score:9,verdict:'通过',comparison:'一致',issues:[],prompts:null};
+      },
+      cancel_post_gen_review:async id=>cancelled.push(id),
       continuous_last:async()=>clone(saved),
       continuous_quote:async()=>({count:2,total:10,base_per_image:0,per_image:5,max_cost:5,precise_frames:2,
         balance:30,account,reason:'生图精确参考（上一张成图）2 次 × 5 点',affordable:true}),
@@ -803,7 +998,7 @@ SEQUENCE_CHECKS = r"""
       continuous_prompt:async()=>{
         await gate.promise;
         return {index:state.completed.length,status:'prepared',source_id:state.completed.at(-1).ids[0],
-          draft:clone(draft),filter:clone(sendFilter),max_cost:5,prompts:{positive:'new frame',negative:'',characters:[]}};
+          draft:clone(draft),filter:clone(sendFilter),base_per_image:0,max_cost:5,prompts:{positive:'new frame',negative:'',characters:[]}};
       },
       continuous_generate:async id=>{
         const frame=state.completed.length+1,ids=[id+frame];frames.push(frame);
@@ -811,27 +1006,80 @@ SEQUENCE_CHECKS = r"""
         if(frame===7)state.status='completed';
         return {status:'generated',ids,character_sorts:[]};
       },
-      continuous_state:async()=>clone(state),continuous_stop:async id=>cancelled.push(id),
+      quote_cost:async job=>{
+        ok(job.count===1&&!job.precise_references.length,'quote base only; scheduler owns exact reference');
+        return {per_image:0,affordable:true,balance:5};
+      },
+      continuous_refine:async(id,image,job,request)=>{
+        ok(request&&id===state.id&&image===state.completed.at(-1).ids[0]&&job.positive==='sunlight','refine in place');
+        state.completed.at(-1).ids=['revised'];
+        return {status:'generated',ids:['revised']};
+      },
+      continuous_state:async()=>clone(state),continuous_stop:async id=>{cancelled.push(id);return {status:'stopped'};},
       cancel_generation:async ids=>cancelled.push(...ids),account:async()=>account,
       ai_ask:async(...args)=>{sends.push(args);await chatGate.promise;return {prompts:{positive:'chat',negative:'',characters:[]}};},
       ai_request_status:async()=>null,ai_applied:async(pid,id)=>({...aiRequests.get(id).activity,status:'not_applied'})
     };
-    bindReversePrompt();await bindContinuousGeneration();showLeftPanel('chat');renderChatState(chatState);
+    bindV2AIComposer();bindReversePrompt();await bindContinuousGeneration();showLeftPanel('chat');renderChatState(chatState);
+    bindUISeamless();
+    bindAIAutoGeneration(false);bindUITidy();await bindPostGenReview();
+    report.height=innerHeight;report.panelHeights=[];
+    const chat=$('chatPanel'),dock=chat.querySelector('.v2-ai-composer'),launch=dock.querySelector('.continuous-launch-bar');
+    const checkBounds=(node,min=24)=>{
+      const r=node.getBoundingClientRect(),bounds=chat.getBoundingClientRect();
+      fits(node);
+      ok(r.height>=min&&r.top>=bounds.top-1&&r.left>=bounds.left-1&&r.right<=bounds.right+1,
+        (node.id||node.className)+' clipped '+JSON.stringify([r,bounds,chat.scrollTop]));
+    };
+    for(const concise of [true,false]){
+      bindConciseMode(concise);
+      for(const mode of ['pure_chat','prompt']){
+        aiChatMode=mode;renderAIChatMode();syncV2AIComposer();chat.scrollTop=0;
+        checkBounds(dock);checkBounds($('chatInput'));
+        if(mode==='pure_chat')continue;
+        checkBounds(launch);checkBounds(dock.querySelector('.v2-ai-quick-actions'));
+        const anchor=launch.getBoundingClientRect().top;
+        for(const id of ['continuousOpen','novelGenOpen']){
+          const button=$(id),panel=$(button.getAttribute('aria-controls'));
+          button.click();await tick();
+          checkBounds(dock);checkBounds(launch);checkBounds(panel,180);
+          const r=launch.getBoundingClientRect();
+          ok(Math.abs(r.top-anchor)<1.5&&r.bottom<=chat.getBoundingClientRect().bottom+1&&
+            launch.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)),
+            'launch bar stable and uncovered '+[id,concise,innerHeight,r.top,anchor]);
+          report.panelHeights.push(panel.clientHeight);
+          button.click();await tick();
+        }
+      }
+    }
     for(const mode of ['continuous','novel']){
-      const meta=sequenceMeta(mode),panel=$(meta.panelId),box=$(meta.useImageId),ref=$(mode+'PreciseRef'),resume=$(mode+'Resume');
+      const meta=sequenceMeta(mode),panel=$(meta.panelId),box=$(meta.useImageId),resume=$(mode+'Resume');
       saved=null;aiOptions.image_input=null;
       setContinuousPanelVisible(true,mode);await sequenceActiveView(mode).loaded;
-      ok(box.checked&&$(meta.usePromptId).checked&&ref.value==='off','defaults '+mode);
+      const precise=$(mode+'PreciseToggle'),selector=$(mode+'PreciseRef'),review=$(mode+'Review');
+      ok(box.checked&&$(meta.usePromptId).checked&&!precise.checked&&selector.hidden&&!review.checked&&
+        sequenceReadConfig(mode).precise_ref_mode==='off','defaults '+mode);
+      precise.click();
+      ok(!selector.hidden&&sequenceReadConfig(mode).precise_ref_mode==='previous'&&
+        [...selector.options].every(option=>option.text.includes('+5点')),'paid opt in '+mode);
+      selector.value='initial';selector.dispatchEvent(new Event('change',{bubbles:true}));
+      ok(sequenceReadConfig(mode).precise_ref_mode==='initial','initial reference '+mode);
+      for(const width of [210,230,340]){
+        panel.style.width=width+'px';fits(panel);fits(selector.parentElement);
+        ok([...selector.parentElement.children].every(node=>Math.abs(node.getBoundingClientRect().top-selector.getBoundingClientRect().top)<6),'single option row');
+      }
+      panel.style.removeProperty('width');precise.click();
+      ok(selector.hidden&&sequenceReadConfig(mode).precise_ref_mode==='off','no hidden charges');
+      review.click();await tick();
+      ok($('novelReview').checked&&$('continuousReview').checked&&$('postGenReviewToggle').textContent==='AI 审核 · 建议'&&
+        $('concisePostGenReviewToggle').getAttribute('aria-pressed')==='true','one review preference across all modes');
+      if(mode==='novel')await savePostGenReview({mode:'auto_refine',max_retries:1});
       aiOptions.image_input=false;renderChatState(chatState);
       ok(!box.checked&&box.disabled&&!$(mode+'ImageHint').hidden,'text only '+mode);
       aiOptions.image_input=true;renderChatState(chatState);
       ok(box.checked&&!box.disabled,'vision restored');box.click();
       setContinuousPanelVisible(false,mode);setContinuousPanelVisible(true,mode);
       ok(!box.checked&&sequenceReadConfig(mode).use_prompt,'manual opt out');
-      draft.model='nai-diffusion-4-full';ref.value='previous';ref.dispatchEvent(new Event('change'));
-      ok(ref.value==='off'&&$(meta.statusId).textContent.includes('V4.5'),'unsupported model blocked');
-      draft.model='nai-diffusion-5-full';ref.value='initial';ref.dispatchEvent(new Event('change'));
-      ok(sequenceReadConfig(mode).precise_ref_mode==='initial','initial reference available');
       setContinuousPanelVisible(false,mode);
       const steps=Array.from({length:7},(_,i)=>'分镜 '+(i+1)),config={...sequenceDefaultConfig(mode),
         ...(mode==='continuous'?{opening:'天亮',ending:'日落'}:{novel_text:'天亮到日落'}),
@@ -844,7 +1092,7 @@ SEQUENCE_CHECKS = r"""
       const view=sequenceActiveView(mode);await view.loaded;
       const result=$(meta.resultsId).querySelector('[data-continuous-result-id="old-2"]');
       ok(galleryMenuImage(result.querySelector('span')).id==='old-2','result badge targets its own image '+mode);
-      ok(!box.checked&&ref.value==='previous'&&!resume.hidden&&resume.textContent.includes('第 6 张')&&
+      ok(!box.checked&&!resume.hidden&&resume.textContent.includes('第 6 张')&&
         !$(meta.rerunId).hidden,'saved choices and both actions '+mode);
       selected={id:'old-3',continuous:{frame:4,total:7,mode},continuous_series:{run_id:saved.id,mode,
         status:saved.status,completed_count:5,count:7,has_steps:true,initial_source_id:'source',initial_source_present:false,
@@ -854,7 +1102,7 @@ SEQUENCE_CHECKS = r"""
       ok(details?.textContent.includes('继续剩余')&&!$('continuousViewerRerunBtn'),'reachable through surviving frame');
       selected=null;renderContinuousViewerBar();
       for(const width of [210,230,340]){
-        panel.style.width=width+'px';fits(panel);fits(ref);fits(resume);fits($(meta.rerunId));
+        panel.style.width=width+'px';fits(panel);fits(resume);fits($(meta.rerunId));
       }
       panel.style.removeProperty('width');
       const sixth=$(meta.stepsId).querySelector('[data-continuous-step="5"]');
@@ -868,6 +1116,14 @@ SEQUENCE_CHECKS = r"""
       gate=Promise.withResolvers();chatGate=Promise.withResolvers();
       const generating=resume.onclick();await tick();$('sequenceQuoteApprove').click();await tick();
       ok(starts.at(-1)?.max===5&&starts.at(-1)?.steps[5]==='只修改第六镜'&&view.busy&&resume.hidden,'single bound resume');
+      const stops=['QuickStop','TopStop','Stop'].map(suffix=>$(mode+suffix));
+      ok(stops.every(b=>!b.hidden&&!b.disabled&&b.textContent==='终止任务'&&getComputedStyle(b).backgroundColor.startsWith('rgb(164,')),'three red stops '+mode);
+      const bar=stops[0].parentElement;
+      for(const width of [210,230,340]){
+        bar.style.width=panel.style.width=width+'px';fits(bar);fits(panel);
+        for(const b of stops){fits(b);fits(b.parentElement);}
+      }
+      bar.style.removeProperty('width');panel.style.removeProperty('width');
       const prior=sends.length,chats=[];
       for(const cid of ['one','one','two']){
         chatConversations.active=cid;renderChatState(chatState);
@@ -878,10 +1134,41 @@ SEQUENCE_CHECKS = r"""
       ok(sends.slice(-3).map(args=>args[10]).join()==='one,one,two','per-conversation binding');
       chatGate.resolve();await Promise.all(chats);
       ok(view.busy&&view.run.id===saved.id&&!cancelled.length,'chat completion does not cancel generation');
-      bindConciseMode(true);ok(panel.offsetWidth===0&&document.documentElement.scrollWidth<=innerWidth,'compact view no overflow');
+      bindConciseMode(true);fits(panel);fits($(meta.openId));
+      ok(panel.clientHeight>0&&view.busy&&document.documentElement.scrollWidth===innerWidth,'compact view keeps the live series without overflow');
       gate.resolve();await generating;bindConciseMode(false);refreshVisibleSequencePanels();
       ok(view.run.status==='completed'&&view.run.completed.length===7&&frames.slice(-2).join()==='6,7'&&
         !cancelled.length&&resume.hidden&&!$(meta.rerunId).hidden,'resume exact tail '+view.message);
+      if(mode==='novel')ok(reviews.length===3&&reviews[1][0]==='revised'&&reviews[1][3]==='old-4'&&
+        reviews[2][3]==='revised'&&view.run.completed[5].ids[0]==='revised','recheck before continuing with the improved version');
+      else ok(reviews.length===2&&reviews[1][3]===reviews[0][0],'suggest mode has no automatic redrawing');
+      ok(reviews[0][3]==='old-4'&&reviews[0][2]==='只修改第六镜'&&
+        reviews.every(a=>a[1].pid===pid&&a[1].model===model),'per-frame review has its own previous shot and goal');
+      reviews.length=0;
+      const reviewNow=api.review_generated_image;
+      for(const button of stops){
+        const pending=Promise.withResolvers();
+        let reviewId;
+        api.review_generated_image=(...args)=>{reviewId=args[5];return pending.promise;};
+        const run=view.run={...clone(saved),status:'ready'};
+        view.stopRequested=false;view.busy=true;sequenceControls(view);
+        const checking=reviewSequenceFrame({view,run,settings:capturePostGenReview(),
+          prepared:{index:5,source_id:'old-4',base_per_image:0,max_cost:5},
+          task:{job:draft,resultIds:['new'],filter:sendFilter}});
+        if(button===stops[0]){
+          setContinuousPanelVisible(false,mode);
+          setSequenceActiveView(mode,{mode,busy:false,workspace:'image:other'});syncSequenceQuickStops();
+          ok(button.checkVisibility()&&!button.disabled,'stop after collapse and switch '+mode);
+        }
+        await button.onclick();
+        ok(view.stopRequested&&cancelled.includes(reviewId)&&cancelled.includes(run.id),'cancel run and review '+button.id);
+        pending.resolve({status:'reviewed',passed:true,verdict:'迟到'});
+        await checking;
+        ok(!$('postGenReviewCard').textContent.includes('迟到'),'late review discarded');
+        cancelled.length=0;view.busy=false;setSequenceActiveView(mode,view);setContinuousPanelVisible(true,mode);
+      }
+      api.review_generated_image=reviewNow;
+      await $('postGenReviewToggle').onclick();
       setContinuousPanelVisible(false,mode);
     }
     await tick();
@@ -938,7 +1225,33 @@ def new_draft_case(root):
 
 
 class GalleryUITests(unittest.TestCase):
-    def check_sequence_dom(self, rendered, page, cmd, theme, width):
+    def check_stage2_dom(self, rendered, checks, page, cmd, theme, width):
+        page.write_text(rendered.replace('</body>', '<script>window.__stage2=true;'+checks+'</script></body>'), encoding='utf-8')
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        match = re.search(r'<pre id="stage2-result">(.*?)</pre>', result.stdout, re.S)
+        self.assertIsNotNone(match, 'Stage 2 checks did not finish: '+result.stderr)
+        data = json.loads(html.unescape(match[1]))
+        print('DOM: stage 2', theme, width, data)
+        self.assertIsNone(data.get('error'), data)
+        self.assertEqual(data['width'], width)
+        self.assertEqual(data['errors'], [])
+        self.assertEqual(data['overflow'], 0)
+        self.assertGreaterEqual(data['passed'], 141)
+
+    def check_reference_dom(self, rendered, page, cmd, theme, width):
+        page.write_text(rendered.replace('</body>', '<script>'+REFERENCE_CHECKS+'</script></body>'), encoding='utf-8')
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        match = re.search(r'<pre id="reference-result">(.*?)</pre>', result.stdout, re.S)
+        self.assertIsNotNone(match, 'Reference checks did not finish: '+result.stderr)
+        data = json.loads(html.unescape(match[1]))
+        self.assertIsNone(data.get('error'), data)
+        self.assertEqual(data['errors'], [])
+        self.assertGreaterEqual(data['passed'], 100)
+        print('DOM: references', theme, width, data)
+
+    def check_sequence_dom(self, rendered, page, cmd, theme, width, height):
         page.write_text(rendered.replace('</body>', '<script>'+SEQUENCE_CHECKS+'</script></body>'), encoding='utf-8')
         result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -946,6 +1259,8 @@ class GalleryUITests(unittest.TestCase):
         self.assertIsNotNone(match, 'Sequence checks did not finish: '+result.stderr)
         data = json.loads(html.unescape(match[1]))
         self.assertIsNone(data.get('error'), data)
+        self.assertEqual(data['height'], height)
+        self.assertEqual(len(data['panelHeights']), 4)
         self.assertEqual(data['errors'], [])
         self.assertEqual(data['overflow'], 0)
         self.assertGreaterEqual(data['passed'], 50)
@@ -1028,12 +1343,13 @@ class GalleryUITests(unittest.TestCase):
                    '--disable-component-update','--disable-sync','--disable-extensions','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND']
             # Chrome sizes the outer window. Measure this machine's non-client frame once.
             probe=subprocess.run([*flags,'--user-data-dir='+str(root/'probe'),'--window-size=1080,900','--dump-dom',
-                                  'data:text/html,<body><script>document.body.textContent=innerWidth</script>'],
+                                  'data:text/html,<body><script>document.body.textContent=[innerWidth,innerHeight]</script>'],
                                  capture_output=True,text=True,encoding='utf-8',timeout=30)
             self.assertEqual(probe.returncode,0,probe.stderr)
-            match=re.search(r'<body>(\d+)</body>',probe.stdout)
+            match=re.search(r'<body>(\d+),(\d+)</body>',probe.stdout)
             self.assertIsNotNone(match,probe.stdout)
             frame_width=1080-int(match[1])
+            frame_height=900-int(match[2])
             self.check_site_dom(page, [*flags,'--user-data-dir='+str(root/'probe')])
             self.check_stability_dom(rendered, page, [*flags,'--user-data-dir='+str(root/'probe')])
             bridge = json.dumps(new_draft_case(root), ensure_ascii=False).replace('<', r'\u003c')
@@ -1044,6 +1360,8 @@ class GalleryUITests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stderr)
             result=subprocess.run(['node','--check','-'],input=SEQUENCE_CHECKS,capture_output=True,text=True,encoding='utf-8')
             self.assertEqual(result.returncode,0,result.stderr)
+            result=subprocess.run(['node','--check','-'],input=REFERENCE_CHECKS,capture_output=True,text=True,encoding='utf-8')
+            self.assertEqual(result.returncode,0,result.stderr)
             for theme, width in ((theme, width) for theme in ('light', 'dark') for width in (1080,1440)):
                 themed = rendered
                 if theme == 'dark':
@@ -1051,7 +1369,11 @@ class GalleryUITests(unittest.TestCase):
                         themed = themed.replace((SOURCE/'ui'/name).read_text(encoding='utf-8'), '')
                 cmd=[*flags,'--user-data-dir='+str(root/('profile-'+theme+'-'+str(width))),
                      f'--window-size={width+frame_width},900','--virtual-time-budget=15000','--dump-dom',page.as_uri()]
-                self.check_sequence_dom(themed,page,cmd,theme,width)
+                self.check_stage2_dom(themed,gallery_checks,page,cmd,theme,width)
+                self.check_reference_dom(themed,page,cmd,theme,width)
+                for height in (720, 900):
+                    sized = [f'--window-size={width+frame_width},{height+frame_height}' if arg.startswith('--window-size=') else arg for arg in cmd]
+                    self.check_sequence_dom(themed,page,sized,theme,width,height)
                 self.check_research_dom(themed,page,cmd,theme,width)
                 page.write_text(themed.replace('</body>','<script>'+gallery_checks+'</script></body>'), encoding='utf-8')
                 result=subprocess.run(cmd,capture_output=True,text=True,encoding='utf-8',timeout=60)
@@ -1068,7 +1390,7 @@ class GalleryUITests(unittest.TestCase):
                 self.assertEqual(data['newDraft'], {'cases': 4, 'minimum': 265, 'overflow': 0})
                 self.assertEqual(data['aiDrops'], {'normal': 8, 'concise': 8, 'pure': 10, 'overflow': 0})
                 self.assertGreaterEqual(data['folderSwitch'], 20)
-                self.assertEqual(data['actionMenus'], {'cases': 4, 'items': 18, 'overflow': 0})
+                self.assertEqual(data['actionMenus'], {'cases': 4, 'items': 20, 'overflow': 0})
                 self.assertEqual(data['pureChat'], {'layouts': 4, 'overflow': 0, 'copies': 5, 'requests': 6, 'jobs': 2})
                 self.assertGreaterEqual(data['passed'],2565)
 

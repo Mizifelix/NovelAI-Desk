@@ -23,6 +23,8 @@ function galleryFolderLocation(target){
 }
 function galleryMenuImage(target){
   if(target.matches('#mainImage,#imageStage')||target.closest('#imageEmpty'))return selected;
+  // The zoom image itself has pointer-events:none so panning hits its viewport.
+  if(target.closest('#previewViewport'))target=$('previewImage');
   const card=target.closest('.theater-card');
   if(card||target.id==='theaterPicture'){
     const id=card?card.querySelector('[data-view-image]').dataset.viewImage:theater.zoom;
@@ -42,9 +44,68 @@ function closeGalleryFolderMenu(){
   const menu=$('galleryFolderMenu');
   if(menu.matches(':popover-open'))menu.hidePopover();
 }
+function bindPreciseReferenceDrops(){
+  const favorites=$('preciseReferenceFavoritesView');
+  const targets=[$('preciseReferenceQuickBtn'),$('preciseReferenceDropZone'),favorites];
+  const source=event=>[GALLERY_DRAG_MIME,ARTIST_DRAG_MIME,'Files'].find(type=>event.dataTransfer.types.includes(type));
+  // 路过 AI 助手时图库会暂时清除移动标记；留住本次拖动的有序选区。
+  let gallerySource,mainImageId;
+  document.addEventListener('dragstart',event=>{
+    gallerySource=galleryDrag;
+    mainImageId=event.target===$('mainImage')&&!event.defaultPrevented?selected.id:null;
+  });
+  document.addEventListener('dragend',()=>{
+    gallerySource=null;mainImageId=null;
+    for(const target of targets)target.classList.remove('is-dragover');
+  },true);
+  for(const target of targets){
+    for(const type of ['dragenter','dragover'])target.addEventListener(type,event=>{
+      if(!source(event))return;
+      event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='copy';
+      $('imageStage').classList.remove('dragover');target.classList.add('is-dragover');
+    });
+    target.addEventListener('dragleave',event=>{
+      if(!target.contains(event.relatedTarget))target.classList.remove('is-dragover');
+    });
+    target.addEventListener('drop',event=>{
+      const kind=source(event);if(!kind)return;
+      event.preventDefault();event.stopPropagation();
+      $('imageStage').classList.remove('dragover');target.classList.remove('is-dragover');
+      if(kind==='Files'){
+        const files=[...event.dataTransfer.files];
+        return target===favorites?favoriteReferenceFiles(files):addPreciseReferenceFiles(files);
+      }
+      const data=event.dataTransfer.getData(kind);
+      if(kind===ARTIST_DRAG_MIME){
+        const artist=artistGalleryDrag;
+        clearArtistGalleryDrag();
+        if(artist?.id!==data)return toast('画师串已变化，请重新拖入',true);
+        if(!artist.hasExample)return toast('这个画师串没有例图',true);
+        if(target===favorites)return api.artist_style_example(data).then(src=>changeReferenceFavorites(async()=>
+          (await api.favorite_precise_reference_from_bytes('画师例图',src.split(',')[1])).favorites,'已收藏画师例图'));
+        return addPreciseReferenceArtist(data);
+      }
+      const drag=galleryDrag||gallerySource,ids=drag?drag.moveIds:[mainImageId];
+      gallerySource=null;mainImageId=null;
+      if(drag){clearGalleryDrag();galleryIgnoreClickUntil=performance.now()+300;}
+      if((!drag&&(selected?.id!==ids[0]||selected.missing))||data!==galleryDragData(ids))return toast('图片已变化，请重新拖入',true);
+      return target===favorites?favoriteReferenceImages(ids):addPreciseReferenceImages(ids);
+    });
+  }
+  // 图片优先交给当前栏目，文本与输入框粘贴仍沿用原路径。
+  document.addEventListener('paste',event=>{
+    if(!$('preciseReferencePanel').open||preciseReferenceInputBlocked(event))return;
+    const files=[...event.clipboardData.files].filter(file=>file.type.startsWith('image/'));
+    if(!files.length)return;
+    event.preventDefault();event.stopImmediatePropagation();
+    return favorites.hidden?addPreciseReferenceFiles(files):favoriteReferenceFiles(files);
+  },true);
+}
 function bindGalleryFolderMenu(){
+  bindPreciseReferenceDrops();
   const menu=$('galleryFolderMenu'),label=$('galleryFolderTarget'),open=$('openFolderLocation');
   const locate=$('locateFolderImage'),notice=$('galleryFolderNotice');
+  const reference=$('setPreciseReferenceImage'),favoriteReference=$('favoritePreciseReferenceImage');
   let returnFocus,serial=0;
   menu.addEventListener('toggle',event=>{
     if(event.newState==='closed'&&menu.parentElement!==document.body)document.body.append(menu);
@@ -81,6 +142,28 @@ function bindGalleryFolderMenu(){
     showFolder();
     locate.hidden=!image;
     locate.disabled=!id||image.missing;
+    reference.hidden=favoriteReference.hidden=!id;
+    reference.disabled=favoriteReference.disabled=locate.disabled;
+    favoriteReference.onclick=()=>{
+      closeGalleryFolderMenu();
+      return favoriteReferenceImages([id]);
+    };
+    reference.onclick=()=>{
+      closeGalleryFolderMenu();
+      return addPreciseReferenceImages([id],false);
+    };
+    // Bind every tool (including Director Tools) to the displayed frame, not the selected draft.
+    for(const button of menu.querySelectorAll('[data-image-tool]')){
+      button.hidden=!id;
+      button.disabled=locate.disabled;
+      button.onclick=()=>{
+        closeGalleryFolderMenu();
+        if(host===$('galleryBrowseDialog'))closeGalleryBrowse();
+        else if(host!==document.body)host.close();
+        if(host===$('theaterPreview'))$('galleryTheaterDialog').close();
+        return openImageTool(id,button.dataset.imageTool);
+      };
+    }
     notice.textContent=image&&locate.disabled?'原图暂不可用，可直接打开所在文件夹。':'';
     locate.onclick=async()=>{
       locate.disabled=true;

@@ -104,8 +104,12 @@ function planChatReplacement(result, current, scene=null, filterSettings=effecti
     return {scene:next,draft:combined,viewCleanup,referenced};
   }
   let next=clone(current);
-  const beforeForView={...clone(current),characters:result.characters.map(c=>({...clone(c.source_index===null?newPromptCharacter(c.name):current.characters[c.source_index]),source_index:c.source_index}))};
-  next.characters=result.characters.map(c=>({...clone(c.source_index===null?newPromptCharacter(c.name):current.characters[c.source_index]),name:c.name}));
+  // Match the local slot, not the reply order. Only prompt fields come from AI;
+  // use_coords and every center (including imported non-grid points) stay local.
+  const beforeForView={...current,characters:result.characters.map(({source_index,name})=>({
+    ...(source_index===null?newPromptCharacter(name):current.characters[source_index]),source_index
+  }))};
+  next.characters=beforeForView.characters.map(({source_index,...owner},i)=>({...clone(owner),name:result.characters[i].name}));
   ensurePromptCores(next);
   applyChatCore(next,result.core,current,'scene',filterSettings,enabled);
   result.characters.forEach((c,i)=>applyChatCore(next.characters[i],c.core,c.source_index===null?{core:emptyPromptCore()}:current.characters[c.source_index],'character',characterFilterSettings(filterSettings,c.source_index??owners.length+i),enabled));
@@ -280,6 +284,15 @@ function recordChatInput(){
   ++chatInputRevision;
   if(!chatPendingRestore&&chatConversationWorkspace)chatEditedDrafts.add(visibleChatKey());
 }
+function syncConciseUseCurrentImage(){
+  const source=$('chatUseCurrentImage'),button=$('conciseUseCurrentImageToggle');
+  const available=selected&&!selected.missing;
+  button.disabled=source.disabled||!available;
+  button.title=available?'发送给 AI 时附上当前图片，不改变生图精确参考':'请选择可用的当前图片后再开启';
+  button.textContent='参考当前图 · '+(source.checked?'开':'关');
+  button.classList.toggle('is-on',source.checked);
+  button.setAttribute('aria-pressed',String(source.checked));
+}
 function bindChatDraftInput(){
   for(const type of ['input','compositionstart'])$('chatInput').addEventListener(type,recordChatInput);
   $('chatInput').addEventListener('input',syncReferenceStyleChoice);
@@ -340,6 +353,7 @@ function restoreChatDraft(workspace,pid,cid){
   }
   if(!edited)$('chatInput').value=chatInputDrafts.get(key)??'';
   $('chatUseCurrentImage').checked=chatImageChoices.get(chatDraftKey(workspace,null,null))===true;
+  syncConciseUseCurrentImage();
   chatPendingRestore=null;
   aiAttachments=[...(chatAttachmentDrafts.get(key)||[])];renderAIAttachments(key);
 }
@@ -745,6 +759,7 @@ function renderChatState(state) {
   renderChatSessionControls();
   $('chatFixedPrompt').disabled=busy;
   $('chatUseCurrentImage').disabled=busy;
+  syncConciseUseCurrentImage();
   document.querySelectorAll('[data-chat-delete]').forEach(button=>button.disabled=busy);
   $('chatModel').disabled=busy;renderAIOptionControls();
   renderAIControls();

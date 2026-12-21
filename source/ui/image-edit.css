@@ -1,0 +1,153 @@
+/* A sibling of the scrollable prompt editor, not an extra row in its footer. */
+.editor>#imageEditPanel:not([hidden])~.editor-scroll{display:none!important}
+.editor>#imageEditPanel{
+  flex:1 1 0;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;
+  padding:0 14px 16px;font-size:12px;line-height:1.5;color:var(--text);
+  scrollbar-width:thin;scrollbar-color:var(--thumb) transparent
+}
+#imageEditPanel header,#imageEditMaskTools>div{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap
+}
+#imageEditPanel header{
+  position:sticky;top:0;z-index:1;background:var(--panel);padding:10px 0
+}
+#imageEditPanel h2{font-size:15px;margin-right:auto}
+#imageEditPanel button{font-size:12px;min-height:28px;padding:3px 7px}
+.slot-conflict-notice{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;line-height:1.5;
+  margin:8px 0;padding:8px;border-radius:9px;border:1px solid var(--gold-line);
+  background:var(--accent-soft);color:var(--text)
+}
+.slot-conflict-notice>span{flex:1 1 184px;min-width:0}
+.slot-conflict-notice button{
+  flex:auto;color:var(--gold);font-weight:600;border:1px solid var(--gold-line);
+  background:var(--field);box-shadow:var(--shadow-1)
+}
+.slot-conflict-notice button:is(:hover,:focus-visible){border-color:var(--gold);background:var(--panel-2)}
+#imageEditPanel .edit-modes,#imageEditPanel .edit-choices,#imageEditPresets,.edit-sizes{
+  display:flex;gap:5px;justify-content:center;align-items:center;flex-wrap:wrap;min-width:0
+}
+#imageEditPanel .edit-modes button,#imageEditPresets button{
+  flex:1 0 auto;background:var(--field);border:1px solid var(--line);color:var(--text);box-shadow:var(--shadow-1)
+}
+#imageEditPanel :is(.edit-modes,#imageEditPresets) button:is(:hover,:focus-visible){border-color:var(--gold-line);background:var(--panel-2)}
+.ui-polish .editor #imageEditQuickBtn:is([aria-expanded=true],[data-mode=img2img],[data-mode=infill],[data-mode=director]),
+#imageEditPanel :is(.edit-modes,#imageEditPresets,#directorTools,#directorEmotions) button[aria-pressed=true]{
+  background:var(--accent-soft);border-color:var(--gold);color:var(--gold);font-weight:600
+}
+.ui-polish .editor #imageEditQuickBtn.is-dragover,#imageEditPanel.is-dragover #imageEditDropZone{
+  outline:2px solid var(--green);outline-offset:-2px;color:var(--green);background:var(--success-bg)
+}
+#imageEditDropZone{
+  text-align:center;background:var(--panel-2);border:1px dashed var(--gold-line);
+  border-radius:10px;padding:10px 6px;margin-top:10px
+}
+#imageEditDropZone small{display:block;font-size:11px;color:var(--muted);margin-top:6px}
+#imageEditSource{margin-bottom:6px}
+#imageEditPanel #imageEditThumb{
+  display:block;position:relative;margin:0 auto 8px;border-radius:8px;overflow:hidden;
+  padding:0;min-height:0;border:0;box-shadow:var(--shadow-2)
+}
+#imageEditThumb:disabled{cursor:default;opacity:1}
+#imageEditThumb:enabled::after{
+  content:"点击涂抹蒙版";position:absolute;inset:auto 0 0;padding:5px 1px;
+  color:#fff;background:#181713d9;font-size:11px;white-space:normal;opacity:0;transition:opacity .14s
+}
+#imageEditThumb:enabled:is(:hover,:focus-visible)::after{opacity:1}
+#imageEditOriginal{color:var(--muted);padding:3px 6px;background:var(--field);border-radius:6px}
+#imageEditPanel .edit-modes{gap:2px;display:grid;grid-template-columns:1.55fr .93fr 1.15fr 1.15fr}
+#imageEditPanel .edit-modes button{min-width:0;padding-inline:2px;white-space:normal;text-wrap:balance;line-height:1.25;height:100%}
+#imageEditPanel .edit-choices button{flex:auto}
+#imageEditFavPicker{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(min(76px,100%),1fr));
+  gap:5px;max-height:190px;overflow-y:auto;overscroll-behavior:contain;margin-top:8px;overflow-wrap:anywhere
+}
+#imageEditFavPicker small{grid-column:1/-1}
+#imageEditPanel #imageEditFavPicker button{min-width:0;aspect-ratio:1;padding:2px;background:var(--field)}
+#imageEditFavPicker button:hover,#imageEditPanel #imageEditFromFav[aria-expanded=true]{border-color:var(--gold)}
+#imageEditFavPicker img{display:block;width:100%;height:100%;border-radius:6px;object-fit:cover}
+#imageEditThumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}
+.edit-sizes{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+#imageEditOutput,#imageEditLoadPrompt{color:var(--gold)}
+#imageEditOutput{border:1px solid var(--line);background:var(--field)}
+#imageEditOutput::after{content:" ↗"}
+#imageEditControls{display:grid;gap:10px;margin-top:12px;grid-template-columns:minmax(0,1fr)}
+#imageEditPanel #imageEditOpenMask{width:100%;min-height:40px;font-size:13px}
+#imageEditCoverage{color:var(--green);font-size:11px}
+#imageEditCoverage.empty{color:var(--muted)}
+#imageEditPanel .edit-slider{
+  display:grid;grid-template-columns:auto minmax(0,1fr) 64px;align-items:center;gap:8px
+}
+#imageEditPanel .edit-slider input{
+  min-width:0;width:100%;height:30px;margin:0;padding:3px 4px;font-size:12px;
+  color:var(--text);background:var(--field);border-color:var(--line);accent-color:var(--gold)
+}
+#imageEditPanel :is(.edit-slider,#directorOptions) input[type=range]{
+  appearance:none;cursor:pointer;border:none;padding:0;height:24px;
+  background:linear-gradient(90deg,var(--gold) var(--fill),var(--line) var(--fill)) center/100% 5px no-repeat
+}
+#imageEditPanel input[type=range]::-webkit-slider-thumb{
+  appearance:none;width:14px;height:14px;background:var(--field);
+  border:3px solid var(--gold);border-radius:50%;box-shadow:var(--shadow-1)
+}
+#imageEditKeepRow{display:flex;align-items:center;gap:6px}
+#imageEditKeep{accent-color:var(--gold)}
+#imageEditFeather{padding:3px 8px;font-size:12px}
+#imageEditPanel #imageEditPresets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+#imageEditPanel #imageEditPresets button{height:100%;padding-inline:3px;white-space:normal;line-height:1.4}
+#imageEditPanel #imageEditPresets button::after{
+  content:attr(data-badge);display:block;margin:4px auto 1px;width:fit-content;padding:1px 7px;
+  font-size:11px;font-variant-numeric:tabular-nums;color:var(--gold);background:var(--panel);border-radius:20px
+}
+#imageEditPanel #imageEditPresets button[aria-pressed=true]::after{background:var(--primary-bg);color:var(--primary-fg)}
+#imageEditStrengthTip{margin:-6px 0 0}
+#imageEditPanel[data-mode=director]~.editor-footer :is(.batch,.cost-actions,#generateDestHint){display:none!important}
+#imageEditPanel[data-mode=director]~.editor-footer #generateBtn{justify-content:center;gap:9px}
+#directorTools{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:10px
+}
+#imageEditPanel #directorTools button{
+  padding:8px;white-space:normal;text-align:left;background:var(--field);border-color:var(--line);color:var(--text)
+}
+#imageEditPanel #directorTools button:hover,#imageEditPanel #directorEmotions button:hover{border-color:var(--gold)}
+#directorTools strong{display:flex;gap:4px;align-items:center;font-weight:600}
+#directorTools strong span{
+  display:grid;place-items:center;flex:none;width:24px;height:24px;
+  border-radius:7px;color:var(--gold);background:var(--accent-soft);font-size:16px;line-height:1
+}
+#imageEditPanel #directorTools button{border-radius:10px;box-shadow:var(--shadow-1)}
+#imageEditPanel #directorTools button[aria-pressed=true]{border-color:var(--gold);background:var(--accent-soft);color:var(--gold)}
+#imageEditPanel #directorTools button[aria-pressed=true] span{color:var(--primary-fg);background:var(--primary-bg)}
+#directorEmotionSearch{width:100%;margin-bottom:6px;font-size:12px;border-radius:14px;padding:5px 12px}
+#directorEmotions.no-matches::after{content:"没找到表情，换个关键词试试";color:var(--muted)}
+#directorTools small,#directorRangeHints{display:block;margin-top:3px;font-size:11px;color:var(--muted)}
+#directorOptions{margin-top:10px}
+#directorEmotions{display:flex;flex-wrap:wrap;gap:4px}
+#imageEditPanel #directorEmotions button{
+  min-height:24px;border:1px solid var(--line);border-radius:18px;padding:2px 8px;color:var(--muted)
+}
+#directorOptions label{margin:9px 0 4px}
+#directorPrompt,#directorDefry{width:100%;accent-color:var(--gold)}
+#directorDefry{padding:0;margin:0;cursor:pointer}
+#directorRangeHints{text-align:center;margin:0}
+#directorDialog{width:min(380px,94vw)}
+#directorPreview{display:block;width:100%;height:clamp(100px,25vh,240px);object-fit:contain;background:var(--field);border-radius:8px}
+#directorSummary{margin-top:8px;max-height:12vh;overflow:auto;overflow-wrap:anywhere}
+#directorBalance{font-variant-numeric:tabular-nums;color:var(--gold)}
+#galleryFolderMenu [data-image-tool=director]{white-space:normal;line-height:1.4}
+#imageEditPanel #imageEditExit{min-height:33px;color:var(--text);border-color:var(--gold-line)}
+@container editorpane (max-width:460px){
+  body.workspace26.workspace-v2.ui-polish .editor-actions>button[id]{padding-inline:3px;gap:2px;font-size:11px}
+  .editor-actions svg,.editor-actions :is(#newDraftBtn,#editorMoreBtn)>span{display:none}
+  .editor>#imageEditPanel{padding-inline:9px}
+  #generateBtn.image-edit-active span{display:none}
+  .generate-bar>#generateBtn.image-edit-active{justify-content:center}
+}
+@container editorpane (max-width:340px){
+  body.workspace26.workspace-v2.ui-polish .editor-actions>button[id]{padding-inline:1px;gap:0;font-size:10px}
+  #imageEditPanel button{font-size:11px;padding-inline:4px}
+  #imageEditPanel .edit-modes{gap:3px}
+  #imageEditPanel .edit-modes button{padding-inline:2px}
+  #imageEditPanel #directorTools button{padding:6px 5px}
+  #imageEditPanel #directorTools strong{font-size:11px}
+}

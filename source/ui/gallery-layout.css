@@ -1,9 +1,9 @@
 #viewerContent{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
 #viewerPreview,.viewer-meta{display:contents}
 #galleryDockBtn{display:none}
-/* Share the file row with closed tools; keep the expanded controls full-width. */
+/* The trigger owns the same grid cell in both states; only the body floats. */
 @container viewerpane (455px <= width < 660px){
-  body:not(.concise-mode-on) .viewer-meta:has(#imageAITools:not([open])){
+  body:not(.concise-mode-on) .viewer-meta:has(#imageAITools){
     display:grid;grid-template-columns:minmax(0,1fr) clamp(185px,40%,240px);align-items:center;flex:none
   }
   .viewer-meta .viewer-heading{grid-column:1/-1}
@@ -14,8 +14,8 @@
   #viewerPreview .viewer-meta #imageAITools{grid-column:1/-1}
 }
 @container viewerpane (min-width:830px){
-  body:not(.concise-mode-on) .viewer-meta:has(#imageAITools:not([open])){grid-template-columns:auto minmax(0,1fr) 220px}
-  #viewerPreview .viewer-meta #imageAITools:not([open]){grid-column:auto;margin-block:0}
+  body:not(.concise-mode-on) .viewer-meta:has(#imageAITools){grid-template-columns:auto minmax(0,1fr) 220px}
+  #viewerPreview .viewer-meta #imageAITools{grid-column:auto;margin-block:0}
 }
 #viewerPreview .viewer-meta :is(.image-filebar,#imageAITools){min-width:0}
 /* The viewer's drag handle spans both columns; only its contents can query its width. */
@@ -41,7 +41,7 @@
 #viewerPreview .viewer-heading{min-height:36px;padding:3px 8px}
 #viewerPreview .image-filebar{padding:0 8px 4px;gap:4px}
 #viewerPreview .image-filebar>*{height:28px}
-#viewerPreview #imageAITools{margin:0 8px 4px}
+#viewerPreview #imageAITools{margin:0 8px 4px;max-width:calc(100% - 16px)}
 #viewerPreview #imageAITools>summary{min-height:27px;padding:4px 8px}
 #viewerPreview #imageStage{margin-inline:6px}
 #viewerPreview .image-toolbar{padding:4px 8px 2px}
@@ -180,7 +180,12 @@ body.gallery-resizing #galleryDivider::after{background:var(--gold)}
 #galleryToolsDrawer{
   background:var(--panel-2);border-block:1px solid var(--line-soft);padding:3px 0;min-width:0;flex:none
 }
-#gallerySection:has(#galleryToolsDrawer:not([hidden])){flex-basis:max(var(--gallery-pane-height),330px)}
+#galleryFastActions{anchor-name:--gallery-actions}
+#galleryToolsDrawer:not([hidden],:has(.folder-drop-active)){
+  position:absolute;position-anchor:--gallery-actions;inset:anchor(bottom) 4px 4px;
+  max-height:fit-content;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  z-index:12;background:var(--overlay);border:1px solid var(--line);border-radius:10px;box-shadow:var(--lift)
+}
 #galleryToolsDrawer .gallery-folder-context{margin:3px 8px;background:var(--field);color:var(--text);flex-wrap:nowrap}
 #galleryToolsDrawer .gallery-folder-context>span{min-width:0;flex:1}
 #galleryToolsDrawer .gallery-folder-context button{white-space:nowrap;padding:3px;font-size:11px}
@@ -267,8 +272,15 @@ body.workspace26.workspace-v2.ui-polish .image-toolbar>#imageSummary{flex:1 0 10
 @container viewerpane (min-width:460px) and (max-width:515px){
   #viewerPreview .image-toolbar>button{font-size:11.5px;padding-inline:3px}
 }
-body.workspace26.workspace-v2.ui-polish.concise-mode-on .image-toolbar>#imageSummary{flex:1 1 0}
-body.workspace26.workspace-v2.ui-polish.concise-mode-on .image-toolbar>button{flex:0 0 auto;padding-inline:7px}
+body:not(.concise-mode-on) #previewEditBtn{display:none}
+body.concise-mode-on #viewerPreview .image-edit-row{flex:1 1 0}
+body.concise-mode-on #previewEditMenu #imageEditTools{display:grid;background:transparent;border:0}
+body.concise-mode-on #previewEditMenu #imageEditTools button{font-size:12px;min-height:30px;text-align:left}
+body.workspace26.workspace-v2.ui-polish.concise-mode-on .image-toolbar>button{flex:0 0 auto;padding-inline:6px}
+@container viewerpane (max-width:480px){
+  body.concise-mode-on #viewerPreview .image-edit-row{display:none}
+  body.workspace26.workspace-v2.ui-polish.concise-mode-on #viewerPreview .image-toolbar>button{flex:1 0 auto;padding-inline:2px;font-size:11px}
+}
 body.workspace26.workspace-v2.ui-polish .gallery-library-tools{padding:0 10px 4px}
 .ui-polish .gallery-library-tools summary{cursor:pointer;min-height:24px;line-height:24px}
 body.workspace26.workspace-v2.ui-polish .gallery-library-tools>.library-footer{
@@ -278,8 +290,7 @@ body.workspace26.workspace-v2.ui-polish .gallery-library-tools>.library-footer b
   flex:1 0 auto;padding:3px;min-height:28px;text-align:center;border:1px solid var(--line);background:var(--field);color:var(--text)
 }
 body.workspace26.workspace-v2.ui-polish .gallery-library-tools>.library-footer button:hover{background:var(--accent-soft);color:var(--gold)}
-body.workspace26.workspace-v2.ui-polish #imageAITools[open]{max-height:min(37vh,260px);overflow-y:auto;scrollbar-width:thin}
-body.workspace26.workspace-v2.ui-polish #imageAITools[open]>summary{position:sticky;top:0;z-index:1;background:var(--panel-2)}
+body.workspace26.workspace-v2.ui-polish #viewerPreview #imageAITools{padding:0;overflow:visible}
 body.workspace26.workspace-v2.ui-polish #imageAITools .image-ai-name-row{gap:4px;margin-inline:6px}
 body.workspace26.workspace-v2.ui-polish #imageAITools .image-ai-name-row>button{
   padding:3px;flex:1 0 auto;font-size:11px;height:30px;white-space:nowrap

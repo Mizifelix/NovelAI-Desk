@@ -1,0 +1,35 @@
+.character-name:has(#characterCoordsToggle){gap:5px}
+.character-name #characterName{flex:1 1 0;min-width:0}
+#characterCoordsToggle,.character-name #saveCharacter{flex:none;white-space:nowrap}
+#characterCoordsToggle,#characterCoordsPanel button{
+  min-width:0;min-height:23px;height:auto;padding:2px 6px;
+  color:var(--muted);background:var(--field);border:1px solid var(--line);
+  border-radius:6px;font-size:11px;line-height:1.4
+}
+#characterCoordsToggle.manual,#characterCoordsPanel button[aria-pressed=true]{
+  background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold);font-weight:600
+}
+#characterCoordsToggle:hover,#characterCoordsPanel button:hover{border-color:var(--gold);color:var(--gold)}
+#characterCoordsPanel:not([hidden]){
+  display:grid;gap:6px;min-width:0;flex:none;margin:0 0 10px;padding:8px;
+  background:var(--panel-2);border:1px solid var(--line-soft);border-radius:var(--r-md)
+}
+#characterCoordsPanel .coords-modes,#characterCoordsPanel .coords-presets{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px
+}
+#characterCoordsPanel .coords-presets{grid-template-columns:repeat(auto-fit,minmax(65px,1fr))}
+#characterCoordsPanel .coords-presets button{padding-inline:2px}
+#characterCoordsGrid{
+  display:grid;grid-template-columns:14px repeat(5,minmax(0,1fr));gap:3px;
+  width:100%;max-width:365px;margin:auto;text-align:center;font-size:11px;color:var(--muted)
+}
+#characterCoordsGrid>span{align-self:center}
+#characterCoordsPanel #characterCoordsGrid button{
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:2px;min-height:28px;padding:3px 1px
+}
+#characterCoordsGrid button:empty::after{content:"";width:4px;height:4px;border-radius:50%;background:var(--line)}
+#characterCoordsGrid button span{
+  width:17px;line-height:17px;border-radius:50%;background:var(--line-soft);color:var(--text);font-weight:600
+}
+#characterCoordsGrid button .current{background:var(--primary-bg);color:var(--primary-fg)}
+#characterCoordsReadout{font-size:11px;color:var(--muted);text-align:center;overflow-wrap:anywhere}

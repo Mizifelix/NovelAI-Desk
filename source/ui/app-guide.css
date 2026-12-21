@@ -12,10 +12,17 @@
 .app-guide-tabs button.active{border-color:var(--accent);color:var(--accent);background:#b4c5ff15}
 .app-guide-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:7px;padding-right:2px}
 .app-guide-card{padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--field)}
-.app-guide-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.app-guide-card-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
 .app-guide-card-head strong{font-size:12px;font-weight:600;color:var(--accent)}
-.app-guide-card-head span{font-size:10px;color:var(--muted);padding:1px 6px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
-.app-guide-card p{margin:0;font-size:12px;line-height:1.55;color:var(--text)}
+.app-guide-card-head span{font-size:10px;color:var(--muted);padding:1px 6px;border:1px solid var(--line);border-radius:999px}
+.app-guide-card p{margin:0;font-size:12px;line-height:1.55;color:var(--text);white-space:pre-line}
+.app-guide-card p strong{color:var(--gold)}
+.panel-plain-tip{
+  flex:none;min-width:0;margin:6px 0;padding:5px 8px;border-radius:6px;
+  font-size:11.5px;line-height:1.5;color:color-mix(in srgb,var(--text) 40%,var(--muted));
+  background:color-mix(in srgb,var(--accent) 6%,var(--panel));white-space:normal;overflow-wrap:anywhere
+}
+#characterCoordsPanel .panel-plain-tip,#artistRollPanel .panel-plain-tip{margin-top:0}
 .app-guide-empty{padding:24px 10px;text-align:center;color:var(--muted);font-size:12px}
 
 /* Optional starter routes leave the workspace columns and existing reference in place. */

@@ -2,6 +2,10 @@
 
 [首页](../README.md) · [操作说明](GETTING_STARTED.md)
 
+**2.0.128-public.1** · [简体中文](#网络请求) · [日本語](#日本語) · [English](#english)
+
+**提交前先分清接收方。** 使用改图、导演工具、放大或精确参考时，所选图片会发给 NovelAI。AI 读图写词、成品审核和图片归档使用各自选择的模型服务。只想本地整理时，请检查自动生成、审核、命名及归档开关。
+
 ## 发布内容
 
 公开版包含 `NovelAI Desk.exe`、源码、说明和第三方许可。账户与运行数据由使用者首次启动后创建。
@@ -20,6 +24,10 @@
 - AI 对话、请求状态、回复和任务关联。各图对话仍分开。流式进度在内存中更新，请求开始和结束时仍会保存状态。对话历史不再保存仅本轮使用的图片和当前图片的完整 Base64 数据，仍可保留缩略图或附件说明。此变化不影响图库原图，也不改变发送给模型的内容。连续出图和小说生图会保存分镜、已完成进度和续跑所需的画稿及设置。
 - 助手的对话模式和最近 3 套 AI 设置。快切记录只存连接及账号标识、模型、运行模式、思考强度和速度，不另存 API Key、登录令牌或指令。
 - 界面设置、自动生图开关和词表缓存。「AI 附例图」默认开启，选择保存在公开版的本机数据库中，重启后仍有效。
+- 「参考图」五个页签（当前生效、画师串、参考收藏、图库收藏、最近用过）会显示本机素材。导入的参考图以重新编码的副本保存。移除参考收藏或最近记录不删除原图，也不保证删除其他画稿仍可使用的参考素材。
+- 主预览或大画廊标星会尝试将归档的画面和角色正负面、画师串摘要及可用例图保存至「画师串 → 我的收藏」。右键「存入画师串（完整信息）」也会保存这些信息。**取消星标不会删除已保存的画师串。**
+- Tag 联想在本机使用内置词典、收藏及最近最多 200 张图库图片的提示词；随机混搭 2.0 可在本机从所选图片提取已有画风词或整段正面词。查看建议、微调权重或抽取组合本身不调用模型，填入的词会随之后的请求发送。共享屏幕前请检查联想列表和收藏封面。
+- 简洁模式不会减少实际提交的字段。`Ctrl+K` 打开快速命令面板只用于搜索，执行命令与点击对应按钮的发送范围相同。
 
 ## 分享图片前检查 PNG
 
@@ -31,9 +39,13 @@
 
 | 操作 | 发送内容与目标 |
 | --- | --- |
-| 账户查询与图片生成 | NovelAI：账户请求、生成提示词、参数及启用的精确参考图。 |
+| 账户查询与图片生成 | NovelAI：账户请求、生成提示词、模型及参数。启用手动 5×5 站位时包含角色坐标；使用精确参考时还包括启用的去重参考图及类型、强度等参数。 |
+| 改图：图生图、局部重绘 | NovelAI：生成请求另含按输出尺寸处理的整张底图、强度和噪声等参数。局部重绘还传蒙版和未涂抹区域的保留设置。开启的精确参考也会参与；不想附带请先暂停。**蒙版标的是要重画的区域，不是隐私遮挡。** |
+| 导演工具 | NovelAI：底图副本、实际送图尺寸和所选操作（去背景、换表情、智能上色、提取线稿、转草图、去文字与杂物）。上色与换表情另含档位及补充词，换表情还含所选表情。不附带画稿精确参考。 |
+| 独立 2× 放大 | NovelAI：所选图片重新编码的副本及放大处理参数。超过尺寸上限时需确认等比适配。不会把旧蒙版、精确参考或整套画稿提示词作为放大参数。 |
+| AI 审核 | 所选看图模型：成品图的去元数据副本、本轮目标和按发送过滤设置处理的画面及角色提示词、角色编号和名称，不附对话历史。开启对比时，如有可用的上一张或原图，还会附上其去元数据副本。对比图不会因此成为 NovelAI 生成参考。 |
 | 提示词模式、纯净对话模式 | 所选 AI 服务：本次指令、同模式的相关历史、当前画稿和选定的参考资料。 |
-| 连续出图、小说生图 | 所选 API、本机 Codex 或本机 Antigravity：故事、正文、分镜、角色及画稿信息。看图模型默认还接收可用的起点图或最近成图的去元数据副本；可取消「实际图片」或「实际画面（看图）」。规划和逐镜写词消耗模型额度，图片另由 NovelAI 生成。 |
+| 连续出图、小说生图 | 所选 API、本机 Codex 或本机 Antigravity：故事、正文、分镜、角色及画稿信息。看图模型默认还接收可用的起点图或最近成图的去元数据副本；可取消「AI 读图」。规划和逐镜写词消耗模型额度，图片另由 NovelAI 生成。 |
 | 反推研究与自动迭代 | 所选看图模型：目标图、试图、研究目标、相关提示词、候选画师串、所选例图及评分反馈。L1 不自动检索；L2、L3 可查 QuickTag 非 V4.5 目录和社区，可单独关闭受限分类画风。研究图不上传到法典。关闭检索不会关闭模型请求。 |
 | 画师串与引用资料卡 | 浏览目录、读取例图或补全旧收藏时会访问对应站点。在本机对照公开词条，不上传收藏库。加入资料卡不自动调用模型；发送时会提交所选文字和保留的例图。网站直填使用压缩、去元数据的例图副本。 |
 | AI 图片参考与附件 | 所选 AI 服务：启用的图片或附件 |
@@ -46,7 +58,11 @@
 
 自定义接口与代理按配置转发请求。**「∞ 无限迭代」不设累计费用上限。** 切图、最小化或退出研究页不会停止任务；点「停止当前任务」或退出软件可停止后续提交。已发送的请求仍可能计费。
 
-分镜的「生图精确参考」与 AI 看图分开控制，默认关闭。开启后，上一张成图或起点首图的去元数据副本会作为额外参考发给 NovelAI，每次额外使用加 5 点。关闭它不影响画稿原有参考。切图、换模型不会停止后台规划；「继续剩余」需重新确认未完成部分的费用。
+**连续出图和小说生图**不继承画稿手动参考、底图或蒙版。「生图带参考」与「AI 读图」独立，默认关闭。前者开启时才会将上一张成图或起点首图的去元数据副本作为额外参考发给 NovelAI，每次预计加 5 点。只关掉它，不会阻止所选 AI 看图写词。
+
+**「AI 审核」默认关闭**，普通、简洁、连续出图和小说生图共用开关。开启后默认仅给建议，默认允许对比，可在设置中关闭对比。审核消耗所选模型额度。选择「重画 1 张」或开启自动重画（上限 1–3 次）会将优化后的生成请求再次提交给 NovelAI，另计生图点数。新结果也可能再送审。收起面板、换图或换模型不会停止后台规划；可点「终止任务」停止后续处理，「继续剩余」需重新确认未完成部分的费用。
+
+**文件处理不等于隐私遮挡。** 改图底图、导演工具和放大使用重新编码的副本，适配尺寸不改原图。结果快照不重复保存底图、蒙版和精确参考的请求像素，但可能含提示词、参数和来源标识。重新编码不能遮住画面里的姓名、地址或其他可见内容；请在选图前另做脱敏副本。
 
 ## 纯净对话仍会发送画稿
 
@@ -99,3 +115,15 @@
 ## 新增连接与公开词条
 
 中转站的模型列表和接口能力查询发往所配置的中转站地址并携带该连接的凭据；推理只在用户发起相应功能时提交。法典图鉴窗口访问 quicktagcloud.com，词条与例图来自该站可访问的资源。
+
+## 日本語
+
+- **ローカルの記録**：参照画像の取り込み、タグ候補、重みの調整、ランダムミックスは端末内で処理します。画像に星を付けると、作例とプロンプトが作家タグにも保存されます。星を外しても作家タグの記録は残ります。PNG の共有前に画像と埋め込み情報を確認してください。
+- **NovelAI に送るもの**：生成用プロンプト、設定、指定したキャラクター座標、有効な参照画像です。画像からの生成と部分修正では元画像全体も送信し、部分修正ではマスクも送ります。マスクは個人情報を隠しません。ディレクターツールは画像のコピー、サイズと操作、着色・表情変更時は強さや補足語、表情変更時は選んだ表情も送信します。2× 拡大は画像のコピーと処理設定を送信します。どちらも下書きの参照画像は使いません。
+- **選択した AI に送るもの**：連続生成・小説挿絵の AI による画像読み取りと、NovelAI への「参照付き生成」は別の設定です。後者は初期状態ではオフで、下書きの参照画像は引き継ぎません。「AIレビュー」も既定ではオフです。オンにすると完成画像、目標、キャラクター名、フィルター設定に従ったプロンプトを送信します。比較が有効なら利用可能な直前の画像か元画像も送ります。会話履歴は含みません。レビューは AI の利用枠を消費し、描き直しには生成ポイントが別途必要です。送信済みのリクエストは停止しても課金される場合があります。
+
+## English
+
+- **Local records.** Importing reference images, suggesting tags, adjusting weights and mixing styles happen locally. Starring an image also saves its example and prompts under Artist mix. Removing the star does not erase that entry. Check visible content and embedded metadata before sharing a PNG.
+- **Sent to NovelAI.** Generation can include prompts, settings, manually assigned character coordinates and active references. Img2Img and Inpaint also send the entire base image. Inpaint adds the mask; it does not hide sensitive areas. Director Tools send an image copy, dimensions and the requested operation. Colorization and expression changes also send the slider value and extra prompt, plus the chosen expression when applicable. Standalone 2× upscaling sends a copy and processing parameters. Neither Director Tools nor upscaling uses draft references.
+- **Sent to the selected AI service.** In Sequence and Novel, using images for prompt writing is independent of **Use references**, which starts off and does not inherit draft references. **AI review** also starts off. When enabled, it sends the finished image, goal, character names and prompt context subject to your filter settings, without chat history. Comparison adds the previous result or original when available. Review uses model quota; redraws incur separate generation charges. Stopping a task cannot recall requests already sent.

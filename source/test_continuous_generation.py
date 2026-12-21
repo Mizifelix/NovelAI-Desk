@@ -114,7 +114,7 @@ class ContinuousAndNovelGenerationTests(OfflinePromptTests):
             _store=store,
             _ai=FakeAI(),
             _token=lambda: 'offline-token',
-            quote_cost=lambda draft, allow: {'total': draft['count'] * 5, 'per_image': 5, 'affordable': True, 'balance': 500, 'account': {}},
+            quote_cost=lambda draft, allow, token: {'total': draft['count'] * 5, 'per_image': 5, 'affordable': True, 'balance': 500, 'account': {}},
             ai_validate_prompt_budget=lambda snapshot: None,
             generate=fake_generate,
             cancel_generation=lambda ids: None,
@@ -235,7 +235,7 @@ class ContinuousAndNovelGenerationTests(OfflinePromptTests):
                 limits = schema['properties']['steps']
                 self.assertEqual((limits['minItems'], limits['maxItems']), (minimum, 50))
                 self.assertEqual(cfg['count'], 19)
-                self.assertEqual(plan['config'], dict(cfg, count=3))
+                self.assertEqual(plan['config'], dict(cfg, count=3, precise_ref_mode='off'))
                 self.assertEqual(runner.last('draft', 'api-1', story.get('mode', 'continuous'))['count_reason'], '三个关键动作各保留一镜。')
                 self.assertEqual(runner.run_details(rid)['series']['count'], 3)
                 quote = runner.quote(rid)
@@ -410,14 +410,16 @@ class ContinuousAndNovelGenerationTests(OfflinePromptTests):
         for size, expected in [((40, 40), (64, 64)), ((1080, 1920), (1088, 1920)), ((2560, 1440), (2048, 1472))]:
             with self.subTest(size=size):
                 runner, _, generated = self._runner()
-                runner.api.quote_cost = lambda draft, refresh: estimate_cost(draft, account)
+                runner.api.quote_cost = lambda draft, refresh, token: estimate_cost(draft, account)
                 source = dict(DEFAULT, **base_draft(), width=size[0], height=size[1])
                 source['characters'][0]['centers'] = [{'x': .5, 'y': .5}]
                 rid = runner.create(config, selection, source, DEFAULT_SEND_FILTER, 'source')['id']
                 plan = runner.plan(rid)
                 quote = runner.quote(rid)
                 aligned = dict(source, width=expected[0], height=expected[1], count=2)
-                self.assertEqual(quote, estimate_cost(aligned, account))
+                base = estimate_cost(aligned, account)
+                self.assertEqual(quote, dict(base, max_cost=base['per_image'], base_per_image=base['per_image'],
+                                             precise_frames=0, ref_from=2))
                 runner.start(rid, plan['steps'], quote['per_image'])
                 for index in range(2):
                     frame = runner.prompt(rid)['draft']
@@ -528,9 +530,11 @@ class SequenceBridgeTests(OfflinePromptTests):
                            'prompt_review': dict(summary='完成', findings=[]),
                            'reverse_direct': dict(answer='research')}[name])
 
-    def create(self, ref='off', count=3, *, novel=False, source=None, image=False, settings=DEFAULT_SEND_FILTER):
+    def create(self, ref=None, count=3, *, novel=False, source=None, image=False, settings=DEFAULT_SEND_FILTER):
         story = dict(mode='novel', novel_text='从清晨到日落。', guidance='') if novel else dict(opening='清晨', ending='日落', nodes='')
-        cfg = dict(story, count=count, use_image=image, use_prompt=True, precise_ref_mode=ref)
+        cfg = dict(story, count=count, use_image=image, use_prompt=True)
+        if ref is not None:
+            cfg['precise_ref_mode'] = ref
         selection = dict(workspace_id='image:'+source if source else 'draft', pid='relay', model='vision', reasoning={})
         rid = self.api.continuous_create(cfg, selection, self.draft, settings, source)['id']
         return rid, self.api.continuous_plan(rid)['steps']
@@ -574,77 +578,95 @@ class SequenceBridgeTests(OfflinePromptTests):
 
     def test_precise_reference_validation_and_legacy_config(self):
         cfg = dict(opening='a', ending='b', nodes='', count=2, use_image=False, use_prompt=True)
-        self.assertEqual(validate_config(cfg).get('precise_ref_mode', 'off'), 'off')
+        self.assertEqual(validate_config(cfg)['precise_ref_mode'], 'off')
         for mode in ('off', 'initial', 'previous'):
             self.assertEqual(validate_config(dict(cfg, precise_ref_mode=mode))['precise_ref_mode'], mode)
         for invalid in ('', 'future', True, None, []):
             with self.assertRaisesRegex(ValueError, '精确参考'):
                 validate_config(dict(cfg, precise_ref_mode=invalid))
-        with self.assertRaisesRegex(ValueError, '起点首图'):
-            self.create('initial')
-        self.draft['model'] = 'nai-diffusion-4-full'
-        for mode in ('previous', 'initial'):
+        for novel in (False, True):
+            with self.assertRaisesRegex(ValueError, '首图不可用'):
+                self.create('initial', novel=novel)
+            self.draft['model'] = 'nai-diffusion-4-full'
             with self.assertRaisesRegex(ValueError, 'V4.5 / V5'):
-                self.create(mode, novel=True)
+                self.create('previous', novel=novel)
+            self.draft['model'] = 'nai-diffusion-5-full'
         self.api._ai._request.assert_not_called()
 
     def test_reference_schedule_and_exact_real_frame_caps(self):
-        source = self.api._store.archive(self.png('red'), '起点', self.draft)
+        # 起点为红图，画稿自带绿图，生成图片按调用序号着色；逐帧比对实际发出的像素。
+        original = io.BytesIO()
+        with Image.open(io.BytesIO(self.png('red'))) as image:
+            image.putalpha(254)  # 模拟 alpha 最低位携带的隐写信息
+            image.save(original, format='PNG')
+        source = self.api._store.archive(original.getvalue(), '起点', self.draft)
         assets = ReferenceImages(self.root)
         manual = assets.import_image('manual.png', self.png('green'))
         self.draft['precise_references'] = [manual, dict(manual, enabled=False)]
-        for mode, model, origin, costs in (
-                ('off', 'nai-diffusion-5-full', source, [5, 5, 5]),
-                ('previous', 'nai-diffusion-5-full', None, [5, 10, 10]),
-                ('previous', 'nai-diffusion-4-5-full', source, [5, 10, 10]),
-                ('initial', 'nai-diffusion-4-5-curated', source, [10, 10, 10])):
-            with self.subTest(mode=mode, origin=origin):
+        self.draft['image_edit'] = {'mode': 'img2img', 'image': 'must not leave the editor'}
+        for mode, model, origin, novel in (
+                ('off', 'nai-diffusion-5-full', source, False),
+                ('off', 'nai-diffusion-4-5-full', source, True),
+                ('previous', 'nai-diffusion-5-full', None, False),
+                ('previous', 'nai-diffusion-4-5-full', source, True),
+                ('initial', 'nai-diffusion-4-5-curated', source, False),
+                ('initial', 'nai-diffusion-5-full', source, True)):
+            with self.subTest(mode=mode, origin=origin, novel=novel):
                 self.draft['model'] = model
-                self.account['anlas'] = sum(costs)
-                rid, steps = self.create(mode, novel=mode=='initial', source=origin)
+                ref_from = {'off': 3, 'previous': 1, 'initial': 0}[mode]
+                self.account['anlas'] = (3 - ref_from) * 5
+                rid, steps = self.create(None if mode == 'off' else mode, novel=novel, source=origin, image=True)
                 quote = self.start(rid, steps)
+                limit = 0 if mode == 'off' else 5
                 self.assertEqual((quote['total'], quote['per_image'], quote['after'], quote['affordable']),
-                                 (sum(costs), max(costs), 0, True))
-                if mode != 'off':
-                    self.assertEqual((quote['max_cost'], quote['precise_frames']), (10, costs.count(10)))
-                    self.assertIn('× 5 点', quote['reason'])
-                previous = None
-                for i, cost in enumerate(costs):
-                    new = self.frame(rid)
-                    frame, limit = self.api.generate.call_args.args[:2]
-                    self.assertEqual((estimate_cost(frame, self.account)['per_image'], limit), (cost, cost))
-                    self.assertEqual(frame['precise_references'][:2], self.draft['precise_references'])
-                    self.assertEqual(len(frame['precise_references']), 2 + int(cost == 10))
+                                 (self.account['anlas'], limit, 0, True))
+                self.assertEqual((quote['base_per_image'], quote['max_cost'], quote['ref_from'], quote['precise_frames']),
+                                 (0, limit, ref_from, 3 - ref_from))
+                self.assertEqual('× 5 点' in quote['reason'], mode != 'off')
+                for index in range(len(steps)):
+                    prepared = self.api.continuous_prompt(rid)
+                    self.assertEqual(prepared['draft']['precise_references'], [])
+                    self.assertNotIn('image_edit', prepared['draft'])
+                    new = self.frame(rid, prepared)
+                    frame, cap = self.api.generate.call_args.args[:2]
+                    cost = 5 if index >= ref_from else 0
+                    self.assertEqual((estimate_cost(frame, self.account)['per_image'], cap, prepared['max_cost']),
+                                     (cost, cost, cost))
+                    self.assertNotIn('image_edit', frame)
+                    self.assertEqual(len(frame['precise_references']), int(cost > 0))
                     params = self.posts[-1]['parameters']
-                    self.assertEqual(len(params['director_reference_images']), cost // 5)
-                    if cost == 10:
-                        target = previous if mode == 'previous' else source
-                        ref = frame['precise_references'][-1]
-                        self.assertEqual(ref['id'], self.api.precise_reference_from_image(target)['id'])
-                        self.assertEqual(ref, dict(id=ref['id'], name=ref['name'], enabled=True, type='character&style',
-                                                   prefer_same_outfit=True, strength=1, fidelity=1))
-                        with Image.open(assets.path(ref['id'])) as clean:
-                            self.assertEqual(clean.info, {})
-                        self.assertEqual(params['director_reference_descriptions'][-1]['caption']['base_caption'], 'character&style')
+                    if cost:
+                        pixels, = params['director_reference_images']
+                        expected = (255, 0, 0) if mode == 'initial' else (len(self.posts) - 1, 42, 74)
+                        with Image.open(io.BytesIO(base64.b64decode(pixels))) as image:
+                            self.assertEqual(image.info, {})
+                            self.assertEqual(image.convert('RGB').getpixel((0, 0)), expected)
+                        with Image.open(assets.path(frame['precise_references'][0]['id'])) as image:
+                            self.assertEqual(image.info, {})
+                            self.assertEqual(image.getchannel('A').getextrema(), (255, 255))
+                    else:
+                        self.assertNotIn('director_reference_images', params)
                     self.assertNotIn('director_reference_images', self.api.image(new)['snapshot']['request']['parameters'])
-                    previous = new
                 self.assertEqual(self.api.continuous_state(rid)['status'], 'completed')
                 self.assertEqual(len(self.draft['precise_references']), 2)
+                self.assertIn('image_edit', self.draft)
         self.assertEqual(len(list(assets.root.glob('*.png'))), 6)
 
     def test_previous_no_initial_or_manual_slot_and_single_novel_frame(self):
-        self.account['anlas'] = 4
+        self.account['anlas'] = 0
         rid, steps = self.create('previous', count=2)
+        with self.assertRaisesRegex(ValueError, '确认'):
+            self.api.continuous_start(rid, steps, 5)
         quote = self.api.continuous_quote(rid)
-        self.assertEqual((quote['total'], quote['per_image'], quote['after'], quote['affordable']), (5, 5, -1, False))
+        self.assertEqual((quote['total'], quote['per_image'], quote['after'], quote['affordable']), (5, 5, -5, False))
         with self.assertRaisesRegex(ValueError, '确认'):
             self.api.continuous_start(rid, steps, 5)
         self.account['anlas'] = 5
         self.start(rid, steps)
         self.frame(rid)
-        self.assertNotIn('director_reference_images', self.posts[0]['parameters'])
         self.frame(rid)
-        self.assertEqual(len(self.posts[1]['parameters']['director_reference_images']), 1)
+        self.assertNotIn('director_reference_images', self.posts[0]['parameters'])
+        self.assertIn('director_reference_images', self.posts[1]['parameters'])
         self.assertEqual([c.args[1] for c in self.api.generate.call_args_list], [0, 5])
         rid, steps = self.create('previous', count=1, novel=True)
         self.assertEqual(self.start(rid, steps)['total'], 0)
@@ -655,12 +677,9 @@ class SequenceBridgeTests(OfflinePromptTests):
         self.draft.update(width=64, height=64, steps=1)
         rid, steps = self.create('previous', count=2)
         quote = self.api.continuous_quote(rid)
-        self.assertEqual((quote['base_per_image'], quote['total'], quote['max_cost']), (0, 5, 5))
-        with self.assertRaisesRegex(ValueError, '确认点数'):
-            self.api.continuous_start(rid, steps, 0)
+        self.assertEqual((quote['per_image'], quote['total']), (5, 5))
         self.api.continuous_start(rid, steps, 5)
         self.account['usage']['isNegative'] = True
-        # Even a small increase below the peak cap is not approved for frame 1.
         with self.assertRaisesRegex(ValueError, '费用或余额'):
             self.frame(rid)
         self.api._request.assert_not_called()
@@ -669,7 +688,7 @@ class SequenceBridgeTests(OfflinePromptTests):
         quote = self.start(rid, steps)
         base = estimate_cost(self.draft, self.account)['per_image']
         self.assertGreater(base, 0)
-        self.assertEqual((quote['total'], quote['max_cost']), (2 * base + 5, base + 5))
+        self.assertEqual((quote['total'], quote['per_image']), (2 * base + 5, base + 5))
         self.frame(rid)
         self.frame(rid)
         self.assertEqual([c.args[1] for c in self.api.generate.call_args_list[-2:]], [base, base + 5])
@@ -680,31 +699,34 @@ class SequenceBridgeTests(OfflinePromptTests):
         rid, steps = self.create('initial', count=2, source=source, image=True)
         self.assertEqual(self.start(rid, steps)['total'], 10)
         Path(self.api.image(source)['path']).write_bytes(b'not an image')
-        self.frame(rid)
-        self.frame(rid)
-        self.assertEqual([c.args[1] for c in self.api.generate.call_args_list], [0, 0])
-        self.assertTrue(all('director_reference_images' not in p['parameters'] for p in self.posts))
-        self.assertIn('不加点', self.api.continuous_state(rid)['notice'])
+        with self.assertRaisesRegex(ValueError, '首图不可用'):
+            self.frame(rid)
+        self.api.generate.assert_not_called()
+        self.assertEqual(self.posts, [])
 
-        rid, steps = self.create('previous', count=3)
+        origin = store.archive(self.png('blue'), '起点', self.draft)
+        rid, steps = self.create('previous', count=3, source=origin)
         self.start(rid, steps)
         first = self.frame(rid)
-        self.api.continuous_stop(rid)
         store.delete_image(first)
+        with self.assertRaisesRegex(ValueError, '上一张不可用'):
+            self.frame(rid)
+        self.assertEqual(len(self.posts), 1)
         quote = self.api.continuous_quote(rid)
-        self.assertEqual((quote['count'], quote['precise_frames'], quote['total'], quote['max_cost']), (2, 1, 5, 5))
-        self.api.continuous_resume(rid, steps, quote['max_cost'])
+        self.assertEqual((quote['count'], quote['total'], quote['ref_from']), (2, 5, 2))
+        self.api.continuous_resume(rid, steps, quote['per_image'])
         second = self.frame(rid)
         self.frame(rid)
         self.assertEqual([c.args[1] for c in self.api.generate.call_args_list[-2:]], [0, 5])
-        self.assertEqual([c.args[5] for c in self.api.generate.call_args_list[-2:]], [None, second])
+        self.assertEqual([c.args[5] for c in self.api.generate.call_args_list[-2:]], [origin, second])
+        self.assertNotIn('director_reference_images', self.posts[-2]['parameters'])
         self.assertEqual(self.api.continuous_state(rid)['status'], 'completed')
 
     def test_unavailable_parent_falls_back_and_never_retries_a_wire_error(self):
         import image_lineage
         store = self.api._store
         source = store.archive(self.png('red'), '首图', self.draft)
-        rid, steps = self.create('previous', count=6, source=source, image=True)
+        rid, steps = self.create('off', count=6, source=source, image=True)
         self.start(rid, steps)
         first = self.frame(rid)
         second = self.frame(rid)
@@ -716,8 +738,7 @@ class SequenceBridgeTests(OfflinePromptTests):
         Path(self.api.image(first)['path']).unlink()
         third = self.frame(rid, prepared)
         self.assertEqual(image_lineage.index(store)['parents'][third], source)
-        self.assertEqual(self.api.generate.call_args.args[0]['precise_references'][0]['id'],
-                         self.api.precise_reference_from_image(source)['id'])
+        self.assertEqual(self.api.generate.call_args.args[0]['precise_references'], [])
         # A deletion exactly between resolving the file and capturing lineage.
         capture = image_lineage.capture_parent
         def remove_at_capture(store, iid):
@@ -747,6 +768,92 @@ class SequenceBridgeTests(OfflinePromptTests):
         self.api.continuous_stop(rid)
         self.api.cancel_generation.assert_not_called()
 
+    def test_auto_refine_replaces_same_frame_and_reuses_only_approved_reference(self):
+        api = self.api
+        source = api._store.archive(self.png('red'), '起点', self.draft)
+        rid, steps = self.create('previous', count=2, novel=True, source=source)
+        self.start(rid, steps)
+        first = self.frame(rid)
+        edit = dict(self.draft, positive='moonlit forest', image_edit={'mode': 'img2img'},
+                    precise_references=['must never be forwarded'])
+        settings = api.post_gen_review_settings()
+        for enabled in (False, True):
+            api.save_post_gen_review_settings(dict(settings, enabled=enabled))
+            with self.assertRaisesRegex(ValueError, '未开启'):
+                api.continuous_refine(rid, first, edit, 'disabled')
+        api.save_post_gen_review_settings(dict(settings, enabled=True, mode='auto_refine'))
+        revised = api.continuous_refine(rid, first, edit, 'redraw1')['ids'][0]
+        self.assertNotIn('director_reference_images', self.posts[-1]['parameters'])
+        self.assertEqual(api.generate.call_args.args[1], 0)
+        self.assertEqual(api.image(first)['snapshot']['positive'], 'forest 1')
+        with self.assertRaisesRegex(ValueError, '已变化'):
+            api.continuous_refine(rid, first, edit, 'stale')
+        with self.assertRaisesRegex(ValueError, '上限'):
+            api.continuous_refine(rid, revised, edit, 'excess')
+        prepared = api.continuous_prompt(rid)
+        self.assertEqual((prepared['source_id'], prepared['draft']['positive'], prepared['index']),
+                         (revised, 'moonlit forest', 1))
+        second = self.frame(rid, prepared)
+        final = api.continuous_refine(rid, second, edit, 'redraw2')['ids'][0]
+        self.assertEqual([call.args[1] for call in api.generate.call_args_list], [0, 0, 5, 5])
+        for payload in self.posts[2:]:
+            pixels, = payload['parameters']['director_reference_images']
+            with Image.open(io.BytesIO(base64.b64decode(pixels))) as image:
+                self.assertEqual(image.convert('RGB').getpixel((0, 0)), (2, 42, 74))
+        state = api.continuous_state(rid)
+        self.assertEqual(state['status'], 'completed')
+        self.assertEqual([(c['ids'], c['replaced_ids']) for c in state['completed']],
+                         [([revised], [first]), ([final], [second])])
+        self.assertEqual(api.image(final)['snapshot']['continuous_generation']['frame'], 2)
+
+    def test_refine_rechecks_boundary_conditions_and_cancels_before_wire(self):
+        api = self.api
+        self.assertTrue(api.continuous_stop('before-create')['stopped'])
+        api.save_post_gen_review_settings(dict(api.post_gen_review_settings(), enabled=True, mode='auto_refine'))
+        self.draft['core'].update(positive='watercolor', positive_locked=True)
+        self.draft.update(width=64, height=64, steps=1)
+        for case in ('stop', 'lock', 'price', 'balance', 'account', 'in-queue'):
+            with self.subTest(case=case):
+                api._token.return_value = 'private-token'
+                self.account['usage']['isNegative'] = case == 'balance'
+                self.account['anlas'] = 100
+                rid, steps = self.create('previous', count=2)
+                self.start(rid, steps)
+                first = self.frame(rid)
+                count = len(self.posts)
+                draft = dict(self.draft, positive='forest, sunlight')
+                if case == 'stop':
+                    api.continuous_stop(rid)
+                    expected = '停止'
+                elif case == 'lock':
+                    draft['core'] = dict(draft['core'], positive='oil painting')
+                    expected = '解锁'
+                elif case == 'price':
+                    self.account['usage']['isNegative'] = True
+                    expected = '费用或余额'
+                elif case == 'balance':
+                    self.account['anlas'] = 0
+                    expected = '费用或余额'
+                elif case == 'account':
+                    api._token.return_value = 'switched'
+                    expected = '账号已切换'
+                else:
+                    price = api.quote_cost
+
+                    def stop_in_queue(*args):
+                        api.continuous_stop(rid)
+                        return price(*args)
+
+                    with patch.object(api, 'quote_cost', side_effect=stop_in_queue):
+                        result = api.continuous_refine(rid, first, draft, 'redraw-queued')
+                    self.assertEqual(result['status'], 'cancelled')
+                    api.cancel_generation.assert_called_once_with(['redraw-queued'])
+                if case != 'in-queue':
+                    with self.assertRaisesRegex(ValueError, expected):
+                        api.continuous_refine(rid, first, draft, 'redraw-' + case)
+                self.assertEqual(len(self.posts), count)
+                self.assertEqual(api.continuous_state(rid)['completed'][0]['ids'], [first])
+
     def test_resume_from_five_after_error_or_stop_reopens_only_remaining_frames(self):
         for status in ('error', 'stopped'):
             with self.subTest(status=status):
@@ -766,7 +873,9 @@ class SequenceBridgeTests(OfflinePromptTests):
                 else:
                     self.api.continuous_prompt(rid)
                     self.api.continuous_stop(rid)
-                self.api._store.delete_image(original[-1]['ids'][0])
+                missing = status == 'error'
+                if missing:
+                    self.api._store.delete_image(original[-1]['ids'][0])
                 saved = self.api._store.get('continuous_run:'+rid, None)
                 self.assertNotRegex(json.dumps(saved), 'private-key|private-token|codex_exe|max_cost')
                 self.api = self.reopen()
@@ -779,20 +888,20 @@ class SequenceBridgeTests(OfflinePromptTests):
                 with patch.object(self.api, 'quote_cost', wraps=self.api.quote_cost) as price:
                     quote = self.api.continuous_quote(rid)
                     self.assertEqual(price.call_args.args[0]['count'], 2)
-                    self.assertEqual((quote['count'], quote['total'], quote['max_cost']), (2, 10, 5))
+                    self.assertEqual((quote['count'], quote['total'], quote['per_image']), (2, 5 if missing else 10, 5))
                 with self.assertRaisesRegex(ValueError, '已完成'):
-                    self.api.continuous_resume(rid, ['不能动']+steps[1:], 5)
+                    self.api.continuous_resume(rid, ['不能动']+steps[1:], 0)
                 with self.assertRaisesRegex(ValueError, '确认'):
                     self.api.continuous_resume(rid, steps, 6)
                 steps[-2:] = ['新的第六镜', '新的第七镜']
-                ready = self.api.continuous_resume(rid, steps, quote['max_cost'])
+                ready = self.api.continuous_resume(rid, steps, quote['per_image'])
                 self.assertEqual((ready['status'], ready['completed'], ready['pending'], ready['error']),
                                  ('ready', original, None, ''))
                 with self.assertRaisesRegex(ValueError, '仅能继续'):
-                    self.api.continuous_resume(rid, steps, 5)
+                    self.api.continuous_resume(rid, steps, 0)
                 sixth = self.api.continuous_prompt(rid)
                 self.assertEqual((sixth['source_id'], sixth['index'], sixth['draft']['positive'], sixth['filter']),
-                                 (original[3]['ids'][0], 5, 'forest 5', settings))
+                                 (original[3 if missing else 4]['ids'][0], 5, 'forest 5', settings))
                 self.frame(rid, sixth)
                 self.frame(rid)
                 final = self.api.continuous_last('draft', 'relay', mode)
@@ -800,6 +909,7 @@ class SequenceBridgeTests(OfflinePromptTests):
                 self.assertEqual(final['completed'][:5], original)
                 self.assertEqual([f['instruction'] for f in final['completed'][5:]], steps[5:])
                 self.assertEqual([c.args[0]['seed'] for c in self.api.generate.call_args_list], [105, 106])
+                self.assertEqual([c.args[1] for c in self.api.generate.call_args_list], [0 if missing else 5, 5])
                 self.assertEqual(self.api._request.call_count, 2)
                 with self.assertRaisesRegex(ValueError, '仅能继续'):
                     self.api.continuous_resume(rid, steps, 5)
@@ -814,7 +924,8 @@ class SequenceBridgeTests(OfflinePromptTests):
         self.api.continuous_stop(rid)
         store = self.api._store
         record = store.get('continuous_run:'+rid, None)
-        del record['config']['precise_ref_mode'], record['_checkpoint'], record['notice']
+        record['config'].pop('precise_ref_mode', None)
+        del record['_checkpoint'], record['notice']
         store.put('continuous_run:'+rid, record)
         store.delete_image(second)
         store.put('send_filter_v2', dict(DEFAULT_SEND_FILTER, enabled=True, scene_positive='global'))
@@ -987,7 +1098,7 @@ const window={addEventListener(){}},ResizeObserver=class {},IntersectionObserver
       config:sequenceDefaultConfig(mode)});
     const first=make('image:a'),second=make('image:b');
     bindCountControls(mode);setSequenceActiveView(mode,first);
-    get(meta.countId).value='3';get(meta.usePromptId).checked=true;get(mode+'PreciseRef').value='off';
+    get(meta.countId).value='3';get(meta.usePromptId).checked=true;
     const box=get(meta.useImageId);
     for(const image_input of [null,true,false,true]){
       aiOptions.image_input=image_input;syncSequenceAI(first);
@@ -998,7 +1109,15 @@ const window={addEventListener(){}},ResizeObserver=class {},IntersectionObserver
     }
     const cfg=sequenceDefaultConfig(mode),explicit={precise_ref_mode:'off',auto_count:false,...cfg,mode};
     assert.equal(sequenceConfigStamp(cfg),sequenceConfigStamp(explicit));
+    assert.equal(cfg.precise_ref_mode,'off');
     assert.notEqual(sequenceConfigStamp(cfg),sequenceConfigStamp({...cfg,precise_ref_mode:'previous'}));
+    const toggle=get(mode+'PreciseToggle'),choice=get(mode+'PreciseRef');
+    choice.value='previous';toggle.checked=true;get(meta.panelId).input({target:toggle});
+    assert.equal(choice.hidden,false);assert.equal(sequenceReadConfig(mode).precise_ref_mode,'previous');
+    choice.value='initial';get(meta.panelId).input({target:choice});
+    assert.equal(sequenceReadConfig(mode).precise_ref_mode,'initial');
+    toggle.checked=false;get(meta.panelId).input({target:toggle});
+    assert.equal(choice.hidden,true);assert.equal(sequenceReadConfig(mode).precise_ref_mode,'off');
     box.checked=false;get(meta.panelId).input({target:box});
     setSequenceActiveView(mode,second);syncSequenceAI(second);assert.equal(box.checked,true);
     setSequenceActiveView(mode,first);
@@ -1013,9 +1132,6 @@ const window={addEventListener(){}},ResizeObserver=class {},IntersectionObserver
     api.continuous_last=async()=>({...saved,workspace_id:'image:c',config:{...saved.config,image_auto_disabled:true}});
     await loadSequenceView(third);third.open=true;syncSequenceAI(third);
     assert.equal(box.checked,true);assert.equal(third.results.config.use_image,false);
-    assert.throws(()=>validateSequenceReference('previous','nai-diffusion-4-full',null),/V4.5/);
-    assert.throws(()=>validateSequenceReference('initial','nai-diffusion-5-full',null),/起点首图/);
-    validateSequenceReference('previous','nai-diffusion-4-5-full',null);
   }
 """)
 
