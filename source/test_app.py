@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import zipfile
 
 from PIL import Image, PngImagePlugin, ExifTags
-from app import Api, DEFAULT, Store, build_request, crypt, draft_from_metadata, estimate_cost, read_metadata
+from app import Api, DEFAULT, Store, VERSION, build_request, crypt, draft_from_metadata, estimate_cost, read_metadata
 
 
 IMAGE_SIZES = [((40, 40), (64, 64)), ((720, 1280), (704, 1280)), ((1080, 1920), (1088, 1920)),
@@ -363,7 +363,7 @@ class AppTests(OfflinePromptTests):
         context = dict(frame_context(DEFAULT, True), story=None)
         self.assertEqual(api.ai_chat_mode(), 'prompt')
         self.assertEqual(api.bootstrap()['ai_chat_mode'], 'prompt')
-        self.assertEqual(api.bootstrap()['version'], '2.0.128-public.1')
+        self.assertEqual(api.bootstrap()['version'], VERSION)
         self.assertEqual(api.set_ai_chat_mode('pure_chat'), 'pure_chat')
         for invalid in (True, 0, None, 'pure', 'prompt ', [], {}):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, '对话模式'):
@@ -2293,6 +2293,27 @@ class AppTests(OfflinePromptTests):
                 restarted.save_concise_mode(concise)
                 self.assertIs(restarted.bootstrap()['ai_replace_clean'], enabled)
             self.assertEqual(restarted.bootstrap()['draft'], original)
+
+    def test_prompt_preferences_survive_new_webview_origin(self):
+        self.assertEqual(VERSION, '2.0.129-public.1')
+        initial = self.api.bootstrap()
+        self.assertIsNone(initial['prompt_preferences'])
+        layout = dict(mode='stack', size='large', zoom='sceneNegative',
+                      split=dict(positive=24, characterPositive=76, scenePositive=56, actionPositive=50),
+                      height=dict(positive=120, actionPositive=680))
+        self.api.save_prompt_preferences('tags', layout)
+        for change in (dict(mode='auto'), dict(size='small'), dict(zoom='chatInput'),
+                       dict(split={}), dict(split={**layout['split'], 'positive': 77}),
+                       dict(height={'positive': 119}), dict(height={'positive': 681}),
+                       dict(height={'negative': 300}), dict(text='unrelated')):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.api.save_prompt_preferences('text', {**layout, **change})
+        with self.assertRaises(ValueError):
+            self.api.save_prompt_preferences('unknown', layout)
+        state = Api(self.root).bootstrap()
+        self.assertEqual(state['prompt_preferences'], dict(view='tags', layout=layout))
+        self.assertEqual(state['draft'], initial['draft'])
+        self.assertEqual(state['prompt_autocomplete'], initial['prompt_autocomplete'])
 
     def test_concise_mode_persistence_and_independence(self):
         self.assertIs(self.api.bootstrap()['concise_mode'], False)

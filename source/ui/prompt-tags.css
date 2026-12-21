@@ -1,33 +1,110 @@
-/* Text remains the source of truth; this view adds no second prompt document. */
-.workspace26.workspace-v2 .prompt-tag-modebar{display:flex;align-items:center;gap:6px;flex:1 1 100%;min-width:0;padding-top:5px;border-top:1px solid #3b3833}
-.workspace26.workspace-v2 .prompt-tag-modes{display:flex;flex:0 0 auto;border:1px solid #4a453c;border-radius:6px;padding:2px;background:#1d1c1a}
-.workspace26.workspace-v2 .prompt-tag-modes button{min-height:27px;padding:3px 10px;border:0;background:transparent;color:#a9a398;border-radius:4px}
-.workspace26.workspace-v2 .prompt-tag-modes button.active{background:#3a3428;color:#ecd69e}
-.workspace26.workspace-v2 #promptTagField{flex:0 1 150px;width:150px;min-width:90px;min-height:30px;background:#1d1c1a;border-color:#3b3833;color:#e9e6df}
-.workspace26.workspace-v2 #promptTagSearch{flex:1 1 120px;width:120px;min-width:80px;min-height:30px;padding:4px 8px;background:#1d1c1a;border:1px solid #3b3833;color:#e9e6df;border-radius:6px}
+/* The textarea remains the only prompt document. */
+.workspace26.workspace-v2 .prompt-tag-modebar{display:flex;align-items:center;gap:6px;flex:1 1 100%;min-width:0;padding-top:5px;border-top:1px solid var(--line)}
+.workspace26.workspace-v2 .editor-quickbar>.prompt-tag-modebar{order:5}
+.workspace26.workspace-v2 .prompt-tag-modes{display:flex;flex:0 0 auto;border:1px solid var(--line);border-radius:6px;padding:2px;background:var(--field)}
+.workspace26.workspace-v2 .prompt-tag-modes button{min-height:27px;padding:3px 10px;border:1px solid transparent;background:transparent;color:var(--muted);border-radius:4px}
+.workspace26.workspace-v2 .prompt-tag-modes button.active{background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold)}
+.workspace26.workspace-v2 #promptTagField{flex:0 1 150px;width:150px;min-width:90px;min-height:30px;background:var(--field);border-color:var(--line);color:var(--text)}
+.workspace26.workspace-v2 #promptTagSearch{flex:1 1 120px;width:120px;min-width:80px;min-height:30px;padding:4px 8px;background:var(--field);border:1px solid var(--line);color:var(--text);border-radius:6px}
 .workspace26.workspace-v2 textarea.prompt-tags-source-hidden{display:none!important}
-.workspace26.workspace-v2 .prompt-tags-view{padding:8px 9px 7px;background:#1d1c1a;color:#e9e6df;min-width:0;flex:1}
-.workspace26.workspace-v2 .prompt-tags-view[hidden],.workspace26.workspace-v2 .prompt-tags-inline[hidden],.workspace26.workspace-v2 .prompt-tag[hidden],.workspace26.workspace-v2 .core-collapsed .prompt-tags-view{display:none}
-.workspace26.workspace-v2 .prompt-tags-list{display:flex;flex-wrap:wrap;align-content:flex-start;align-items:flex-start;gap:6px;min-height:90px;max-height:330px;overflow:auto;padding:1px 1px 8px}
-.workspace26.workspace-v2 .prompt-tag{display:inline-flex;max-width:100%;border:1px solid #49453d;border-radius:6px;background:#2b2925;color:#dfdbd2}
-.workspace26.workspace-v2 .prompt-tag-label{display:block;max-width:100%;min-height:27px;padding:4px 7px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;border:0;border-radius:5px;background:transparent;color:inherit;font-size:12px;line-height:1.4}
-.workspace26.workspace-v2 .prompt-tag:hover{background:#35322c;border-color:#756b58}
-.workspace26.workspace-v2 .prompt-tag.selected{border-color:#b9a06a;background:#423927;color:#f0dfb4}
-.workspace26.workspace-v2 .prompt-tag:focus-within{outline:1px solid #8bafaa;outline-offset:1px}
-.workspace26.workspace-v2 .prompt-tag.dragging{opacity:.45}
-.workspace26.workspace-v2 .prompt-tag.drop-target{border-color:#9cc5be;box-shadow:inset 3px 0 #9cc5be}
-.workspace26.workspace-v2 .prompt-tags-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px;border-top:1px solid #3b3833;padding-top:6px}
-.workspace26.workspace-v2 .prompt-tags-tool{min-height:25px;padding:3px 6px;border:1px solid transparent;border-radius:5px;background:#292723;color:#c5beb1;font-size:11px}
-.workspace26.workspace-v2 .prompt-tags-tool:hover:not(:disabled){background:#3a352c;border-color:#665a45;color:#eee2c9}
-.workspace26.workspace-v2 .prompt-tags-tool:disabled{opacity:.35}
-.workspace26.workspace-v2 .prompt-tags-count{margin-left:auto;color:#938b7e;font-size:10px;padding:0 3px}
-.workspace26.workspace-v2 .prompt-tags-inline{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px;padding:7px;border:1px solid #665b48;border-radius:6px;background:#24211d}
-.workspace26.workspace-v2 .prompt-tags-inline textarea{flex:1 1 100%;display:block;min-height:57px;max-height:180px;resize:vertical;padding:7px;background:#191816;border:1px solid #4a453d;border-radius:4px;color:#e9e6df;font-size:12px}
-.workspace26.workspace-v2 .prompt-tags-inline button{min-height:27px;padding:3px 10px;border-color:#49433a;background:#2b2822;color:#d6cdbd}
-.workspace26.workspace-v2 .prompt-tags-inline .prompt-tags-apply{border-color:#9f8753;background:#665435;color:#fff0ce}
-.workspace26.workspace-v2 .prompt-tags-feedback{color:#d4b68f;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}
-.workspace26.workspace-v2 .prompt-tags-feedback:empty{display:none}
-.workspace26.workspace-v2 .prompt-tags-raw{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 Consolas,'Microsoft YaHei',monospace;color:#c8c1b5}
-.workspace26.workspace-v2 .prompt-tags-empty{color:#81796d;font-size:11px;padding:5px}
+.workspace26.workspace-v2 .core-collapsed .prompt-tags-view{display:none}
 
-.workspace26.workspace-v2 .editor-quickbar > .prompt-tag-modebar { order:5; }
+/* All controls stay inside the prompt, including at the narrow end of a split. */
+body.workspace26.workspace-v2 .prompt-tags-view{
+  --tag-tint:var(--green);
+  container:taglist / inline-size;
+  flex:1;min-width:0;width:100%;padding:5px;background:var(--field);color:var(--text);
+  & .prompt-tags-list{
+    display:flex;flex-wrap:wrap;align-content:flex-start;align-items:flex-start;gap:6px;
+    min-width:0;overflow:auto;padding:4px;scrollbar-width:thin;
+  }
+  & .prompt-tag{
+    --weight-color:var(--muted);
+    display:inline-flex;align-items:center;position:relative;min-width:0;max-width:100%;
+    border:1px solid color-mix(in srgb,var(--tag-tint) 28%,var(--line));border-radius:8px;
+    background:color-mix(in srgb,var(--tag-tint) 6%,var(--panel));color:var(--text);
+    transition:background .12s,border-color .12s,transform .12s;
+  }
+  & .prompt-tag.weight-up{--weight-color:var(--gold)}
+  & .prompt-tag.weight-down{--weight-color:var(--green)}
+  & .prompt-tag:is(.weight-up,.weight-down){border-color:color-mix(in srgb,var(--weight-color) 66%,var(--line))}
+  & .prompt-tag:hover{border-color:var(--gold-line);transform:translateY(-1px);box-shadow:var(--shadow-1)}
+  & .prompt-tag.selected{
+    border-color:var(--gold);background:var(--accent-soft);box-shadow:0 0 0 1px var(--gold-line);
+  }
+  & .prompt-tag-label{
+    display:flex;align-items:center;gap:4px;min-width:0;min-height:26px;padding:3px 2px 3px 7px;
+    background:transparent;border:0;border-radius:7px;color:inherit;font-size:12px;line-height:1.4;text-align:left;
+  }
+  & :is(.prompt-tag-body,.prompt-tag-zh,.prompt-tag-weight){
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  & .prompt-tag-zh:empty{display:none}
+  & .prompt-tag-zh{color:var(--muted);font-size:11px;max-width:42%;flex-shrink:2}
+  & .prompt-tag-weight{
+    flex:none;max-width:52px;padding:1px 4px;border-radius:5px;
+    font:600 10px/1.4 'Segoe UI',sans-serif;color:var(--weight-color);
+    background:color-mix(in srgb,var(--weight-color) 12%,var(--field));
+  }
+  & .prompt-tag-delete{
+    width:18px;min-width:0;height:22px;min-height:0;flex:none;padding:0;margin-right:1px;
+    border:none;border-radius:6px;background:transparent;font:15px/1 sans-serif;color:var(--muted);
+    opacity:0;transition:opacity .1s;
+  }
+  & .prompt-tag:is(:hover,:focus-within,.selected) .prompt-tag-delete:not(:disabled){opacity:1}
+  & .prompt-tag-delete:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
+  & .prompt-tag.dragging{opacity:.4}
+  & .prompt-tag:is(.drop-before,.drop-after)::after{
+    content:"";position:absolute;top:-2px;bottom:-2px;width:3px;border-radius:3px;
+    background:var(--gold);pointer-events:none;
+  }
+  & .prompt-tag.drop-before::after{left:-5px}
+  & .prompt-tag.drop-after::after{right:-5px}
+  & .prompt-tag.editing{width:14em}
+  & .prompt-tag.editing button{display:none}
+  & :is(.prompt-tag-quick-add,.prompt-tags-inline-input){
+    min-width:0;max-width:100%;height:28px;min-height:0;padding:3px 6px;
+    background:var(--field);color:var(--text);font-size:12px;border-radius:7px;
+    text-overflow:ellipsis;border:1px solid var(--gold-line);
+  }
+  & .prompt-tags-inline-input{width:100%;border:none}
+  & .prompt-tag.editing textarea.prompt-tags-inline-input{height:4em;resize:vertical;line-height:1.5}
+  & .prompt-tag-quick-add{flex:1 1 14em;border:1px dashed color-mix(in srgb,var(--muted) 65%,var(--line))}
+  & .prompt-tag-quick-add:focus{border:1px solid var(--gold)}
+  & :is(.prompt-tags-toolbar,.prompt-tag-actionbar,.prompt-tags-inline){
+    display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;
+    margin-top:4px;padding-top:5px;border-top:1px solid var(--line);
+  }
+  & .prompt-tag-actionbar{font-size:11px;color:var(--gold);font-weight:600}
+  & .prompt-tag-actionbar span{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  & :is(.prompt-tags-toolbar,.prompt-tag-actionbar,.prompt-tags-inline) button{
+    min-width:0;max-width:100%;min-height:24px;padding:2px 5px;white-space:normal;
+    background:var(--panel);border:1px solid color-mix(in srgb,var(--muted) 50%,var(--line));
+    color:var(--text);border-radius:6px;font-size:11px;
+  }
+  & :is(.prompt-tags-toolbar,.prompt-tag-actionbar,.prompt-tags-inline) button:disabled{opacity:.48}
+  & .prompt-tag-actionbar :is([data-action=increase],[data-action=decrease]){
+    min-width:23px;color:var(--gold);font-size:14px;font-weight:600;
+  }
+  & .prompt-tag-actionbar [data-action=remove]{color:var(--danger)}
+  & .prompt-tag-actionbar [data-action=suggest],
+  & :is(.prompt-tags-toolbar,.prompt-tag-actionbar,.prompt-tags-inline) button:hover:not(:disabled){
+    color:var(--gold);border-color:var(--gold-line);background:var(--accent-soft);
+  }
+  & .prompt-tags-count{margin-left:auto;color:var(--muted);font-size:10px;padding:0 2px}
+  & .prompt-tags-inline{padding:4px;border:1px solid var(--gold-line);border-radius:6px;background:var(--panel)}
+  & .prompt-tags-inline textarea{
+    flex:1 1 100%;width:100%;min-width:0;display:block;min-height:57px;max-height:180px;
+    resize:vertical;padding:6px;background:var(--field);border:1px solid var(--line);border-radius:4px;color:var(--text);font-size:12px;
+  }
+  & .prompt-tags-feedback{color:var(--danger);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px}
+  & .prompt-tags-feedback:empty{display:none}
+  & .prompt-tags-raw{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 Consolas,'Microsoft YaHei',monospace;color:var(--text)}
+}
+body.workspace26.workspace-v2 .negative .prompt-tags-view{--tag-tint:var(--rose)}
+@container taglist (max-width:120px){
+  body.workspace26.workspace-v2 .prompt-tags-view .prompt-tag-label{flex-wrap:wrap;padding-inline:3px 0;gap:1px}
+  body.workspace26.workspace-v2 .prompt-tags-view :is(.prompt-tag-zh,.prompt-tag-weight){max-width:100%}
+  body.workspace26.workspace-v2 .prompt-tags-view .prompt-tag-delete{width:14px}
+  body.workspace26.workspace-v2 .prompt-tags-view :is(.prompt-tags-toolbar,.prompt-tag-actionbar,.prompt-tags-inline) button{padding-inline:2px}
+}

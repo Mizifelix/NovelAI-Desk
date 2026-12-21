@@ -1202,6 +1202,7 @@ def rendered_html():
 def new_draft_case(root):
     """Replay actual offline SQLite responses, not a JS implementation of new_draft."""
     from test_app import fixture, linked_draft_fixture
+    from prompt_lexicon import BUILTIN_TAGS
     api = app.Api(root)
     iid = linked_draft_fixture(api, fixture()[0])
     case = {'original': api.activate_image_draft(iid), 'ai': api.switch_image_prompt_version(iid, 'ai')}
@@ -1220,6 +1221,7 @@ def new_draft_case(root):
         case['before'] = api.revision(case[mode]['revision_id'])
     project = api.create_workflow('故事', case['before'])
     case['project'] = project
+    case['builtinTags'] = BUILTIN_TAGS
     case['scene'] = api.new_draft('copy', app.compose_workflow(project, project['active']))
     return case
 
@@ -1227,7 +1229,7 @@ def new_draft_case(root):
 class GalleryUITests(unittest.TestCase):
     def check_stage2_dom(self, rendered, checks, page, cmd, theme, width):
         page.write_text(rendered.replace('</body>', '<script>window.__stage2=true;'+checks+'</script></body>'), encoding='utf-8')
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         match = re.search(r'<pre id="stage2-result">(.*?)</pre>', result.stdout, re.S)
         self.assertIsNotNone(match, 'Stage 2 checks did not finish: '+result.stderr)
@@ -1238,10 +1240,11 @@ class GalleryUITests(unittest.TestCase):
         self.assertEqual(data['errors'], [])
         self.assertEqual(data['overflow'], 0)
         self.assertGreaterEqual(data['passed'], 141)
+        self.assertGreaterEqual(data['blockChecks'], 26)
 
     def check_reference_dom(self, rendered, page, cmd, theme, width):
         page.write_text(rendered.replace('</body>', '<script>'+REFERENCE_CHECKS+'</script></body>'), encoding='utf-8')
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         match = re.search(r'<pre id="reference-result">(.*?)</pre>', result.stdout, re.S)
         self.assertIsNotNone(match, 'Reference checks did not finish: '+result.stderr)
@@ -1253,7 +1256,7 @@ class GalleryUITests(unittest.TestCase):
 
     def check_sequence_dom(self, rendered, page, cmd, theme, width, height):
         page.write_text(rendered.replace('</body>', '<script>'+SEQUENCE_CHECKS+'</script></body>'), encoding='utf-8')
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         match = re.search(r'<pre id="sequence-result">(.*?)</pre>', result.stdout, re.S)
         self.assertIsNotNone(match, 'Sequence checks did not finish: '+result.stderr)
@@ -1275,7 +1278,7 @@ class GalleryUITests(unittest.TestCase):
         page.write_text('<!doctype html><meta charset=utf-8><body><script>'+script+'</script>', encoding='utf-8')
         result = subprocess.run([*flags, '--window-size=1080,720', '--virtual-time-budget=1500',
                                  '--dump-dom', page.as_uri()], capture_output=True, text=True,
-                                encoding='utf-8', timeout=30)
+                                encoding='utf-8', timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         match = re.search(r'<pre id="site-result">(.*?)</pre>', result.stdout, re.S)
         self.assertIsNotNone(match, 'Site checks did not finish: '+result.stderr)
@@ -1291,7 +1294,7 @@ class GalleryUITests(unittest.TestCase):
         page.write_text(rendered.replace('</body>', '<script>'+STABILITY_CHECKS+'</script></body>'), encoding='utf-8')
         result = subprocess.run([*flags, '--window-size=1080,720', '--virtual-time-budget=10000',
                                  '--dump-dom', page.as_uri()], capture_output=True, text=True,
-                                encoding='utf-8', timeout=30)
+                                encoding='utf-8', timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         match = re.search(r'<pre id="stability-result">(.*?)</pre>', result.stdout, re.S)
         self.assertIsNotNone(match, 'Stability checks did not finish: '+result.stderr)
@@ -1303,7 +1306,7 @@ class GalleryUITests(unittest.TestCase):
 
     def check_research_dom(self, rendered, page, cmd, theme, width):
         page.write_text(rendered.replace('</body>', '<script>'+RESEARCH_CHECKS+'</script></body>'), encoding='utf-8')
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         match = re.search(r'<pre id="research-result">(.*?)</pre>', result.stdout, re.S)
         self.assertIsNotNone(match, 'Research checks did not finish: '+result.stderr)
@@ -1344,7 +1347,7 @@ class GalleryUITests(unittest.TestCase):
             # Chrome sizes the outer window. Measure this machine's non-client frame once.
             probe=subprocess.run([*flags,'--user-data-dir='+str(root/'probe'),'--window-size=1080,900','--dump-dom',
                                   'data:text/html,<body><script>document.body.textContent=[innerWidth,innerHeight]</script>'],
-                                 capture_output=True,text=True,encoding='utf-8',timeout=30)
+                                 capture_output=True,text=True,encoding='utf-8',timeout=120)
             self.assertEqual(probe.returncode,0,probe.stderr)
             match=re.search(r'<body>(\d+),(\d+)</body>',probe.stdout)
             self.assertIsNotNone(match,probe.stdout)
@@ -1376,7 +1379,8 @@ class GalleryUITests(unittest.TestCase):
                     self.check_sequence_dom(themed,page,sized,theme,width,height)
                 self.check_research_dom(themed,page,cmd,theme,width)
                 page.write_text(themed.replace('</body>','<script>'+gallery_checks+'</script></body>'), encoding='utf-8')
-                result=subprocess.run(cmd,capture_output=True,text=True,encoding='utf-8',timeout=60)
+                # Allow for slow CI CPUs without extending Chrome's virtual-time budget.
+                result=subprocess.run(cmd,capture_output=True,text=True,encoding='utf-8',timeout=180)
                 self.assertEqual(result.returncode,0,result.stderr)
                 match=re.search(r'<pre id="gallery-test-result">(.*?)</pre>',result.stdout,re.S)
                 self.assertIsNotNone(match,'DOM test did not finish: '+result.stderr)
@@ -1387,6 +1391,7 @@ class GalleryUITests(unittest.TestCase):
                 self.assertEqual(data['errors'],[])
                 self.assertEqual(data['overflow'],0)
                 self.assertEqual(data['quickGrid'], {'cases': 140, 'overflow': 0})
+                self.assertEqual(data['promptLayout'], {'cases': 2, 'overflow': 0})
                 self.assertEqual(data['newDraft'], {'cases': 4, 'minimum': 265, 'overflow': 0})
                 self.assertEqual(data['aiDrops'], {'normal': 8, 'concise': 8, 'pure': 10, 'overflow': 0})
                 self.assertGreaterEqual(data['folderSwitch'], 20)

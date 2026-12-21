@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT License](LICENSE.md)　|　[Checks](https://githu
 
 Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
 
-**[Download for Windows · 2.0.128-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.128-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Download for Windows · 2.0.129-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.129-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## Interface language
 
@@ -14,18 +14,20 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 ## First session
 
-1. Extract [`NovelAI-Desk-2.0.128-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.128-public.1/NovelAI-Desk-2.0.128-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
+1. Extract [`NovelAI-Desk-2.0.129-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.129-public.1/NovelAI-Desk-2.0.129-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
 2. Choose **English** from the **简体中文** menu beside the account button. Open **? Tour → First steps** to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
 3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md#english)
 
-![Desk 2.0.128: references, image editing, quick commands and the beginner tour](docs/quick-tour.gif)
+![Desk 2.0.129: selecting a weighted block and expanding a prompt in the wide Studio layout](docs/quick-tour.gif)
 
-*This [script](tools/record_quick_tour.py) records the 15-second tour offline in a fresh workspace. It draws the sample images without reading a personal gallery or calling a model.*
+*See a weighted tag’s controls and suggestions for a replacement while the gallery and AI assistant stay in view. The [recording script](tools/record_quick_tour.py) draws the ginger cat and lakeside scenes and records this 17.5-second tour offline in a fresh workspace. It never reads a personal gallery or calls a model.*
 
 ## Find your workflow
 
 | Goal | Where to start |
 | --- | --- |
+| Replace a tag or adjust several weights | In Studio, choose **Blocks**, click a tag and open **Suggestions**. Search in English or Chinese. `Ctrl`-click several tags and press `Ctrl+↑/↓` to adjust them together. |
+| Edit a long prompt beside the image | Choose **Wide** to stack the positive and negative fields, or press `Alt+Z` to expand the active field in place. The gallery and AI assistant stay usable. Press again to restore. |
 | Find a tool | Search with `Ctrl+K` or follow **? Tour → First steps**. |
 | Reuse a favorite | Press `Alt+R` for **References**, pick an image from **Artist mix** or **Gallery**, then check the cost under **Active**. |
 | Change one area or enlarge a result | Open **Edit/Upscale** below the preview. Choose **Inpaint** to paint a mask, or select 2× upscaling. |
@@ -75,7 +77,7 @@ The task panel also lets you copy the exact submitted instruction after success 
 
 - Original and AI-edited prompt versions, field comparison and full-prompt copying.
 - Scene and character positives/negatives, character positions and locked style/character cores.
-- Text/tag editing, search, multi-selection, sorting, reusable prompt blocks and duplicate inspection.
+- Text and block views of the same prompt, search, multi-selection, sorting, reusable prompt blocks and duplicate inspection.
 - Style, character and complete prompt presets with click-to-apply and click-again-to-restore behavior.
 - NovelAI models, dimensions, steps, guidance, seeds, samplers, schedules, token counts and cost estimates. Prompt token counts are for reference only. The app no longer blocks edits or generation based on a token budget; service limits still apply.
 - Per-task generation snapshots, an account queue, incremental image saving and failed-item retry.
@@ -109,7 +111,7 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract [`NovelAI-Desk-2.0.128-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.128-public.1).
+2. Download and extract [`NovelAI-Desk-2.0.129-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.129-public.1).
 3. Run `NovelAI Desk.exe` and configure your own service connections.
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
@@ -117,9 +119,14 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 </details>
 
 <details>
-<summary><strong>2.0.128-public.1 and recent changes</strong></summary>
+<summary><strong>2.0.129-public.1 and recent changes</strong></summary>
 
-## Current release: 2.0.128-public.1 · 2.0.120–2.0.128
+## Current release: 2.0.129-public.1
+
+- **Prompt blocks.** Cards show weight badges and Chinese glosses where available. Click a block for actions or double-click to edit. Type a tag at the end and press Enter to add it. **Locate text** jumps to its position in the original prompt.
+- **Field layout.** In **Side by side**, drag the center divider to change the split. Drag the bottom edge to change the height. Double-click a handle to reset it. Desk remembers the view, layout, split, heights and expanded field across restarts. Use `Ctrl+K` to switch views or layouts, expand a field or reset the layout.
+
+### 2.0.120–2.0.128
 
 - **References and favorites.** `Alt+R` opens five tabs: Active, Artist mix, ★ Saved refs, ☆ Gallery and Recent. Starring an image saves its preview, scene prompts and character prompts in **Artist mix → My favorites**. Removing the star keeps the saved entry.
 - **Image editing.** Press `Alt+E` for Img2Img or Inpaint. Paint a mask with the brush or rectangle and press `H` to compare. The six Director Tools remove backgrounds, change expressions (23 choices), colorize, extract line art, make sketches or remove text and clutter. Standalone upscaling is 2× only. Check the actual dimensions and estimate before submitting.

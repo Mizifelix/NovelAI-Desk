@@ -1,11 +1,13 @@
 # NovelAI Desk 功能与修改对照指南
 
-## 当前版本：2.0.128-public.1
+## 当前版本：2.0.129-public.1
 
-### 2.0.120–2.0.128 · 新入口
+### 2.0.120–2.0.129 · 新入口
 
 | 想完成的操作 | 入口 | 对照项 |
 | --- | --- | --- |
+| 直接改一个 Tag、批量调权 | Studio「分块」→ 点卡片看操作条，双击改词；`Ctrl` 点选多块 | PRM-06～07、PRM-16 |
+| 放大一个提示词框或调整正负面布局 | `Alt+Z` 原位放大；中栏「并排 / 宽框」和高度按钮；`Ctrl+K` 重置 | PRM-17～18 |
 | 找命令、切换简洁模式 | `Ctrl+K`；「？速览 → 从零开始」可分步定位 | UI-10 |
 | 用收藏图控制画风、人物或服装 | `Alt+R` 打开「参考图」五个页签 | REF-07～09 |
 | 修改现有图片或放大结果 | `Alt+E` 打开「改图」，或在预览下点「改图/放大」 | EDT-01～04 |
@@ -15,12 +17,16 @@
 
 ### 日本語
 
+- **Studio のブロック編集**：「テキスト」と「ブロック」は同じプロンプトの表示を切り替えます。重みを指定したタグにはバッジが付き、辞書にある中国語の訳も表示されます。タグをクリックして「候補から変更」を選ぶと、英語か中国語で検索できます。候補を選んでも外側の重み指定は残ります。ダブルクリックか `F2` で直接編集、`Ctrl` を押しながらクリックで複数選択、`Shift` を押しながらクリックで範囲選択、`Ctrl+↑/↓` で重みを 0.1 ずつ調整できます。「テキストへ」で元の箇所を選択します。
+- **入力欄**：「横並び」では中央の境界で幅の比率を調整し、「全幅」では上下に並べます。下端をドラッグして高さを変え、境界のダブルクリックで元に戻します。`Alt+Z` で現在の欄だけを拡大・復元でき、画像やアシスタントは隠れません。表示形式、配置、各欄の高さや比率、拡大中の欄は次回起動時も復元されます。`Ctrl+K` からレイアウトをリセットできます。
 - `Ctrl+K` で機能を探せます。簡易表示でも、`Alt+R` で参照画像を開き、「適用中 / 作家タグ / ★ 参照お気に入り / ☆ ギャラリー / 履歴」から選べます。星を付けた画像は作家タグにも保存されます。ランダムミックス 2.0 では各枠の固定、重みの変更、引き直し、表紙の選択ができます。
 - `Alt+E` の画像編集では、画像から生成するか、マスクを塗って一部だけ修正できます。ディレクターツールは背景除去、表情変更（23 種類）、自動着色、線画抽出、スケッチ化、文字や不要物の除去に対応。「編集・拡大」の 2× 拡大は送信サイズが基準です。V4.5 / V5 のキャラ配置は 5×5。`Tab` でタグ候補を確定し、`Ctrl+↑/↓` で重みを 0.1 ずつ調整します。
 - 連続生成・小説挿絵は下書きの参照画像を引き継ぎません。「参照付き生成」は直前の結果か最初の画像を NovelAI に送ります。「AIレビュー」は別の画像対応モデルで結果を確認します。どちらも既定ではオフです。「タスクを停止」でも送信済みの処理は課金される場合があります。
 
 ### English
 
+- **Studio blocks.** **Text** and **Blocks** edit the same prompt. Cards show weight badges and Chinese glosses when available. Click a block, then **Suggestions**, to search in English or Chinese. Picking a replacement keeps the surrounding weight markers. Double-click or press `F2` to edit. `Ctrl`-click to select individual blocks, `Shift`-click for a range, then press `Ctrl+↑/↓` to change weights by 0.1. **Locate text** selects the tag in the text view.
+- **Prompt fields.** Drag the center divider in **Side by side** or use **Wide** to stack the fields. Drag the bottom edge to resize, or double-click a handle to reset it. `Alt+Z` expands or restores one field without covering the preview or assistant. The view, layout, heights, splits and expanded field persist across restarts. Press `Ctrl+K` and choose **Reset prompt size and split ratio**.
 - Search with `Ctrl+K`. Even in Simple mode, `Alt+R` opens five reference tabs: Active, Artist mix, ★ Saved refs, ☆ Gallery and Recent. Starring an image also saves it under Artist mix. Random mix 2.0 supports slot locks, weight adjustments, individual rerolls and custom covers.
 - Press `Alt+E` to edit an entire image or inpaint a mask. The six Director Tools remove backgrounds, change expressions (23 choices), colorize, extract line art, make sketches or remove clutter and text. The 2× option under Edit/Upscale doubles the submitted dimensions. V4.5 and V5 support 5×5 character placement. Press `Tab` to accept a tag and `Ctrl+↑/↓` to adjust its weight by 0.1.
 - Sequence and Novel ignore draft references. **Use references** sends the previous result or starting image to NovelAI. **AI review** checks the result with a separate vision model. Both start off. **Stop task** cannot prevent charges for requests already sent.
@@ -94,7 +100,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 
 完整更新见[发布说明](RELEASE_NOTES.md)。沿用独立公开版数据目录、按需词表下载和用户自配模型指令；不附带私人数据。以下保留既有功能基线及历史说明，发生冲突时以当前版本为准。
 
-当前功能基线：2.0.128-public.1。更新日期：2026-12-21；下方历史修改表保留版本沿革。
+当前功能基线：2.0.129-public.1。更新日期：2026-12-21；下方历史修改表保留版本沿革。
 
 用途：使用说明、既有功能清单、后续修改前后的对照基线。
 
@@ -181,7 +187,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | PRM-03 | 单区复制、复制给 AI、完整导出、综合复制。 | 内容与当前工作区一致，包含适用的核心、角色和词块，不漏固定内容。 |
 | PRM-04 | 展开提示词编辑与“复制全部提示词”。 | 可按分区编辑，全部复制不是只复制当前文本框。 |
 | PRM-05 | 全部分区/当前分区查找、上一个/下一个匹配、定位。 | 查找不改原文；返回正确字段，不跨图编辑。 |
-| PRM-06 | 文本模式与标签模式。 | 是同一份内容的两种编辑方式；切换显示不能丢词、改权重或改转义结构。 |
+| PRM-06 | 文本与分块视图（「⋯ 更多」中的「标签」）。 | 是同一份内容的两种编辑方式；切换显示不能丢词、改权重或改转义结构。 |
 | PRM-07 | 标签添加、编辑、删除、多选、全选当前可见、复制、文本定位、拖动排序。 | 操作绑定当前字段和工作区；解析不了的内容保留原文，不强行重写。 |
 | PRM-08 | 重复/同名提示词检查、处理及撤销。 | 先展示结果；保留撤销入口，不把检查自动变成不可逆清洗。 |
 | PRM-09 | “原图提示词／AI 编辑版”。 | 点击图片时默认先打开原图提示词，已有 AI 版保留可切回；切换编辑器与下一次生图实际内容，不只是对照展示。AI 成功填入仍自动切到 AI 版，不因浏览默认值覆盖其返回。 |
@@ -191,6 +197,9 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | PRM-13 | 独立新画稿。 | 「＋ 新建」清空标题、词、角色、核心、词块及精确参考；「⋯ 更多 → 带词新建」复制提示词、角色、锁定、词块及参考。两者都保留生图参数和助手模型设置，解除图片绑定，保存新建前的历史快照，不改原图记录、AI 编辑版或对话。 |
 | PRM-14 | V4.5 / V5 角色站位。 | 展开当前角色的站位，切换「AI 自动站位」或「手动 5×5 站位」。同图显示角色编号，支持居中、双人左右、三人横排、四角展开。PNG 可读写 `use_coords` 与 `centers`，不把外部小数坐标强制吸附到格心。 |
 | PRM-15 | Tag 联想和权重微调。 | 普通和大窗编辑器使用内置词典及本地高频词。`Tab` 接受建议，`Esc` 关闭；`Ctrl+↑/↓` 对光标所在词或选区按 0.1 步进调整，权重为 1 时去掉数值包裹。 |
+| PRM-16 | 点块直接操作与中英联想。 | 单击显示权重、联想换词、改词、复制、定位文本和删除。双击或 `F2` 原位编辑，选择候选保留外层权重。`Ctrl` 点选多块、`Shift` 连选，`Ctrl+↑/↓` 按 0.1 批量调权；拖动或 `Alt+←/→` 排序。卡片只显示词典可用的简译，不把释义写回提示词。 |
+| PRM-17 | 正负面并排 / 宽框、单框原位放大。 | 「宽框」上下排；「并排」拖中线调比例（24%～76%）。拖底边调高度（120～680 px），双击拖柄或聚焦后按 `Home` 复位。选标准、加高、特大后清除自定义高度。`Alt+Z` 仅放大当前框，同组另一框收起，仍可看图和使用助手。 |
+| PRM-18 | 跨重启恢复视图与布局。 | 本机 `prompt_preferences` 独立于图片与画稿，记录文本/分块视图、排版、高度档、各组高度与比例及放大框。`Ctrl+K` 可切换视图、排版、原位放大或重置布局。重置恢复并排、标准高度和等宽，不改提示词或切换文本/分块。 |
 
 ## 5. 核心锁定与独立发送过滤
 
@@ -206,6 +215,8 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | ADV-08 | 只换画风、只留角色重画、自动清旧冲突。 | 「只换画风」替换可改区的旧画师和旧画风，保留当前角色、服饰、动作、构图、背景和必要权重。「只留角色重画」只留角色身份、核心外貌及受保护内容，其余按要求重写。除非明确要求画字，两者均要求清理旧文字、对白、气泡、拟声词、标题、水印及署名。「自动清旧冲突」默认开启，关闭不影响明确的重画要求或提示词模式的视角规则。 |
 
 ## 6. 提示词块
+
+下表指可复用的词块库与实例。Studio 的「分块」只是当前提示词的另一种编辑视图，不会自动创建库条目。
 
 | 编号 | 功能与操作 | 必须保留的行为 |
 | --- | --- | --- |
@@ -405,7 +416,8 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | `source/ui/send-filter.js` | 发送过滤、原内容保护与恢复。 |
 | `source/ui/prompt-chunks.js` | 提示词块库、实例、分类及锁定。 |
 | `source/ui/prompt-import.js` | 整段提示词导入、本地分区及完整编辑。 |
-| `source/ui/prompt-tags.js` | 文本/标签视图、标签操作和拖动。 |
+| `source/ui/prompt-tags.js` | 文本与分块视图、卡片操作、调权、拖动及偏好保存。 |
+| `source/ui/prompt-layout.js`、`source/ui/prompt-layout.css` | 正负面并排与宽框、单框原位放大、拖柄、尺寸与布局恢复。 |
 | `source/ui/prompt-inspector.js` | 重复内容检查与撤销。 |
 | `source/ui/prompt-compare.js` | 原图/AI 版差异对照。 |
 | `source/ui/preset-undo.js` | 预设范围、点击切换及撤回，`togglePreset`、`undoPresetApply`。 |
@@ -430,7 +442,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 
 | 代码路径 | 主要关联功能 |
 | --- | --- |
-| `source/app.py` | `Store`、`Api`、文件与数据库、图库、工作流、参数及生成入口；`ai_image_library_targets`、`ai_name_image`、`ai_organize_image`、`ai_sort_image_by_character`、`gallery_view`、`save_gallery_view`。 |
+| `source/app.py` | `Store`、`Api`、文件与数据库、图库、工作流、参数及生成入口；`ai_image_library_targets`、`ai_name_image`、`ai_organize_image`、`ai_sort_image_by_character`、`gallery_view`、`save_gallery_view`、`save_prompt_preferences`。 |
 | `source/ai_providers.py` | 外部连接、Gemini 参数重试、本机 Codex 和 Antigravity、模型、请求、最近设置及独立工作区保存与修复。 |
 | `source/continuous_generation.py` | 分镜规划、逐镜写词、精确参考报价、来源图回退和断点续跑。 |
 | `source/image_edit.py` | 底图与蒙版处理、导演工具和放大报价。 |

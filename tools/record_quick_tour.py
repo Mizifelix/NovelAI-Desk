@@ -28,7 +28,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageStat
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 1480, 880
-EXCLUDE = re.compile(r'loli|萝莉|shota|正太|幼女|做爱|R[- ]?18|NSFW|underage|未成年|18岁以下', re.I)
+EXCLUDE = re.compile(r'loli|萝莉|shota|正太|幼女|做爱|R[- ]?18|NSFW|underage|未成年|18岁以下|\b(?:minor|child)(?:s|ren)?\b', re.I)
 
 
 def artwork(index):
@@ -259,26 +259,33 @@ const click = id => $(id).click();
 async function prepare() {
   const names=['Lake · 01','Moonrise · 02','Amber · 03','Aurora · 04'];
   draft=ensurePromptCores({...demo.DEFAULT,model:'nai-diffusion-5-full',width:768,height:640,
-    title:'Lakeside • Watercolor',seed:'48216',
-    positive:'watercolor, golden hour, alpine lake, layered mountains, sailboats, wildflowers, soft light',
+    title:'Lake • Dawn',seed:'48216',
+    positive:'1.2::watercolor::, alpine lake, mountains, sailboats, wildflowers, 0.9::soft light::, clouds, flying birds, golden hour',
     negative:'blurry, lowres, watermark',
     characters:[{name:'Mikan',positive:'orange tabby cat, sitting, side view, striped tail',negative:'blurred whiskers'}]});
-  images=pictures.map((src,i)=>({id:String(i),folder:'',path:names[i]+'.png',title:names[i],image:src,
+  images=pictures.map((src,i)=>({id:String(i),folder:'Art',path:names[i]+'.png',title:names[i],image:src,
     thumb:src,favorite:true,character_names:[],missing:false,snapshot:clone(draft)}));
-  folders=[{name:'',count:images.length,empty:false}];
+  folders=[{name:'Art',count:images.length,empty:false}];
   const refs=images.map((im,i)=>({id:im.id,name:im.title,type:i?'style':'character',
     strength:i ? .8 : 1,fidelity:1,enabled:true}));
   const thumbs=Object.fromEntries(images.map(im=>[im.id,im.thumb]));
   api={
     image:async id=>images[Number(id)],image_reverse_state:async()=>null,
-    image_lineage_thumbnails:async()=>thumbs, workspace_ui:async()=>({left:.25,right:.40,core_open:false}),
-    gallery_view:async()=>({height:.29,width:.46,thumb_size:118,dock:'bottom'}),
+    image_lineage_thumbnails:async()=>thumbs, workspace_ui:async()=>({left:.235,right:.37,core_open:false}),
+    gallery_view:async()=>({height:.275,width:.46,thumb_size:104,dock:'bottom'}),
     gallery_snapshot:async()=>({images,hasMore:false}),gallery_previews:async()=>thumbs,
     favorite_precise_references:async()=>refs,recent_precise_references:async()=>refs.slice(0,2),
     precise_reference_thumbnails:async()=>thumbs,
     image_edit_source:async id=>({src:pictures[id],width:768,height:640,output_width:768,output_height:640}),
     quote_cost:async()=>({known:false}),quote_director_tool:async()=>({known:false,input_width:768,input_height:640}),
     save_draft:async()=>({saved:true,image_id:null}),save_ui_language:async code=>code,
+    prompt_tag_index:async()=>[
+      ['watercolor','水彩','画风'],['alpine lake','山湖','风景'],['mountains','群山','风景'],
+      ['sailboats','帆船','风景'],['wildflowers','野花','风景'],['soft light','柔光','光线'],
+      ['clouds','云朵','风景'],['flying birds','飞鸟','风景'],
+      ['golden hour','黄金时刻','光线'],['backlight','逆光','光线'],['moonlight','月光','光线'],
+      ['blurry','模糊','画质'],['lowres','低清','画质'],['watermark','水印','画质']
+    ].map(([tag,zh,cat])=>({tag,zh,cat})),
     continuous_last:async()=>null,post_gen_review_settings:async()=>({enabled:false,mode:'suggest',max_retries:1,compare_previous:true}),
     prompt_tokens:async(model,texts)=>({counts:Object.fromEntries(Object.entries(texts).map(([id,t])=>[id,t.split(/\W+/).filter(Boolean).length]))})
   };
@@ -302,6 +309,28 @@ async function checkScene(selector) {
   const visible=el=>el.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
     el.getBoundingClientRect().bottom>0 && el.getBoundingClientRect().top<innerHeight;
   if(!target || !visible(target)) throw Error('Missing scene: '+selector);
+  if(target.classList.contains('prompt-tag-actionbar') || selector==='#promptAutocomplete'){
+    const view=promptTagViews.get('positive'),zoomed=selector==='#promptAutocomplete';
+    const inside=el=>{
+      const r=el.getBoundingClientRect();
+      return visible(el) && r.left>=0 && r.top>=0 && r.bottom<=innerHeight && r.right<=innerWidth;
+    };
+    const badge=view.list.querySelector('.prompt-tag-weight');
+    const pane=document.querySelector('.editor-scroll').getBoundingClientRect();
+    const labels=document.querySelectorAll('.prompt-tag-body,.prompt-tag-zh,.prompt-tag-weight');
+    if(!badge || badge.textContent!=='1.2×' || view.list.querySelector('.prompt-tag-zh').textContent!=='水彩' ||
+       [...labels].some(el=>visible(el) && el.scrollWidth>el.clientWidth) ||
+       $('promptViewBar').getBoundingClientRect().top<pane.top || view.actionbar.getBoundingClientRect().bottom>pane.bottom ||
+       target.getBoundingClientRect().right>pane.right ||
+       ![badge,view.actionbar,view.actions.suggest,target,$('promptViewBar'),$('chatInput'),$('mainImage'),$('gallery')].every(inside))
+      throw Error('Incomplete prompt cards or workspace');
+    if(zoomed && (getPromptLayout().zoom!=='positive' || getPromptLayout().mode!=='stack' ||
+        !$('negative').closest('.prompt-parts').classList.contains('prompt-zoom-folded') ||
+        !target.matches(':popover-open') || !target.innerText.includes('月光')))
+      throw Error('Missing in-place zoom or bilingual suggestions');
+  }
+  if(selector==='#uiLanguage' && /\p{Script=Han}/u.test($('promptViewBar').innerText))
+    throw Error('Untranslated prompt controls');
   if(selector==='#characterCoordsGrid' && document.querySelectorAll('#characterCoordsGrid [data-cell]').length!==25)
     throw Error('Incomplete coordinate grid');
   if(selector==='#inpaintMaskCanvas' && $('inpaintDone').disabled)throw Error('Empty mask');
@@ -323,50 +352,59 @@ async function checkScene(selector) {
 """
 
 SCENES = [
-    ('studio', 2100, '#mainImage', "await prepare()"),
-    ('references', 1650, '#preciseReferenceFavoriteGrid img', """
+    ('studio', 1500, '#mainImage', "await prepare()"),
+    ('blocks', 2450, '#positive + .prompt-tags-view .prompt-tag-actionbar', """
+        click('promptQuickBlocksMode');click('promptSizeTallBtn');
+        await new Promise(requestAnimationFrame);
+        promptTagViews.get('positive').chips.get(0).button.click()
+    """),
+    ('zoom', 2400, '#promptAutocomplete', """
+        click('promptLayoutStackBtn');document.querySelector('button[data-prompt-zoom=positive]').click();
+        $('promptViewBar').scrollIntoView({block:'start'});document.querySelector('.editor-scroll').scrollTop-=12;
+        const view=promptTagViews.get('positive');
+        view.chips.get(8).button.click();view.actions.suggest.click()
+    """),
+    ('references', 1500, '#preciseReferenceFavoriteGrid img', """
+        click('promptQuickTextMode');click('promptLayoutSideBtn');click('promptSizeCompactBtn');
         click('preciseReferenceQuickBtn');document.querySelector('[data-reference-tab=favorites]').click()
     """),
-    ('coordinates', 1450, '#characterCoordsGrid', """
+    ('coordinates', 1350, '#characterCoordsGrid', """
         click('preciseReferenceBack');click('characterCoordsToggle');
         document.querySelector('[data-cell=B4]').click();
         $('characterCoordsPanel').scrollIntoView({block:'center'});
         $('characterCoordsPanel').scrollTop=$('characterCoordsPanel').scrollHeight
     """),
-    ('director', 1850, '#directorTools', """
+    ('director', 1650, '#directorTools', """
         click('characterCoordsToggle');await openImageEdit('0','director');
-        document.querySelector('[data-director-tool=emotion]').click()
+        document.querySelector('[data-director-tool=emotion]').click();
+        $('directorEmotions').scrollIntoView({block:'nearest'})
     """),
-    ('mask', 1550, '#inpaintMaskCanvas', """
+    ('mask', 1500, '#inpaintMaskCanvas', """
         void openImageEdit('0','infill');await pause(400);
         const canvas=$('inpaintMaskCanvas'),r=canvas.getBoundingClientRect();
         for(let i=0;i<=20;++i)canvas.dispatchEvent(new PointerEvent(i===0?'pointerdown':i===20?'pointerup':'pointermove',
           {bubbles:true,button:0,buttons:i===20?0:1,pointerId:1,clientX:r.x+r.width*(.63+i*.006),
            clientY:r.y+r.height*(.61+.025*Math.sin(i))}))
     """),
-    ('sequence', 1950, '#continuousPanel', """
+    ('sequence', 1800, '#continuousPanel', r"""
         click('inpaintCancel');await pause(80);document.querySelector('[data-edit-mode=generate]').click();
         click('continuousOpen');await pause(100);
         $('continuousOpening').value='一只橘猫在湖边看帆船出发。';
-        $('continuousEnding').value='月亮升起，湖面映出远处的灯火。';
+        $('continuousEnding').value='\n月亮升起，湖面映出远处的灯火。';
         $('continuousPreciseToggle').click();await pause(120);
         const view=sequenceActiveView('continuous');
         view.busy=true;sequenceControls(view);
         $('continuousPanel').scrollTop=$('continuousPanel').scrollHeight
     """),
-    ('commands', 1700, '#quickCommandDialog', """
+    ('guide', 1550, '#starterTask', """
         const view=sequenceActiveView('continuous');
         view.busy=false;sequenceControls(view);
         click('continuousClose');document.querySelector('.editor-scroll').scrollTop=0;
-        document.body.dispatchEvent(new KeyboardEvent('keydown',
-          {key:'k',code:'KeyK',ctrlKey:true,bubbles:true,cancelable:true}))
-    """),
-    ('guide', 1800, '#starterTask', """
-        click('quickCommandClose');click('appGuideBtn');click('appGuideStart');
+        click('appGuideBtn');click('appGuideStart');
         document.querySelector('[data-start-route=first]').click()
     """),
-    ('english', 1850, '#uiLanguage', """
-        click('appGuideClose');$('uiLanguage').value='en';await $('uiLanguage').onchange();
+    ('english', 1800, '#uiLanguage', """
+        click('appGuideClose');click('toggleAI');$('uiLanguage').value='en';await $('uiLanguage').onchange();
         if(document.documentElement.lang!=='en')throw Error('Language switch failed')
     """),
 ]
@@ -396,7 +434,7 @@ def record(page, folder, save_frames):
         state = page.js(f'(async()=>{{{action};return checkScene("{selector}")}})()')
         report = state.pop('text')
         print(scene, state, flush=True)
-        expected = {'mask': ['inpaintMaskDialog'], 'commands': ['quickCommandDialog']}
+        expected = {'mask': ['inpaintMaskDialog']}
         if (tuple(state['size']) != SIZE or state['errors'] or state['toast']
                 or state['dialogs'] != expected.get(scene, []) or EXCLUDE.search(report)
                 or re.search(r'初始化异常|计数失败|Uncaught|TypeError|ReferenceError|ERR_[A-Z_]+', report)):
@@ -424,8 +462,10 @@ def main():
         frames[0].save(gif_path, save_all=True, append_images=frames[1:], loop=0, disposal=1,
                        duration=[s[1] for s in SCENES], optimize=True)
         with Image.open(gif_path) as gif:
-            if gif.n_frames != len(SCENES) or gif.n_frames < 6 or gif.info['loop'] != 0:
+            if gif.n_frames != len(SCENES) or not 9 <= gif.n_frames <= 10 or gif.info['loop'] != 0:
                 raise ValueError('Invalid GIF timeline')
+            if gif_path.stat().st_size > 2_500_000 or not 16_000 <= sum(s[1] for s in SCENES) <= 18_000:
+                raise ValueError('Exceeded quick tour size or timing budget')
             for i, (_, duration, *_) in enumerate(SCENES):
                 gif.seek(i)
                 check_pixels(gif)

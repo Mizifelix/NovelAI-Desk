@@ -43,7 +43,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.128-public.1'
+VERSION = '2.0.129-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -1687,6 +1687,7 @@ class Api:
         return {'version': VERSION, 'ui_language': self._store.get('ui_language', 'zh-CN'),
                 'draft': self._store.get('draft', DEFAULT),
                 'prompt_autocomplete': self._store.get('prompt_autocomplete', True),
+                'prompt_preferences': self._store.get('prompt_preferences', None),
                 'advanced_prompts_enabled': self._store.get('advanced_prompts_enabled', False),
                 'concise_mode': bool(self._store.get('concise_mode_enabled', False)),
                 'concise_workspace_ui': self._store.get('concise_workspace_ui', {'left': 0.19, 'right': 0.54}),
@@ -1772,6 +1773,25 @@ class Api:
             raise ValueError('Tag 联想开关须为布尔值')
         self._store.put('prompt_autocomplete', enabled)
         return enabled
+
+    def save_prompt_preferences(self, view, layout):
+        # Each launch uses a new loopback port. Keep the UI preferences (never
+        # the prompt text or selection) available across WebView origins.
+        groups = {'positive', 'characterPositive', 'scenePositive', 'actionPositive'}
+        fields = groups | {'negative', 'characterNegative', 'sceneNegative', 'actionNegative'}
+        if (view not in ('text', 'tags') or not isinstance(layout, dict)
+                or layout.keys() != {'mode', 'size', 'split', 'height', 'zoom'}
+                or layout['mode'] not in ('side', 'stack')
+                or layout['size'] not in ('standard', 'tall', 'large')
+                or not isinstance(layout['zoom'], str) or layout['zoom'] not in fields | {''}):
+            raise ValueError('提示词视图设置无效')
+        split, height = layout['split'], layout['height']
+        if (not isinstance(split, dict) or split.keys() != groups
+                or not isinstance(height, dict) or not height.keys() <= groups
+                or any(type(v) is not int or not 24 <= v <= 76 for v in split.values())
+                or any(type(v) is not int or not 120 <= v <= 680 for v in height.values())):
+            raise ValueError('提示词框大小或比例无效')
+        self._store.put('prompt_preferences', {'view': view, 'layout': layout})
 
     def save_advanced_prompts(self, enabled):
         if type(enabled) is not bool:
@@ -4915,7 +4935,7 @@ def main():
         # Do not permanently close the generation queue on a failed final save.
         try:
             saved = api._window.evaluate_js("""
-                typeof draft === 'undefined' ? true : flush().then(result => {
+                typeof draft === 'undefined' ? true : Promise.all([flush(), promptPreferenceWrite]).then(([result]) => {
                     if (result === false) throw Error('画稿尚未保存');
                     return true;
                 }).catch(error => {reportSaveFailure(error); return false;})

@@ -5021,6 +5021,7 @@ if(typeof window==='undefined'){
       ok(!hasTool(),'empty search and text mode restore More');
       if($('editorMoreMenu').matches(':popover-open'))$('editorMoreBtn').click();
     }
+    const promptLayout=await testPromptLayout(ok,settle);
     const actionMenus={cases:0,items:0,overflow:0};
     const directActions=()=>['artistQuickBtn','preciseReferenceQuickBtn','imageEditQuickBtn','newDraftBtn','editorMoreBtn'].map($);
     // Geometry and contrast on the real controls, including dynamically inserted toolbars.
@@ -6220,11 +6221,134 @@ if(typeof window==='undefined'){
     }
     ok(!errors.length,'filter panel interactions have no uncaught errors');
     const overflow=Math.max(0,document.documentElement.scrollWidth-innerWidth);
-    const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},overflow,quickGrid,newDraft:draftReport,aiDrops,pureChat,folderSwitch,actionMenus,checks,errors});document.body.append(output);
+    const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},overflow,quickGrid,newDraft:draftReport,aiDrops,pureChat,folderSwitch,actionMenus,promptLayout,checks,errors});document.body.append(output);
   }catch(error){
     const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},checks,error:String(error.stack),errors});document.body.append(output);
   }
 })();
+}
+
+function promptTestKey(node,key,props={}){
+  node.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...props}));
+}
+function paintPromptBlocks(){
+  // The headless virtual-time runner may not grant a frame between input events.
+  if(promptTagFrame){cancelAnimationFrame(promptTagFrame);renderDirtyPromptTags();}
+}
+function dragPromptHandle(node,dx,dy){
+  const r=node.getBoundingClientRect();
+  for(const type of ['pointerdown','pointermove','pointerup']){
+    const moved=type!=='pointerdown';
+    node.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,button:0,pointerId:79,
+      buttons:type==='pointerup'?0:1,isPrimary:true,pointerType:'mouse',
+      clientX:r.left+r.width/2+(moved?dx:0),clientY:r.top+r.height/2+(moved?dy:0)}));
+  }
+}
+
+async function testPromptLayout(ok,settle){
+  const result={cases:0,overflow:0};
+  const positive=$('positive'),negative=$('negative'),role=$('characterPositive');
+  const grid=positive.closest('.prompt-grid'),roleGrid=role.closest('.prompt-grid');
+  const split=grid.querySelector('.prompt-split-handle'),height=grid.nextElementSibling;
+  const bar=$('promptViewBar'),scroll=document.querySelector('.editor-scroll');
+  const zoom=id=>document.querySelector('.prompt-inline-zoom[data-prompt-zoom="'+id+'"]');
+  const key=promptTestKey,dbl=node=>node.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));
+  const pressed=node=>node.getAttribute('aria-pressed')==='true';
+  const fits=(...nodes)=>{
+    for(const node of nodes){
+      const extra=node.scrollWidth-node.clientWidth;
+      result.overflow=Math.max(result.overflow,extra);
+      ok(node.offsetWidth>0&&extra<=0,'prompt control fits '+(node.id||node.className)+' '+node.scrollWidth+'/'+node.clientWidth);
+    }
+    ok(document.documentElement.scrollWidth===innerWidth,'prompt layout fits viewport '+innerWidth);
+  };
+  const checkOtherPanes=()=>{
+    // The unmodified document already marks its hidden legacy prompt library inert.
+    ok(!document.querySelector('dialog[open],[inert]:not(#legacyPromptLibraries)'),'inline zoom needs neither modal nor inert');
+    for(const id of ['chatInput','galleryTheaterBtn','galleryCollapseBtn','generateBtn','artistQuickBtn','preciseReferenceQuickBtn','imageEditQuickBtn']){
+      const node=$(id),box=node.getBoundingClientRect();
+      const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+      ok(node.checkVisibility()&&!node.disabled&&node.contains(hit),'zoom leaves '+id+' interactive, hit '+(hit?.id||hit?.className));
+    }
+    $('chatInput').focus({preventScroll:true});
+    ok(document.activeElement===$('chatInput')&&pressed(zoom('positive')),'AI input receives focus without leaving zoom');
+  };
+  const commands=quickCommandItems();
+  for(const name of ['切换提示词分块 / 文本模式','切换提示词并排 / 宽框放大','原位放大 / 还原当前提示词框','重置提示词框大小与比例']){
+    ok(commands.find(c=>c.name===name)?.enabled(),'enabled Ctrl+K command: '+name);
+  }
+  showLeftPanel('chat');
+  for(const compact of [false,true]){
+    bindConciseMode(compact);scroll.scrollTop=0;await settle();
+    const buttons=[...bar.querySelectorAll('button')].filter(node=>node.offsetWidth);
+    ok(buttons.length>=7&&bar.offsetHeight>0&&bar.offsetHeight<=34&&buttons.every(b=>b.scrollHeight<=b.clientHeight+1),
+      'compact, unclipped view bar '+compact+' '+bar.offsetHeight);
+    fits(bar,...buttons,scroll,grid,roleGrid);
+    ok(pressed($('promptLayoutSideBtn'))&&pressed($('promptSizeCompactBtn'))&&pressed($('promptQuickTextMode'))&&
+      split.offsetWidth===6&&split.tabIndex===0&&height.matches('.prompt-height-handle')&&height.offsetHeight===8&&
+      height.tabIndex===0&&positive.offsetHeight===190,'side, standard and accessible handles '+compact);
+    const width=positive.offsetWidth,roleWidth=role.offsetWidth;
+    ok(Math.abs(negative.offsetWidth-width)<=1,'equal starting widths');
+    dragPromptHandle(split,grid.clientWidth*.13,0);
+    ok(positive.offsetWidth>width+10&&negative.offsetWidth<width-10&&role.offsetWidth===roleWidth,'independent scene split');
+    dbl(split);ok(positive.offsetWidth===width,'double click resets split');
+    key(split,'ArrowRight');ok(Math.abs(positive.offsetWidth-width-grid.clientWidth*.02)<=1,'split keyboard increments by 2%');
+    key(split,'ArrowLeft');ok(positive.offsetWidth===width,'split keyboard decrement');
+    dragPromptHandle(split,-grid.clientWidth,0);
+    ok(Math.abs(positive.closest('.prompt-parts').offsetWidth+split.offsetWidth/2-grid.clientWidth*.24)<=1,'split floor');
+    fits(grid,scroll,positive.closest('.prompt-parts'));
+    dragPromptHandle(split,grid.clientWidth,0);
+    ok(Math.abs(positive.closest('.prompt-parts').offsetWidth+split.offsetWidth/2-grid.clientWidth*.76)<=1,'split ceiling');
+    fits(grid,scroll,negative.closest('.prompt-parts'));
+    key(split,'Home');ok(positive.offsetWidth===width,'Home restores balanced columns');
+    for(const [button,size] of [['Tall',290],['Large',420],['Compact',190]]){
+      $('promptSize'+button+'Btn').click();
+      ok(pressed($('promptSize'+button+'Btn'))&&[positive,negative,role].every(n=>n.offsetHeight===size),'global text height '+size);
+    }
+    dragPromptHandle(height,0,82);
+    ok(positive.offsetHeight===272&&negative.offsetHeight===272&&role.offsetHeight===190,'height drag stays in scene');
+    key(height,'ArrowUp');ok(positive.offsetHeight<272,'keyboard shrinks height');
+    key(height,'ArrowDown');ok(positive.offsetHeight===272,'keyboard grows height');
+    dbl(height);ok(positive.offsetHeight===190,'double click restores preset height');
+    dragPromptHandle(height,0,900);ok(positive.offsetHeight===680,'height ceiling');
+    dragPromptHandle(height,0,-900);ok(positive.offsetHeight===120,'height floor');
+    $('promptSizeTallBtn').click();
+    ok(positive.offsetHeight===290,'changing presets clears manual height');
+    dragPromptHandle(height,0,38);dragPromptHandle(split,grid.clientWidth*.1,0);
+    const savedWidth=positive.offsetWidth;
+    $('promptLayoutStackBtn').click();
+    ok(pressed($('promptLayoutStackBtn'))&&!split.offsetWidth&&positive.offsetWidth>width*1.8&&
+      positive.offsetWidth===negative.offsetWidth&&negative.getBoundingClientRect().top>=positive.getBoundingClientRect().bottom,
+      'full width stacked text fields');
+    fits(grid,scroll,bar);
+    const storage='nai_prompt_layout_v1',saved=localStorage.getItem(storage);
+    resetPromptLayout();
+    ok(positive.offsetHeight===190&&positive.offsetWidth===width,'reset size and split');
+    localStorage.setItem(storage,saved);restorePromptLayout();
+    ok(pressed($('promptLayoutStackBtn'))&&pressed($('promptSizeTallBtn'))&&positive.offsetHeight===328,'restore stack, preset and height');
+    $('promptLayoutSideBtn').click();ok(positive.offsetWidth===savedWidth&&savedWidth>width,'restore split on returning to side');
+    resetPromptLayout();
+    zoom('positive').click();await settle();
+    ok(pressed(zoom('positive'))&&positive.offsetHeight>=340&&positive.offsetWidth>width*1.8&&
+       !negative.offsetHeight&&!split.offsetWidth&&zoom('negative').offsetWidth>0,'zoomed field fills editor; peer heading stays available');
+    checkOtherPanes();fits(grid,bar,scroll);
+    zoom('positive').click();
+    ok(!pressed(zoom('positive'))&&positive.offsetWidth===width&&negative.offsetHeight===190,'same button restores both fields');
+    negative.focus({preventScroll:true});key(negative,'z',{altKey:true,isComposing:true});
+    ok(!pressed(zoom('negative')),'Alt+Z ignores IME');
+    key(negative,'z',{altKey:true});ok(pressed(zoom('negative'))&&!positive.offsetHeight,'Alt+Z uses focused field');
+    key(negative,'z',{altKey:true});ok(!pressed(zoom('negative'))&&positive.offsetHeight===190,'Alt+Z restores field');
+    zoom('negative').click();positive.closest('.prompt').querySelector(':scope > span').click();
+    ok(pressed(zoom('positive'))&&!negative.offsetHeight&&positive.offsetHeight>=340,'folded heading switches zoom without opening an editor');
+    positive.closest('.prompt').querySelector('.prompt-expand').click();
+    ok($('promptEditorDialog').open&&$('promptEditorText').value===positive.value,'original expand action still opens PRM-04 while zoomed');
+    $('promptEditorDialog').close();await settle();
+    ok(pressed(zoom('positive'))&&!$('promptEditorDialog').open,'leaving PRM-04 preserves inline zoom');
+    zoom('positive').click();
+    result.cases++;
+  }
+  bindConciseMode(false);scroll.scrollTop=0;
+  return result;
 }
 
 // 2.0.126: drive the public keyboard and guide entry points, not the command registry.
@@ -6584,6 +6708,9 @@ async function testStage2(){
     bindV2InputComposition();bind();bindArtistStyles();renderDraft();
     await testCharacterCoords(ok,saved);
     await testPromptAutocomplete(ok,settle);
+    const start=result.passed;
+    await testPromptBlocks(ok,settle);
+    result.blockChecks=result.passed-start;
     await testArtistRoll(ok,settle,thumb);
     await testStudioRoll(ok,settle,thumb);
     await testStudioReferences(ok,settle,thumb);
@@ -6861,6 +6988,214 @@ async function testPromptAutocomplete(ok,settle){
     workflowActive=false;workflow=null;document.body.classList.remove('workflow-on');bindAdvancedPrompts(false);
     area.blur();api=oldApi;draft=oldDraft;persist=oldPersist;setPromptAutocomplete(oldSetting);
     renderDraft();
+  }
+}
+
+// Real built-in lexicon, no saved tags, network, clipboard or AI calls.
+async function testPromptBlocks(ok,settle){
+  const before={api,draft,persist,copyText,advancedPromptsEnabled,conciseModeEnabled};
+  const rows=window.__newDraftCase.builtinTags;
+  let reads=0,copied='';
+  api={...api,prompt_tag_index:async()=>{reads++;return rows;}};
+  copyText=text=>copied=text;persist=()=>{};
+  bindAdvancedPrompts(true);
+  draft={...clone(draft),core:{...emptyPromptCore(),positive:'locked style',positive_locked:true},
+    characters:[newPromptCharacter('云')]};
+  renderDraft();
+  const area=$('positive'),paint=paintPromptBlocks,key=promptTestKey;
+  const input=(node,value)=>{
+    node.value=value;node.setSelectionRange(value.length,value.length);
+    node.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));
+  };
+  const source=value=>{input(area,value);paint();};
+  const click=(node,props={})=>node.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,...props}));
+  const open=()=>$('promptAutocomplete')?.matches(':popover-open');
+  const zoom=id=>document.querySelector('.prompt-inline-zoom[data-prompt-zoom="'+id+'"]');
+  const pressed=id=>$(id).getAttribute('aria-pressed')==='true';
+  try{
+    bindPromptTags();
+    ok(promptTagMode==='text'&&pressed('promptQuickTextMode')&&pressed('promptTextMode'),'bind defaults to text');
+    const view=promptTagViews.get('positive'),chip=i=>view.chips.get(i);
+    const action=name=>view.wrapper.querySelector('.prompt-tag-actionbar [data-action="'+name+'"]');
+    const tail=()=>view.list.querySelector('.prompt-tag-quick-add');
+    const inline=()=>view.list.querySelector('.prompt-tags-inline-input');
+    const original='1.2::silver_hair::,\n 0.8::sunset::, {微光}, [cold], "a,b", x\\,y, (z,w), -0.5::fog::';
+    source(original);
+    $('promptQuickBlocksMode').click();paint();await settle();
+    ok(pressed('promptTagsMode')&&pressed('promptQuickBlocksMode')&&view.chips.size===8&&
+      area.value===original&&draft.positive===original,'lossless text to cards with quotes, escapes, weights and newlines');
+    ok(rows.length>=904&&reads===1&&chip(0).button.querySelector('.prompt-tag-body').textContent==='silver_hair'&&
+      chip(0).button.querySelector('.prompt-tag-zh').textContent==='银发'&&
+      (chip(0).button.title+chip(0).row.title).includes(rows.find(r=>r.tag==='silver hair').cat),'cached bilingual labels with category');
+    ok(chip(0).row.matches('.weight-up')&&chip(1).row.matches('.weight-down')&&
+      chip(0).row.querySelector('.prompt-tag-weight').textContent==='1.2×'&&
+      chip(1).row.querySelector('.prompt-tag-weight').textContent==='0.8×','positive and reduced weight badges');
+    ok(parsePromptTagWeight('{微光}').weight>1&&parsePromptTagWeight('[cold]').weight<1&&
+      parsePromptTagWeight('-0.5::fog::').weight===-.5&&chip(7).row.matches('.weight-down'),'brace, bracket and negative weight parsing');
+    const core=promptTagViews.get('styleCorePositive');
+    ok($('styleCorePositive').readOnly&&core.add.disabled&&!core.chips.get(0).row.draggable,'locked core is not writable');
+    const preference='nai_prompt_view_mode_v1',saved=localStorage.getItem(preference);
+    $('promptTextMode').click();
+    ok(pressed('promptQuickTextMode')&&saved==='tags'&&area.value===original&&draft.positive===original,'More switch returns exact original');
+    localStorage.setItem(preference,saved);restorePromptTagMode();paint();
+    ok(pressed('promptQuickBlocksMode')&&pressed('promptTagsMode')&&!view.wrapper.hidden,'startup restores explicit card preference');
+    for(const bad of ['blue | red','a, (b','"open,quote','1.2::missing','x, {z]']){
+      source(bad);
+      ok(!view.parsed.safe&&view.list.querySelector('.prompt-tags-raw').textContent===bad&&!view.chips.size&&
+        view.feedback.textContent&&view.add.disabled&&area.value===bad&&draft.positive===bad,'read-only original: '+bad);
+    }
+    source(original);
+    chip(0).button.click();
+    ok(action('increase').checkVisibility()&&action('suggest').checkVisibility(),'single selection shows inline actions');
+    action('decrease').click();paint();
+    ok(area.value===original.replace('1.2::','1.1::')&&view.selected.has(0),'decrement preserves other bytes and selection');
+    action('increase').click();paint();
+    ok(area.value===original&&draft.positive===original,'increment restores exact original');
+    key(chip(0).button,'ArrowDown',{ctrlKey:true});paint();key(chip(0).button,'ArrowDown',{ctrlKey:true});paint();
+    ok(area.value===original.replace('1.2::silver_hair::','silver_hair'),'keyboard removes shell exactly at 1.0');
+    key(chip(0).button,'ArrowUp',{ctrlKey:true});paint();
+    ok(area.value.startsWith('1.1::silver_hair::'),'keyboard wraps selected card');
+    source('0.1::low::, 5.0::high::');
+    chip(0).button.click();action('decrease').click();paint();
+    chip(1).button.click();action('increase').click();paint();
+    ok(area.value==='0.1::low::, 5.0::high::','weight floor and ceiling');
+    source('1.2::silver hair::, dawn');
+    chip(0).button.click();action('suggest').click();await settle();
+    ok(inline()===document.activeElement&&open()&&$('promptAutocomplete').children.length>1,'suggest opens related matches before typing');
+    input(inline(),'夕阳');await settle();
+    ok(open()&&$('promptAutocomplete').querySelector('strong').textContent==='sunset','Chinese in-place search');
+    $('promptAutocomplete').querySelector('strong').click();paint();
+    ok(!open()&&!inline()&&area.value==='1.2::sunset::, dawn'&&draft.positive===area.value,'candidate replaces only weighted body');
+    chip(1).button.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));
+    input(inline(),'lavender meadow');key(inline(),'Enter');paint();
+    ok(area.value==='1.2::sunset::, lavender meadow'&&!inline(),'double click and Enter replace one block');
+    key(chip(1).button,'F2');input(inline(),'discard');key(inline(),'Escape');
+    ok(!inline()&&area.value.endsWith('lavender meadow'),'F2 and Escape leave original intact');
+    tail().focus();await settle();
+    tail().dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    const beforeIME=area.value;
+    input(tail(),'银发');key(tail(),'Enter',{isComposing:true});key(tail(),',',{keyCode:229});
+    ok(!open()&&area.value===beforeIME&&tail().value==='银发','IME Enter and comma cannot split a composing word');
+    tail().dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));await settle();
+    ok(open()&&$('promptAutocomplete').firstChild.textContent.includes('silver hair'),'quick-add suggests on completed Chinese composition');
+    key(tail(),'ArrowDown');key(tail(),'Enter');paint();
+    ok(!open()&&area.value.endsWith(', silver hair')&&!tail().value&&document.activeElement===tail(),'Enter makes a card and retains tail focus');
+    input(tail(),'waterco');await settle();
+    ok(open()&&$('promptAutocomplete').textContent.includes('水彩画'),'English prefix in tail searches the same index');
+    $('promptAutocomplete').querySelector('strong').click();paint();
+    ok(area.value.endsWith(', watercolor (medium)')&&document.activeElement===tail()&&reads===1,'click creates a card with no extra index read');
+    input(tail(),'银发');await settle();key(tail(),'Enter');paint();
+    ok(area.value.endsWith(', watercolor (medium), silver hair')&&!tail().value&&document.activeElement===tail(),
+      'Enter on an exact Chinese match appends its English tag without arrow selection');
+    input(tail(),'plain custom tag');key(tail(),',');paint();
+    input(tail(),'last custom tag');key(tail(),'Enter');paint();
+    ok(area.value.endsWith(', plain custom tag, last custom tag')&&draft.positive===area.value,'raw comma and Enter append consecutive cards');
+    const last=view.chips.size-1,prior=area.value;
+    key(tail(),'Backspace');
+    ok(view.selected.has(last)&&area.value===prior,'first empty Backspace only selects previous card');
+    chip(last).row.querySelector('.prompt-tag-delete').click();paint();
+    ok(area.value.endsWith(', plain custom tag')&&!document.querySelector('dialog[open]'),'card cross removes only this card without a dialog');
+    tail().focus();input(tail(),'stale input');
+    input(area,'red,green,blue');key(tail(),'Enter');paint();
+    ok(area.value==='red,green,blue'&&draft.positive===area.value&&!tail().value,'stale quick-add never commits to the next source before paint');
+    const transfer=new DataTransfer(),target=chip(2).row,box=target.getBoundingClientRect();
+    const drag=(node,type,x)=>node.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:x}));
+    drag(chip(0).row,'dragstart',0);drag(target,'dragover',box.left+1);
+    ok(target.matches('.drop-before'),'drop indicator on left edge');
+    drag(target,'dragover',box.right-1);
+    ok(target.matches('.drop-after')&&!target.matches('.drop-before'),'indicator follows right edge');
+    drag(target,'drop',box.right-1);paint();
+    ok(area.value==='green,blue,red'&&draft.positive===area.value,'HTML5 drop inserts after target');
+    key(chip(1).button,'ArrowLeft',{altKey:true});paint();
+    ok(area.value==='blue,green,red','Alt+Left moves a card');
+    chip(0).button.click();click(chip(2).button,{ctrlKey:true});
+    ok(view.selected.size===2&&action('all').checkVisibility()&&!action('suggest').checkVisibility(),'Ctrl selection switches to batch actions');
+    action('increase').click();paint();
+    ok(area.value==='1.1::blue::,green,1.1::red::','batch increment skips unselected cards');
+    key(chip(2).button,'ArrowDown',{ctrlKey:true});paint();
+    key(chip(2).button,'c',{ctrlKey:true});
+    ok(copied==='blue, red'&&area.value==='blue,green,red','batch shortcut weight and copy preserve ordering');
+    chip(1).button.click();click(chip(2).button,{shiftKey:true});action('copy').click();
+    ok(copied==='green, red','Shift range copies contiguous cards');
+    key(chip(2).button,'Delete');paint();
+    ok(area.value==='blue'&&draft.positive==='blue','Delete removes just the range');
+    view.add.click();view.editText.value='sky,\nmoon';key(view.editText,'Enter',{ctrlKey:true});paint();
+    ok(view.chips.size===3&&area.value==='blue, sky,\nmoon','legacy multiline toolbar still appends batches');
+    chip(1).button.click();action('locate').click();
+    ok(pressed('promptQuickTextMode')&&area.value.slice(area.selectionStart,area.selectionEnd)==='sky','locate selects original text range');
+    $('promptQuickBlocksMode').click();paint();
+    const grid=area.closest('.prompt-grid'),lock=$('lockstyleCorePositive');
+    for(const compact of [false,true]){
+      bindConciseMode(compact);
+      for(const [button,h] of [['Tall',290],['Large',420],['Compact',190]]){
+        $('promptSize'+button+'Btn').click();
+        ok(view.list.offsetHeight===h,'block list follows preset '+h+' '+compact);
+      }
+      dragPromptHandle(grid.nextElementSibling,0,200);
+      ok(view.list.offsetHeight===390,'manual card height exceeds old cap');
+      zoom('positive').click();
+      ok(view.list.offsetHeight>=340&&view.list.offsetWidth>grid.clientWidth*.9&&lock.offsetWidth>0&&
+        lock.scrollWidth<=lock.clientWidth+1&&draft.core.positive==='locked style','wide cards preserve core and visible lock');
+      zoom('positive').click();resetPromptLayout();
+      chip(0).button.click();
+      for(const node of [view.wrapper,view.list,view.toolbar,action('edit').parentElement,grid,grid.closest('.editor-scroll')]){
+        ok(node.offsetWidth&&node.scrollWidth<=node.clientWidth,'block UI zero horizontal overflow '+node.className+' '+node.scrollWidth+'/'+node.clientWidth);
+      }
+    }
+    // Switch the real picker with the reset button shown; text that looks like
+    // an interface label still belongs to the user, not the message catalogue.
+    const bar=$('promptViewBar'),picker=$('uiLanguage'),sample='1.2::silver_hair::, 文本';
+    DeskI18n.init('zh-CN',{save_ui_language:async code=>code});
+    source(sample);chip(0).button.click();dragPromptHandle(grid.nextElementSibling,0,30);
+    const guide=APP_GUIDE_ITEMS.find(item=>item.title==='提示词分块、调权和原位放大');
+    for(const code of ['en','ja','zh-CN']){
+      picker.value=code;await picker.onchange();await settle();
+      ok(document.documentElement.lang===code&&$('promptQuickBlocksMode').textContent===
+        {en:'Blocks',ja:'ブロック','zh-CN':'分块'}[code],'live block view language '+code);
+      const translated=(raw,shown=DeskI18n.translate(raw))=>{
+        ok(shown===DeskI18n.translate(raw)&&(code==='zh-CN'||shown!==raw||(code==='ja'&&raw==='特大')),
+          'prompt translation '+code+' '+raw+' => '+shown);
+      };
+      for(const text of [guide.title,guide.where,guide.text,'提示词布局保存失败：E1','切换提示词分块 / 文本模式',
+          '切换提示词并排 / 宽框放大','原位放大 / 还原当前提示词框','重置提示词框大小与比例'])translated(text);
+      for(const el of [...bar.querySelectorAll('*'),...view.actionbar.children,tail(),chip(0).remove,
+          zoom('positive'),grid.querySelector('.prompt-split-handle'),grid.nextElementSibling]){
+        if(el.matches('button')&&/\p{Script=Han}/u.test(DeskI18n.original(el)))translated(DeskI18n.original(el),el.textContent);
+        for(const attr of ['title','aria-label','placeholder']){
+          if(el.hasAttribute(attr))translated(DeskI18n.original(el,attr),el.getAttribute(attr));
+        }
+      }
+      for(const compact of [false,true]){
+        bindConciseMode(compact);await settle();
+        for(const node of [bar,...bar.querySelectorAll('button'),view.actionbar,...view.actionbar.querySelectorAll('button:not([hidden])')]){
+          ok(node.offsetWidth&&node.scrollWidth<=node.clientWidth&&node.scrollHeight<=node.clientHeight+1,
+            'unclipped '+code+' '+compact+' '+(node.id||node.textContent)+' '+node.scrollWidth+'/'+node.clientWidth);
+        }
+      }
+      ok(chip(0).zh.textContent==='银发'&&chip(1).row.title==='文本'&&
+        chip(1).button.querySelector('.prompt-tag-body').textContent==='文本','block labels preserved '+code);
+      action('edit').click();await settle();
+      translated('改词',inline().getAttribute('aria-label'));
+      ok(inline().value==='silver_hair'&&area.value===sample&&draft.positive===sample,'editing preserves raw tags '+code);
+      key(inline(),'Escape');
+    }
+    resetPromptLayout();
+    workflow=clone(window.__newDraftCase.project);workflowActive=true;
+    document.body.classList.add('workflow-on');draft=composeWorkflowDraft();renderDraft();paint();
+    ok($('promptViewBar').checkVisibility()&&$('promptViewBar').offsetHeight<=34,'view bar stays available in storyboard');
+    for(const field of ['scenePositive','sceneNegative','actionPositive','actionNegative']){
+      const list=promptTagViews.get(field).list;
+      zoom(field).click();
+      ok(zoom(field).getAttribute('aria-pressed')==='true'&&list.offsetHeight>=340&&
+        list.offsetWidth>$(field).closest('.prompt-grid').clientWidth*.9&&!document.querySelector('dialog[open],[inert]:not(#legacyPromptLibraries)'),
+        'nonmodal storyboard zoom '+field);
+      zoom(field).click();
+    }
+  }finally{
+    setPromptTagMode('text');resetPromptLayout();
+    workflow=null;workflowActive=false;document.body.classList.remove('workflow-on');
+    ({api,draft,persist,copyText}=before);
+    bindAdvancedPrompts(before.advancedPromptsEnabled);bindConciseMode(before.conciseModeEnabled);renderDraft();
   }
 }
 

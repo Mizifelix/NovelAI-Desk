@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [操作说明](GETTING_STARTED.md)
 
-**2.0.128-public.1** · [简体中文](#网络请求) · [日本語](#日本語) · [English](#english)
+**2.0.129-public.1** · [简体中文](#网络请求) · [日本語](#日本語) · [English](#english)
 
 **提交前先分清接收方。** 使用改图、导演工具、放大或精确参考时，所选图片会发给 NovelAI。AI 读图写词、成品审核和图片归档使用各自选择的模型服务。只想本地整理时，请检查自动生成、审核、命名及归档开关。
 
@@ -26,6 +26,7 @@
 - 界面设置、自动生图开关和词表缓存。「AI 附例图」默认开启，选择保存在公开版的本机数据库中，重启后仍有效。
 - 「参考图」五个页签（当前生效、画师串、参考收藏、图库收藏、最近用过）会显示本机素材。导入的参考图以重新编码的副本保存。移除参考收藏或最近记录不删除原图，也不保证删除其他画稿仍可使用的参考素材。
 - 主预览或大画廊标星会尝试将归档的画面和角色正负面、画师串摘要及可用例图保存至「画师串 → 我的收藏」。右键「存入画师串（完整信息）」也会保存这些信息。**取消星标不会删除已保存的画师串。**
+- **Studio 分块与布局**：程序把文本/分块视图、并排/宽框、高度档、各组自定义高度和分栏比例、放大的框记在本机数据库的 `prompt_preferences` 中，供下次启动恢复。界面也在当前 WebView 的 `localStorage` 中保存这些设置。此偏好记录不含提示词正文或选区。切换视图和拖动调整布局不调用模型；改词和调权会修改画稿，提交时请检查实际发送内容。
 - Tag 联想在本机使用内置词典、收藏及最近最多 200 张图库图片的提示词；随机混搭 2.0 可在本机从所选图片提取已有画风词或整段正面词。查看建议、微调权重或抽取组合本身不调用模型，填入的词会随之后的请求发送。共享屏幕前请检查联想列表和收藏封面。
 - 简洁模式不会减少实际提交的字段。`Ctrl+K` 打开快速命令面板只用于搜索，执行命令与点击对应按钮的发送范围相同。
 
@@ -118,12 +119,14 @@
 
 ## 日本語
 
+- **Studio の表示設定**：テキスト／ブロック、横並び／全幅、高さの設定、各組の高さと幅の比率、拡大中の欄を端末のデータベース（`prompt_preferences`）と WebView の `localStorage` に保存し、次回起動時に復元します。この設定にはプロンプト本文や選択範囲は含まれません。表示や配置を変えてもモデルには送信されません。タグや重みの編集は下書きに反映されるため、送信前に内容を確認してください。
 - **ローカルの記録**：参照画像の取り込み、タグ候補、重みの調整、ランダムミックスは端末内で処理します。画像に星を付けると、作例とプロンプトが作家タグにも保存されます。星を外しても作家タグの記録は残ります。PNG の共有前に画像と埋め込み情報を確認してください。
 - **NovelAI に送るもの**：生成用プロンプト、設定、指定したキャラクター座標、有効な参照画像です。画像からの生成と部分修正では元画像全体も送信し、部分修正ではマスクも送ります。マスクは個人情報を隠しません。ディレクターツールは画像のコピー、サイズと操作、着色・表情変更時は強さや補足語、表情変更時は選んだ表情も送信します。2× 拡大は画像のコピーと処理設定を送信します。どちらも下書きの参照画像は使いません。
 - **選択した AI に送るもの**：連続生成・小説挿絵の AI による画像読み取りと、NovelAI への「参照付き生成」は別の設定です。後者は初期状態ではオフで、下書きの参照画像は引き継ぎません。「AIレビュー」も既定ではオフです。オンにすると完成画像、目標、キャラクター名、フィルター設定に従ったプロンプトを送信します。比較が有効なら利用可能な直前の画像か元画像も送ります。会話履歴は含みません。レビューは AI の利用枠を消費し、描き直しには生成ポイントが別途必要です。送信済みのリクエストは停止しても課金される場合があります。
 
 ## English
 
+- **Studio preferences.** The local database (`prompt_preferences`) and WebView `localStorage` store the text or block view, side-by-side or wide layout, height preset, custom heights, split ratios and expanded field. Desk restores these on restart. This preference record excludes prompt text and selections. Changing the view or layout does not call a model. Editing tags or weights changes the draft, so review the prompt before sending it.
 - **Local records.** Importing reference images, suggesting tags, adjusting weights and mixing styles happen locally. Starring an image also saves its example and prompts under Artist mix. Removing the star does not erase that entry. Check visible content and embedded metadata before sharing a PNG.
 - **Sent to NovelAI.** Generation can include prompts, settings, manually assigned character coordinates and active references. Img2Img and Inpaint also send the entire base image. Inpaint adds the mask; it does not hide sensitive areas. Director Tools send an image copy, dimensions and the requested operation. Colorization and expression changes also send the slider value and extra prompt, plus the chosen expression when applicable. Standalone 2× upscaling sends a copy and processing parameters. Neither Director Tools nor upscaling uses draft references.
 - **Sent to the selected AI service.** In Sequence and Novel, using images for prompt writing is independent of **Use references**, which starts off and does not inherit draft references. **AI review** also starts off. When enabled, it sends the finished image, goal, character names and prompt context subject to your filter settings, without chat history. Comparison adds the previous result or original when available. Review uses model quota; redraws incur separate generation charges. Stopping a task cannot recall requests already sent.

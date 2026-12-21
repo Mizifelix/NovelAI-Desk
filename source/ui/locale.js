@@ -11,7 +11,8 @@ const DeskI18n = (() => {
     '.reference-tile-name', '#preciseReferencePanel img', '#imageEditFavPicker button[title]',
     '#characterCoordsGrid [data-cell]', '#artistRollText', '.roll-source > span', '[data-roll-image] > span',
     '#postGenReviewCard > p:not(.review-warning)', '#postGenReviewCard > ul',
-    '.prompt-tag-label', '.prompt-tags-raw', '.prompt-chunk-text',
+    '.prompt-tag-label', '.prompt-tag-body', '.prompt-tag-zh', '.prompt-tags-inline-input',
+    '.prompt-tags-raw', '.prompt-chunk-text',
     '.thumb-caption', '.thumbnail img', '.v2-workspace-title',
     '#aiQuickManagedInstruction', '.concise-prompt-chips button', '#aiSavedInstruction option',
     '#aiQuickManagePreset option', '#aiQuickPreset option:not([value=""])', '.ai-reference-card summary > span',
@@ -108,7 +109,7 @@ const DeskI18n = (() => {
       if (el.matches('.chat-conversation-name') && raw !== '新对话') return;
       if (el.id === 'chunkEditTitle' && raw !== '提示词块') return;
     }
-    if (attr === 'title' && (node.matches('[data-slot]') ||
+    if (attr === 'title' && (node.matches('[data-slot],.prompt-tag') ||
         (node.matches('[data-own-id],[data-roll-image]') && !/(^|\n)无独立画风词/.test(raw)))) return;
     const shown = node.parentElement?.id === 'sequenceQuoteNote' ? translateQuote(raw) : translate(raw);
     if (shown === value) return;
@@ -122,7 +123,11 @@ const DeskI18n = (() => {
       if (sources.has(node) || /[\u3400-\u9fff]/.test(node.data)) update(node, 'data', node.data);
       return;
     }
-    if (node.nodeType !== Node.ELEMENT_NODE || node.matches(skip)) return;
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (node.matches(skip)) {
+      if (node.matches('.prompt-tags-inline-input')) update(node, 'aria-label', node.getAttribute('aria-label'));
+      return;
+    }
     for (const attr of attrs) update(node, attr, node.getAttribute(attr));
     if (node.matches('textarea, input, option:not([value])')) return;
     for (const child of node.childNodes) visit(child);

@@ -2,13 +2,17 @@
 
 [首页](../README.md) · [完整功能指南](FEATURE_GUIDE.md) · [更新记录](../CHANGELOG.md)
 
-## 当前版本：2.0.128-public.1
+## 当前版本：2.0.129-public.1
 
 ### 先试一张图
 
-1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.128-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.129-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
 2. 在「？速览 → 从零开始」预览水彩橘猫的示例词，不必先调用模型。按 `Ctrl+K` 搜索命令，↑/↓ 选择，回车执行，`Esc` 返回原来的输入框。只想看说明时不要执行生成命令。
 3. [选参考图或改图](#使用精确参考)、[调整角色与画风](#设置角色位置和画风) 或 [规划分镜](#让-ai-决定分镜张数)。普通和简洁模式都能用。首次提交前核对[发送内容](PRIVACY.md)、点数及是否开启自动重画。
+
+**试试分块编辑。** 在空白画稿的正面框输入 `cat, lake`，点 Studio 中栏的「分块」。点 `cat` 再按 `Ctrl+↑`，看到 `1.1×` 徽标后点「定位文本」，就能在原文里找到 `1.1::cat::`。切回「分块」，选中词块，点「联想换词」，按 `Ctrl+A` 选中原词，再输入中文或英文，用方向键选词、`Tab` 确认；想加新词，在末尾输入后按回车即可。
+
+**把输入框调到顺手的大小。** 在「并排」下拖中线改比例，或选「宽框」上下排。拖底边调高，双击拖柄复位。点框头的原位放大按钮或按 `Alt+Z`，图库和助手仍可用；再按一次还原。重启后会恢复视图、排版、高度、比例和放大的框。按 `Ctrl+K` 搜「重置提示词框大小与比例」可恢复默认布局。
 
 ### 日本語
 
@@ -17,12 +21,20 @@
 3. `Tab` でタグ候補を確定し、`Ctrl+↑/↓` で重みを調整します。V4.5 / V5 では 5×5 のマスで位置を指定できます。`Alt+E` を押し、画像から生成するか、部分修正でマスクを塗るか、6 種類のディレクターツールから選びます。プレビュー下の「編集・拡大」から 2× 拡大も選べます。
 4. 生成には NovelAI アカウント、AI による編集やレビューには別の接続設定が必要です。「連続生成」「小説挿絵」では「参照付き生成」と「AIレビュー」を個別に設定できます。見積もりと[送信内容](PRIVACY.md#日本語)を確認してください。「タスクを停止」でも送信済みの処理は課金される場合があります。
 
+**ブロックを試す。** 新しい下書きのポジティブ欄に `cat, lake` と入力し、Studio の「ブロック」を選びます。`cat` をクリックして `Ctrl+↑` を押すと、`1.1×` のバッジが付きます。「テキストへ」で `1.1::cat::` を確認できます。「ブロック」に戻り、タグを選んで「候補から変更」を押します。`Ctrl+A` で元の語を選択し、英語か中国語の検索語を入力します。矢印キーで選択し、`Tab` で確定します。追加する場合は末尾に入力して Enter を押します。
+
+**入力欄を広げる。** 「横並び」では中央の境界をドラッグし、「全幅」では上下に並べます。下端で高さを変え、境界をダブルクリックして元に戻します。`Alt+Z` で現在の欄を拡大しても、画像やアシスタントは隠れません。もう一度押すと元に戻ります。表示形式、配置、高さ、幅の比率、拡大中の欄は次回起動時にも復元されます。`Ctrl+K` で「プロンプト欄のサイズと幅の比率をリセット」を選ぶと、既定の配置に戻ります。
+
 ### English
 
 1. Extract the ZIP to a new folder, run `NovelAI Desk.exe` and choose English from the top-right **简体中文** menu. Open **? Tour → First steps** to preview the sample prompt. Search commands with `Ctrl+K`. The steps below also work in Simple mode.
 2. Press `Alt+R` to open the five reference tabs: Active, Artist mix, Saved refs, Gallery and Recent. Star an image to save it under **Artist mix → My favorites**. In **Random mix**, lock the slots you like and reroll the rest.
 3. Press `Tab` to accept a tag, `Ctrl+↑/↓` to adjust its weight, and use the 5×5 character grid with V4.5 or V5. Press `Alt+E` for Img2Img, Inpaint with a mask, or one of six Director Tools. For 2× upscaling, open **Edit/Upscale** below the preview.
 4. Connect NovelAI for generation and a separate model for AI edits or review. **Sequence** and **Novel** let you turn on **Use references** and **AI review** independently. Check the estimate and [outgoing data](PRIVACY.md#english) before confirming. **Stop task** cannot cancel charges for requests already submitted.
+
+**Try blocks.** In a new draft, type `cat, lake` in the positive field, then choose **Blocks** in Studio. Click `cat` and press `Ctrl+↑`. Look for the `1.1×` badge, then choose **Locate text** to see `1.1::cat::`. Back in **Blocks**, click a tag and open **Suggestions**. Press `Ctrl+A` to select the old tag, type a search term in English or Chinese, select with the arrow keys and press `Tab`. To add a tag instead, type at the end and press Enter.
+
+**Make more room.** Drag the divider in **Side by side** or choose **Wide** to stack the fields. Drag the bottom edge to resize. Double-click a handle to reset it. Press `Alt+Z` to expand one field without covering the gallery or assistant, and again to restore it. The view, layout, height, split and expanded field return on restart. Press `Ctrl+K` and choose **Reset prompt size and split ratio**.
 
 ### 2026-12-18 · 发送、填入与保存
 
@@ -205,7 +217,7 @@
 
 「核心锁定」默认关闭，普通编辑不受锁定限制；需要固定画风或角色特征时再开启，在核心区按字段锁定。关闭后核心仍参与生成。发送过滤独立使用顶栏「总过滤 → 设置」，与核心锁定无关。
 
-提示词支持文本/标签视图、整段复制、搜索与差异对照。原左侧词块/提示词预设入口已移除，旧数据保留；AI 连接快捷预设不变。
+提示词支持文本/分块视图、整段复制、搜索与差异对照。原左侧词块/提示词预设入口已移除，旧数据保留；AI 连接快捷预设不变。
 
 ## 使用精确参考
 

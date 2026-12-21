@@ -31,6 +31,7 @@
     "prompt-autocomplete.css",
     "artist-roll.css",
     "ui-seamless.css",
+    "prompt-layout.css",
     "locale.css"
   ],
   "scripts": [
@@ -225,6 +226,10 @@
     [
       "PROMPT_AUTOCOMPLETE_JS",
       "prompt-autocomplete.js"
+    ],
+    [
+      "PROMPT_LAYOUT_JS",
+      "prompt-layout.js"
     ],
     [
       "ARTIST_ROLL_JS",

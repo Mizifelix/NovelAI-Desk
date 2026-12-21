@@ -3468,7 +3468,13 @@ window.addEventListener('pywebviewready',async()=>{
   bindPromptInspector();
   bindPromptCompare();
   bindReversePrompt();
+  // The loopback server has a different origin on each real launch.
+  if(initial.prompt_preferences){
+    localStorage.setItem('nai_prompt_layout_v1',JSON.stringify(initial.prompt_preferences.layout));
+    localStorage.setItem('nai_prompt_view_mode_v1',initial.prompt_preferences.view);
+  }
   bindPromptTags();
+  restorePromptTagMode();
   arrangeConciseTools();
   void safeInit('工作区标签',bindV2Workspace);
   void safeInit('连续出图',bindContinuousGeneration);

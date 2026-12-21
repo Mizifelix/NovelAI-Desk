@@ -38,6 +38,19 @@ function scanPromptTags(source) {
   });
   return {source,safe:true,reason:'',segments,tags};
 }
+// Display only a complete outer shell. Adjacent groups and compound syntax
+// remain a single literal; selecting a suggestion must never strip part of it.
+function parsePromptTagWeight(text) {
+  const numeric=text.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+))::([\s\S]+)::$/);
+  if(numeric&&!numeric[2].includes('::'))
+    return {body:numeric[2],weight:Number(numeric[1]),prefix:numeric[1]+'::',suffix:'::'};
+  const brace=text.match(/^(\{+)([^{}]+)(\}+)$/)||text.match(/^(\[+)([^\[\]]+)(\]+)$/);
+  if(brace&&brace[1].length===brace[3].length){
+    const power=brace[1].length*(text[0]==='{'?1:-1);
+    return {body:brace[2],weight:Number((1.05**power).toFixed(2)),prefix:brace[1],suffix:brace[3]};
+  }
+  return {body:text,weight:1,prefix:'',suffix:''};
+}
 function changePromptTags(source,operation) {
   const parsed=scanPromptTags(source);
   if(!parsed.safe)throw new Error(parsed.reason+'；原文未改动');
@@ -54,13 +67,31 @@ function changePromptTags(source,operation) {
   }
   if(operation.type==='remove'){
     const selected=new Set(operation.indices);
-    return parsed.segments.filter((_,index)=>!selected.has(index)).map(segment=>segment.raw).join(',');
+    const kept=parsed.segments.filter((_,index)=>!selected.has(index)).map(segment=>segment.raw);
+    if(kept.length&&selected.has(0))kept[0]=source.match(/^\s*/)[0]+kept[0].trimStart();
+    return kept.join(',');
   }
-  if(operation.type==='move'){
-    if(operation.from===operation.to)return source;
-    const segments=parsed.segments.slice(),target=segments[operation.to],item=segments.splice(operation.from,1)[0];
-    segments.splice(segments.indexOf(target)+(operation.after?1:0),0,item);
-    return segments.map(segment=>segment.raw).join(',');
+  if(operation.type==='move'||operation.type==='weight'){
+    // Only replace the tag spans. Keep the original spaces, line breaks,
+    // empty segments and separators at their precise positions.
+    const tags=parsed.tags.slice();
+    if(operation.type==='move'){
+      if(operation.from===operation.to)return source;
+      const [item]=tags.splice(tags.findIndex(tag=>tag.index===operation.from),1);
+      tags.splice(tags.findIndex(tag=>tag.index===operation.to)+(operation.after?1:0),0,item);
+    }
+    const selected=new Set(operation.indices);
+    let start=0,next='';
+    parsed.tags.forEach((slot,i)=>{
+      let text=tags[i].text;
+      if(selected.has(slot.index)){
+        const {body,weight}=parsePromptTagWeight(text);
+        text=formatPromptTagWeight(body,weight+operation.delta);
+      }
+      next+=source.slice(start,slot.start)+text;
+      start=slot.end;
+    });
+    return next+source.slice(start);
   }
   throw new Error('未知标签操作');
 }
@@ -86,18 +117,27 @@ function commitPromptTagChange(view,binding,next) {
   view.area.value=next;
   view.area.dispatchEvent(new Event('input',{bubbles:true}));
   const entry=promptTagEntry(view.field);
-  const accepted=view.area.value===next&&promptEntryText(entry)===next;
+  const projected=promptEntryText(entry);
+  const accepted=view.area.value===next&&(projected===next||(entry.owner[entry.key]===next&&projected===next.trim()));
   if(view.area.value===next&&!accepted){
-    view.area.value=promptEntryText(entry);
+    view.area.value=projected;
     toast('标签修改未填入，原提示词已保留',true);
   }
   return accepted;
 }
 function promptTagOperation(view,operation,binding=view.binding) {
-  try {
-    const next=changePromptTags(binding.source,operation);
-    if(commitPromptTagChange(view,binding,next)){view.selected.clear();view.editor.hidden=true;view.feedback.textContent='';refreshPromptTags(view.field);}
-  }catch(error){view.feedback.textContent=error.message||String(error);}
+  if(promptTagMode!=='tags')return false;
+  let next;
+  try{next=changePromptTags(binding.source,operation);}
+  catch(error){view.feedback.textContent=error.message;return false;}
+  if(!commitPromptTagChange(view,binding,next))return false;
+  view.selected.clear();view.editor.hidden=true;view.feedback.textContent='';
+  closePromptInlineEdit(view);
+  // A second keystroke can arrive before the next frame. Rebind immediately
+  // after a chip command; ordinary textarea input still only marks dirty fields.
+  refreshPromptTags(view.field);
+  cancelAnimationFrame(promptTagFrame);renderDirtyPromptTags();
+  return true;
 }
 function promptTagSelected(view) {return view.parsed.tags.filter(tag=>view.selected.has(tag.index));}
 function promptTagQuery(view) {
@@ -116,6 +156,7 @@ function locatePromptTagText(view) {
 }
 function openPromptTagEdit(view,index=null) {
   if(!view.parsed.safe||!promptTagWritable(view))return;
+  closePromptInlineEdit(view);
   view.editBinding=view.binding;view.editIndex=index;view.inlineComposing=false;
   view.editText.value=index===null?'':view.chips.get(index).tag.text;
   view.editText.placeholder=index===null?'添加标签；可使用逗号分隔多个标签':'修改标签内容';
@@ -133,10 +174,24 @@ function updatePromptTagControls(view,entry) {
   view.copy.disabled=!selected.length;view.locate.disabled=!selected.length;
   view.all.disabled=!view.parsed.tags.some(tag=>promptTagVisible(tag,query));
   view.count.textContent=selected.length?selected.length+' / '+view.parsed.tags.length:String(view.parsed.tags.length);
+  view.quickAdd.disabled=!writable;
+  view.actionbar.hidden=!selected.length;
+  if(!writable)closePromptInlineEdit(view);
+  if(selected.length){
+    const single=selected.length===1;
+    const {actions}=view;
+    actions.suggest.hidden=actions.edit.hidden=actions.locate.hidden=actions.weight.hidden=!single;
+    actions.all.hidden=single;
+    actions.copy.textContent=single?'复制':'复制选中';
+    actions.remove.textContent=single?'删除':'删除选中';
+    actions.suggest.disabled=actions.edit.disabled=actions.remove.disabled=actions.decrease.disabled=actions.increase.disabled=!writable;
+    if(single)actions.weight.textContent=view.chips.get(selected[0].index).weight+'×';
+  }
   for(const [index,node] of view.chips){
     node.button.setAttribute('aria-pressed',String(view.selected.has(index)));
     node.row.classList.toggle('selected',view.selected.has(index));
-    node.row.draggable=writable;
+    node.remove.disabled=!writable;
+    node.row.draggable=writable&&view.inline?.node!==node;
     node.row.hidden=!promptTagVisible(node.tag,query);
   }
 }
@@ -152,6 +207,7 @@ function focusPromptTagField(field) {
 }
 function selectPromptTag(view,tag,event) {
   focusPromptTagField(view.field);
+  closePromptInlineEdit(view);
   if(event.shiftKey&&view.anchor!==null){
     const ids=view.parsed.tags.map(tag=>tag.index),a=ids.indexOf(view.anchor),b=ids.indexOf(tag.index);
     view.selected=new Set(ids.slice(Math.min(a,b),Math.max(a,b)+1));
@@ -160,6 +216,137 @@ function selectPromptTag(view,tag,event) {
     view.anchor=tag.index;
   }else{view.selected=new Set([tag.index]);view.anchor=tag.index;}
   updatePromptTagControls(view);
+}
+function adjustPromptTagWeights(view,delta){
+  const indices=[...view.selected],anchor=view.anchor,count=view.parsed.tags.length;
+  const fromBar=view.actionbar.contains(document.activeElement);
+  if(!promptTagOperation(view,{type:'weight',indices,delta}))return;
+  // Removing a shell from a comma-separated group can expose several tags.
+  if(view.parsed.tags.length!==count)return;
+  view.selected=new Set(indices);view.anchor=anchor;
+  updatePromptTagControls(view);
+  view.chips.get(indices.at(-1)).button.focus({preventScroll:fromBar});
+}
+function closePromptInlineEdit(view){
+  if(!view.inline)return;
+  const {input,node}=view.inline;
+  if(document.activeElement===input)closePromptTagSuggestions();
+  input.remove();node.row.classList.remove('editing');node.row.draggable=true;
+  view.inline=null;
+}
+function openPromptInlineEdit(view,index,suggest=false){
+  if(!promptTagWritable(view))return;
+  const node=view.chips.get(index),binding=view.binding;
+  selectPromptTag(view,node.tag,{});
+  view.editor.hidden=true;view.feedback.textContent='';
+  // A regular input silently drops embedded newlines in grouped tags.
+  const input=document.createElement(node.body.includes('\n')?'textarea':'input');
+  input.className='prompt-tags-inline-input';input.value=node.body;input.spellcheck=false;
+  input.setAttribute('aria-label','改词');
+  view.inline={node,input};node.row.draggable=false;node.row.classList.add('editing');
+  node.row.append(input);
+  bindPromptTagInput(input,body=>{
+    if(!body.trim()){view.feedback.textContent='标签不能为空';return;}
+    const text=node.prefix+body+node.suffix;
+    if(promptTagOperation(view,{type:'edit',index,text},binding))view.chips.get(index)?.button.focus();
+  },()=>{
+    closePromptInlineEdit(view);view.feedback.textContent='';node.button.focus();
+  });
+  input.focus();
+  if(suggest){
+    input.setSelectionRange(input.value.length,input.value.length);
+    openPromptTagSuggestions(input);
+  }else input.select();
+}
+function bindPromptTagInput(input,submit,cancel){
+  let composing=false;
+  input.addEventListener('compositionstart',()=>{composing=true;});
+  input.addEventListener('compositionend',()=>{composing=false;});
+  input.addEventListener('prompt-tag-pick',event=>{if(!composing)submit(event.detail);});
+  input.onkeydown=event=>{
+    if(composing||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
+    const quick=input.classList.contains('prompt-tag-quick-add');
+    const commit=event.key==='Enter'||(quick&&event.key===',');
+    const cancelKey=quick?event.key==='Backspace'&&!input.value:event.key==='Escape';
+    if(!commit&&!cancelKey)return;
+    event.preventDefault();event.stopPropagation();
+    closePromptTagSuggestions();
+    if(commit)submit(input.value);else cancel();
+  };
+}
+function makePromptQuickAdd(view){
+  const input=document.createElement('input');
+  input.className='prompt-tag-quick-add';input.spellcheck=false;
+  input.placeholder='＋ 输入 Tag（支持中文联想），回车成块';
+  input.setAttribute('aria-label',PROMPT_FIELDS[view.field]+'添加词块');
+  bindPromptTagInput(input,text=>{
+    if(!text.trim()||!promptTagOperation(view,{type:'add',text:text.trim()}))return;
+    input.value='';input.focus();input.scrollIntoView({block:'nearest'});
+  },()=>{
+    const last=[...view.chips.values()].findLast(node=>!node.row.hidden);
+    if(last){selectPromptTag(view,last.tag,{});last.button.focus();}
+  });
+  return input;
+}
+function makePromptTagActions(view){
+  const bar=document.createElement('div');bar.className='prompt-tag-actionbar';bar.hidden=true;
+  const actions=view.actions={};
+  function action(key,label,run){
+    const button=document.createElement('button');
+    button.type='button';button.textContent=label;button.dataset.action=key;button.onclick=run;
+    bar.append(button);actions[key]=button;
+  }
+  const selectedIndex=()=>promptTagSelected(view)[0].index;
+  action('decrease','−',()=>adjustPromptTagWeights(view,-.1));
+  actions.weight=document.createElement('span');bar.append(actions.weight);
+  action('increase','+',()=>adjustPromptTagWeights(view,.1));
+  actions.decrease.title='减权 0.1 · Ctrl+↓';actions.increase.title='加权 0.1 · Ctrl+↑';
+  action('suggest','联想换词',()=>openPromptInlineEdit(view,selectedIndex(),true));
+  action('edit','改词',()=>openPromptInlineEdit(view,selectedIndex()));
+  action('copy','复制',()=>view.copy.click());
+  action('all','全选',()=>view.all.click());
+  action('locate','定位文本',()=>view.locate.click());
+  action('remove','删除',()=>view.remove.click());
+  return bar;
+}
+function promptTagKeydown(view,event){
+  if(event.isComposing||event.keyCode===229||event.target.matches('input,textarea'))return;
+  const {key,ctrlKey,altKey,metaKey}=event;
+  const row=event.target.closest('.prompt-tag');
+  const tag=row?view.chips.get(Number(row.dataset.index)).tag:promptTagSelected(view)[0];
+  const writable=promptTagWritable(view);
+  if((key==='Delete'||key==='Backspace')&&!ctrlKey&&!metaKey&&!altKey){
+    if(tag&&writable&&!event.repeat){
+      if(!view.selected.has(tag.index))view.selected=new Set([tag.index]);
+      promptTagOperation(view,{type:'remove',indices:[...view.selected]});
+      view.quickAdd.focus({preventScroll:true});
+    }
+  }else if((ctrlKey||metaKey)&&key.toLowerCase()==='c'&&tag){
+    if(!view.selected.size)view.selected.add(tag.index);
+    copyPromptTagSelection(view);
+  }else if(ctrlKey&&['ArrowDown','ArrowUp'].includes(key)&&tag){
+    if(!view.selected.has(tag.index))selectPromptTag(view,tag,{});
+    if(writable)adjustPromptTagWeights(view,key==='ArrowUp' ? .1 : -.1);
+  }else if(altKey&&['ArrowLeft','ArrowRight'].includes(key)&&tag){
+    const position=view.parsed.tags.indexOf(tag),delta=key==='ArrowLeft'?-1:1,target=view.parsed.tags[position+delta];
+    if(target&&writable&&promptTagOperation(view,{type:'move',from:tag.index,to:target.index,after:delta>0})){
+      selectPromptTag(view,view.chips.get(target.index).tag,{});
+      view.chips.get(target.index).button.focus();
+    }
+  }else if(key==='F2'){
+    if(tag)openPromptInlineEdit(view,tag.index);
+  }else return;
+  event.preventDefault();event.stopPropagation();
+}
+function updatePromptTagTranslation(node){
+  const {tag,body,button,zh,row}=node;
+  const hit=/\p{Script=Han}/u.test(body)?null:promptTagTranslation(body);
+  zh.textContent=hit?.zh||'';
+  row.title=button.title=hit?.zh?[tag.text,hit.zh,hit.cat].filter(Boolean).join(' · '):tag.text;
+}
+function refreshPromptTagTranslations(){
+  for(const view of promptTagViews.values())
+    for(const node of view.chips.values())updatePromptTagTranslation(node);
 }
 function renderPromptTagChips(view) {
   view.chips.clear();view.list.replaceChildren();
@@ -170,49 +357,54 @@ function renderPromptTagChips(view) {
   }
   view.feedback.textContent='';
   for(const tag of view.parsed.tags){
-    const row=document.createElement('div');row.className='prompt-tag';
-    const button=document.createElement('button');button.type='button';button.className='prompt-tag-label';button.textContent=tag.text;button.title=tag.text;button.setAttribute('aria-pressed','false');
+    const row=document.createElement('div');row.className='prompt-tag';row.dataset.index=tag.index;
+    const button=document.createElement('button');button.type='button';button.className='prompt-tag-label';
+    const body=document.createElement('span');body.className='prompt-tag-body';
+    const zh=document.createElement('span');zh.className='prompt-tag-zh';
+    const remove=document.createElement('button');remove.type='button';remove.className='prompt-tag-delete';
+    remove.textContent='×';remove.title='删除此块';remove.setAttribute('aria-label','删除 '+tag.text);
+    remove.onclick=event=>{
+      event.stopPropagation();
+      promptTagOperation(view,{type:'remove',indices:[tag.index]});
+    };
+    const node={row,button,remove,tag,zh,...parsePromptTagWeight(tag.text)};
+    body.textContent=node.body;button.append(body,zh);
+    if(node.prefix){
+      const badge=document.createElement('span');badge.className='prompt-tag-weight';
+      badge.textContent=node.weight+'×';button.append(badge);
+      if(node.weight!==1)row.classList.add(node.weight>1?'weight-up':'weight-down');
+    }
+    updatePromptTagTranslation(node);
     button.onclick=event=>selectPromptTag(view,tag,event);
-    button.ondblclick=event=>{event.preventDefault();view.selected=new Set([tag.index]);openPromptTagEdit(view,tag.index);};
-    button.addEventListener('keydown',event=>{
-      if(event.isComposing)return;
-      if(event.key==='Delete'&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
-        event.preventDefault();event.stopPropagation();
-        if(!view.selected.has(tag.index))view.selected=new Set([tag.index]);
-        if(promptTagWritable(view))promptTagOperation(view,{type:'remove',indices:[...view.selected]});
-      }else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='c'){
-        event.preventDefault();event.stopPropagation();
-        if(!view.selected.size)view.selected.add(tag.index);copyPromptTagSelection(view);
-      }else if(event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){
-        event.preventDefault();event.stopPropagation();
-        const position=view.parsed.tags.findIndex(item=>item.index===tag.index),delta=event.key==='ArrowLeft'?-1:1,target=view.parsed.tags[position+delta];
-        if(target&&promptTagWritable(view))promptTagOperation(view,{type:'move',from:tag.index,to:target.index,after:delta>0});
-      }else if(event.key==='F2'){event.preventDefault();event.stopPropagation();openPromptTagEdit(view,tag.index);}
-    });
+    button.ondblclick=event=>{event.preventDefault();openPromptInlineEdit(view,tag.index);};
+    const after=event=>{const rect=row.getBoundingClientRect();return event.clientX>rect.left+rect.width/2;};
+    const clearDrop=()=>row.classList.remove('drop-before','drop-after');
     row.addEventListener('dragstart',event=>{
-      if(!promptTagWritable(view)||!view.parsed.safe){event.preventDefault();return;}
+      if(!row.draggable||!promptTagWritable(view)||!view.parsed.safe){event.preventDefault();return;}
       promptTagDrag={field:view.field,index:tag.index,binding:view.binding};
       event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-novelai-prompt-tag',String(tag.index));
       row.classList.add('dragging');event.stopPropagation();
     });
     row.addEventListener('dragover',event=>{
       if(promptTagDrag?.field!==view.field)return;
-      event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';row.classList.add('drop-target');
+      event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';
+      const right=after(event);
+      row.classList.toggle('drop-before',!right);row.classList.toggle('drop-after',right);
     });
-    row.addEventListener('dragleave',()=>row.classList.remove('drop-target'));
+    row.addEventListener('dragleave',event=>{if(!row.contains(event.relatedTarget))clearDrop();});
     row.addEventListener('drop',event=>{
       if(promptTagDrag?.field!==view.field)return;
-      event.preventDefault();event.stopPropagation();row.classList.remove('drop-target');
+      event.preventDefault();event.stopPropagation();clearDrop();
       const drag=promptTagDrag;promptTagDrag=null;
-      const rect=row.getBoundingClientRect();
-      promptTagOperation(view,{type:'move',from:drag.index,to:tag.index,after:event.clientX>rect.left+rect.width/2},drag.binding);
+      promptTagOperation(view,{type:'move',from:drag.index,to:tag.index,after:after(event)},drag.binding);
     });
-    row.addEventListener('dragend',()=>{promptTagDrag=null;row.classList.remove('dragging');view.list.querySelectorAll('.drop-target').forEach(node=>node.classList.remove('drop-target'));});
-    row.append(button);view.list.append(row);view.chips.set(tag.index,{row,button,tag});
+    row.addEventListener('dragend',()=>{
+      promptTagDrag=null;row.classList.remove('dragging');
+      view.list.querySelectorAll('.drop-before,.drop-after').forEach(node=>node.classList.remove('drop-before','drop-after'));
+    });
+    row.append(button,remove);view.list.append(row);view.chips.set(tag.index,node);
   }
-  if(!view.parsed.tags.length){
-    const empty=document.createElement('span');empty.className='prompt-tags-empty';empty.textContent='暂无标签';view.list.append(empty);
-  }
+  view.list.append(view.quickAdd);
 }
 function makePromptTagView(field) {
   const area=$(field),wrapper=document.createElement('div');wrapper.className='prompt-tags-view';wrapper.hidden=true;
@@ -233,7 +425,10 @@ function makePromptTagView(field) {
   const cancel=document.createElement('button');cancel.type='button';cancel.textContent='取消';
   editor.append(editText,apply,cancel);view.editor=editor;view.editText=editText;
   const feedback=document.createElement('div');feedback.className='prompt-tags-feedback';feedback.setAttribute('role','status');view.feedback=feedback;
-  wrapper.append(list,toolbar,editor,feedback);area.after(wrapper);
+  view.quickAdd=makePromptQuickAdd(view);
+  view.actionbar=makePromptTagActions(view);
+  wrapper.append(list,view.actionbar,toolbar,editor,feedback);area.after(wrapper);
+  wrapper.addEventListener('keydown',event=>promptTagKeydown(view,event));
   view.add.onclick=()=>openPromptTagEdit(view);
   view.edit.onclick=()=>openPromptTagEdit(view,promptTagSelected(view)[0].index);
   view.remove.onclick=()=>promptTagOperation(view,{type:'remove',indices:[...view.selected]});
@@ -243,7 +438,7 @@ function makePromptTagView(field) {
   editText.addEventListener('compositionstart',()=>{view.inlineComposing=true;});
   editText.addEventListener('compositionend',()=>{view.inlineComposing=false;});
   editText.addEventListener('keydown',event=>{
-    if(event.isComposing||view.inlineComposing)return;
+    if(event.isComposing||event.keyCode===229||view.inlineComposing)return;
     if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();event.stopPropagation();applyPromptTagEdit(view);}
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();editor.hidden=true;feedback.textContent='';}
   });
@@ -280,10 +475,13 @@ function renderDirtyPromptTags() {
   }
   for(const {view,entry,binding} of updates){
     view.wrapper.hidden=!entry;view.area.classList.toggle('prompt-tags-source-hidden',!!entry);
-    if(!entry){view.editor.hidden=true;view.binding=null;continue;}
     const previous=view.binding;
-    if(!previous||previous.owner!==binding.owner||previous.entryId!==binding.entryId||previous.workspace!==binding.workspace||previous.source!==binding.source){
+    if(!entry||!previous||previous.owner!==binding.owner||previous.entryId!==binding.entryId||previous.workspace!==binding.workspace||previous.source!==binding.source){
+      closePromptInlineEdit(view);
+      if(document.activeElement===view.quickAdd)closePromptTagSuggestions();
+      view.quickAdd.value='';
       view.selected.clear();view.anchor=null;view.editor.hidden=true;view.binding=binding;
+      if(!entry)continue;
       if(view.parsed?.source!==binding.source){view.parsed=scanPromptTags(binding.source);renderPromptTagChips(view);}
       else if(view.parsed.safe)view.feedback.textContent='';
     }
@@ -293,15 +491,38 @@ function renderDirtyPromptTags() {
   select.value=promptTagActiveField;select.disabled=!choices.length;
   $('promptTagSearch').disabled=!choices.length;
 }
-function setPromptTagMode(mode) {
+let promptPreferenceWrite=Promise.resolve();
+function savePromptPreferences(){
+  if(!api?.save_prompt_preferences)return;
+  const view=promptTagMode,layout=structuredClone(getPromptLayout());
+  // The bridge handles calls on separate threads; preserve the order of clicks.
+  promptPreferenceWrite=promptPreferenceWrite.then(()=>api.save_prompt_preferences(view,layout))
+    .catch(error=>toast('提示词布局保存失败：'+error.message,true));
+}
+function restorePromptTagMode(){
+  setPromptTagMode(localStorage.getItem('nai_prompt_view_mode_v1')==='tags'?'tags':'text',false);
+}
+function setPromptTagMode(mode,save=true) {
   promptTagMode=mode;
-  $('promptTextMode').setAttribute('aria-pressed',String(mode==='text'));
-  $('promptTagsMode').setAttribute('aria-pressed',String(mode==='tags'));
-  $('promptTextMode').classList.toggle('active',mode==='text');$('promptTagsMode').classList.toggle('active',mode==='tags');
-  if(mode==='tags'){refreshPromptTags();return;}
+  for(const [id,value] of [['promptTextMode','text'],['promptTagsMode','tags'],
+                           ['promptQuickTextMode','text'],['promptQuickBlocksMode','tags']]){
+    $(id).setAttribute('aria-pressed',String(mode===value));
+    $(id).classList.toggle('active',mode===value);
+  }
+  if(save){
+    localStorage.setItem('nai_prompt_view_mode_v1',mode);
+    savePromptPreferences();
+  }
+  closePromptTagSuggestions();
+  if(mode==='tags'){
+    refreshPromptTags();
+    loadPromptTagTranslations();
+    return;
+  }
   if(promptTagFrame){cancelAnimationFrame(promptTagFrame);promptTagFrame=0;}
   $('promptTagField').disabled=true;$('promptTagSearch').disabled=true;
   for(const view of promptTagViews.values()){
+    closePromptInlineEdit(view);
     view.wrapper.hidden=true;view.area.classList.remove('prompt-tags-source-hidden');
   }
 }
@@ -317,5 +538,6 @@ function bindPromptTags() {
   search.addEventListener('input',()=>{const view=promptTagViews.get(promptTagActiveField);view.selected.clear();updatePromptTagControls(view);});
   tools.append(modes,field,search);document.querySelector('.editor-quickbar').append(tools);
   for(const field of Object.keys(PROMPT_FIELDS))promptTagViews.set(field,makePromptTagView(field));
-  promptTagsReady=true;setPromptTagMode('text');
+  bindPromptLayout();
+  promptTagsReady=true;setPromptTagMode('text',false);
 }
