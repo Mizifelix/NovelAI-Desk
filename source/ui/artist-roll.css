@@ -1,13 +1,33 @@
-#artistPanel{--roll-edge:#858176}
-#artistPanel #artistRollToggle{
-  border:1px solid var(--gold)!important;color:var(--gold);padding:4px 8px;font-size:12px;font-weight:600
+#artistPanel{
+  --roll-edge:#858176;--roll-slot-4:light-dark(#7048a4,#c1a4f8);--roll-fusion-tint:light-dark(#eee6fb,#3a3049)
 }
+#artistRollToggle,#artistAntiCollabBtn{padding:4px 7px;font-size:12px;font-weight:600}
+#artistPanel #artistRollToggle{border:1px solid var(--gold)!important;color:var(--gold)}
 #artistRollToggle[aria-expanded=true],#artistList .artist-roll-marks button[aria-pressed=true]{
   background:var(--accent-soft);color:var(--gold);border-color:var(--gold)
 }
+#artistPanel #artistAntiCollabBtn{
+  border-color:var(--roll-slot-4)!important;color:var(--roll-slot-4)!important
+}
+#artistPanel #artistAntiCollabBtn[aria-pressed=true]{
+  background:var(--roll-fusion-tint)!important;box-shadow:inset 0 -2px var(--roll-slot-4)
+}
 /* 开合只分配标题下方的空间，标题与全部同排按钮始终在原位。 */
 #artistPanel.artist-panel{padding:8px;gap:6px}
-#artistPanel>.panel-heading{flex:none}
+#artistPanel>.panel-heading{flex:none;gap:5px}
+#artistPanel>.panel-heading .inline-actions{gap:4px}
+@container (max-width:530px){
+  #artistPanel>.panel-heading .inline-actions button{min-height:26px;font-size:11.5px;padding:2px 5px;justify-content:center}
+}
+@container (max-width:460px){
+  #artistPanel>.panel-heading .inline-actions{display:grid;flex:1 1 min-content;grid-template-columns:repeat(3,auto)}
+}
+@container (max-width:310px){
+  #artistPanel>.panel-heading{padding-inline:0}
+  #artistPanel>.panel-heading h2{text-align:center}
+  #artistPanel>.panel-heading .counter{display:block}
+  #artistPanel>.panel-heading .inline-actions button{font-size:11px;padding-inline:2px}
+}
 /* 旧主题选择器依赖 body.theme-light；本工作台切换样式表而不是切换类。 */
 #artistPanel #artistAiImageToggle.is-on{background:var(--success-bg)!important;color:var(--green)!important;border-color:var(--green)!important}
 #artistPanel #artistQuicktag{background:var(--primary-bg)!important;color:var(--primary-fg)!important;border-color:var(--gold-line)!important}
@@ -18,6 +38,10 @@
   #artistPanel #artistSections{max-height:var(--roll-sections)}
 }
 #artistRollPanel{
+  /* 跟随工作台的 color-scheme，而不是操作系统的主题偏好。 */
+  --roll-slot-1:light-dark(#8a5814,#efc278);--roll-slot-2:light-dark(#12617f,#75c7e9);
+  --roll-slot-3:light-dark(#126447,#6ad6ad);
+  --roll-slot-5:light-dark(#a24439,#ff9b89);
   container:roll/inline-size;flex:2.4 1 0;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;
   padding:6px;border:1px solid var(--gold-line);font-variant-numeric:tabular-nums;
   border-radius:10px;background:var(--panel-2);color:var(--text);font-size:11.5px;line-height:1.5;
@@ -37,13 +61,19 @@
   color:var(--muted);background:var(--panel-2);opacity:1;cursor:not-allowed
 }
 #artistRollPanel label{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
-#artistRollPanel label:has(#artistRollAutoSync){cursor:pointer}
-#artistRollPanel #artistRollAutoSync{
+#artistRollPanel label:has(input[type=checkbox]){cursor:pointer}
+#artistRollPanel input[type=checkbox]{
   appearance:none;width:16px;height:16px;display:grid;place-items:center;margin:0;padding:0;border-radius:4px;cursor:pointer
 }
-#artistRollAutoSync:checked::before{
+#artistRollPanel input[type=checkbox]:checked::before{
   content:"";width:8px;height:4px;border:solid var(--gold);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)
 }
+#artistRollPanel .roll-fusion-toggle{
+  margin-top:5px;gap:5px;padding:3px 7px;border:1px solid var(--roll-edge);border-radius:7px;background:var(--field)
+}
+.roll-fusion-toggle span{font-weight:600;color:var(--roll-slot-4)}
+#artistRollPanel .roll-fusion-toggle:has(:checked){border-color:var(--roll-slot-4);background:var(--roll-fusion-tint)}
+#artistRollPanel #artistRollAntiCollab:checked,#artistRollPanel #artistRollAntiCollab:checked::before{border-color:var(--roll-slot-4)}
 .artist-roll-row,.artist-roll-marks,.roll-own-actions,.roll-tag-edit,#artistRollRange{
   display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0
 }
@@ -69,6 +99,12 @@
 #artistRollPanel #artistRollSaveCategory{max-width:min(100%,148px)}
 #artistRollEmpty{padding:5px 0;text-align:center;color:var(--gold)}
 #artistRollPanel.is-dragover{outline:2px dashed var(--gold);outline-offset:-4px;background:var(--accent-soft)}
+#artistRollPanel .roll-drop-notice{display:none}
+#artistRollPanel.is-dragover .roll-drop-notice{
+  display:block;position:sticky;top:0;z-index:6;pointer-events:none;width:max-content;max-width:100%;
+  height:26px;line-height:24px;margin:0 auto -26px;padding:0 12px;border-radius:14px;font-weight:650;
+  background:var(--accent-soft);color:var(--gold);border:1px solid currentColor;box-shadow:var(--shadow-2)
+}
 #artistRollOwnBar{margin-bottom:5px;padding:4px;border:1px dashed var(--gold-line);border-radius:8px;background:var(--panel)}
 #artistRollOwnBar strong{color:var(--gold);margin-right:auto;white-space:nowrap}
 #artistRollOwnBar .roll-own-actions{gap:3px}
@@ -95,33 +131,82 @@
 #artistRollGalleryGrid [aria-pressed=true]::after{
   content:"✓";position:absolute;right:4px;top:4px;width:18px;line-height:18px;border-radius:50%;background:var(--gold);color:var(--panel)
 }
+/* 总览和各卡使用同一组百分比；分隔线画在段内，不额外扣除宽度。 */
+#artistRollBalance{
+  display:flex;position:sticky;top:0;z-index:2;height:12px;margin:8px 0;
+  border-radius:6px;overflow:hidden;background:var(--panel-2);box-shadow:0 0 0 4px var(--panel-2)
+}
+#artistRollBalance .roll-part{
+  background:linear-gradient(#ffffff1a,transparent) var(--slot-color);cursor:pointer;
+  flex:0 1 auto;transition:width .14s ease-out
+}
+#artistRollBalance .roll-part+.roll-part{box-shadow:inset 1px 0 var(--panel-2)}
+#artistRollBalance .roll-part:is(.is-linked,:focus-visible){
+  outline:2px solid var(--field);outline-offset:-3px;border-radius:6px
+}
 /* 调音台固定单列，金线指示插入位置，不挪动正在拖拽的卡片。 */
 #artistRollSources{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-top:6px}
 #artistRollSources>[data-slot]{
   position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;align-items:center;
-  padding:5px 6px;border:1px solid var(--line);border-radius:9px;background:var(--panel)
+  scroll-margin-top:28px;padding:5px 6px;border:1px solid var(--roll-edge);border-radius:9px;background:var(--panel);
+  transition:box-shadow .15s ease-out
 }
-#artistRollSources>[data-slot]:is(:hover,:focus-within,:has([data-slot-action=lock][aria-pressed=true])){border-color:var(--gold-line)}
-#artistRollSources>.is-muted{opacity:.92;--roll-edge:var(--muted);background:var(--panel-2)}
+#artistRollSources>[data-slot]:has([data-slot-action=lock][aria-pressed=true]){border-color:var(--gold)}
+#artistRollSources>.is-muted{--roll-edge:var(--muted);background:var(--panel-2)}
 #artistRollSources>.is-muted .roll-source span{color:var(--muted)}
 #artistRollSources>.is-muted img{filter:grayscale(.7)}
-#artistRollSources>:is(.drop-before,.drop-after)::after{
-  content:"";position:absolute;inset-inline:0;height:3px;border-radius:3px;background:var(--gold);pointer-events:none
+#artistRollSources>[data-slot]:is(.is-linked,.is-scrubbing,.is-dragging){
+  border-color:var(--slot-color);box-shadow:0 0 0 2px color-mix(in srgb,var(--slot-color) 28%,transparent)
 }
-#artistRollSources>.drop-before::after{top:-5px}
-#artistRollSources>.drop-after::after{bottom:-5px}
-.roll-source,.roll-meter,.roll-drawer{grid-column:1/-1}
+#artistRollSources>[data-slot].is-scrubbing{
+  transition:none;box-shadow:0 0 0 1px var(--slot-color),0 0 10px color-mix(in srgb,var(--slot-color) 42%,transparent)
+}
+#artistRollSources>.is-dragging{border-style:dashed;opacity:.94}
+.is-dragging .roll-source::after{
+  content:"拖动中";white-space:nowrap;border-radius:5px;padding:1px 4px;
+  background:var(--slot-color);color:var(--field);font-weight:650
+}
+html:lang(ja) .is-dragging .roll-source::after{content:"移動中"}
+html:lang(en) .is-dragging .roll-source::after{content:"Dragging"}
+@container roll (max-width:290px){
+  .is-dragging .roll-source::after{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none}
+}
+#artistRollSources>:is(.drop-before,.drop-after)::before{
+  content:attr(data-drop-hint);position:absolute;z-index:4;left:50%;transform:translateX(-50%);
+  white-space:nowrap;border-radius:10px;padding:2px 9px;font-weight:650;pointer-events:none;
+  background:var(--gold);color:var(--field);box-shadow:0 1px 6px #0003
+}
+#artistRollSources>:is(.drop-before,.drop-after)::after{
+  content:"";position:absolute;z-index:3;inset-inline:0;height:4px;border-radius:4px;background:var(--gold);
+  pointer-events:none;box-shadow:0 0 8px var(--roll-slot-1)
+}
+#artistRollSources>.drop-before::before{top:-13px}
+#artistRollSources>.drop-after::before{bottom:-13px}
+#artistRollSources>.drop-before::after{top:-6px}
+#artistRollSources>.drop-after::after{bottom:-6px}
+.roll-source,.roll-meter,.roll-drawer,.roll-deltas{grid-column:1/-1}
+.roll-source{user-select:none}
+.roll-index,.roll-delta{
+  display:inline-block;font:650 11px/17px 'Segoe UI','Microsoft YaHei',sans-serif;white-space:nowrap;
+  padding:0 5px;border:1px solid currentColor;border-radius:6px;background:var(--field);color:var(--slot-color)
+}
+.roll-index.is-lead{background:var(--accent-soft);box-shadow:0 0 0 2px var(--gold-soft)}
+.roll-deltas{display:flex;gap:4px;flex-wrap:wrap}
+.roll-deltas:empty{display:none}
+.roll-delta{color:var(--muted)}
+.roll-delta.is-up{color:var(--roll-slot-3)}
+.roll-delta.is-down{color:var(--roll-slot-2)}
 .roll-source span{font-size:12px;font-weight:600}
 .roll-source :is(b,.roll-share){
   font-size:11px;font-weight:500;white-space:nowrap;padding:0 5px;
   border:1px solid var(--roll-edge);border-radius:99px;background:var(--field);color:var(--muted)
 }
-.roll-source .roll-share{font-weight:650;color:var(--gold);border-color:var(--gold);background:var(--accent-soft)}
+.roll-source .roll-share{font-weight:650;color:var(--slot-color);border-color:currentColor}
 .roll-meter{height:4px;border-radius:3px;background:var(--line)}
-.roll-meter i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#cb9749,#eac183)}
+.roll-meter i{display:block;height:100%;border-radius:inherit;background:var(--slot-color);transition:width .14s ease-out}
 #artistRollSources .roll-source img{width:26px;height:26px}
-#artistRollSources .roll-handle{cursor:grab}
-#artistRollSources .roll-handle:active{cursor:grabbing}
+#artistRollSources :is(.roll-source,.roll-handle){cursor:grab}
+#artistRollSources :is(.roll-source,.roll-handle):active{cursor:grabbing}
 #artistRollSources :is(.roll-handle,.roll-controls button,.roll-actions button){
   width:24px;height:24px;padding:0;font-size:13px;line-height:1
 }
@@ -138,22 +223,66 @@
 #artistRollSources .roll-weight:has(input){padding:0}
 #artistRollSources .roll-weight input{width:58px;padding:0;text-align:center;height:22px}
 #artistRollSources .roll-weight input::-webkit-inner-spin-button{appearance:none}
+.roll-track{flex:1 1 0;min-width:0;position:relative}
 #artistRollSources .roll-slider{
-  flex:1 1 0;appearance:none;margin:0;height:24px;padding:0 6px;cursor:pointer
+  display:block;width:100%;appearance:none;margin:0;height:24px;padding:0 6px;cursor:pointer
 }
-#artistRollSources .roll-slider::-webkit-slider-runnable-track{height:4px;background:var(--roll-edge);border-radius:4px}
+#artistRollSources .roll-slider::-webkit-slider-runnable-track{
+  height:4px;border-radius:4px;background:linear-gradient(to right,var(--slot-color) var(--fill),var(--line) var(--fill))
+}
 #artistRollSources .roll-slider::-webkit-slider-thumb{
-  appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--gold);
-  border:2px solid var(--field);box-shadow:0 0 0 1px var(--gold)
+  appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--slot-color);
+  border:2px solid var(--field);box-shadow:0 0 0 1px var(--slot-color)
+}
+.roll-scrub-tip{
+  position:absolute;bottom:calc(100% - 3px);left:min(var(--fill) - 66px,100% - 132px);width:132px;
+  text-align:center;font-weight:650;font-size:11px;line-height:16px;white-space:nowrap;pointer-events:none;
+  color:var(--field);background:var(--slot-color);border:1px solid var(--slot-color);border-radius:9px;
+  box-shadow:0 2px 6px #0003
 }
 .roll-drawer{border-top:1px solid var(--line);padding-top:5px}
 .roll-tags{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:5px}
 #artistRollSources .roll-tags button{height:auto;min-height:24px;white-space:normal;overflow-wrap:anywhere;border-radius:9px}
 #artistRollSources .roll-tags button[aria-pressed=false]{color:var(--muted);text-decoration:line-through}
 #artistRollSources .roll-tag-input{flex:1 1 100px}
+#artistRollDiff{
+  display:flex;align-items:center;gap:6px;margin-top:6px;padding:4px 5px 4px 8px;
+  color:var(--text);background:var(--accent-soft);border:1px solid var(--gold);border-radius:7px
+}
+#artistRollDiff span{flex:1;min-width:0;overflow-wrap:anywhere;max-height:4.5em;overflow:auto;scrollbar-width:thin}
+#artistRollDiff #artistRollResetAll{flex:none;color:var(--gold);border-color:currentColor;height:24px}
+/* 长列表中保留本次调整；拖动排序和矮窗口让出底部落点。 */
+@media(min-height:740px){
+  #artistRollPanel:has(#artistRollResult>#artistRollDiff:not([hidden])){scroll-padding-bottom:68px}
+  #artistRollResult:not(:has(.is-dragging))>#artistRollDiff{
+    position:sticky;bottom:0;z-index:1;box-shadow:0 0 0 3px var(--panel-2)
+  }
+}
 #artistRollText{
-  max-height:6em;overflow:auto;margin:7px 0;padding:6px 8px;white-space:pre-wrap;overflow-wrap:anywhere;
-  font:12px/1.5 Consolas,monospace;color:var(--text);user-select:text;border-radius:6px;background:var(--field)
+  max-height:6em;overflow:auto;margin:7px 0;padding:6px 8px;white-space:break-spaces;overflow-wrap:anywhere;
+  font:12px/1.7 Consolas,monospace;color:var(--text);user-select:text;border-radius:6px;background:var(--field)
+}
+.roll-seg{
+  border-left:3px solid var(--slot-color);border-radius:3px;padding:1px 3px;
+  background:color-mix(in srgb,var(--slot-color) 9%,var(--field))
+}
+.roll-seg:is(.is-linked,:focus-visible){
+  outline:1px solid var(--slot-color);background:color-mix(in srgb,var(--slot-color) 20%,var(--field))
+}
+.roll-seg.is-fusion{
+  --slot-color:var(--roll-slot-4);background:var(--roll-fusion-tint);border-radius:5px;font-weight:600
+}
+.roll-seg.is-updated{
+  background:light-dark(#fce0a0,#56432a);box-shadow:0 0 0 1px var(--gold)
+}
+.roll-seg.is-updated.is-linked{outline-offset:1px}
+#artistRollPanel .is-changed{animation:roll-land .95s ease-out}
+@keyframes roll-land{
+  15%{background:var(--accent-soft);box-shadow:0 0 0 2px var(--gold),0 0 10px var(--gold-line)}
+}
+@media(prefers-reduced-motion:reduce){
+  #artistRollPanel .is-changed{animation:none;outline:2px solid var(--gold)}
+  #artistRollSources>[data-slot],#artistRollBalance .roll-part,.roll-meter i{transition:none}
 }
 /* 缩略图、收藏名称与必出/排除在窄屏中也能同时看到。 */
 #artistRollPanel:not([hidden])~#artistList{grid-template-columns:repeat(auto-fill,minmax(min(100%,194px),1fr))}
@@ -164,7 +293,8 @@
 #artistList .artist-card:has(.artist-roll-marks) .artist-body{grid-area:label;padding:5px 7px 0}
 #artistList .artist-card:has(.artist-roll-marks) :is(.artist-body code,.artist-section-label){display:none}
 #artistList .artist-card:has(.artist-roll-marks) .artist-actions{grid-area:actions;padding:3px 5px}
-.artist-roll-marks{grid-area:marks;padding:3px 6px}
+.artist-roll-marks{grid-area:marks;padding:3px 5px;gap:3px}
 #artistList .artist-roll-marks button{flex:auto;font-size:11px;line-height:24px;text-align:center;border:1px solid var(--roll-edge);border-radius:6px;background:var(--field)}
+#artistList .artist-roll-marks [data-mark=append_slot]:enabled{color:var(--gold);border-color:currentColor;font-weight:600}
 #artistList .artist-roll-marks button:hover{border-color:var(--gold)}
 #artistList .artist-roll-marks [data-mark=exclude][aria-pressed=true]{background:var(--error-bg);color:var(--danger);border-color:var(--danger)}

@@ -21,7 +21,7 @@ class PromptLexiconTests(OfflinePromptTests):
         self.assertEqual(rows, list(BUILTIN_TAGS))
         self.assertGreaterEqual(len(rows), 600)
         self.assertTrue({'画质', '镜头', '构图', '光影', '表情', '眼神', '动作', '发型', '发色',
-                         '瞳色', '外貌', '服饰', '鞋袜', '背景', '场景', '风格', '负面'}
+                         '瞳色', '外貌', '服饰', '鞋袜', '背景', '场景', '画风', '风格', '负面'}
                         <= {row['cat'] for row in rows})
         for row in rows:
             self.assertEqual(set(row), {'tag', 'zh', 'cat'})
@@ -34,7 +34,8 @@ class PromptLexiconTests(OfflinePromptTests):
 
         by_key = {key(row['tag']): row for row in rows}
         self.assertEqual(len(by_key), len(rows))
-        for zh, tag in (('白丝', 'white thighhighs'), ('俯视', 'from above'), ('逆光', 'backlighting')):
+        for zh, tag in (('白丝', 'white thighhighs'), ('俯视', 'from above'), ('逆光', 'backlighting'),
+                        ('负权融合', 'artist collaboration')):
             self.assertEqual(next(row['tag'] for row in rows if zh in row['zh']), tag)
             self.assertIn(zh, by_key[key(tag.upper().replace(' ', '_'))]['zh'])
 

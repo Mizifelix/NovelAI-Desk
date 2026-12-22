@@ -59,6 +59,19 @@
 #galleryPromotion[hidden]{display:none}
 .workspace26.workspace-v2 .gallery-section>:is(.batch-bar,.seamless-delete-bar){flex-shrink:0}
 .workspace26.workspace-v2 .gallery-section .gallery{flex:1;height:auto;min-height:70px;max-height:none;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--gallery-thumb-size,144px)),1fr));grid-auto-rows:calc(var(--gallery-thumb-size,144px) + 22px);gap:8px;padding-top:5px;overflow-y:auto}
+/* Only the cards need a fixed height; the footer fits its text even at maximum zoom. */
+#gallery:has(>#galleryMoreBar:not([hidden])){grid-auto-rows:auto}
+#gallery>.thumb-item{height:calc(var(--gallery-thumb-size,144px) + 22px)}
+#galleryMoreBar{
+  grid-column:1/-1;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px 8px;
+  min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--muted)
+}
+#galleryMoreBar[hidden],#galleryMoreBar button[hidden]{display:none}
+#galleryMoreStatus{min-width:0;text-align:center;overflow-wrap:anywhere;font-size:11px;line-height:1.45;font-variant-numeric:tabular-nums}
+#galleryMoreBar.error #galleryMoreStatus{color:var(--danger)}
+#galleryMoreBar button{white-space:nowrap;min-height:27px;padding:0 9px;border-radius:7px;font-size:11px}
+#galleryMoreBar #galleryLoadMoreBtn{background:var(--gold-soft);color:var(--gold);border-color:var(--gold-line)}
+#galleryMoreBar button:not(:disabled):hover{border-color:var(--gold)}
 .workspace26.workspace-v2 .gallery-divider{height:14px;min-height:14px;flex:0 0 14px;margin:0 8px;cursor:ns-resize;touch-action:none;position:relative;user-select:none}
 .workspace26.workspace-v2 .gallery-divider::after{content:'';position:absolute;left:calc(50% - 34px);right:calc(50% - 34px);top:5px;height:4px;background:#75674d;border-radius:99px;transition:background-color .12s,transform .12s}
 .workspace26.workspace-v2 .gallery-divider:hover::after,.workspace26.workspace-v2 .gallery-divider:focus-visible::after{background:var(--accent);transform:scaleX(1.12)}
@@ -204,6 +217,7 @@ body:not(.concise-mode-on) .artist-drop-ready #galleryToolsDrawer[hidden]:has(#g
 #galleryToolsDrawer[hidden]>:not(#galleryDropHint,#galleryRecentFilters){display:none!important}
 body.concise-mode-on :is(#galleryFastActions,#galleryToolsToggle,#galleryToolsDrawer){display:none!important}
 @container gallerypane (max-width:500px){
+  #galleryMoreStatus{flex-basis:100%}
   #galleryFastActions .gallery-size-control{flex-basis:19%}
   #galleryFastActions #galleryThumbSizeLabel{display:none}
 }
@@ -315,6 +329,7 @@ body.workspace26.workspace-v2.ui-polish #batchBar>button{
 }
 body.workspace26.workspace-v2.ui-polish #batchBar :is(#batchCount,#imageAIOrganizeBatchStatus){color:var(--muted)}
 #batchBar #batchCount{grid-column:span 5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gallerySection:has(>#gallery>#galleryMoreBar:not([hidden])) #batchCount{white-space:normal;overflow-wrap:anywhere;line-height:1.3}
 #batchBar .batch-move-hint{display:none}
 #batchBar :is(#selectAllImages,#clearImageSelection,#moveBatchBtn,#cancelImageSelection){grid-column:span 3}
 #batchBar #deleteBatchBtn{grid-column:span 7}

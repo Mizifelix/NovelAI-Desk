@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT License](LICENSE.md)　|　[Checks](https://githu
 
 Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
 
-**[Download for Windows · 2.0.130-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.130-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Download for Windows · 2.0.131-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.131-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## Interface language
 
@@ -14,7 +14,7 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 ## First session
 
-1. Extract [`NovelAI-Desk-2.0.130-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.130-public.1/NovelAI-Desk-2.0.130-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
+1. Extract [`NovelAI-Desk-2.0.131-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.131-public.1/NovelAI-Desk-2.0.131-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
 2. Choose **English** from the **简体中文** menu beside the account button. Open **? Tour → First steps** to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
 3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md#english)
 
@@ -111,7 +111,7 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract [`NovelAI-Desk-2.0.130-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.130-public.1).
+2. Download and extract [`NovelAI-Desk-2.0.131-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.131-public.1).
 3. Run `NovelAI Desk.exe` and configure your own service connections.
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
@@ -119,9 +119,15 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 </details>
 
 <details>
-<summary><strong>2.0.130-public.1 and recent changes</strong></summary>
+<summary><strong>2.0.131-public.1 and recent changes</strong></summary>
 
-## Current release: 2.0.130-public.1
+## Current release: 2.0.131-public.1
+
+- **Random mix 3.1.** Drag a slot header to see where it will land. Hover over a slot, the five-color bar or a span of the resulting prompt to highlight all three. The slider shows the weight, change and share as you drag. **↺ Reset mix** restores the original draw.
+- **Add to mix and strong blend.** With the mixer open, click **＋ Add to mix** on a favorite to keep your existing adjustments. **Suppress artist collaboration ×2** is off by default. Turn it on to end the mix with two copies of `-3::artist collaboration::`. To change the current positive prompt directly, click **No collab ×2** or search for **Strong blend** with `Ctrl+K`. You can undo this change.
+- **Continuous gallery browsing.** `150 / 320` means 150 of 320 matching images have loaded. Scroll down or click **Load all**. You can step from image 150 to 151 without leaving the enlarged preview. New images no longer reset the gallery to the first 150.
+
+### 2.0.130
 
 - **Random mix 3.0 in Studio.** Draw 1–5 groups, drag the handles to reorder slots, click a weight to enter an exact value or use ✎ to edit tags without changing the original favorites. Press `Ctrl+K` for **Tiered**, **Shuffle weights** or **Add slot**.
 - **Try variations.** Choose **Replace last mix only** to keep the rest of the positive prompt, or turn on **Sync draft** to update it as you adjust the mix. Undo consecutive adjustments in one step. Revisit the last 30 mixes in this session and save one with your own name, section and cover.

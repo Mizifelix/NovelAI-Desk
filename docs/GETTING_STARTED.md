@@ -2,15 +2,17 @@
 
 [首页](../README.md) · [完整功能指南](FEATURE_GUIDE.md) · [更新记录](../CHANGELOG.md)
 
-## 当前版本：2.0.130-public.1
+## 当前版本：2.0.131-public.1
 
 ### 先试一张图
 
-1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.130-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.131-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
 2. 在「？速览 → 从零开始」预览水彩橘猫的示例词，不必先调用模型。按 `Ctrl+K` 搜索命令，↑/↓ 选择，回车执行，`Esc` 返回原来的输入框。只想看说明时不要执行生成命令。
 3. [选参考图或改图](#使用精确参考)、[调整角色与画风](#设置角色位置和画风) 或 [规划分镜](#让-ai-决定分镜张数)。普通和简洁模式都能用。首次提交前核对[发送内容](PRIVACY.md)、点数及是否开启自动重画。
 
-**试用随机混搭 3.0。** 打开「画师串 → 随机混搭」，从收藏中选素材，或拖入两张带画风词的图片。将抽取组数设为 2，点「🎲 再抽一组」。点「主辅配比」，拖滑块看权重占比如何变化。点 👁 暂停一槽，再点恢复；用 ✎ 去掉不需要的词，不会改动原收藏。满意后点「填入画面正面」。想继续比较，选「仅替换上次混搭」再填入，或开启「同步画稿」边调边更新。
+**试用随机混搭 3.1。** 打开「画师串 → 随机混搭」，抽取两组，再点一张收藏卡上的「＋ 入槽」，已有调音会保留。拖动顶栏交换顺序，再拖滑块，观察占比条、词段高亮和变化摘要。点「↺ 还原这组」恢复初始组合。想让混搭末尾带两份 `-3::artist collaboration::`，再勾选「禁画师合作 ×2（强力融合）」。默认不勾选，重启后记住你的选择。满意后点「填入画面正面」。
+
+**继续浏览图库。** `150 / 320` 表示当前筛选共 320 张，已加载 150 张。向下滚动自动续载，也可以点「加载全部」。看大图时直接翻到下一张即可跨页。新图到来不会把已加载的多页缩回一页。
 
 **试试分块编辑。** 在空白画稿的正面框输入 `cat, lake`，点 Studio 中栏的「分块」。点 `cat` 再按 `Ctrl+↑`，看到 `1.1×` 徽标后点「定位文本」，就能在原文里找到 `1.1::cat::`。切回「分块」，选中词块，点「联想换词」，按 `Ctrl+A` 选中原词，再输入中文或英文，用方向键选词、`Tab` 确认；想加新词，在末尾输入后按回车即可。
 
@@ -23,7 +25,9 @@
 3. `Tab` でタグ候補を確定し、`Ctrl+↑/↓` で重みを調整します。V4.5 / V5 では 5×5 のマスで位置を指定できます。`Alt+E` を押し、画像から生成するか、部分修正でマスクを塗るか、6 種類のディレクターツールから選びます。プレビュー下の「編集・拡大」から 2× 拡大も選べます。
 4. 生成には NovelAI アカウント、AI による編集やレビューには別の接続設定が必要です。「連続生成」「小説挿絵」では「参照付き生成」と「AIレビュー」を個別に設定できます。見積もりと[送信内容](PRIVACY.md#日本語)を確認してください。「タスクを停止」でも送信済みの処理は課金される場合があります。
 
-**ランダムミックス 3.0 を試す。** 「作家タグ」→「ランダムミックス」で、お気に入りを使うか、画風タグを含む画像を 2 枚ドロップします。抽選数を 2 組にして「🎲 引き直す」を押します。「主従配分」を選び、スライダーを動かして重みの割合を確認します。👁 で枠を一時的に外し、もう一度押すと戻ります。✎ でタグを外しても元のお気に入りは変わりません。「全体の正に入力」で反映したら、次は「前回のミックスのみ置換」を試すか、「下書きに同期」をオンにして調整を続けます。
+**ランダムミックス 3.1 を試す。** 「作家タグ」→「ランダムミックス」を開き、2 組を抽選します。お気に入りの「＋ 枠に追加」で、ほかの枠の調整を保ったまま素材を追加できます。見出しをドラッグして順番を変え、スライダーを動かすと、比率バーとタグの強調表示、変更内容が連動します。「↺ 初期状態に戻す」で元の組み合わせに戻せます。末尾に `-3::artist collaboration::` を 2 つ付けたい場合は「作家同士の合作を抑制 ×2」をオンにします。初期設定ではオフで、次回起動時も選択が引き継がれます。最後に「全体の正に入力」を押します。
+
+**ギャラリーの続きを見る。** `150 / 320` は、絞り込み結果 320 枚のうち 150 枚を読み込んだ状態です。下にスクロールするか「すべて読み込む」を選びます。拡大表示でもそのまま次のページに進めます。新しい画像が届いても最初の 150 枚だけの表示には戻りません。
 
 **ブロックを試す。** 新しい下書きのポジティブ欄に `cat, lake` と入力し、Studio の「ブロック」を選びます。`cat` をクリックして `Ctrl+↑` を押すと、`1.1×` のバッジが付きます。「テキストへ」で `1.1::cat::` を確認できます。「ブロック」に戻り、タグを選んで「候補から変更」を押します。`Ctrl+A` で元の語を選択し、英語か中国語の検索語を入力します。矢印キーで選択し、`Tab` で確定します。追加する場合は末尾に入力して Enter を押します。
 
@@ -36,7 +40,9 @@
 3. Press `Tab` to accept a tag, `Ctrl+↑/↓` to adjust its weight, and use the 5×5 character grid with V4.5 or V5. Press `Alt+E` for Img2Img, Inpaint with a mask, or one of six Director Tools. For 2× upscaling, open **Edit/Upscale** below the preview.
 4. Connect NovelAI for generation and a separate model for AI edits or review. **Sequence** and **Novel** let you turn on **Use references** and **AI review** independently. Check the estimate and [outgoing data](PRIVACY.md#english) before confirming. **Stop task** cannot cancel charges for requests already submitted.
 
-**Try Random mix 3.0.** Open **Artist mix → Random mix**. Use your favorites or drop in two images with embedded style tags. Set the count to 2 and click **🎲 Roll again**. Select **Tiered**, then drag a slider and watch the percentages change. Click 👁 to mute or restore one slot. Click ✎ to drop tags without changing the original favorite. Choose **Apply to scene**. To compare variations, select **Replace last mix only** before applying again, or enable **Sync draft** to update the prompt as you adjust the mix.
+**Try Random mix 3.1.** Open **Artist mix → Random mix** and draw two groups. Click **＋ Add to mix** on a favorite to add it without losing your adjustments. Drag a slot header to reorder the mix. Move a slider and watch the share bar, highlighted tags and change summary update together. **↺ Reset mix** restores the starting mix. To append two copies of `-3::artist collaboration::`, turn on **Suppress artist collaboration ×2**. It starts off and remembers your choice. Click **Apply to scene** when ready.
+
+**Keep browsing.** `150 / 320` means the gallery has loaded 150 of 320 matching images. Scroll down or click **Load all**. In the enlarged preview, just go to the next image to cross a page boundary. New images no longer reset the gallery to the first page.
 
 **Try blocks.** In a new draft, type `cat, lake` in the positive field, then choose **Blocks** in Studio. Click `cat` and press `Ctrl+↑`. Look for the `1.1×` badge, then choose **Locate text** to see `1.1::cat::`. Back in **Blocks**, click a tag and open **Suggestions**. Press `Ctrl+A` to select the old tag, type a search term in English or Chinese, select with the arrow keys and press `Tab`. To add a tag instead, type at the end and press Enter.
 
@@ -256,7 +262,7 @@
 2. 提示词框里输入 `water`，用方向键选 Tag 联想，`Tab` 接受，`Esc` 收起。把光标放在 `watercolor` 上按 `Ctrl+↑` 得到 `1.1::watercolor::`，按 `Ctrl+↓` 回到普通权重。中栏「⋯ 更多」里可整段粘贴；附加标签默认留空。
 3. 在主预览或大画廊为图片点星，会把可用例图和归档提示词存进「画师串 → 我的收藏」。也可选中一张或多张图片，右键「存入画师串（完整信息）」。取消星标不会删除已存的画师串。
 4. 在「画师串 → 随机混搭」用收藏、当前图、图库或本地图片抽取 1–5 组。图片默认只取画师和画风，也可选「整段正面词」。标为「必出」的素材另加，「排除」只对下一抽有效。
-5. 用 Studio 混搭调音台锁定满意的槽位，拖动把手排序，点数字精确调权，双击恢复初始权重。按 `Ctrl+K` 搜「只洗权重」可保留素材重新分配权重；「追加一槽」从剩余素材中再取一组。
+5. 用 Studio 混搭调音台锁定满意的槽位，拖动槽位顶栏，根据落点提示排序，点数字精确调权，双击恢复初始权重。按 `Ctrl+K` 搜「只洗权重」可保留素材重新分配权重；「追加一槽」从剩余素材中再取一组。
 6. 最近 30 组只在本次会话内保留。想下次继续用，先选分区和封面，填好名称，点「⭐ 存为新画师串」。
 
 ## 命名、整理与角色归档

@@ -395,6 +395,7 @@ function closeEditorOverlays(keep){
 }
 function showArtistPanel(focus=true){
   closeEditorOverlays('artistPanel');
+  syncArtistAntiCollab();
   $('artistPanel').hidden=false;
   document.querySelector('.editor').classList.add('artist-browser-open');
   $('artistQuickBtn').setAttribute('aria-expanded','true');
@@ -410,6 +411,20 @@ function closeArtistPreview(){ $('artistPreviewPanel').hidden=true;$('artistPane
 
 function bindArtistStyles(){
   bindArtistRoll();
+  const fusion=document.createElement('button');
+  fusion.type='button';fusion.id='artistAntiCollabBtn';fusion.className='quiet';
+  fusion.textContent='禁合作 ×2';
+  fusion.title='强力融合：将画面或分镜正面的 -3::artist collaboration:: 补足至两份，再点清除';
+  fusion.onclick=toggleArtistAntiCollab;
+  $('artistRollToggle').after(fusion);
+  // 正面输入事件覆盖手工编辑；切稿、切镜和分块重绘不会触发 textarea 的 input。
+  const promptChanges=new MutationObserver(syncArtistAntiCollab);
+  for(const id of ['positive','scenePositive']){
+    $(id).addEventListener('input',syncArtistAntiCollab);
+    promptChanges.observe($(id).closest('.prompt-parts'),{childList:true,subtree:true});
+  }
+  $('promptEditorText').addEventListener('input',syncArtistAntiCollab);
+  syncArtistAntiCollab();
   const cancelOutsideDelete=event=>{
     if(artistDeleteArm&&!artistDeleteArm.button.contains(event.target))clearArtistDeleteArm();
   };
@@ -451,6 +466,7 @@ function bindArtistStyles(){
     const card=event.target.closest('.artist-card');if(!card)return;
     const id=card.dataset.id;
     try{
+      if(event.target.closest('[data-mark="append_slot"]'))return appendArtistRollItem(artistItem(id));
       const deleteButton=event.target.closest('[data-artist-delete]');
       if(deleteButton){void deleteArtistStyle(id,deleteButton).catch(error=>toast(error.message,true));return;}
       if(event.target.closest('[data-artist-zoom],[data-artist-preview]')){
@@ -798,10 +814,40 @@ function receiveQuickTagEntry(entry){
   if(!$('quicktagDialog').open)$('quicktagDialog').showModal();
 }
 function quicktagPositiveEntry(){return promptEntries().find(e=>e.id===(workflowActive?'scene:positive':'base:positive'));}
+const artistFusionTag='-3::artist collaboration::',artistFusionPair=artistFusionTag+', '+artistFusionTag;
+function artistFusionCount(text){
+  if(!text.includes(artistFusionTag))return 0;
+  return splitSendFilterKeywords(text).filter(tag=>tag===artistFusionTag).length;
+}
+function removeArtistFusion(text){
+  // 只删顶层的完整融合词，保留其余词的权重组、分隔符和换行。
+  let result='',start=0,previousEnd=0;
+  for(const end of [...scanSendTags(text).separators,text.length]){
+    const raw=text.slice(start,end);
+    if(raw.trim()){
+      if(raw.trim()!==artistFusionTag)result+=result?text.slice(previousEnd,end):raw.trimStart();
+      previousEnd=end;
+    }
+    start=end+1;
+  }
+  return result;
+}
+function syncArtistAntiCollab(){
+  const owner=workflowActive?workflowScene():draft;
+  $('artistAntiCollabBtn').setAttribute('aria-pressed',String(artistFusionCount(owner.positive)>=2));
+}
 function quicktagMergeTags(current,addition){
   const have=new Set(sendTagLeaves(current).map(leaf=>leaf.key)),extra=[];
-  for(const leaf of sendTagLeaves(addition)){
-    if(!have.has(leaf.key)){have.add(leaf.key);extra.push(leaf);}
+  // 仅独立的 -3 融合词按份数合并；同名的其他权重、嵌套词组不占用这两个位置。
+  const existing=artistFusionCount(current);
+  let requested=0;
+  for(const tag of splitSendFilterKeywords(addition)){
+    if(tag===artistFusionTag){
+      requested++;
+      if(requested>existing&&requested<=2)extra.push(...sendTagLeaves(tag));
+    }else for(const leaf of sendTagLeaves(tag)){
+      if(!have.has(leaf.key)){have.add(leaf.key);extra.push(leaf);}
+    }
   }
   if(!extra.length)return current;
   return (current.trim()?current.replace(/[\s,，]*$/,'')+', ':'')+renderSendTags(extra);

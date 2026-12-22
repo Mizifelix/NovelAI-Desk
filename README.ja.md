@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT ライセンス](LICENSE.md)　|　[自動チェ�
 
 画像を見ながらプロンプトを調整し、絵コンテを組み、生成した画像を整理できる Windows アプリです。元のプロンプト、AI 編集版、会話は画像ごとに保存されます。別の画像を開いても、送信済みのタスクはそのまま進みます。
 
-**[Windows 版をダウンロード · 2.0.130-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.130-public.1)** · [スタートガイド](docs/GETTING_STARTED.md#日本語) · [機能ガイド](docs/FEATURE_GUIDE.md#日本語) · [変更履歴](CHANGELOG.md) · [不具合の報告・機能の提案](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Windows 版をダウンロード · 2.0.131-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.131-public.1)** · [スタートガイド](docs/GETTING_STARTED.md#日本語) · [機能ガイド](docs/FEATURE_GUIDE.md#日本語) · [変更履歴](CHANGELOG.md) · [不具合の報告・機能の提案](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## 表示言語を日本語にする
 
@@ -16,7 +16,7 @@ Windows 10 / 11 x64　|　[MIT ライセンス](LICENSE.md)　|　[自動チェ�
 
 ## 初めて使うときは
 
-1. [`NovelAI-Desk-2.0.130-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.130-public.1/NovelAI-Desk-2.0.130-public.1-win-x64.zip) を新しいフォルダーにすべて展開し、`NovelAI Desk.exe` を起動します。Microsoft Edge WebView2 ランタイムが必要です。更新する場合は、先に旧版を終了して `%LOCALAPPDATA%\NovelAI Desk Public` をバックアップしてください。
+1. [`NovelAI-Desk-2.0.131-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.131-public.1/NovelAI-Desk-2.0.131-public.1-win-x64.zip) を新しいフォルダーにすべて展開し、`NovelAI Desk.exe` を起動します。Microsoft Edge WebView2 ランタイムが必要です。更新する場合は、先に旧版を終了して `%LOCALAPPDATA%\NovelAI Desk Public` をバックアップしてください。
 2. 日本語に切り替えたら、**「？ガイド」→「はじめに」** を開きます。画像を生成せずに、プロンプトの作例を確認できます。手元の PNG や WebP を AI アシスタントにドロップすると、画像から読み取れるプロンプトや生成設定を確認できます。
 3. 画像を生成するときはご自身の NovelAI アカウントを接続します。AI にプロンプトの編集を頼む場合は、アシスタントの接続先も設定します。**画像生成と AI の利用料金は別です。** 自動生成を有効にする前に、送信内容と見積もりを確認してください。[データとプライバシー](docs/PRIVACY.md#日本語)
 
@@ -126,16 +126,22 @@ QuickTag やコミュニティの作例から、画面全体と全キャラク�
 
 ## 公開版の入手とデータの保存先
 
-[リリースページ](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.130-public.1) の `NovelAI-Desk-2.0.130-public.1-win-x64.zip` には、アプリ、ソースコード、ドキュメント、ライセンスが含まれます。実行時のデータは `%LOCALAPPDATA%\NovelAI Desk Public` に保存されます。
+[リリースページ](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.131-public.1) の `NovelAI-Desk-2.0.131-public.1-win-x64.zip` には、アプリ、ソースコード、ドキュメント、ライセンスが含まれます。実行時のデータは `%LOCALAPPDATA%\NovelAI Desk Public` に保存されます。
 
 画像認識には画像入力に対応したモデルが必要です。画像生成と AI へのリクエストには、接続先の利用枠がそれぞれ使われます。[データとプライバシー](docs/PRIVACY.md#日本語)もご確認ください。
 
 </details>
 
 <details>
-<summary><strong>2.0.130-public.1 と最近の変更点</strong></summary>
+<summary><strong>2.0.131-public.1 と最近の変更点</strong></summary>
 
-## 現在のバージョン：2.0.130-public.1
+## 現在のバージョン：2.0.131-public.1
+
+- **ランダムミックス 3.1**：枠の見出しをドラッグすると移動先が表示されます。枠、5 色の比率バー、結果のタグのどれかにポインターを合わせると、対応する箇所がすべて光ります。スライダーの吹き出しで重み、増減、割合を確認できます。「↺ 初期状態に戻す」で抽選時の状態に戻せます。
+- **枠の追加と強力ブレンド**：ミキサーを開いてお気に入りの「＋ 枠に追加」を押すと、ほかの枠の設定を保ったまま追加できます。「作家同士の合作を抑制 ×2」は初期設定ではオフです。オンにするとミックスの末尾に `-3::artist collaboration::` が 2 つ付きます。現在の正のプロンプトには、上部の「合作抑制 ×2」または `Ctrl+K` の「強力ブレンド」で直接追加できます。取り消しも可能です。
+- **ギャラリーの連続表示**：`150 / 320` は絞り込み結果 320 枚のうち 150 枚を読み込み済みという意味です。下にスクロールするか「すべて読み込む」を選んでください。拡大表示のまま 150 枚目から 151 枚目に進めます。新しい画像が届いても、表示範囲が最初の 150 枚に戻ることはありません。
+
+### 2.0.130
 
 - **ランダムミックス 3.0：Studio のミキサー**　1～5 組を抽選し、取っ手をドラッグして順番を入れ替えます。数字をクリックすると重みを直接入力できます。✎ でタグを編集しても元のお気に入りは変わりません。`Ctrl+K` から「主従配分」「重みをシャッフル」「枠を追加」を選べます。
 - **下書きで比較**：「前回のミックスのみ置換」なら、ほかのポジティブタグを残せます。「下書きに同期」をオンにすると調整がその都度反映され、続けて行った調整は一度で元に戻せます。今回のセッションで直近の 30 件を見返し、名前・保存先のセクション・表紙を指定して保存できます。

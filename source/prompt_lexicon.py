@@ -330,6 +330,9 @@ _GROUPS = {
         ('cake', '蛋糕'), ('ice cream', '冰淇淋'), ('fruit', '水果'),
         ('sword', '剑'), ('katana', '武士刀'), ('staff', '法杖'), ('magic circle', '魔法阵'),
     ),
+    '画风': (
+        ('artist collaboration', '画师合作（负权融合）'),
+    ),
     '风格': (
         ('anime style', '动漫风格'), ('anime coloring', '动画上色'),
         ('anime screencap', '动画截图'), ('manga', '漫画风格'),

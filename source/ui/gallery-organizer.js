@@ -24,8 +24,9 @@ function renderCharacterStrip(){
       return b;
     };
     const folderChip=({name,count})=>chip(name,(pins.includes(name)?'★ ':'')+folderLabel(name,true)+' · '+count);
+    const allCount=folders.reduce((sum,f)=>sum+(f.count||0),0);
     const count=folders.find(f=>!f.name)?.count||0;
-    const chips=[chip(null,'全部'),chip('','未分类 ('+count+')')];
+    const chips=[chip(null,allCount>0?'全部 · '+allCount:'全部'),chip('','未分类 ('+count+')')];
     const roots=folders.filter(f=>f.name&&!f.name.includes('/')).sort(compare);
     for(const folder of roots){
       chips.push(folderChip(folder));
@@ -101,7 +102,7 @@ async function jumpToImageFolder(id){
   if(selected?.id!==id||selected.folder!==folder||!inImageFolder(folder))return;
   let item=galleryCards.get(id)?.item||$('galleryLocatedPreview');
   if(!item&&galleryHasMore){
-    // A theater selection can fall outside the 150 sortable rows. Show a
+    // A theater selection can fall outside the loaded cards. Show a
     // temporary preview without changing the reorder, select-all or tail IDs.
     item=document.createElement('div');item.id='galleryLocatedPreview';item.className='thumb-item';
     item.dataset.previewImage=id;
@@ -109,7 +110,7 @@ async function jumpToImageFolder(id){
     const image=item.querySelector('img');
     if(!selected.missing)image.src=selected.image;
     image.alt=item.querySelector('small').textContent=selected.title;
-    $('gallery').append(item);
+    $('gallery').insertBefore(item,$('galleryMoreBar'));
   }
   if(!item){toast('当前图片已不在此文件夹');return;}
   item.scrollIntoView({block:'nearest',behavior:'smooth'});

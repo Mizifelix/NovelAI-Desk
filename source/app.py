@@ -43,7 +43,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.130-public.1'
+VERSION = '2.0.131-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -1651,6 +1651,7 @@ def _roll_preferences(prefs):
         'cover_mode': choice('cover_mode', ('auto', 'current', 'file', 'none'), 'auto'),
         'save_category': choice('save_category', CATEGORY_IDS, 'v5_artist'),
         'auto_sync': prefs.get('auto_sync') is True,
+        'anti_collab': prefs.get('anti_collab') is True,
     }
 
 
@@ -1733,6 +1734,7 @@ class Api:
                 'ai_new_chat_replace_old': bool(self._store.get('ai_new_chat_replace_old', False)),
                 'draft_image_id': self._store.get('draft_image_id', None),
                 'presets': self.presets(), 'images': gallery['images'], 'hasMore': gallery['hasMore'],
+                'gallery_total': gallery['total'],
                 'prompt_chunks': self.prompt_chunks(), 'image_lineages': gallery['lineages'],
                 'send_filter': load_send_filter(self._store),
                 'workspace_send_filters': load_workspace_send_filters(self._store),
@@ -3724,7 +3726,7 @@ class Api:
         with self._store.lock:
             return self._gallery_character_index(self._store.gallery_versions()['characters'])['counts']
 
-    def _gallery_ids(self, versions, query, favorite, folder, lineage=None, character=None, *, full=False):
+    def _gallery_filter(self, versions, query, favorite, folder, lineage, character):
         from image_lineage import index
         if not isinstance(query, str) or type(favorite) is not bool or (folder is not None and not isinstance(folder, str)):
             raise ValueError('图库筛选条件无效')
@@ -3751,7 +3753,9 @@ class Api:
             members = tree['children'].get(None, []) if lineage == '@roots' else tree['families'].get(lineage, [])
             conditions.append('images.id IN (SELECT value FROM json_each(?))')
             args.append(dumps(members))
+        return (' WHERE ' + ' AND '.join(conditions) if conditions else ''), args
 
+    def _gallery_ordered_ids(self, versions, where, args, limit):
         # No LIKE/JSON work on the normal recent-images path. For saved manual
         # ordering, NULL positions sort first: unseen images precede the old order.
         sql, order = 'SELECT id FROM images', 'created DESC,id'
@@ -3760,12 +3764,15 @@ class Api:
                          SELECT value,key FROM json_each((SELECT value FROM state WHERE key='gallery_order_v1'))
                      ) SELECT images.id FROM images LEFT JOIN positions ON positions.iid=images.id"""
             order = 'positions.pos,created DESC,images.id'
-        if conditions:
-            sql += ' WHERE ' + ' AND '.join(conditions)
-        sql += ' ORDER BY ' + order
-        if not full:
-            sql += ' LIMIT 151'
+        sql += where + ' ORDER BY ' + order
+        if limit is not None:
+            sql += ' LIMIT ?'
+            args = [*args, limit + 1]
         return [row['id'] for row in self._store.run(sql, args)]
+
+    def _gallery_ids(self, versions, query, favorite, folder, lineage=None, character=None, *, full=False, limit=150):
+        where, args = self._gallery_filter(versions, query, favorite, folder, lineage, character)
+        return self._gallery_ordered_ids(versions, where, args, None if full else limit)
 
     def _gallery_cards(self, ids, versions):
         from continuous_generation import SOURCE_RUNS_KEY, snapshot_continuous_meta
@@ -3788,29 +3795,67 @@ class Api:
                  'continuous': snapshot_continuous_meta({'continuous_generation': json.loads(by_id[iid]['series'])}),
                  'continuous_root': source_runs.get(iid)} for iid in ids]
 
-    def gallery_snapshot(self, query, favorite, folder=None, lineage=None, character=None, lineage_version=None, force=False, full=False):
+    @staticmethod
+    def _check_gallery_limit(limit):
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 50000:
+            raise ValueError('图库加载数量应为 1–50000 的整数')
+
+    @staticmethod
+    def _check_gallery_visible_ids(visible_ids):
+        if not isinstance(visible_ids, list) or any(not isinstance(i, str) for i in visible_ids):
+            raise ValueError('图库图片列表无效')
+
+    def _gallery_window(self, versions, query, favorite, folder, lineage, character, limit, visible_ids=()):
+        where, args = self._gallery_filter(versions, query, favorite, folder, lineage, character)
+        ids = self._gallery_ordered_ids(versions, where, args, limit)
+        offset = len(visible_ids)
+        if offset and ids[:offset] != visible_ids:
+            return None
+        # The extra ID proves the window is incomplete. Otherwise the IDs already
+        # give the exact count, including for a full request or the last page.
+        more = limit is not None and len(ids) > limit
+        total = len(ids)
+        if more:
+            total = self._store.run('SELECT COUNT(*) AS count FROM images' + where, args)[0]['count']
+        if offset or more:
+            ids = ids[offset:limit]
+        return {'images': self._gallery_cards(ids, versions), 'hasMore': more, 'total': total}
+
+    def gallery_snapshot(self, query, favorite, folder=None, lineage=None, character=None, lineage_version=None, force=False, full=False, limit=150):
         from image_lineage import index
+        if not full:
+            self._check_gallery_limit(limit)
         with self._store.lock:
             versions = self._store.gallery_versions()
-            ids = self._gallery_ids(versions, query, favorite, folder, lineage, character, full=full)
+            counts = self._gallery_character_index(versions['characters'])['counts']
+            page = self._gallery_window(versions, query, favorite, folder, lineage, character, None if full else limit)
             folders = self._gallery_folders(versions['folders'], force)
             tree = index(self._store, versions['lineage'])
-            counts = self._gallery_character_index(versions['characters'])['counts']
-            return {'version': versions['gallery'], 'images': self._gallery_cards(ids if full else ids[:150], versions),
-                    'hasMore': not full and len(ids) > 150, 'folders': folders,
+            return {'version': versions['gallery'], **page, 'folders': folders,
                     'emptyFolders': [row['name'] for row in folders if row['empty']],
                     'lineages': None if lineage_version == tree['version'] else tree['catalog'],
                     'characters': counts}
 
-    def gallery_tail(self, query, favorite, folder, lineage, character, visible_ids):
-        if not isinstance(visible_ids, list) or len(visible_ids) > 150 or any(not isinstance(i, str) for i in visible_ids):
+    def gallery_more(self, query, favorite, folder=None, lineage=None, character=None, visible_ids=None, limit=150, full=False):
+        self._check_gallery_visible_ids(visible_ids)
+        if len(visible_ids) != len(set(visible_ids)):
+            raise ValueError('图库图片不能重复')
+        if not full:
+            self._check_gallery_limit(limit)
+        with self._store.lock:
+            versions = self._store.gallery_versions()
+            target = None if full else len(visible_ids) + limit
+            page = self._gallery_window(versions, query, favorite, folder, lineage, character, target, visible_ids)
+            return None if page is None else {'version': versions['gallery'], **page}
+
+    def gallery_tail(self, query, favorite, folder, lineage, character, visible_ids, target=150):
+        self._check_gallery_limit(target)
+        self._check_gallery_visible_ids(visible_ids)
+        if len(visible_ids) > target:
             raise ValueError('图库图片列表无效')
         with self._store.lock:
             versions = self._store.gallery_versions()
-            ids = self._gallery_ids(versions, query, favorite, folder, lineage, character)
-            if ids[:len(visible_ids)] != visible_ids:
-                return None
-            return {'images': self._gallery_cards(ids[len(visible_ids):150], versions), 'hasMore': len(ids) > 150}
+            return self._gallery_window(versions, query, favorite, folder, lineage, character, target, visible_ids)
 
     def images(self, query, favorite, folder=None, lineage=None, character=None):
         with self._store.lock:
@@ -3819,13 +3864,13 @@ class Api:
             return self._gallery_cards(ids[:150], versions)
 
     def reorder_images(self, ids, query, favorite, folder=None, lineage=None, character=None):
-        if not isinstance(ids, list) or not 1 <= len(ids) <= 150 or any(not isinstance(iid, str) for iid in ids):
-            raise ValueError('请选择 1–150 张图库图片排序')
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 50000 or any(not isinstance(iid, str) or not iid for iid in ids):
+            raise ValueError('请选择 1–50000 张图库图片排序')
         if len(ids) != len(set(ids)):
             raise ValueError('图片排序不能重复')
         with self._store.lock:
             versions = self._store.gallery_versions()
-            visible = self._gallery_ids(versions, query, favorite, folder, lineage, character)[:150]
+            visible = self._gallery_ids(versions, query, favorite, folder, lineage, character, limit=len(ids))[:len(ids)]
             selected = set(ids)
             if selected != set(visible):
                 raise ValueError('图库内容已变化，请刷新后重新拖动')

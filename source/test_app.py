@@ -2295,7 +2295,7 @@ class AppTests(OfflinePromptTests):
             self.assertEqual(restarted.bootstrap()['draft'], original)
 
     def test_prompt_preferences_survive_new_webview_origin(self):
-        self.assertEqual(VERSION, '2.0.130-public.1')
+        self.assertEqual(VERSION, '2.0.131-public.1')
         initial = self.api.bootstrap()
         self.assertIsNone(initial['prompt_preferences'])
         layout = dict(mode='stack', size='large', zoom='sceneNegative',
@@ -2315,35 +2315,42 @@ class AppTests(OfflinePromptTests):
         self.assertEqual(state['draft'], initial['draft'])
         self.assertEqual(state['prompt_autocomplete'], initial['prompt_autocomplete'])
 
+    def test_artist_collaboration_lexicon(self):
+        self.assertIn(dict(tag='artist collaboration', zh='画师合作（负权融合）', cat='画风'),
+                      self.api.prompt_tag_index())
+
     def test_artist_roll_preferences_persist_only_controls(self):
         prefs = dict(source='favorites', count=5, weight='tiered', min=0.55, max=1.35,
                      mode='replace_roll', extract_mode='full', cover_mode='current',
-                     save_category='my_favorites', auto_sync=True)
+                     save_category='my_favorites', auto_sync=True, anti_collab=True)
         self.assertEqual(self.api.save_artist_roll_preferences(
             dict(prefs, text='artist:private', save_name='本次命名', groups=[{}])), prefs)
         restarted = Api(self.root)
         self.assertEqual(restarted._store.get('artist_roll_preferences', None), prefs)
         self.assertEqual(restarted.artist_roll_preferences(), prefs)
         updated = dict(prefs, source='gallery_fav', count=1, weight='random', min=0.10, max=3,
-                       mode='prepend', cover_mode='none', save_category='v5_style', auto_sync=False)
+                       mode='prepend', cover_mode='none', save_category='v5_style', auto_sync=False, anti_collab=False)
         self.assertEqual(restarted.save_artist_roll_preferences(updated), updated)
         self.assertEqual(self.api.artist_roll_preferences(), updated)
 
     def test_artist_roll_preferences_normalize_on_read_and_write(self):
         defaults = dict(source='all', count=2, weight='keep', min=0.60, max=1.20, mode='append',
-                        extract_mode='style', cover_mode='auto', save_category='v5_artist', auto_sync=False)
+                        extract_mode='style', cover_mode='auto', save_category='v5_artist', auto_sync=False, anti_collab=False)
         self.assertEqual(self.api.artist_roll_preferences(), defaults)
         for bad in (None, [], 'invalid',
                     dict(source='other', count=6, weight='unknown', min=0.62, max=3.05, mode='overwrite',
-                         extract_mode='all', cover_mode='invalid', save_category='other', auto_sync='true'),
-                    dict(count=True, min=True, max=float('inf'), save_category=[], auto_sync=1),
-                    dict(count='3', min=0.05, max='2', auto_sync={}),
+                         extract_mode='all', cover_mode='invalid', save_category='other', auto_sync='true', anti_collab='true'),
+                    dict(count=True, min=True, max=float('inf'), save_category=[], auto_sync=1, anti_collab=1),
+                    dict(count='3', min=0.05, max='2', auto_sync={}, anti_collab={}),
                     dict(count=0, min=1.45, max=0.8)):
             with self.subTest(bad=bad):
                 self.assertEqual(self.api.save_artist_roll_preferences(bad), defaults)
                 self.assertEqual(self.api._store.get('artist_roll_preferences', None), defaults)
         self.api._store.put('artist_roll_preferences', dict(count=3, min=0.9, mode='bad', text='ignored'))
         self.assertEqual(self.api.artist_roll_preferences(), dict(defaults, count=3, min=0.9))
+        self.api._store.put('artist_roll_preferences', dict(anti_collab=1, auto_sync=True))
+        self.assertIs(self.api.artist_roll_preferences()['anti_collab'], False)
+        self.assertEqual(self.api.save_artist_roll_preferences(dict(anti_collab=True)), dict(defaults, anti_collab=True))
         self.api._store.run('UPDATE state SET value=? WHERE key=?', ('{', 'artist_roll_preferences'))
         self.assertEqual(self.api.artist_roll_preferences(), defaults)
 
@@ -3117,6 +3124,72 @@ class AppTests(OfflinePromptTests):
         self.assertFalse(tail['hasMore'])
         requested = [json.loads(call.args[1][0]) for call in sql.call_args_list if ' AS series' in call.args[0]]
         self.assertEqual(requested, [['149', '150', '151']])
+
+    def test_gallery_paging_counts_only_incomplete_windows_and_reads_only_new_cards(self):
+        import sqlite3
+        from contextlib import closing
+        store = self.api._store
+        draft = json.dumps(dict(DEFAULT, characters=[{'name': 'Alice'}]))
+        with closing(sqlite3.connect(store.db)) as conn, conn:
+            conn.executemany('INSERT INTO images VALUES (?,?,?,?,?,?,?)',
+                             [(str(i), str(i)+'.png', 'row', draft, '{}', i % 2, i) for i in range(330)])
+        expected = list(map(str, range(329, -1, -1)))
+
+        def check(page, ids, more, total=330):
+            self.assertEqual([row['id'] for row in page['images']], ids)
+            self.assertIs(page['hasMore'], more)
+            self.assertEqual(page['total'], total)
+
+        first = self.api.gallery_snapshot('', False)
+        check(first, expected[:150], True)
+        self.assertEqual(self.api.bootstrap()['gallery_total'], 330)
+        with patch.object(store, 'run', wraps=store.run) as sql:
+            second = self.api.gallery_more('', False, visible_ids=expected[:150])
+            check(second, expected[150:300], True)
+            self.assertEqual(second['version'], first['version'])
+            requested = [json.loads(c.args[1][0]) for c in sql.call_args_list if ' AS series' in c.args[0]]
+            self.assertEqual(requested, [expected[150:300]])
+            statements = [c.args[0] for c in sql.call_args_list]
+            self.assertEqual(statements.count('SELECT COUNT(*) AS count FROM images'), 1)
+            for marker in ('SELECT *', 'json_each(images.snapshot', 'GROUP BY folder'):
+                self.assertNotIn(marker, '\n'.join(statements))
+            sql.reset_mock()
+            check(self.api.gallery_more('', False, visible_ids=expected[:300]), expected[300:], False)
+            check(self.api.gallery_more('', False, visible_ids=expected[:150], full=True, limit=None), expected[150:], False)
+            check(self.api.gallery_snapshot('', False, full=True, limit=None), expected, False)
+            check(self.api.gallery_snapshot('', False, limit=330), expected, False)
+            self.assertFalse(any('COUNT(*)' in c.args[0] for c in sql.call_args_list))
+
+        filters = ('row', True, '', '@roots', 'Alice')
+        check(self.api.gallery_snapshot(*filters), expected[:300:2], True, 165)
+        check(self.api.gallery_more(*filters, expected[:300:2], 10), expected[300:320:2], True, 165)
+        store.run("INSERT INTO images VALUES ('new','new.png','new',?,'{}',0,330)", (draft,))
+        self.assertIsNone(self.api.gallery_more('', False, visible_ids=expected[:150]))
+        expected.insert(0, 'new')
+        check(self.api.gallery_snapshot('', False, limit=300), expected[:300], True, 331)
+        reordered = expected[:200][::-1]
+        self.assertEqual([r['id'] for r in self.api.reorder_images(reordered, '', False)], reordered)
+        check(self.api.gallery_snapshot('', False, limit=200), reordered, True, 331)
+        self.api.delete_images([reordered.pop(100)])
+        check(self.api.gallery_tail('', False, None, None, None, reordered, target=200), expected[200:201], True)
+
+    def test_gallery_paging_validates_window_and_visible_ids(self):
+        for limit in (0, -1, 50001, True, 1.5, '150', None):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError):
+                    self.api.gallery_snapshot('', False, limit=limit)
+                with self.assertRaises(ValueError):
+                    self.api.gallery_more('', False, visible_ids=[], limit=limit)
+                with self.assertRaises(ValueError):
+                    self.api.gallery_tail('', False, None, None, None, [], target=limit)
+        for ids in (None, 'id', [1], ['id', 'id']):
+            with self.assertRaises(ValueError):
+                self.api.gallery_more('', False, visible_ids=ids)
+        with self.assertRaises(ValueError):
+            self.api.gallery_tail('', False, None, None, None, ['a', 'b'], target=1)
+        for ids in ([], ['a', 'a'], list(map(str, range(50001)))):
+            with self.assertRaises(ValueError):
+                self.api.reorder_images(ids, '', False)
 
     def test_gallery_previews_resize_existing_photos_without_modifying_files(self):
         buf = io.BytesIO()

@@ -6,8 +6,36 @@ let artistRollGalleryRequest=0,artistRollLocalId=0,artistRollDrag;
 const artistRollWrites=new Map();
 let artistRollSyncTimer,artistRollPrefTimer;
 
+// 历史中保留消息模板；只翻译模板和嵌套消息，绝不把用户名称或提示词当成词典键。
+function artistRollMessage(message){
+  if(!Array.isArray(message))return DeskI18n.translate(message);
+  const [key,...args]=message;
+  return DeskI18n.translate(key).replace(/\{(\d+)\}/g,(_,i)=>Array.isArray(args[i])?artistRollMessage(args[i]):args[i]);
+}
+function artistRollName(title){
+  return title||['图库图片'];
+}
+function renderArtistRollDiff(diff){
+  diff.firstElementChild.textContent=diff.messages.map(artistRollMessage).join(' · ');
+}
+function showArtistRollDiff(message,receipt){
+  const diff=$('artistRollDiff');
+  const roll=artistRollHistory[artistRollIndex];
+  if(roll)roll.summary=message;
+  diff.hidden=!message&&!receipt;
+  diff.messages=[message,receipt].filter(Boolean);
+  renderArtistRollDiff(diff);
+  $('artistRollResetAll').hidden=artistRollIndex<0;
+}
+function pulseArtistRoll(node){
+  node.classList.add('is-changed');
+  setTimeout(()=>node.classList.remove('is-changed'),1100);
+}
 function artistRollText(item){
   return (item.prompt_data?item.prompt_data.positive:item.text).trim();
+}
+function artistRollLibrarySource(item){
+  return {id:item.id,title:artistLabel(item),thumb:item.thumb,raw:artistRollText(item),restricted:item.source_restricted};
 }
 function setArtistRollOpen(open){
   if(open)closeArtistPreview();
@@ -42,8 +70,9 @@ function artistRollImageText(item){
 function artistRollGalleryItem(item){
   return {...item,id:'gallery:'+item.id,name:item.title,cover:{kind:'gallery',id:item.id}};
 }
-function renderArtistRollOwn(){
+function renderArtistRollOwn(added){
   const list=$('artistRollOwnList');
+  const recent=new Set([...list.querySelectorAll('.is-changed')].map(chip=>chip.dataset.ownId));
   $('artistRollClearOwn').hidden=!artistRollOwn.size;
   list.replaceChildren();
   for(const item of artistRollOwn.values()){
@@ -60,6 +89,7 @@ function renderArtistRollOwn(){
     lock.textContent=item.required?'🔒 必出':'参与随机';
     lock.title=item.required?'改为参与随机':'每次抽取都包含这张图';
     lock.setAttribute('aria-pressed',String(item.required));
+    if(item.id===added||recent.has(item.id))pulseArtistRoll(chip);
     list.append(chip);
   }
   for(const button of $('artistRollGalleryGrid').querySelectorAll('[data-roll-image]'))
@@ -68,8 +98,11 @@ function renderArtistRollOwn(){
 }
 function addArtistRollImage(item){
   if(!item.positive.trim())throw new Error('这张图里没有可用的正面提示词');
+  const present=artistRollOwn.has(item.id);
   artistRollOwn.set(item.id,{...item,required:true});
-  renderArtistRollOwn();
+  renderArtistRollOwn(item.id);
+  showArtistRollDiff([present?'素材池已设必出：{0}（共 {1} 张）':'已加入素材池：{0}（共 {1} 张）',
+    artistRollName(item.name),artistRollOwn.size]);
   if(!artistRollImageText(item))toast('未找到独立画风词，切到「整段正面词」即可使用');
 }
 async function addArtistRollGalleryImage(id){
@@ -111,7 +144,10 @@ async function loadArtistRollGallery(){
     if(!item.name)label.dataset.untitled=item.favorite?'★ ':'';
     label.textContent=(item.favorite?'★ ':'')+(item.name||DeskI18n.translate('图库图片'));
     button.onclick=()=>{
-      if(artistRollOwn.delete(item.id))renderArtistRollOwn();
+      if(artistRollOwn.delete(item.id)){
+        renderArtistRollOwn();
+        showArtistRollDiff(['已移出素材池：{0}',artistRollName(item.name)]);
+      }
       else addArtistRollImage(item);
     };
     grid.append(button);
@@ -134,14 +170,16 @@ function bindArtistRollImages(panel){
     const files=[...event.target.files];event.target.value='';
     return importArtistRollFiles(files).catch(showError);
   };
-  $('artistRollClearOwn').onclick=()=>{artistRollOwn.clear();renderArtistRollOwn();};
+  $('artistRollClearOwn').onclick=()=>{artistRollOwn.clear();renderArtistRollOwn();showArtistRollDiff('已清空素材池');};
   $('artistRollOwnList').onclick=event=>{
     const button=event.target.closest('button');if(!button)return;
-    const id=button.closest('[data-own-id]').dataset.ownId;
-    if(button.hasAttribute('data-own-remove'))artistRollOwn.delete(id);
-    else{
-      const item=artistRollOwn.get(id);
+    const id=button.closest('[data-own-id]').dataset.ownId,item=artistRollOwn.get(id);
+    if(button.hasAttribute('data-own-remove')){
+      artistRollOwn.delete(id);
+      showArtistRollDiff(['已移出素材池：{0}',artistRollName(item.name)]);
+    }else{
       item.required=!item.required;
+      showArtistRollDiff([item.required?'素材池：{0} 已设为必出':'素材池：{0} 改为参与随机',artistRollName(item.name)]);
     }
     renderArtistRollOwn();
   };
@@ -181,20 +219,21 @@ function bindArtistRollImages(panel){
 function addArtistRollControls(card,item){
   const row=document.createElement('div');
   row.className='artist-roll-marks';
-  for(const [mark,label,hint] of [['lock','🔒 必出','不受分区及抽取组数限制'],['exclude','排除','仅跳过下一抽']]){
+  for(const [mark,label,hint] of [['lock','🔒 必出','不受分区及抽取组数限制'],['exclude','排除','仅跳过下一抽'],
+    ['append_slot','＋ 入槽','直接加入当前混搭，保留已调好的槽位']]){
     const button=document.createElement('button');
     button.type='button';button.textContent=label;button.dataset.mark=mark;
     button.disabled=!artistRollText(item);
     button.title=button.disabled?'这条收藏没有画面正面词':hint;
-    button.setAttribute('aria-pressed',String(artistRollMarks.get(item.id)===mark));
+    if(mark!=='append_slot')button.setAttribute('aria-pressed',String(artistRollMarks.get(item.id)===mark));
     row.append(button);
   }
   row.onclick=event=>{
     const mark=event.target.dataset.mark;
-    if(!mark)return;
+    if(!mark||mark==='append_slot')return;
     if(artistRollMarks.get(item.id)===mark)artistRollMarks.delete(item.id);
     else artistRollMarks.set(item.id,mark);
-    for(const b of row.children)b.setAttribute('aria-pressed',String(artistRollMarks.get(item.id)===b.dataset.mark));
+    for(const b of row.querySelectorAll('[aria-pressed]'))b.setAttribute('aria-pressed',String(artistRollMarks.get(item.id)===b.dataset.mark));
     syncArtistRollMarks();
   };
   card.querySelector('.artist-thumb').after(row);
@@ -210,13 +249,13 @@ function artistRollPool(gallery){
   const source=$('artistRollSource').value;
   const required=[],pool=[];
   for(const item of artistStyles){
-    const mark=artistRollMarks.get(item.id),raw=artistRollText(item);
-    if(mark==='exclude'||!raw)continue;
+    const mark=artistRollMarks.get(item.id),candidate=artistRollLibrarySource(item);
+    if(mark==='exclude'||!candidate.raw)continue;
     if(mark!=='lock'&&(
       source==='own'||(source==='section'&&artistSection!=='all'&&item.category!==artistSection)||
       (source==='artist'&&item.category!=='v5_artist')||
       (source==='favorites'&&item.category!=='my_favorites')))continue;
-    (mark==='lock'?required:pool).push({id:item.id,title:artistLabel(item),thumb:item.thumb,raw,restricted:item.source_restricted});
+    (mark==='lock'?required:pool).push(candidate);
   }
   const images=new Map(artistRollOwn);
   for(const image of gallery.map(artistRollGalleryItem))if(!images.has(image.id))images.set(image.id,image);
@@ -243,7 +282,11 @@ function setArtistRollTerms(slot,raw){
   const outer=scanSendTags(raw).pairs.get(0);
   slot.outer=slot.keep&&outer?.kind==='weight'&&outer.after===raw.length?raw.slice(0,outer.content):'';
   // 保留每个叶词的外层引用；屏蔽同一权重组里的单词时，其余词仍共用原来的括号。
-  slot.terms=tags.flatMap(tag=>sendTagLeaves(tag));
+  slot.terms=tags.flatMap(tag=>{
+    const leaves=sendTagLeaves(tag);
+    if(tag===artistFusionTag)leaves[0].fusion=true;
+    return leaves;
+  });
 }
 function newArtistRollSlot(item,index,count){
   const mode=$('artistRollWeight').value,keep=mode==='keep';
@@ -252,6 +295,7 @@ function newArtistRollSlot(item,index,count){
   slot.initial=mode==='random'?randomArtistWeight(artistRollRange()):
     mode==='tiered'?tieredArtistWeight(index,count):slot.outer?parseFloat(slot.outer):1;
   slot.factor=keep?null:slot.initial;
+  slot.startWeight=slot.initial;
   return slot;
 }
 function artistSlotValue(slot){
@@ -264,18 +308,51 @@ function setArtistSlotWeight(slot,value){
 function resetArtistSlotWeight(slot){
   slot.factor=slot.keep?null:slot.initial;
 }
+function artistWeightDelta(delta){
+  return (delta>0?'+':delta<0?'−':'')+Math.abs(delta).toFixed(2);
+}
+function artistWeightStart(slot){
+  return {value:artistSlotValue(slot),share:slot.share};
+}
+function changeArtistWeight(roll,slot,value,before=artistWeightStart(slot)){
+  if(value===null)resetArtistSlotWeight(slot);
+  else setArtistSlotWeight(slot,value);
+  refreshArtistRoll(roll,new Set([slot]));
+  const current=artistSlotValue(slot);
+  showArtistRollDiff(['权重调整：{0} {1} → {2}（{3}，占比 {4}% → {5}%）',artistRollName(slot.title),
+    before.value.toFixed(2),current.toFixed(2),artistWeightDelta(current-before.value),before.share,slot.share]);
+}
 function rebuildArtistRoll(roll){
   // 初抽保留锁定槽优先级，替换只让新槽捡取余词；手动移位后改按可见顺序。
   const seen=new Set();
+  roll.fusion=$('artistRollAntiCollab').checked;
+  let reassigned=false,fusionLeft=roll.fusion?0:2;
   for(const slot of roll.priority){
-    const unique=slot.muted?[]:slot.terms.filter(({key},i)=>{
-      if(slot.excluded.has(i)||seen.has(key))return false;
+    slot.fusionSuffix='';
+    const unique=slot.muted?[]:slot.terms.filter(({key,fusion},i)=>{
+      if(slot.excluded.has(i))return false;
+      // 开启时统一追加两份；关闭时保留收藏自带的独立融合词，不给它们套上槽位倍率。
+      if(fusion){
+        if(!fusionLeft)return false;
+        fusionLeft--;
+        slot.fusionSuffix=slot.fusionSuffix?artistFusionPair:artistFusionTag;
+        return true;
+      }
+      if(seen.has(key))return false;
       seen.add(key);
       return true;
     });
-    slot.body=unique.length&&unique.length===slot.terms.length?slot.raw:renderSendTags(unique);
+    const body=unique.length&&unique.length===slot.terms.length?slot.raw:renderSendTags(unique);
+    if(body!==slot.body)reassigned=true;
+    slot.activeCount=unique.length;
+    slot.body=body;
+    slot.inner=slot.fusionSuffix?removeArtistFusion(body):slot.outer?body.slice(slot.outer.length,-2):body;
   }
   roll.restricted=roll.groups.some(group=>group.restricted);
+  return reassigned;
+}
+function initialArtistPriority(groups){
+  return [...groups].sort((a,b)=>Number(b.locked)-Number(a.locked));
 }
 function drawArtistRoll(gallery){
   const {required,pool}=artistRollPool(gallery);
@@ -287,15 +364,32 @@ function drawArtistRoll(gallery){
   for(let i=0;i<count&&available.length;i++)picked.push(...available.splice(Math.floor(Math.random()*available.length),1));
   const groups=picked.map((item,i)=>newArtistRollSlot(item,i,picked.length));
   current?.groups.forEach((group,index)=>{
-    if(group.locked)groups.splice(index,0,{...group,excluded:new Set(group.excluded)});
+    if(group.locked)groups.splice(index,0,{...group,startWeight:artistSlotValue(group),excluded:new Set(group.excluded)});
   });
   if(!groups.length)throw new Error('没有可抽取的正面词，请切换到「整段正面词」或更换范围');
-  const roll={groups,priority:[...groups].sort((a,b)=>Number(b.locked)-Number(a.locked))};
-  rebuildArtistRoll(roll);
+  startArtistRoll(groups);
+  clearArtistRollMarks('exclude');
+}
+function startArtistRoll(groups){
+  // 每条历史独立记录初抽阵容和倍率。锁定带来的筛词、静音不带入还原结果。
+  const initial=groups.map(slot=>({...slot,excluded:new Set(),muted:false,expanded:false}));
+  const roll={groups,initial,priority:initialArtistPriority(groups)};
   artistRollHistory.push(roll);
   if(artistRollHistory.length>30)artistRollHistory.shift();
-  clearArtistRollMarks('exclude');
   showArtistRoll(artistRollHistory.length-1);
+}
+function resetArtistRoll(roll){
+  const previous=roll.groups;
+  roll.groups=roll.initial.map((original,i)=>{
+    const slot={...original,excluded:new Set()};
+    setArtistRollTerms(slot,slot.originalRaw);
+    slot.text=previous[i]?.id===slot.id?previous[i].text:undefined;
+    return slot;
+  });
+  roll.priority=initialArtistPriority(roll.groups);
+  rebuildArtistRoll(roll);
+  renderArtistRollSlots(roll);
+  showArtistRollDiff('已还原这组：初抽顺序、权重和原词，全部启用');
 }
 function pickArtistRollSlot(roll,index,gallery){
   const {required,pool}=artistRollPool(gallery),groups=roll.groups;
@@ -303,23 +397,55 @@ function pickArtistRollSlot(roll,index,gallery){
   const available=[...required,...pool].filter(item=>!ids.has(item.id));
   if(!available.length)throw new Error('没有其他素材，请增加素材或扩大来源范围');
   const item=available[Math.floor(Math.random()*available.length)];
-  const slot=newArtistRollSlot(item,index,Math.max(groups.length,index+1));
+  placeArtistRollSlot(roll,index,item);
+}
+function appendArtistRollItem(item){
+  const roll=artistRollHistory[artistRollIndex],source=artistRollLibrarySource(item);
+  let index=0;
+  if(!roll){
+    startArtistRoll([newArtistRollSlot(source,0,1)]);
+    pulseArtistRoll($('artistRollSources').firstElementChild);
+    $('artistRollText').querySelector('[data-slot="0"]')?.classList.add('is-updated');
+    showArtistRollDiff(['已加入第 1 槽：{0}（主画风）',source.title]);
+  }else{
+    index=roll.groups.findIndex(slot=>slot.id===item.id);
+    if(index<0){
+      index=roll.groups.length;
+      placeArtistRollSlot(roll,index,source);
+    }else{
+      toast(artistRollMessage(['{0} 已在第 {1} 槽',source.title,index+1]));
+      pulseArtistRoll($('artistRollSources').children[index]);
+    }
+  }
+  $('artistRollSources').children[index].scrollIntoView({block:'center'});
+}
+function placeArtistRollSlot(roll,index,item){
+  const groups=roll.groups;
+  const previous=groups[index],slot=newArtistRollSlot(item,index,Math.max(groups.length,index+1));
   roll.priority=roll.priority.filter(other=>other!==groups[index]);
   roll.priority.push(slot);
   groups[index]=slot;
   rebuildArtistRoll(roll);
   renderArtistRollSlots(roll);
+  pulseArtistRoll($('artistRollSources').children[index]);
+  showArtistRollDiff(previous?
+    ['更换画师：第 {0} 位 {1} → {2}（占比 {3}%）',index+1,artistRollName(previous.title),artistRollName(slot.title),slot.share]:
+    ['追加第 {0} 槽：{1}（占比 {2}%）',index+1,artistRollName(slot.title),slot.share]);
 }
 function tuneArtistRoll(roll,action){
   const {groups}=roll;
   if(action==='locks'){
     const locked=!groups.every(slot=>slot.locked);
     for(const slot of groups)slot.locked=locked;
-    return refreshArtistRoll(roll,false);
+    showArtistRollDiff(locked?'已锁定全部槽位':'已解锁全部槽位');
+    return refreshArtistRoll(roll,new Set(),false);
   }
   const active=groups.filter(slot=>!slot.locked&&!slot.muted);
   if(!active.length)return toast('请先解锁或启用至少一个槽位');
   const range=action==='shuffle'&&artistRollRange();
+  const previous=active.map(slot=>slot.factor);
+  const ratios=()=>active.map(slot=>artistSlotValue(slot).toFixed(2)).join(' / ');
+  const before=ratios();
   active.forEach((slot,i)=>{
     switch(action){
       case 'tiered':slot.factor=tieredArtistWeight(i,active.length);break;
@@ -331,16 +457,27 @@ function tuneArtistRoll(roll,action){
         setArtistSlotWeight(slot,Math.round(artistSlotValue(slot)*(action==='down'?18:22))/20);break;
     }
   });
-  refreshArtistRoll(roll);
+  const changed=new Set(active.filter((slot,i)=>previous[i]!==slot.factor));
+  const labels={tiered:'主辅配比',equal:'均衡配比',soft:'柔和配比',reset:'权重归原',shuffle:'只洗权重',down:'缩放 ×0.9',up:'缩放 ×1.1'};
+  showArtistRollDiff(['{0}：{1} → {2}（{3} 槽已更新）',[labels[action]],before,ratios(),changed.size]);
+  refreshArtistRoll(roll,changed);
+}
+function artistRollPositionText(index){
+  return '第 '+(index+1)+' 位'+(index===0?'（主画风）':'');
 }
 function moveArtistRollSlot(roll,from,to){
   const {groups}=roll;
   if(from===to||to<0||to>=groups.length)return;
   groups.splice(to,0,...groups.splice(from,1));
   roll.priority=[...groups];
-  rebuildArtistRoll(roll);
-  renderArtistRollSlots(roll);
-  $('artistRollSources').children[to].querySelector('.roll-handle').focus();
+  const reassigned=rebuildArtistRoll(roll);
+  renderArtistRollSlots(roll,new Set(groups.slice(Math.min(from,to),Math.max(from,to)+1)));
+  showArtistRollDiff(['顺序调整：{0} 第 {1} 位 → {2}',artistRollName(groups[to].title),from+1,[artistRollPositionText(to)]],
+    reassigned?'去重已重算':'');
+  const card=$('artistRollSources').children[to];
+  pulseArtistRoll(card);
+  card.querySelector('.roll-handle').focus({preventScroll:true});
+  card.scrollIntoView({block:'nearest'});
 }
 function editArtistRollSlot(roll,index,action,shift){
   const {groups}=roll,slot=groups[index];
@@ -352,34 +489,46 @@ function editArtistRollSlot(roll,index,action,shift){
       roll.priority.splice(roll.priority.indexOf(slot),1);
       if(!groups.length){
         artistRollHistory.splice(artistRollIndex,1);
-        return showArtistRoll(Math.min(artistRollIndex,artistRollHistory.length-1));
+        showArtistRoll(Math.min(artistRollIndex,artistRollHistory.length-1));
+        return showArtistRollDiff(['已移除本组最后一槽：{0}',artistRollName(slot.title)]);
       }
       rebuildArtistRoll(roll);
-      return renderArtistRollSlots(roll);
+      showArtistRollDiff(['已移除第 {0} 槽：{1}（剩余 {2} 槽）',index+1,artistRollName(slot.title),groups.length]);
+      return renderArtistRollSlots(roll,new Set(groups.slice(index)));
     case 'lock':
       slot.locked=!slot.locked;
-      return refreshArtistRoll(roll,false);
-    case 'mute':
+      showArtistRollDiff([slot.locked?'已锁定：{0}':'已解锁：{0}',artistRollName(slot.title)]);
+      return refreshArtistRoll(roll,new Set(),false);
+    case 'mute':{
+      const before=slot.share;
       slot.muted=!slot.muted;
       rebuildArtistRoll(roll);
-      break;
+      refreshArtistRoll(roll,new Set([slot]));
+      return showArtistRollDiff([slot.muted?'已暂停：{0}（原 {1}% → {2}%）':'已启用：{0}（原 {1}% → {2}%）',
+        artistRollName(slot.title),before,slot.share],groups.length>1?'其余槽位占比已重算':'');
+    }
     case 'tags':
       slot.expanded=!slot.expanded;
       return renderArtistRollDrawer(card,slot);
     case 'restore':return updateArtistRollTerms(roll,index,slot.originalRaw);
     case 'minus':case 'plus':
-      setArtistSlotWeight(slot,artistSlotValue(slot)+(action==='plus'?1:-1)*(shift?0.20:0.05));
-      break;
+      return changeArtistWeight(roll,slot,artistSlotValue(slot)+(action==='plus'?1:-1)*(shift?0.20:0.05));
   }
-  refreshArtistRoll(roll);
+}
+function showArtistTermChange(roll,slot,detail){
+  rebuildArtistRoll(roll);
+  refreshArtistRoll(roll,new Set([slot]));
+  showArtistRollDiff(['词条微调：{0} {1}（当前 {2}/{3} 词生效）',artistRollName(slot.title),detail,slot.activeCount,slot.terms.length]);
 }
 function updateArtistRollTerms(roll,index,raw){
-  const slot=roll.groups[index];
+  const slot=roll.groups[index],before=slot.terms;
   setArtistRollTerms(slot,raw);
   slot.excluded.clear();
-  rebuildArtistRoll(roll);
   renderArtistRollDrawer($('artistRollSources').children[index],slot);
-  refreshArtistRoll(roll);
+  const first=before.findIndex((term,i)=>term.raw!==slot.terms[i]?.raw);
+  const i=first===-1?before.length:first;
+  const change=before[i]||slot.terms[i]?['编辑「{0}」→「{1}」',before[i]?.raw||['空'],slot.terms[i]?.raw||['空']]:['编辑权重或分组'];
+  showArtistTermChange(roll,slot,raw===slot.originalRaw?['恢复原词']:change);
 }
 function renderArtistRollDrawer(card,slot){
   const drawer=card.querySelector('.roll-drawer');
@@ -399,35 +548,45 @@ function renderArtistRollDrawer(card,slot){
   });
 }
 function showArtistRoll(index){
+  endArtistScrub();
   artistRollIndex=index;
   const roll=artistRollHistory[index];
   $('artistRollPrevious').disabled=index<=0;
   $('artistRollNext').disabled=index>=artistRollHistory.length-1;
   $('artistRollPosition').textContent=(index+1)+' / '+artistRollHistory.length;
   $('artistRollResult').hidden=!roll;
+  (roll?$('artistRollText'):$('artistRollResult')).before($('artistRollDiff'));
+  showArtistRollDiff(roll?.summary);
   $('artistRollSaveName').value='';
   clearTimeout(artistRollSyncTimer);
-  if(roll)renderArtistRollSlots(roll);
+  if(roll){
+    rebuildArtistRoll(roll);
+    renderArtistRollSlots(roll);
+  }
   else{
     $('artistRollText').textContent='';
+    $('artistRollBalance').replaceChildren();
     $('artistRollSources').replaceChildren();
   }
 }
-function renderArtistRollSlots(roll){
+function renderArtistRollSlots(roll,changed){
+  endArtistScrub();
   const sources=$('artistRollSources');
   sources.replaceChildren();
   for(const [i,slot] of roll.groups.entries()){
     const card=document.createElement('div');
-    card.dataset.slot=i;
+    bindArtistRollLink(card,i);
     card.innerHTML=
-      '<div class="roll-source"><button type="button" class="roll-handle" draggable="true" title="拖动排序，或按 ↑ ↓ 移动" aria-label="移动槽位">⋮⋮</button>'+
+      '<div class="roll-source" draggable="true"><button type="button" class="roll-handle" draggable="true" title="拖动排序，或按 ↑ ↓ 移动" aria-label="移动槽位">⋮⋮</button>'+
+        '<em class="roll-index'+(i===0?' is-lead':'')+'" title="'+artistRollPositionText(i)+'">#'+(i+1)+'</em>'+
         '<span></span><b></b><output class="roll-share" aria-label="权重占比"></output></div>'+
       '<div class="roll-meter"><i></i></div>'+
       '<div class="roll-controls">'+
         '<button type="button" data-slot-action="minus" title="−0.05 · Shift −0.20">−</button>'+
         '<small class="roll-weight" tabindex="0" role="button" aria-label="输入权重，双击归原"></small>'+
         '<button type="button" data-slot-action="plus" title="+0.05 · Shift +0.20">+</button>'+
-        '<input type="range" class="roll-slider" min="0.10" max="2.50" step="0.05" aria-label="槽位权重"></div>'+
+        '<div class="roll-track"><input type="range" class="roll-slider" min="0.10" max="2.50" step="0.05" aria-label="槽位权重">'+
+          '<output class="roll-scrub-tip" hidden></output></div></div>'+
       '<div class="roll-actions">'+
         '<button type="button" data-slot-action="up" title="上移">↑</button>'+
         '<button type="button" data-slot-action="down" title="下移">↓</button>'+
@@ -436,21 +595,23 @@ function renderArtistRollSlots(roll){
         '<button type="button" data-slot-action="reroll" title="只重抽这一槽">🎲</button>'+
         '<button type="button" data-slot-action="tags" title="调整词条">✎</button>'+
         '<button type="button" data-slot-action="remove" title="移除此槽">×</button></div>'+
+      '<div class="roll-deltas"></div>'+
       '<div class="roll-drawer" hidden><div class="roll-tags" translate="no"></div><div class="roll-tag-edit">'+
         '<input class="roll-tag-input" aria-label="编辑槽内词条" placeholder="逗号分隔，回车生效">'+
         '<button type="button" data-slot-action="restore">↺ 恢复原词</button></div></div>';
     if(slot.thumb){
       const img=document.createElement('img');img.alt='';img.src=slot.thumb;img.draggable=false;
-      card.querySelector('.roll-handle').after(img);
+      card.querySelector('.roll-index').after(img);
     }
     card.querySelector('span').textContent=slot.title||DeskI18n.translate('图库图片');
     card.querySelector('b').textContent=slot.cover?'我的图':'画师库';
     card.querySelector('[data-slot-action="up"]').disabled=i===0;
     card.querySelector('[data-slot-action="down"]').disabled=i===roll.groups.length-1;
+    bindArtistSlider(card,roll,slot);
     renderArtistRollDrawer(card,slot);
     sources.append(card);
   }
-  refreshArtistRoll(roll);
+  refreshArtistRoll(roll,changed);
 }
 function artistRollShares(groups){
   // 用最大余数分配取整差，三个均衡槽也恰好加到 100%。
@@ -483,38 +644,172 @@ function syncArtistRollLabels(){
   });
   const title=DeskI18n.translate('混搭')+' · '+titles.join(' + ');
   name.placeholder=roll.title=[...title].slice(0,80).join('');
+  const parts=$('artistRollBalance').children,segments=$('artistRollText').children;
+  for(let n=0;n<parts.length;n++){
+    const part=parts[n],i=Number(part.dataset.slot);
+    const label='#'+(i+1)+' '+titles[i]+' · '+roll.groups[i].share+'%';
+    part.title=label+' · '+DeskI18n.translate('定位滑块');
+    part.setAttribute('aria-label',part.title);
+    segments[n].title=label;
+  }
+  if(roll.fusion&&parts.length)segments[parts.length].title=DeskI18n.translate('禁止画师合作 ×2（强力融合）');
 }
 document.addEventListener('desk-language-change',()=>{
   if(!$('artistRollSaveName'))return;
   syncArtistRollLabels();
+  if(!$('artistRollDiff').hidden)renderArtistRollDiff($('artistRollDiff'));
   if([...artistRollOwn.values()].some(item=>!item.name))renderArtistRollOwn();
   for(const label of $('artistRollGalleryGrid').querySelectorAll('[data-untitled]'))
     label.textContent=label.dataset.untitled+DeskI18n.translate('图库图片');
 });
-function refreshArtistRoll(roll,sync=true){
+function linkArtistRoll(node){
+  const result=$('artistRollResult');
+  const index=(result.querySelector('.is-scrubbing')||node)?.dataset.slot;
+  for(const part of result.querySelectorAll('[data-slot]'))
+    part.classList.toggle('is-linked',part.dataset.slot===index);
+}
+function bindArtistRollLink(node,i){
+  node.dataset.slot=i;
+  node.style.setProperty('--slot-color','var(--roll-slot-'+(i%5+1)+')');
+  node.onmouseenter=()=>linkArtistRoll(node);
+  node.addEventListener('focusin',node.onmouseenter);
+  node.onmouseleave=()=>linkArtistRoll(document.activeElement.closest('[data-slot]'));
+  node.addEventListener('focusout',event=>linkArtistRoll(event.relatedTarget?.closest('[data-slot]')));
+}
+function renderArtistRollPreview(roll,changed){
+  const bar=$('artistRollBalance'),result=$('artistRollText');
+  const active=roll.groups.map((slot,i)=>i).filter(i=>roll.groups[i].text);
+  const fusion=roll.fusion&&active.length>0;
+  const parts=active.map(i=>roll.groups[i].text);
+  if(fusion)parts.push(artistFusionPair);
+  roll.text=parts.join(', ');
+  // 静音时保留其余色段的起始宽度；连续调权不重建彩条和提示词节点。
+  if(result.children.length!==parts.length||bar.children.length!==active.length||
+    active.some((i,n)=>Number(bar.children[n].dataset.slot)!==i)){
+    for(const part of [...bar.children])if(!active.includes(Number(part.dataset.slot)))part.remove();
+    result.replaceChildren();
+    for(const [n,i] of active.entries()){
+      if(bar.children[n]?.dataset.slot!==String(i)){
+        const part=document.createElement('div');
+        part.className='roll-part';part.translate=false;part.tabIndex=0;part.setAttribute('role','button');
+        part.onclick=()=>{
+          const slider=$('artistRollSources').children[i].querySelector('.roll-slider');
+          slider.scrollIntoView({block:'center'});
+          slider.focus({preventScroll:true});
+        };
+        part.onkeydown=event=>{
+          if(event.key==='Enter'||event.key===' '){event.preventDefault();part.click();}
+        };
+        bindArtistRollLink(part,i);
+        bar.insertBefore(part,bar.children[n]||null);
+      }
+      const seg=document.createElement('span');
+      seg.className='roll-seg';seg.tabIndex=0;
+      bindArtistRollLink(seg,i);
+      if(result.childNodes.length)result.append(', ');
+      result.append(seg);
+    }
+    if(fusion){
+      const seg=document.createElement('span');
+      seg.className='roll-seg is-fusion';
+      seg.textContent=artistFusionPair;
+      result.append(', ',seg);
+    }
+  }
+  if(fusion)result.lastElementChild.classList.remove('is-updated');
+  active.forEach((i,n)=>{
+    const slot=roll.groups[i],part=bar.children[n],seg=result.children[n];
+    part.style.width=slot.share+'%';
+    if(seg.textContent!==slot.text)seg.textContent=slot.text;
+    seg.classList.toggle('is-updated',changed.has(slot));
+    const linked=$('artistRollSources').children[i].classList.contains('is-linked');
+    part.classList.toggle('is-linked',linked);
+    seg.classList.toggle('is-linked',linked);
+  });
+  bar.hidden=result.hidden=!active.length;
+}
+function renderArtistDeltas(card,slot){
+  const row=card.querySelector('.roll-deltas'),delta=artistSlotValue(slot)-slot.startWeight;
+  const labels=[];
+  if(delta)labels.push(artistWeightDelta(delta));
+  if(slot.excluded.size)labels.push('筛 '+slot.excluded.size+' 词');
+  if(slot.raw!==slot.originalRaw)labels.push('已改词');
+  if(slot.muted)labels.push('暂停');
+  if(row.textContent===labels.join(''))return;
+  row.replaceChildren(...labels.map((label,i)=>{
+    const badge=document.createElement('em');
+    badge.className='roll-delta';
+    if(i===0&&delta)badge.classList.add(delta>0?'is-up':'is-down');
+    badge.textContent=label;
+    return badge;
+  }));
+}
+let artistScrubCard;
+function endArtistScrub(){
+  if(!artistScrubCard)return;
+  artistScrubCard.classList.remove('is-scrubbing');
+  artistScrubCard.querySelector('.roll-scrub-tip').hidden=true;
+  artistScrubCard=null;
+  linkArtistRoll(document.activeElement.closest('[data-slot]'));
+}
+function bindArtistSlider(card,roll,slot){
+  const slider=card.querySelector('.roll-slider'),tip=card.querySelector('.roll-scrub-tip');
+  let before;
+  function scrub(event){
+    if(artistScrubCard!==card){
+      endArtistScrub();
+      artistScrubCard=card;
+      before=artistWeightStart(slot);
+      card.classList.add('is-scrubbing');
+      linkArtistRoll(card);
+    }
+    if(event.type==='input')changeArtistWeight(roll,slot,slider.valueAsNumber,before);
+    const value=artistSlotValue(slot);
+    tip.textContent=value.toFixed(2)+' ('+artistWeightDelta(value-before.value)+') · '+slot.share+'%';
+    tip.hidden=false;
+  }
+  slider.onpointerdown=slider.oninput=scrub;
+  slider.onpointerup=slider.onpointercancel=slider.onchange=slider.onblur=endArtistScrub;
+}
+function refreshArtistRoll(roll,changed=new Set(),sync=true){
   // 不重建滑块节点，连续 input 期间保持指针捕获、焦点和抽屉内的编辑状态。
   const {groups}=roll,shares=artistRollShares(groups),cards=$('artistRollSources').children;
   groups.forEach((slot,i)=>{
     const {factor,body}=slot,card=cards[i];
-    const inner=slot.outer?body.slice(slot.outer.length,-2):body;
-    slot.text=body&&factor!==null?factor+'::'+inner+'::':body;
-    card.classList.toggle('is-muted',slot.muted);
+    slot.share=shares[i];
     const state=slot.muted?'暂停 ':body?'':slot.terms.length>slot.excluded.size?'去重 ':'空 ';
-    card.querySelector('.roll-share').textContent=state+shares[i]+'%';
-    card.querySelector('.roll-meter i').style.width=shares[i]+'%';
+    const share=card.querySelector('.roll-share'),percent=slot.share+'%';
+    if(share.textContent!==state+percent){
+      share.textContent=state+percent;
+      card.querySelector('.roll-meter i').style.width=percent;
+    }
+    if(artistScrubCard&&card!==artistScrubCard)return;
+    const inner=slot.inner;
+    let text=body;
+    if(factor!==null){
+      text=inner&&factor+'::'+inner+'::';
+      if(slot.fusionSuffix)text+=(text?', ':'')+slot.fusionSuffix;
+    }
+    // 静音、排序和筛词还会改变其他槽的去重归属，按实际输出补齐联动高亮。
+    if(roll.text!==undefined&&slot.text!==text)changed.add(slot);
+    slot.text=text;
+    card.classList.toggle('is-muted',slot.muted);
     const lock=card.querySelector('[data-slot-action="lock"]'),mute=card.querySelector('[data-slot-action="mute"]');
     lock.setAttribute('aria-pressed',String(slot.locked));
     lock.title=slot.locked?'解锁此槽':'锁定此槽，下次抽取时保留';
     mute.setAttribute('aria-pressed',String(slot.muted));
     mute.title=slot.muted?'启用此槽':'暂停此槽';
     card.querySelector('[data-slot-action="reroll"]').disabled=slot.locked;
-    card.querySelector('.roll-slider').value=artistSlotValue(slot);
+    const slider=card.querySelector('.roll-slider');
+    slider.value=artistSlotValue(slot);
+    const fill=(slider.valueAsNumber-slider.min)*100/(slider.max-slider.min)+'%';
+    slider.style.setProperty('--fill',fill);
+    slider.parentElement.style.setProperty('--fill',fill);
+    renderArtistDeltas(card,slot);
     const badge=card.querySelector('.roll-weight');
     if(!badge.firstElementChild)artistRollBadge(badge,slot);
   });
-  roll.text=groups.map(slot=>slot.text).filter(Boolean).join(', ');
-  $('artistRollText').textContent=roll.text;
-  $('artistRollText').hidden=!roll.text;
+  renderArtistRollPreview(roll,changed);
   const empty=$('artistRollEmpty');
   empty.hidden=!!roll.text;
   if(!roll.text)empty.textContent=groups.every(slot=>slot.muted)?'全部槽位已暂停，点击 👁 启用':'没有启用的词条，请恢复原词或启用槽位';
@@ -535,8 +830,7 @@ function editArtistRollWeight(roll,slot,badge){
     const value=input.valueAsNumber;
     input.remove();
     if(Number.isFinite(value)){
-      setArtistSlotWeight(slot,value);
-      refreshArtistRoll(roll);
+      changeArtistWeight(roll,slot,value);
     }else artistRollBadge(badge,slot);
   };
   input.onkeydown=event=>{
@@ -550,18 +844,12 @@ function editArtistRollWeight(roll,slot,badge){
 function bindArtistRollSlots(){
   const sources=$('artistRollSources');
   const indexOf=node=>Number(node.closest('[data-slot]').dataset.slot);
-  sources.oninput=event=>{
-    if(!event.target.matches('.roll-slider'))return;
-    const roll=artistRollHistory[artistRollIndex];
-    setArtistSlotWeight(roll.groups[indexOf(event.target)],event.target.valueAsNumber);
-    refreshArtistRoll(roll);
-  };
   sources.ondblclick=event=>{
     const badge=event.target.closest('.roll-weight');if(!badge)return;
     const roll=artistRollHistory[artistRollIndex],input=badge.firstElementChild;
     if(input){input.onblur=null;input.remove();}
-    resetArtistSlotWeight(roll.groups[indexOf(badge)]);
-    refreshArtistRoll(roll);
+    endArtistScrub();
+    changeArtistWeight(roll,roll.groups[indexOf(badge)],null);
   };
   sources.onchange=event=>{
     const input=event.target;
@@ -582,37 +870,47 @@ function bindArtistRollSlots(){
       moveArtistRollSlot(roll,from,from+(event.key==='ArrowUp'?-1:1));
     }
   };
-  let dragging,marker;
+  let dragging,marker,destination;
   function clearMarker(){
-    marker?.classList.remove('drop-before','drop-after');
+    if(!marker)return;
+    marker.classList.remove('drop-before','drop-after');
+    delete marker.dataset.dropHint;
     marker=null;
   }
   sources.ondragstart=event=>{
-    if(!event.target.matches('.roll-handle'))return;
+    if(!event.target.matches('.roll-handle,.roll-source'))return;
+    endArtistScrub();
     dragging=event.target.closest('[data-slot]');
+    dragging.classList.add('is-dragging');
     event.dataTransfer.effectAllowed='move';
     event.dataTransfer.setData('application/x-artist-roll-slot',dragging.dataset.slot);
   };
-  sources.ondragend=()=>{dragging=null;clearMarker();};
+  sources.ondragend=()=>{
+    dragging?.classList.remove('is-dragging');
+    dragging=null;clearMarker();
+  };
   sources.ondragleave=event=>{if(!sources.contains(event.relatedTarget))clearMarker();};
   sources.ondragover=event=>{
     if(!dragging)return;
     event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';
+    const target=event.target.closest('[data-slot]');
+    if(!target)return clearMarker();
+    const rect=target.getBoundingClientRect(),after=event.clientY>=rect.top+rect.height/2;
+    const side=after?'drop-after':'drop-before';
+    if(marker===target&&marker.classList.contains(side))return;
     clearMarker();
-    marker=event.target.closest('[data-slot]');
-    if(!marker)return;
-    const rect=marker.getBoundingClientRect();
-    marker.classList.add(event.clientY<rect.top+rect.height/2?'drop-before':'drop-after');
+    marker=target;
+    const insert=Number(target.dataset.slot)+Number(after);
+    destination=insert-Number(Number(dragging.dataset.slot)<insert);
+    marker.classList.add(side);
+    marker.dataset.dropHint=DeskI18n.translate('放到'+artistRollPositionText(destination));
   };
   sources.ondrop=event=>{
     if(!dragging)return;
     event.preventDefault();event.stopPropagation();
-    if(marker){
-      const from=Number(dragging.dataset.slot);
-      const insert=Number(marker.dataset.slot)+Number(marker.classList.contains('drop-after'));
-      moveArtistRollSlot(artistRollHistory[artistRollIndex],from,insert-Number(from<insert));
-    }
+    const from=Number(dragging.dataset.slot),to=marker?destination:from;
     sources.ondragend();
+    moveArtistRollSlot(artistRollHistory[artistRollIndex],from,to);
   };
 }
 
@@ -633,6 +931,33 @@ function artistRollSpan(text,last){
   while(right<text.length&&/[ \t]/.test(text[right]))right++;
   if((!left||separators.has(left-1))&&(right===text.length||separators.has(right)))return start;
 }
+function toggleArtistAntiCollab(){
+  if(switchingImage||draftCreation||imagePromptVersionBusy)return toast('正在切换画稿，请稍后再试');
+  clearTimeout(artistRollSyncTimer);
+  const entry=quicktagPositiveEntry(),snapshot=promptInspectorSnapshot(entry);
+  const {before,owner,workspace,version}=snapshot,key=workspace+':'+version;
+  const previous=artistRollWrites.get(key),clear=artistFusionCount(before)>=2;
+  const after=clear?removeArtistFusion(before):quicktagMergeTags(before,artistFusionPair);
+  promptInspectorWrite(entry,after);
+  syncArtistAntiCollab();
+  // 顶栏独立于混搭开关，清除尾缀后跟踪的仍须是原来的混搭片段，不能接管整份画稿。
+  if(clear&&previous&&(workspace!=='draft'||previous.owner===owner)&&
+     artistFusionCount(previous.inserted)&&artistRollSpan(before,previous)!==undefined){
+    const inserted=removeArtistFusion(previous.inserted);
+    if(inserted)artistRollWrites.set(key,{...previous,inserted,after:null});
+    else artistRollWrites.delete(key);
+  }
+  artistRollUndo={...snapshot,key,previous,after,fusion:true};
+  $('artistRollUndo').disabled=false;
+  const message=clear?'已清除禁止画师合作':'已加入 2× 禁止画师合作（强力融合画风）';
+  if(!$('artistRollPanel').hidden)showArtistRollDiff(message);
+  toast(message);
+  const undo=document.createElement('button');
+  undo.type='button';undo.textContent='撤回';
+  undo.onclick=()=>$('artistRollUndo').click();
+  $('toast').append(undo);
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,7000);
+}
 function applyArtistRoll(roll,auto=false){
   clearTimeout(artistRollSyncTimer);
   // 只写普通正面。记录实际新增的片段，而非可能含有画稿原词的整段预览。
@@ -651,7 +976,7 @@ function applyArtistRoll(roll,auto=false){
     base=left+right;
     prepend=last.prepend;
   }else if(mode==='replace'){
-    if(artistRollUndo?.owner===owner&&artistRollUndo.after===base)base=artistRollUndo.before;
+    if(artistRollUndo?.owner===owner&&!artistRollUndo.fusion&&artistRollUndo.after===base)base=artistRollUndo.before;
     const keep=sendTagLeaves(base).filter(({key})=>!rollStyleTags.has(key)&&
       !/^(artist|style)\s*[:：]|\s\((style|medium)\)$/.test(key));
     base=renderSendTags(keep);
@@ -680,12 +1005,18 @@ function applyArtistRoll(roll,auto=false){
     return;
   }
   promptInspectorWrite(entry,after);
+  syncArtistAntiCollab();
   artistRollWrites.set(key,{owner:workspace==='draft'?owner:null,inserted,after,start:left.length,prepend});
   // 连续同步合并为一次撤回；画稿另有手工编辑时从该次编辑后重新起算。
   if(auto&&artistRollUndo?.auto&&artistRollUndo.key===key&&artistRollUndo.owner===owner&&artistRollUndo.after===before)
     artistRollUndo.after=after;
   else artistRollUndo={...snapshot,key,previous,after,auto};
   $('artistRollUndo').disabled=false;
+  const operation=start!==undefined?'替换上次混搭（保留原稿其余词）':
+    mode==='replace'?'替换画风词':prepend?'置顶到画风位':'追加到正面';
+  const receipt=[(auto?'已同步':'已写入')+(entry.id==='scene:positive'?'分镜正面':'画面正面')+'：{0}',[operation]];
+  if(auto)showArtistRollDiff(roll.summary,receipt);
+  else showArtistRollDiff(receipt);
   if(!auto)toast('已填入'+entry.title+'，可撤回');
 }
 function scheduleArtistRollSync(roll){
@@ -704,9 +1035,11 @@ function undoArtistRoll(){
   clearTimeout(artistRollSyncTimer);
   const entry=promptInspectorCurrent(artistRollUndo,artistRollUndo.after);
   promptInspectorWrite(entry,artistRollUndo.before);
+  syncArtistAntiCollab();
   if(artistRollUndo.previous)artistRollWrites.set(artistRollUndo.key,artistRollUndo.previous);
   else artistRollWrites.delete(artistRollUndo.key);
   artistRollUndo=null;$('artistRollUndo').disabled=true;
+  showArtistRollDiff('已撤回本次填入，恢复写入前的正面词');
   toast('已撤回本次填入');
 }
 async function saveArtistRoll(roll){
@@ -745,7 +1078,7 @@ function syncArtistRollCategories(){
 }
 function bindArtistRollPreferences(){
   const fields={source:'Source',count:'Count',weight:'Weight',min:'Min',max:'Max',mode:'Mode',
-    extract_mode:'ExtractMode',cover_mode:'CoverMode',save_category:'SaveCategory',auto_sync:'AutoSync'};
+    extract_mode:'ExtractMode',cover_mode:'CoverMode',save_category:'SaveCategory',auto_sync:'AutoSync',anti_collab:'AntiCollab'};
   const controls=Object.entries(fields).map(([key,suffix])=>[key,$('artistRoll'+suffix)]);
   const category=$('artistRollSaveCategory'),changed=new Set();
   const updateRange=()=>$('artistRollRange').hidden=$('artistRollWeight').value!=='random';
@@ -755,6 +1088,20 @@ function bindArtistRollPreferences(){
     changed.add(key);
     if(key==='weight')updateRange();
     if(key==='auto_sync')clearTimeout(artistRollSyncTimer);
+    if(key==='anti_collab'){
+      const roll=artistRollHistory[artistRollIndex];
+      if(roll){
+        rebuildArtistRoll(roll);
+        refreshArtistRoll(roll);
+        if(node.checked&&roll.text){
+          const result=$('artistRollText');
+          result.lastElementChild.classList.add('is-updated');
+          result.scrollTop=result.scrollHeight;
+        }
+      }
+      if(!node.checked)pulseArtistRoll(node.closest('label'));
+      showArtistRollDiff(node.checked?'已勾选禁画师合作 ×2：附加 2× '+artistFusionTag+'（强力融合搅拌）':'已取消禁画师合作 ×2');
+    }
     if(key==='extract_mode')renderArtistRollOwn();
     if(key==='save_category')category.dataset.preferred=node.value;
     if(!api.save_artist_roll_preferences)return;
@@ -762,7 +1109,7 @@ function bindArtistRollPreferences(){
     artistRollPrefTimer=setTimeout(async()=>{
       const prefs={};
       for(const [key,input] of controls){
-        if(key==='auto_sync')prefs[key]=input.checked;
+        if(input.type==='checkbox')prefs[key]=input.checked;
         else if(key==='save_category')prefs[key]=category.dataset.preferred;
         else prefs[key]=['count','min','max'].includes(key)?Number(input.value):input.value;
       }
@@ -776,17 +1123,23 @@ function bindArtistRollPreferences(){
     if(!category.isConnected)return;
     for(const [key,input] of controls){
       if(changed.has(key))continue;
-      if(key==='auto_sync')input.checked=prefs[key];
+      if(input.type==='checkbox')input.checked=prefs[key];
       else if(key==='save_category')category.dataset.preferred=prefs[key];
       else input.value=prefs[key];
     }
     updateRange();
     renderArtistRollOwn();
+    const roll=artistRollHistory[artistRollIndex];
+    if(roll&&roll.fusion!==$('artistRollAntiCollab').checked){
+      rebuildArtistRoll(roll);
+      refreshArtistRoll(roll,new Set(),false);
+    }
   }).catch(error=>toast('混搭偏好读取失败：'+DeskI18n.translate(error.message),true));
 }
 function bindArtistRoll(){
   const panel=$('artistRollPanel');
   panel.innerHTML=
+    '<div class="roll-drop-notice">松手加入混搭素材池</div>'+
     '<p class="panel-plain-tip">拖图到此，或点收藏上的「🔒 必出」。</p>'+
     '<section id="artistRollOwnBar" aria-label="我的图素材">'+
       '<div class="roll-own-actions"><strong data-short="我的图"><span>我的图素材</span></strong>'+
@@ -814,6 +1167,9 @@ function bindArtistRoll(){
     '<div class="artist-roll-row"><button type="button" class="accent-btn" id="artistRollDraw">🎲 再抽一组</button>'+
       '<button type="button" class="quiet" disabled id="artistRollPrevious">← 上一组</button><span id="artistRollPosition" aria-live="polite">0 / 0</span>'+
       '<button type="button" class="quiet" disabled id="artistRollNext">下一组 →</button></div>'+
+    '<label class="roll-fusion-toggle" title="勾选后在混搭串末尾自动附加两段 -3::artist collaboration::（禁止画师合作），把画风冲突的多组画师串强制融合搅拌">'+
+      '<input type="checkbox" id="artistRollAntiCollab"><span>禁画师合作 ×2</span>（强力融合）</label>'+
+    '<div id="artistRollDiff" hidden><span role="status" translate="no"></span><button type="button" id="artistRollResetAll">↺ 还原这组</button></div>'+
     '<div id="artistRollResult" hidden>'+
       '<div class="artist-roll-row" id="artistRollTools" role="group" aria-label="Studio 画师混搭调音台">'+
       '<button type="button" id="artistRollTiered" data-tune="tiered" title="主辅配比" data-short="主辅"><span>主辅配比</span></button><button type="button" data-tune="equal">均衡</button>'+
@@ -821,6 +1177,7 @@ function bindArtistRoll(){
       '<button type="button" data-tune="down">×0.9</button><button type="button" data-tune="up">×1.1</button>'+
       '<button type="button" id="artistRollShuffle" data-tune="shuffle" title="只洗权重" data-short="洗权"><span>🎲 只洗权重</span></button>'+
       '<button type="button" id="artistRollAddSlot" title="追加一槽" data-short="＋槽"><span>＋ 追加一槽</span></button><button type="button" id="artistRollLockAll" data-tune="locks">全锁</button></div>'+
+      '<div id="artistRollBalance" role="group" aria-label="混搭占比，点击定位槽位" hidden></div>'+
       '<div id="artistRollSources"></div><div id="artistRollEmpty" role="status" hidden></div><pre id="artistRollText"></pre>'+
       '<div class="artist-roll-row"><select id="artistRollMode" aria-label="填入方式"><option value="append">追加到正面</option>'+
       '<option value="replace_roll">仅替换上次混搭</option><option value="prepend">置顶到画风位</option><option value="replace">替换画风词</option></select>'+
@@ -837,6 +1194,7 @@ function bindArtistRoll(){
   $('artistRollToggle').onclick=()=>setArtistRollOpen(panel.hidden);
   panel.onclick=async event=>{
     const roll=artistRollHistory[artistRollIndex],target=event.target;
+    if(!target.matches('.roll-slider'))endArtistScrub();
     const {slotAction:action,tag,tune,range}=target.dataset;
     const card=target.closest('[data-slot]'),index=card&&Number(card.dataset.slot);
     try{
@@ -861,17 +1219,17 @@ function bindArtistRoll(){
       if(action)return editArtistRollSlot(roll,index,action,event.shiftKey);
       if(target.matches('.roll-weight'))return editArtistRollWeight(roll,roll.groups[index],target);
       if(tag!==undefined){
-        const {excluded}=roll.groups[index],i=Number(tag);
+        const slot=roll.groups[index],{excluded}=slot,i=Number(tag);
         if(!excluded.delete(i))excluded.add(i);
         target.setAttribute('aria-pressed',String(!excluded.has(i)));
-        rebuildArtistRoll(roll);
-        return refreshArtistRoll(roll);
+        return showArtistTermChange(roll,slot,[excluded.has(i)?'屏蔽「{0}」':'恢复「{0}」',slot.terms[i].raw]);
       }
       switch(target.id){
         case 'artistRollClearRequired':clearArtistRollMarks('lock');break;
         case 'artistRollClearExcluded':clearArtistRollMarks('exclude');break;
         case 'artistRollPrevious':showArtistRoll(artistRollIndex-1);break;
         case 'artistRollNext':showArtistRoll(artistRollIndex+1);break;
+        case 'artistRollResetAll':resetArtistRoll(roll);break;
         case 'artistRollApply':applyArtistRoll(roll);break;
         case 'artistRollUndo':undoArtistRoll();break;
         case 'artistRollAI':

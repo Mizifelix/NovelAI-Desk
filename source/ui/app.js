@@ -9,6 +9,9 @@ let draftImageId = null;
 // A small cache of immutable RPC results; selected snapshots are private copies.
 const galleryImageCache=new Map();
 const galleryCards=new Map(),galleryFolderSelections=new Map(),favoriteWrites=new Map();
+const GALLERY_PAGE_SIZE=150;
+let galleryTotal=0, galleryLoadingMore=false, galleryLoadMoreError='';
+let galleryMoreSerial=0, galleryTailTarget=GALLERY_PAGE_SIZE;
 let activeGalleryButton=null, galleryHasMore=false, favoriteRevision=0;
 let gallerySelectionRevision=0,galleryActivationRevision=0;
 let draftDirty=false,draftDirtyRevision=0,draftSaveRevision=0,draftSavePending=null;
@@ -1125,37 +1128,83 @@ function syncGalleryEmpty(){
   note.textContent=$('imageSearch').value.trim()||favoriteOnly||galleryFolder!==null||galleryLineage||galleryCharacter!==null?'没有符合筛选条件的图片':'图片会保存在这里';
   if(!empty)gallery.append(note);
 }
-function renderGallery(){
+function renderGallery(added=null){
   if(deletingImage)return;
-  const gallery=$('gallery'),tasks=galleryTaskImageIds(),visible=new Set(images.map(image=>image.id));
-  for(const id of galleryCards.keys())if(!visible.has(id))dropGalleryCard(id);
-  for(const id of batchSelection)if(!visible.has(id))batchSelection.delete(id);
+  const gallery=$('gallery'),tasks=galleryTaskImageIds();
   syncGalleryEmpty();
-  let cursor=gallery.firstElementChild;
-  for(const image of galleryDisplayImages()){
-    const {item}=galleryCards.get(image.id)||createGalleryCard(image.id);
-    if(cursor!==item){
-      if(item.parentNode&&gallery.moveBefore)gallery.moveBefore(item,cursor);
-      else gallery.insertBefore(item,cursor);
+  // Only task promotions can place a new card ahead of the mounted prefix.
+  if(added&&!added.some(image=>tasks.has(image.id))){
+    const page=document.createDocumentFragment();
+    for(const image of added){
+      page.append(createGalleryCard(image.id).item);
+      patchGalleryCard(image,false);
     }
-    cursor=item.nextElementSibling;
-    patchGalleryCard(image,tasks.has(image.id));
+    gallery.insertBefore(page,$('galleryLocatedPreview')||$('galleryMoreBar'));
+  }else{
+    const visible=new Set(images.map(image=>image.id));
+    for(const id of galleryCards.keys())if(!visible.has(id))dropGalleryCard(id);
+    for(const id of batchSelection)if(!visible.has(id))batchSelection.delete(id);
+    let cursor=gallery.firstElementChild;
+    for(const image of galleryDisplayImages()){
+      const {item}=galleryCards.get(image.id)||createGalleryCard(image.id);
+      if(cursor!==item){
+        if(item.parentNode&&gallery.moveBefore)gallery.moveBefore(item,cursor);
+        else gallery.insertBefore(item,cursor);
+      }
+      cursor=item.nextElementSibling;
+      patchGalleryCard(image,tasks.has(image.id));
+    }
   }
   syncGalleryControls();syncGalleryActiveSelection();
+  if(previewMode==='gallery'&&$('imagePreviewDialog').open)syncPreviewNavigation(previewRequest?.id??selected?.id);
   syncArmedGalleryDelete();
   refreshContinuousResultsUI();
+}
+function syncGalleryMoreBar(){
+  const gallery=$('gallery');
+  let bar=$('galleryMoreBar');
+  if(!bar){
+    bar=document.createElement('div');bar.id='galleryMoreBar';
+    bar.innerHTML='<span id="galleryMoreStatus" role="status"></span>'+
+      '<button type="button" class="quiet" id="galleryLoadMoreBtn"></button>'+
+      '<button type="button" class="quiet" id="galleryLoadAllBtn">加载全部</button>';
+    gallery.append(bar);
+    $('galleryLoadMoreBtn').onclick=()=>loadMoreGallery();
+    $('galleryLoadAllBtn').onclick=()=>loadMoreGallery(true);
+  }else if(gallery.lastElementChild!==bar)gallery.append(bar);
+  const more=$('galleryLoadMoreBtn'),all=$('galleryLoadAllBtn'),status=$('galleryMoreStatus');
+  bar.hidden=!galleryHasMore&&images.length<=GALLERY_PAGE_SIZE;
+  more.hidden=all.hidden=!galleryHasMore;
+  bar.classList.toggle('error',!!galleryLoadMoreError);
+  if(!galleryHasMore){
+    status.textContent=bar.hidden?'':`已显示全部 ${images.length} 张`;
+    return;
+  }
+  const left=galleryTotal-images.length;
+  const progress=left>0?`${images.length} / 共 ${galleryTotal}`:images.length;
+  status.textContent=galleryLoadingMore?'正在加载更多图片…':galleryLoadMoreError||`已加载 ${progress} 张 · 向下滚动自动加载`;
+  more.disabled=all.disabled=galleryLoadingMore;
+  more.textContent=galleryLoadMoreError?'重试':left>0&&left<GALLERY_PAGE_SIZE?`加载剩余 ${left} 张`:`加载更多 (+${GALLERY_PAGE_SIZE})`;
+  all.title=left>0?`一次加载当前筛选下全部 ${galleryTotal} 张图片`:'一次加载当前筛选下全部图片';
 }
 function syncGalleryChecks(changed=galleryCards.keys()){
   for(const id of changed)patchGalleryCheck(galleryCards.get(id));
   syncGalleryControls(true);
 }
 function syncGalleryControls(checksOnly=false) {
-  if(!checksOnly)$('imageCount').textContent=images.length;
+  const knownMore=galleryHasMore&&galleryTotal>images.length;
+  if(!checksOnly){
+    const count=$('imageCount'),loaded=images.length;
+    count.textContent=!galleryHasMore?String(loaded):knownMore?`${loaded} / ${galleryTotal}`:`${loaded}+`;
+    count.title=!galleryHasMore?`当前筛选共 ${loaded} 张（已全部加载）`:
+      `已加载 ${loaded} 张`+(knownMore?`，当前筛选共 ${galleryTotal} 张`:'')+'；向下滚动自动加载更多';
+    syncGalleryMoreBar();
+  }
   $('gallery').classList.toggle('batch-selecting', batchSelecting);
   $('batchBar').hidden = !batchSelecting;
   $('batchSelectBtn').textContent = batchSelecting ? '取消多选' : '多选';
   $('batchSelectBtn').setAttribute('aria-pressed', String(batchSelecting));
-  $('batchCount').textContent = `已选 ${batchSelection.size} / ${images.length}`;
+  $('batchCount').textContent = `已选 ${batchSelection.size} / ${images.length}`+(knownMore?`（共 ${galleryTotal} 张）`:'');
   $('batchSelectBtn').disabled = deletingImage || movingImages;
   $('moveBatchBtn').disabled = !batchSelection.size || deletingImage || movingImages;
   $('deleteBatchBtn').disabled = !batchSelection.size || deletingImage || movingImages;
@@ -1304,23 +1353,36 @@ function queueGalleryRefresh(){
 function resumeGalleryRefresh(){
   if(galleryRefreshDeferred)void queueGalleryRefresh().catch(error=>toast('图库刷新失败：'+error.message,true));
 }
-function busyGalleryRefresh(){
-  if(!galleryDrag&&!galleryOrderBusy&&!deletingImage&&!foregroundGalleryRead)return false;
+function busyGalleryRefresh(pageRefresh){
+  if(!galleryDrag&&!galleryOrderBusy&&!deletingImage&&!foregroundGalleryRead&&(!galleryLoadingMore||pageRefresh))return false;
   galleryRefreshDeferred=true;return true;
 }
-async function refreshImages(mode='force'){
+async function refreshImages(mode='force',options=null){
   const background=mode===true,force=mode==='force';
-  if(background&&busyGalleryRefresh())return;
+  if(background&&busyGalleryRefresh(options))return;
   if(force)invalidateGalleryImages();
   if(!background)clearGalleryDrag();
   galleryRefreshDeferred=false;
   const view=galleryView(),key=JSON.stringify(view),serial=++galleryRefreshSerial,revision=favoriteRevision;
+  const sameView=key===galleryLoadedView;
+  if(!sameView){
+    galleryLoadingMore=false;galleryMoreSerial=null;
+    galleryTailTarget=GALLERY_PAGE_SIZE;
+  }
+  galleryLoadMoreError='';
+  // Leave room for new arrivals after reaching the end, without growing every partial page on each poll.
+  const extra=background&&!galleryHasMore&&images.length>GALLERY_PAGE_SIZE?10:0;
+  const keepLimit=sameView?Math.max(galleryTailTarget,images.length+extra):GALLERY_PAGE_SIZE;
+  const limit=options?.limit??keepLimit,full=options?.full||limit>50000;
   if(!background)foregroundGalleryRead=serial;
   try{
     const knownLineage=force?null:imageLineages.version??null;
-    const state=await api.gallery_snapshot(view.query,view.favorite,view.folder,view.lineage,view.character,knownLineage,force);
+    const args=[view.query,view.favorite,view.folder,view.lineage,view.character,knownLineage,force];
+    if(full||limit>GALLERY_PAGE_SIZE)args.push(full,limit);
+    const state=await api.gallery_snapshot(...args);
     if(serial!==galleryRefreshSerial||key!==JSON.stringify(galleryView()))return false;
-    if(background&&busyGalleryRefresh())return false;
+    if(background&&busyGalleryRefresh(options))return false;
+    if(background&&sameView&&!full&&images.length>limit)return queueGalleryRefresh();
     // A separate lineage editor can commit while this snapshot is in transit.
     if((state.lineages?.version??knownLineage)<imageLineages.version){
       galleryRefreshDeferred=true;
@@ -1329,14 +1391,71 @@ async function refreshImages(mode='force'){
     }
     mergeGalleryRows(state.images,revision);
     folders=state.folders;galleryHasMore=state.hasMore;
+    galleryTotal=state.total??images.length;
+    galleryTailTarget=GALLERY_PAGE_SIZE;
     if(state.lineages)imageLineages=state.lineages;
     galleryCharacters=state.characters;galleryLoadedView=key;
     renderFolders();
+    if(!sameView)$('gallery').scrollTop=0;
     renderGallery();
     if($('galleryTheaterDialog').open)await refreshTheater(mode==='favorite');
     return true;
   }finally{
     if(foregroundGalleryRead===serial){foregroundGalleryRead=0;resumeGalleryRefresh();}
+  }
+}
+function currentGalleryPage(serial,key){
+  return serial===galleryRefreshSerial&&key===galleryLoadedView&&key===JSON.stringify(galleryView());
+}
+function galleryPageBusy(){
+  return galleryDrag||galleryOrderBusy||deletingImage||movingImages||armedDelete||foregroundGalleryRead;
+}
+function appendGalleryPage(page){
+  const added=[];
+  const seen=new Set(images.map(image=>image.id));
+  for(const image of page.images){
+    if(seen.has(image.id))continue;
+    seen.add(image.id);added.push(image);images.push(image);
+  }
+  galleryHasMore=!!page.hasMore;
+  galleryTotal=typeof page.total==='number'?page.total:Math.max(galleryTotal,images.length);
+  galleryTailTarget=GALLERY_PAGE_SIZE;
+  clearTimeout(galleryTailTimer);
+  renderGallery(added);
+}
+// A preview step at the boundary must await the same page already requested by scrolling.
+let galleryPageRequest;
+function loadMoreGallery(all=false){
+  if(!galleryLoadingMore)galleryPageRequest=requestGalleryPage(all);
+  return galleryPageRequest;
+}
+async function requestGalleryPage(all){
+  if(!galleryHasMore||galleryPageBusy())return;
+  const view=galleryView(),key=JSON.stringify(view),serial=galleryRefreshSerial;
+  if(key!==galleryLoadedView)return;
+  galleryLoadingMore=true;galleryMoreSerial=serial;galleryLoadMoreError='';
+  syncGalleryMoreBar();
+  const limit=images.length+GALLERY_PAGE_SIZE;
+  try{
+    if(typeof api.gallery_more!=='function')return await refreshImages('view',{full:all,limit});
+    const next=await api.gallery_more(view.query,view.favorite,view.folder,view.lineage,view.character,
+      images.map(image=>image.id),GALLERY_PAGE_SIZE,all);
+    if(!currentGalleryPage(serial,key)||galleryPageBusy())return;
+    if(!next)return await refreshImages(true,{limit:all?null:limit,full:all});
+    appendGalleryPage(next);
+    return true;
+  }catch(error){
+    if(galleryMoreSerial===serial&&key===JSON.stringify(galleryView())){
+      galleryLoadMoreError='加载失败：'+error.message;
+      if($('imagePreviewDialog').open)toast(galleryLoadMoreError,true);
+    }
+    return false;
+  }finally{
+    if(galleryMoreSerial===serial){
+      galleryLoadingMore=false;
+      syncGalleryMoreBar();
+      resumeGalleryRefresh();
+    }
   }
 }
 let galleryTailTimer;
@@ -1347,18 +1466,17 @@ function scheduleGalleryTail(serial){
 }
 async function refillGalleryTail(serial){
   const view=galleryView(),key=JSON.stringify(view);
-  const current=()=>serial===galleryRefreshSerial&&key===galleryLoadedView&&key===JSON.stringify(galleryView());
-  if(!current())return;
-  if(galleryDrag||galleryOrderBusy||deletingImage||armedDelete){scheduleGalleryTail(serial);return;}
-  const tail=await api.gallery_tail(view.query,view.favorite,view.folder,view.lineage,view.character,images.map(im=>im.id));
-  if(!current())return;
-  if(galleryDrag||galleryOrderBusy||deletingImage||armedDelete){scheduleGalleryTail(serial);return;}
-  if(!tail)return refreshImages(true);
-  galleryHasMore=tail.hasMore;
-  if(tail.images.length){
-    images.push(...tail.images);
-    renderGallery();
-  }
+  if(!currentGalleryPage(serial,key)||!galleryHasMore)return;
+  if(galleryPageBusy()||galleryLoadingMore){scheduleGalleryTail(serial);return;}
+  const target=galleryTailTarget,size=images.length;
+  if(target>50000)return refreshImages(true,{full:true});
+  const args=[view.query,view.favorite,view.folder,view.lineage,view.character,images.map(im=>im.id)];
+  if(target>GALLERY_PAGE_SIZE)args.push(target);
+  const tail=await api.gallery_tail(...args);
+  if(!currentGalleryPage(serial,key)||size!==images.length)return;
+  if(galleryPageBusy()||galleryLoadingMore){scheduleGalleryTail(serial);return;}
+  if(!tail)return refreshImages(true,{limit:target});
+  appendGalleryPage(tail);
 }
 function deleteImage(id, button=$('deleteImageBtn')) {
   const image = images.find(im => im.id === id) || selected;
@@ -1491,6 +1609,8 @@ async function confirmPermanentDelete() {
       batchSelection.clear();galleryRangeAnchor=null;
       ++galleryRefreshSerial;
       images=images.filter(image=>!removedIds.has(image.id));
+      galleryTotal=Math.max(images.length,galleryTotal-removed.length);
+      if(galleryHasMore)galleryTailTarget=Math.max(galleryTailTarget,images.length+removed.length);
       removeGalleryImageNodes(removed);
       for(const folder of folders)folder.count-=folderDeletes.get(folder.name)||0;
       galleryCharacters=galleryCharacters.map(item=>({...item,count:item.count-(characterDeletes.get(item.name)||0)})).filter(item=>item.count>0);
@@ -1833,8 +1953,10 @@ function deleteSelectedImages() {
 let previewRequest=null, cancelPreviewDecode=null, finishPreviewClick=null;
 function syncPreviewNavigation(id) {
   const index = galleryDisplayImages().findIndex(im => im.id === id);
+  const nextPage=previewMode==='gallery'&&galleryHasMore&&index>=0&&index===images.length-1;
   $('previewPrevious').disabled = index <= 0;
-  $('previewNext').disabled = index < 0 || index >= images.length - 1;
+  $('previewNext').disabled = index < 0 || (index >= images.length - 1 && !nextPage);
+  $('previewNext').title=nextPage?'下一张（自动加载更多）':'下一张 · →';
 }
 function bindPreviewImage(image) {
   image.onload=()=>{if($('imagePreviewDialog').open&&previewFit)fitImagePreview();};
@@ -1905,6 +2027,7 @@ function openArtistImagePreview(item, stepList, fetchFull) {
   const index=stepList.findIndex(entry=>entry.id===item.id);
   $('previewPrevious').disabled=index<=0;
   $('previewNext').disabled=index<0||index>=stepList.length-1;
+  $('previewNext').title='下一张 · →';
   $('previewClose').focus();
   if(item.has_example)void fetchFull(item.id).then(src=>{
     if(previewArtist===current&&($('imagePreviewDialog').open||finishPreviewClick))image.src=src;
@@ -1947,8 +2070,16 @@ async function stepImagePreview(direction) {
     if(index>=0&&index<stepList.length)openArtistImagePreview(stepList[index],stepList,fetchFull);
     return;
   }
-  const order=galleryDisplayImages(),index=order.findIndex(im=>im.id===(previewRequest?.id??selected.id));
-  if(index<0||!order[index+direction]||deletingImage)return;
+  const id=previewRequest?.id??selected.id;
+  let order=galleryDisplayImages(),index=order.findIndex(im=>im.id===id);
+  if(index<0||deletingImage)return;
+  if(direction>0&&index===order.length-1&&galleryHasMore){
+    if(!await loadMoreGallery()||!$('imagePreviewDialog').open||previewMode!=='gallery'||
+       (previewRequest?.id??selected?.id)!==id)return;
+    // A new image can have shifted the entire prefix while the page was in flight.
+    order=galleryDisplayImages();index=order.findIndex(im=>im.id===id);
+  }
+  if(index<0||!order[index+direction])return;
   const request=previewRequest={id:order[index+direction].id};
   $('previewDelete').disabled=true;syncPreviewNavigation(request.id);
   try{await activateGalleryImage(request.id);}
@@ -2932,6 +3063,10 @@ function bind() {
   $('applyAdvanced').onclick=applyAdvanced;
   $('importBtn').onclick=importImages;$('emptyImport').onclick=importImages;
   bindGalleryDrag();
+  $('gallery').addEventListener('scroll',({currentTarget:gallery})=>{
+    if(galleryHasMore&&!galleryLoadingMore&&!galleryLoadMoreError&&gallery.scrollTop>0&&
+       gallery.scrollTop+gallery.clientHeight>=gallery.scrollHeight-480)void loadMoreGallery();
+  },{passive:true});
   $('gallery').onclick=e=>{
     if(performance.now()<galleryIgnoreClickUntil)return;
     const jump=e.target.closest('[data-jump-folder-image]');
@@ -3432,6 +3567,7 @@ window.addEventListener('pywebviewready',async()=>{
   draftImageId=initial.draft_image_id;draft=initial.draft;presets=initial.presets;images=initial.images;promptChunkLibrary=initial.prompt_chunks;sendFilter=initial.send_filter;
   bindWorkspaceSendFilters(initial.workspace_send_filters);
   imageLineages=initial.image_lineages;galleryHasMore=initial.hasMore;
+  galleryTotal=initial.gallery_total??images.length;
   folders=initial.folders;galleryFolder=initial.gallery_folder;archiveFolder=initial.archive_folder;$('archiveSubfolderMode').checked=initial.archive_subfolder_mode;galleryCharacters=initial.gallery_characters;
 
   galleryLoadedView=JSON.stringify(galleryView());

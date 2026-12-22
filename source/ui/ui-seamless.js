@@ -59,6 +59,7 @@ function quickCommandItems(){
     edit('带词新建','复制画稿 duplicate clone','newCopyDraftBtn'),
     edit('打开画师串','画风 artist style','artistQuickBtn','Alt+A',null,()=>showArtistPanel()),
     edit('画师串随机混搭','抽卡 random roll mix','artistRollToggle','',null,openRoll),
+    edit('画师串 · 强力融合（禁止画师合作 ×2）','禁合作 搅拌 artist collaboration fusion','artistAntiCollabBtn','',generationReason),
     edit('混搭画师串 · 加入当前图','我的图 画风 roll mix','artistRollToggle','',needImage,()=>openArtistRollWithCurrent()),
     edit('混搭画师串 · 主辅配比','阶梯 黄金配比 roll tiered','artistRollToggle','',null,tuneRoll('artistRollTiered')),
     edit('混搭画师串 · 只洗权重','随机权重 roll shuffle','artistRollToggle','',null,tuneRoll('artistRollShuffle')),
