@@ -43,7 +43,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.129-public.1'
+VERSION = '2.0.130-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -1620,6 +1620,38 @@ class Workflows:
 
 
 ROLL_IMAGE_LIMIT = 50 * 1024 * 1024
+
+
+def _roll_preferences(prefs):
+    from artist_sections import CATEGORY_IDS
+    if not isinstance(prefs, dict):
+        prefs = {}
+
+    def choice(key, options, default):
+        value = prefs.get(key)
+        return value if isinstance(value, str) and value in options else default
+
+    def weight(key, default):
+        value = prefs.get(key)
+        if type(value) in (int, float) and 0.10 <= value <= 3 and (value * 20) % 1 == 0:
+            return value
+        return default
+
+    low, high = weight('min', 0.60), weight('max', 1.20)
+    if low > high:
+        low, high = 0.60, 1.20
+    count = prefs.get('count')
+    return {
+        'source': choice('source', ('all', 'section', 'artist', 'favorites', 'gallery_fav', 'own'), 'all'),
+        'count': count if type(count) is int and 1 <= count <= 5 else 2,
+        'weight': choice('weight', ('keep', 'random', 'tiered'), 'keep'),
+        'min': low, 'max': high,
+        'mode': choice('mode', ('append', 'replace_roll', 'prepend', 'replace'), 'append'),
+        'extract_mode': choice('extract_mode', ('style', 'full'), 'style'),
+        'cover_mode': choice('cover_mode', ('auto', 'current', 'file', 'none'), 'auto'),
+        'save_category': choice('save_category', CATEGORY_IDS, 'v5_artist'),
+        'auto_sync': prefs.get('auto_sync') is True,
+    }
 
 
 def _roll_style_text(positive):
@@ -4055,6 +4087,18 @@ class Api:
     def artist_categories(self):
         from artist_sections import CATEGORIES
         return [{'id': key, 'label': label} for key, label in CATEGORIES]
+
+    def artist_roll_preferences(self):
+        try:
+            prefs = self._store.get('artist_roll_preferences', None)
+        except json.JSONDecodeError:
+            prefs = None
+        return _roll_preferences(prefs)
+
+    def save_artist_roll_preferences(self, prefs):
+        value = _roll_preferences(prefs)
+        self._store.put('artist_roll_preferences', value)
+        return value
 
     def artist_classify_saved(self):
         from quicktag import QuickTagCatalog

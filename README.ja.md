@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT ライセンス](LICENSE.md)　|　[自動チェ�
 
 画像を見ながらプロンプトを調整し、絵コンテを組み、生成した画像を整理できる Windows アプリです。元のプロンプト、AI 編集版、会話は画像ごとに保存されます。別の画像を開いても、送信済みのタスクはそのまま進みます。
 
-**[Windows 版をダウンロード · 2.0.129-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.129-public.1)** · [スタートガイド](docs/GETTING_STARTED.md#日本語) · [機能ガイド](docs/FEATURE_GUIDE.md#日本語) · [変更履歴](CHANGELOG.md) · [不具合の報告・機能の提案](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Windows 版をダウンロード · 2.0.130-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.130-public.1)** · [スタートガイド](docs/GETTING_STARTED.md#日本語) · [機能ガイド](docs/FEATURE_GUIDE.md#日本語) · [変更履歴](CHANGELOG.md) · [不具合の報告・機能の提案](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## 表示言語を日本語にする
 
@@ -16,11 +16,11 @@ Windows 10 / 11 x64　|　[MIT ライセンス](LICENSE.md)　|　[自動チェ�
 
 ## 初めて使うときは
 
-1. [`NovelAI-Desk-2.0.129-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.129-public.1/NovelAI-Desk-2.0.129-public.1-win-x64.zip) を新しいフォルダーにすべて展開し、`NovelAI Desk.exe` を起動します。Microsoft Edge WebView2 ランタイムが必要です。更新する場合は、先に旧版を終了して `%LOCALAPPDATA%\NovelAI Desk Public` をバックアップしてください。
+1. [`NovelAI-Desk-2.0.130-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.130-public.1/NovelAI-Desk-2.0.130-public.1-win-x64.zip) を新しいフォルダーにすべて展開し、`NovelAI Desk.exe` を起動します。Microsoft Edge WebView2 ランタイムが必要です。更新する場合は、先に旧版を終了して `%LOCALAPPDATA%\NovelAI Desk Public` をバックアップしてください。
 2. 日本語に切り替えたら、**「？ガイド」→「はじめに」** を開きます。画像を生成せずに、プロンプトの作例を確認できます。手元の PNG や WebP を AI アシスタントにドロップすると、画像から読み取れるプロンプトや生成設定を確認できます。
 3. 画像を生成するときはご自身の NovelAI アカウントを接続します。AI にプロンプトの編集を頼む場合は、アシスタントの接続先も設定します。**画像生成と AI の利用料金は別です。** 自動生成を有効にする前に、送信内容と見積もりを確認してください。[データとプライバシー](docs/PRIVACY.md#日本語)
 
-![2.0.129 の Studio：ブロックの重み調整と全幅表示、入力欄の拡大](docs/quick-tour.gif)
+![Studio：ブロックの重み調整と全幅表示、入力欄の拡大](docs/quick-tour.gif)
 
 *ブロックを選んで重みと中国語の訳を確認し、ギャラリーと AI アシスタントを表示したまま入力欄を広げる様子を紹介します。17.5 秒のデモは空の作業環境でオフライン収録しました。茶トラ猫や湖の風景も[録画スクリプト](tools/record_quick_tour.py)で描き、個人のギャラリーや外部モデルは使っていません。*
 
@@ -33,7 +33,7 @@ Windows 10 / 11 x64　|　[MIT ライセンス](LICENSE.md)　|　[自動チェ�
 | 機能を探す | `Ctrl+K` で検索します。手順を確認するには「？ガイド」→「はじめに」を開きます。 |
 | お気に入りの画像を参照する | `Alt+R` で「参照画像」を開き、「作家タグ」か「ギャラリー」から選び、「適用中」でポイントを確認します。 |
 | 一部だけ描き直す、画像を拡大する | プレビュー下の「編集・拡大」で「部分修正」を選んでマスクを塗るか、2× 拡大を選びます。 |
-| 配置や画風を変える | 5×5 のマスでキャラクターの位置を指定するか、「作家タグ」→「ランダムミックス」で好きな画風を固定します。 |
+| 配置や画風を変える | キャラクターの位置は 5×5 のマスで指定します。「作家タグ」→「ランダムミックス」で抽選し、スライダーで重みを変えたり、👁 で特定の枠を外して比べたりできます。 |
 | 元画像を残したまま画風を試す | 「⋯ その他」→「プロンプトを引き継ぐ」で新しい下書きを作り、参考画像をドロップして「画風のみ変更」を選びます。 |
 | 元のキャラクターに作例と同じポーズを取らせる | 参考画像をドロップして「全体を編集」を選び、作例の人物にチェックを入れます。変更先に既存のキャラクターを指定し、ポーズだけを変更します。 |
 | 2 つのプロンプトを比べる | 「元画像のプロンプト」と「AI編集版」を切り替え、項目ごとの差を確認します。 |
@@ -126,16 +126,21 @@ QuickTag やコミュニティの作例から、画面全体と全キャラク�
 
 ## 公開版の入手とデータの保存先
 
-[リリースページ](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.129-public.1) の `NovelAI-Desk-2.0.129-public.1-win-x64.zip` には、アプリ、ソースコード、ドキュメント、ライセンスが含まれます。実行時のデータは `%LOCALAPPDATA%\NovelAI Desk Public` に保存されます。
+[リリースページ](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.130-public.1) の `NovelAI-Desk-2.0.130-public.1-win-x64.zip` には、アプリ、ソースコード、ドキュメント、ライセンスが含まれます。実行時のデータは `%LOCALAPPDATA%\NovelAI Desk Public` に保存されます。
 
 画像認識には画像入力に対応したモデルが必要です。画像生成と AI へのリクエストには、接続先の利用枠がそれぞれ使われます。[データとプライバシー](docs/PRIVACY.md#日本語)もご確認ください。
 
 </details>
 
 <details>
-<summary><strong>2.0.129-public.1 と最近の変更点</strong></summary>
+<summary><strong>2.0.130-public.1 と最近の変更点</strong></summary>
 
-## 現在のバージョン：2.0.129-public.1
+## 現在のバージョン：2.0.130-public.1
+
+- **ランダムミックス 3.0：Studio のミキサー**　1～5 組を抽選し、取っ手をドラッグして順番を入れ替えます。数字をクリックすると重みを直接入力できます。✎ でタグを編集しても元のお気に入りは変わりません。`Ctrl+K` から「主従配分」「重みをシャッフル」「枠を追加」を選べます。
+- **下書きで比較**：「前回のミックスのみ置換」なら、ほかのポジティブタグを残せます。「下書きに同期」をオンにすると調整がその都度反映され、続けて行った調整は一度で元に戻せます。今回のセッションで直近の 30 件を見返し、名前・保存先のセクション・表紙を指定して保存できます。
+
+### 2.0.129
 
 - **ブロック編集**：タグに重みのバッジと、辞書にあれば中国語の訳が付きます。クリックで操作バーを表示し、ダブルクリックで直接編集できます。末尾にタグを入力して Enter で追加。「テキストへ」で元の位置を確認できます。
 - **入力欄の配置**：「横並び」では中央の境界をドラッグして幅の比率を、下端で高さを調整できます。境界をダブルクリックすると元に戻ります。表示形式、配置、高さ、幅の比率、拡大中の欄は次回起動時にも復元されます。`Ctrl+K` から表示・配置の切り替え、拡大・縮小、レイアウトのリセットができます。

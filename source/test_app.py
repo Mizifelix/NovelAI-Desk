@@ -2295,7 +2295,7 @@ class AppTests(OfflinePromptTests):
             self.assertEqual(restarted.bootstrap()['draft'], original)
 
     def test_prompt_preferences_survive_new_webview_origin(self):
-        self.assertEqual(VERSION, '2.0.129-public.1')
+        self.assertEqual(VERSION, '2.0.130-public.1')
         initial = self.api.bootstrap()
         self.assertIsNone(initial['prompt_preferences'])
         layout = dict(mode='stack', size='large', zoom='sceneNegative',
@@ -2314,6 +2314,38 @@ class AppTests(OfflinePromptTests):
         self.assertEqual(state['prompt_preferences'], dict(view='tags', layout=layout))
         self.assertEqual(state['draft'], initial['draft'])
         self.assertEqual(state['prompt_autocomplete'], initial['prompt_autocomplete'])
+
+    def test_artist_roll_preferences_persist_only_controls(self):
+        prefs = dict(source='favorites', count=5, weight='tiered', min=0.55, max=1.35,
+                     mode='replace_roll', extract_mode='full', cover_mode='current',
+                     save_category='my_favorites', auto_sync=True)
+        self.assertEqual(self.api.save_artist_roll_preferences(
+            dict(prefs, text='artist:private', save_name='本次命名', groups=[{}])), prefs)
+        restarted = Api(self.root)
+        self.assertEqual(restarted._store.get('artist_roll_preferences', None), prefs)
+        self.assertEqual(restarted.artist_roll_preferences(), prefs)
+        updated = dict(prefs, source='gallery_fav', count=1, weight='random', min=0.10, max=3,
+                       mode='prepend', cover_mode='none', save_category='v5_style', auto_sync=False)
+        self.assertEqual(restarted.save_artist_roll_preferences(updated), updated)
+        self.assertEqual(self.api.artist_roll_preferences(), updated)
+
+    def test_artist_roll_preferences_normalize_on_read_and_write(self):
+        defaults = dict(source='all', count=2, weight='keep', min=0.60, max=1.20, mode='append',
+                        extract_mode='style', cover_mode='auto', save_category='v5_artist', auto_sync=False)
+        self.assertEqual(self.api.artist_roll_preferences(), defaults)
+        for bad in (None, [], 'invalid',
+                    dict(source='other', count=6, weight='unknown', min=0.62, max=3.05, mode='overwrite',
+                         extract_mode='all', cover_mode='invalid', save_category='other', auto_sync='true'),
+                    dict(count=True, min=True, max=float('inf'), save_category=[], auto_sync=1),
+                    dict(count='3', min=0.05, max='2', auto_sync={}),
+                    dict(count=0, min=1.45, max=0.8)):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.api.save_artist_roll_preferences(bad), defaults)
+                self.assertEqual(self.api._store.get('artist_roll_preferences', None), defaults)
+        self.api._store.put('artist_roll_preferences', dict(count=3, min=0.9, mode='bad', text='ignored'))
+        self.assertEqual(self.api.artist_roll_preferences(), dict(defaults, count=3, min=0.9))
+        self.api._store.run('UPDATE state SET value=? WHERE key=?', ('{', 'artist_roll_preferences'))
+        self.assertEqual(self.api.artist_roll_preferences(), defaults)
 
     def test_concise_mode_persistence_and_independence(self):
         self.assertIs(self.api.bootstrap()['concise_mode'], False)

@@ -17,6 +17,15 @@ function quickCommandItems(){
     if(panel.hidden)button.click();
     else panel.scrollIntoView({block:'nearest'});
   }
+  function openRoll(){
+    showArtistPanel(false);setArtistRollOpen(true);
+  }
+  const tuneRoll=id=>()=>{
+    openRoll();
+    if($('artistRollResult').hidden)return toast('请先抽一组画师串');
+    $(id).click();
+    $(id).scrollIntoView({block:'nearest'});
+  };
   function toggleSection(button){
     closeEditorOverlays();
     button.click();
@@ -49,10 +58,11 @@ function quickCommandItems(){
     edit('新建空白画稿','新画稿 blank draft','newDraftBtn'),
     edit('带词新建','复制画稿 duplicate clone','newCopyDraftBtn'),
     edit('打开画师串','画风 artist style','artistQuickBtn','Alt+A',null,()=>showArtistPanel()),
-    edit('画师串随机混搭','抽卡 random roll mix','artistRollToggle','',null,()=>{
-      showArtistPanel(false);setArtistRollOpen(true);
-    }),
+    edit('画师串随机混搭','抽卡 random roll mix','artistRollToggle','',null,openRoll),
     edit('混搭画师串 · 加入当前图','我的图 画风 roll mix','artistRollToggle','',needImage,()=>openArtistRollWithCurrent()),
+    edit('混搭画师串 · 主辅配比','阶梯 黄金配比 roll tiered','artistRollToggle','',null,tuneRoll('artistRollTiered')),
+    edit('混搭画师串 · 只洗权重','随机权重 roll shuffle','artistRollToggle','',null,tuneRoll('artistRollShuffle')),
+    edit('混搭画师串 · 追加一槽','增加画师 roll add','artistRollToggle','',null,tuneRoll('artistRollAddSlot')),
     edit('打开精确参考','参考图 reference precise','preciseReferenceQuickBtn','Alt+R',null,()=>setPreciseReferenceOpen(true)),
     edit('参考图 · 画师串','例图 画师 artist reference','preciseReferenceQuickBtn','',null,()=>openPreciseReferenceTab('artist')),
     edit('参考图 · 我的收藏','参考收藏 预设 favorites','preciseReferenceQuickBtn','',null,()=>openPreciseReferenceTab('favorites')),

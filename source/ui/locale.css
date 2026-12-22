@@ -109,3 +109,26 @@ html:not(:lang(zh)) body.workspace26.workspace-v2 .prompt-tags-view :is(.prompt-
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
+
+/* Keep complete mixer labels together. Narrow panels can wrap between controls. */
+html:not(:lang(zh)) #artistRollTools button,
+html:not(:lang(zh)) #artistRollOwnBar .roll-own-actions :is(button,select),
+html:not(:lang(zh)) #artistRollPanel .artist-roll-row > :is(button,select) {
+  flex-shrink: 0;
+  padding-inline: 5px;
+}
+html:not(:lang(zh)) #artistRollTools button { flex-grow: 1; }
+html:not(:lang(zh)) #artistRollPanel #artistRollSaveCategory { max-width: 100%; }
+html:not(:lang(zh)) #artistRollPanel :is(.roll-tag-edit,.artist-roll-row,.roll-own-actions) button,
+html:not(:lang(zh)) #artistList .artist-roll-marks button {
+  height: auto;
+  min-height: 24px;
+  line-height: 1.3;
+  padding-block: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:not(:lang(zh)) #artistRollSources .roll-source :is(b,.roll-share) {
+  flex: none;
+  padding-inline: 3px;
+}

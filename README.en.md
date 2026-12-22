@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT License](LICENSE.md)　|　[Checks](https://githu
 
 Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
 
-**[Download for Windows · 2.0.129-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.129-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Download for Windows · 2.0.130-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.130-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## Interface language
 
@@ -14,11 +14,11 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 ## First session
 
-1. Extract [`NovelAI-Desk-2.0.129-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.129-public.1/NovelAI-Desk-2.0.129-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
+1. Extract [`NovelAI-Desk-2.0.130-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.130-public.1/NovelAI-Desk-2.0.130-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
 2. Choose **English** from the **简体中文** menu beside the account button. Open **? Tour → First steps** to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
 3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md#english)
 
-![Desk 2.0.129: selecting a weighted block and expanding a prompt in the wide Studio layout](docs/quick-tour.gif)
+![Selecting a weighted block and expanding a prompt in the wide Studio layout](docs/quick-tour.gif)
 
 *See a weighted tag’s controls and suggestions for a replacement while the gallery and AI assistant stay in view. The [recording script](tools/record_quick_tour.py) draws the ginger cat and lakeside scenes and records this 17.5-second tour offline in a fresh workspace. It never reads a personal gallery or calls a model.*
 
@@ -31,7 +31,7 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 | Find a tool | Search with `Ctrl+K` or follow **? Tour → First steps**. |
 | Reuse a favorite | Press `Alt+R` for **References**, pick an image from **Artist mix** or **Gallery**, then check the cost under **Active**. |
 | Change one area or enlarge a result | Open **Edit/Upscale** below the preview. Choose **Inpaint** to paint a mask, or select 2× upscaling. |
-| Change the composition or style | Place a character on the 5×5 grid, or lock a favorite style in **Artist mix → Random mix**. |
+| Change the composition or mix styles | Place characters on the 5×5 grid. In **Artist mix → Random mix**, roll a mix, drag a slider to adjust a weight or click 👁 to compare with a slot muted. |
 | Try a style without changing the original | Choose **⋯ More → New from prompts**, drop in a reference and choose **Style only**. |
 | Borrow a pose without changing the character | Drag a reference into the assistant, choose **Full edit**, select the source character and map it to an existing one. Keep the pose-only option selected. |
 | Compare two prompt versions | Switch between **Original prompts** and **AI edit** to see field differences. |
@@ -111,7 +111,7 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract [`NovelAI-Desk-2.0.129-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.129-public.1).
+2. Download and extract [`NovelAI-Desk-2.0.130-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.130-public.1).
 3. Run `NovelAI Desk.exe` and configure your own service connections.
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
@@ -119,9 +119,14 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 </details>
 
 <details>
-<summary><strong>2.0.129-public.1 and recent changes</strong></summary>
+<summary><strong>2.0.130-public.1 and recent changes</strong></summary>
 
-## Current release: 2.0.129-public.1
+## Current release: 2.0.130-public.1
+
+- **Random mix 3.0 in Studio.** Draw 1–5 groups, drag the handles to reorder slots, click a weight to enter an exact value or use ✎ to edit tags without changing the original favorites. Press `Ctrl+K` for **Tiered**, **Shuffle weights** or **Add slot**.
+- **Try variations.** Choose **Replace last mix only** to keep the rest of the positive prompt, or turn on **Sync draft** to update it as you adjust the mix. Undo consecutive adjustments in one step. Revisit the last 30 mixes in this session and save one with your own name, section and cover.
+
+### 2.0.129
 
 - **Prompt blocks.** Cards show weight badges and Chinese glosses where available. Click a block for actions or double-click to edit. Type a tag at the end and press Enter to add it. **Locate text** jumps to its position in the original prompt.
 - **Field layout.** In **Side by side**, drag the center divider to change the split. Drag the bottom edge to change the height. Double-click a handle to reset it. Desk remembers the view, layout, split, heights and expanded field across restarts. Use `Ctrl+K` to switch views or layouts, expand a field or reset the layout.

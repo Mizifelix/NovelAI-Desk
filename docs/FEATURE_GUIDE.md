@@ -1,8 +1,8 @@
 # NovelAI Desk 功能与修改对照指南
 
-## 当前版本：2.0.129-public.1
+## 当前版本：2.0.130-public.1
 
-### 2.0.120–2.0.129 · 新入口
+### 2.0.120–2.0.130 · 新入口
 
 | 想完成的操作 | 入口 | 对照项 |
 | --- | --- | --- |
@@ -12,22 +12,26 @@
 | 用收藏图控制画风、人物或服装 | `Alt+R` 打开「参考图」五个页签 | REF-07～09 |
 | 修改现有图片或放大结果 | `Alt+E` 打开「改图」，或在预览下点「改图/放大」 | EDT-01～04 |
 | 在指定位置安排角色、调整用词 | 角色栏的 5×5 站位、提示词框的 Tag 联想 | PRM-14～15 |
-| 组合画风、保存例图 | 「画师串 → 随机混搭」「我的收藏」 | ART-13～14 |
+| 组合画风、保存例图 | 「画师串 → 随机混搭」的 Studio 调音台、「我的收藏」 | ART-13～17 |
 | 区分分镜参考、成品审核和停止操作 | 「连续出图 / 小说生图」的「生图带参考」「AI 审核」「终止任务」 | AIA-34、AIA-40～41 |
 
 ### 日本語
 
+- **ランダムミックス 3.0**：「作家タグ」で 1～5 組を抽選し、取っ手をドラッグして枠を並べ替えます。スライダーか数値入力で重みを変え、ダブルクリックで初期値に戻します。👁 で一時的に外し、✎ でその枠のタグだけを編集できます。`Ctrl+K` の「主従配分」と「重みをシャッフル」は、固定中または停止中の枠を変更しません。「枠を追加」で別の素材を加えられます。
+- **下書きと保存**：「前回のミックスのみ置換」は前回追加した部分を特定できなければ末尾に追記します。「下書きに同期」は初期状態ではオフです。オンにすると連続した調整を一度で元に戻せます。直近の 30 件は今回のセッションでのみ参照できます。残したい組み合わせは名前・保存先のセクション・表紙を選んで保存します。
 - **Studio のブロック編集**：「テキスト」と「ブロック」は同じプロンプトの表示を切り替えます。重みを指定したタグにはバッジが付き、辞書にある中国語の訳も表示されます。タグをクリックして「候補から変更」を選ぶと、英語か中国語で検索できます。候補を選んでも外側の重み指定は残ります。ダブルクリックか `F2` で直接編集、`Ctrl` を押しながらクリックで複数選択、`Shift` を押しながらクリックで範囲選択、`Ctrl+↑/↓` で重みを 0.1 ずつ調整できます。「テキストへ」で元の箇所を選択します。
 - **入力欄**：「横並び」では中央の境界で幅の比率を調整し、「全幅」では上下に並べます。下端をドラッグして高さを変え、境界のダブルクリックで元に戻します。`Alt+Z` で現在の欄だけを拡大・復元でき、画像やアシスタントは隠れません。表示形式、配置、各欄の高さや比率、拡大中の欄は次回起動時も復元されます。`Ctrl+K` からレイアウトをリセットできます。
-- `Ctrl+K` で機能を探せます。簡易表示でも、`Alt+R` で参照画像を開き、「適用中 / 作家タグ / ★ 参照お気に入り / ☆ ギャラリー / 履歴」から選べます。星を付けた画像は作家タグにも保存されます。ランダムミックス 2.0 では各枠の固定、重みの変更、引き直し、表紙の選択ができます。
+- `Ctrl+K` で機能を探せます。簡易表示でも、`Alt+R` で参照画像を開き、「適用中 / 作家タグ / ★ 参照お気に入り / ☆ ギャラリー / 履歴」から選べます。星を付けた画像は作家タグにも保存されます。
 - `Alt+E` の画像編集では、画像から生成するか、マスクを塗って一部だけ修正できます。ディレクターツールは背景除去、表情変更（23 種類）、自動着色、線画抽出、スケッチ化、文字や不要物の除去に対応。「編集・拡大」の 2× 拡大は送信サイズが基準です。V4.5 / V5 のキャラ配置は 5×5。`Tab` でタグ候補を確定し、`Ctrl+↑/↓` で重みを 0.1 ずつ調整します。
 - 連続生成・小説挿絵は下書きの参照画像を引き継ぎません。「参照付き生成」は直前の結果か最初の画像を NovelAI に送ります。「AIレビュー」は別の画像対応モデルで結果を確認します。どちらも既定ではオフです。「タスクを停止」でも送信済みの処理は課金される場合があります。
 
 ### English
 
+- **Random mix 3.0.** In **Artist mix**, draw 1–5 groups and drag the handles to reorder slots. Use a slider or enter an exact weight. Double-click the weight to reset it. Click 👁 to mute a slot or ✎ to edit just its tags. In `Ctrl+K`, **Tiered** and **Shuffle weights** skip locked and muted slots. Choose **Add slot** to include another source.
+- **Drafts and saving.** **Replace last mix only** appends the mix if Desk cannot identify the previous insertion. **Sync draft** starts off. With it on, undo consecutive adjustments in one step. The last 30 mixes are available only for this session. Save any mix you want to keep with a name, section and cover.
 - **Studio blocks.** **Text** and **Blocks** edit the same prompt. Cards show weight badges and Chinese glosses when available. Click a block, then **Suggestions**, to search in English or Chinese. Picking a replacement keeps the surrounding weight markers. Double-click or press `F2` to edit. `Ctrl`-click to select individual blocks, `Shift`-click for a range, then press `Ctrl+↑/↓` to change weights by 0.1. **Locate text** selects the tag in the text view.
 - **Prompt fields.** Drag the center divider in **Side by side** or use **Wide** to stack the fields. Drag the bottom edge to resize, or double-click a handle to reset it. `Alt+Z` expands or restores one field without covering the preview or assistant. The view, layout, heights, splits and expanded field persist across restarts. Press `Ctrl+K` and choose **Reset prompt size and split ratio**.
-- Search with `Ctrl+K`. Even in Simple mode, `Alt+R` opens five reference tabs: Active, Artist mix, ★ Saved refs, ☆ Gallery and Recent. Starring an image also saves it under Artist mix. Random mix 2.0 supports slot locks, weight adjustments, individual rerolls and custom covers.
+- Search with `Ctrl+K`. Even in Simple mode, `Alt+R` opens five reference tabs: Active, Artist mix, ★ Saved refs, ☆ Gallery and Recent. Starring an image also saves it under Artist mix.
 - Press `Alt+E` to edit an entire image or inpaint a mask. The six Director Tools remove backgrounds, change expressions (23 choices), colorize, extract line art, make sketches or remove clutter and text. The 2× option under Edit/Upscale doubles the submitted dimensions. V4.5 and V5 support 5×5 character placement. Press `Tab` to accept a tag and `Ctrl+↑/↓` to adjust its weight by 0.1.
 - Sequence and Novel ignore draft references. **Use references** sends the previous result or starting image to NovelAI. **AI review** checks the result with a separate vision model. Both start off. **Stop task** cannot prevent charges for requests already sent.
 
@@ -100,7 +104,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 
 完整更新见[发布说明](RELEASE_NOTES.md)。沿用独立公开版数据目录、按需词表下载和用户自配模型指令；不附带私人数据。以下保留既有功能基线及历史说明，发生冲突时以当前版本为准。
 
-当前功能基线：2.0.129-public.1。更新日期：2026-12-21；下方历史修改表保留版本沿革。
+当前功能基线：2.0.130-public.1。更新日期：2026-12-22；下方历史修改表保留版本沿革。
 
 用途：使用说明、既有功能清单、后续修改前后的对照基线。
 
@@ -527,7 +531,10 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | ART-11 | 例图与发送过滤。 | 网站直填使用压缩、去元数据的例图副本；区分图文、仅文字、会话切换与失败。发送前按 ADV-06 复核，明确不支持图片时提示换模型或移除例图。 |
 | ART-12 | ✦ 法典图鉴 ↗、AI 附例图 · 开 / 关。 | 高亮法典入口。默认开启，公开版数据库保存开关状态，重启后沿用。适用于新加入的画师串、法典及拖图资料卡。关闭时仍加入提示词，不影响已添加的附件和无词图片。 |
 | ART-13 | 我的收藏、存入画师串（完整信息）。 | 主预览或大画廊标星后按图库归档保存可用例图、画师串摘要和画面及各角色正负面。支持单张或多选右键存入。重复保存更新原条目并保留手改分区，取消星标不删除画师串。 |
-| ART-14 | 随机混搭 2.0。 | 当前图、图库收藏或本地 PNG/WebP 可提取画师/画风词或整段正面词。设必出与排除，随机抽 1–5 组。每槽可锁定、重抽、移除或按 0.05 调权；最多回看 20 组。可填入、引用给 AI，或选自动、当前图、本地图片、无封面后另存。 |
+| ART-14 | 随机混搭 3.0：来源与抽取。 | 从收藏、当前图、图库或本地图片抽取 1–5 组，必出另加，排除只对下一抽有效。图片可取画师/画风词或整段正面词。可选「仅『我的收藏』分区」，保留原权重、随机调权或套用主辅自动阶梯。 |
+| ART-15 | Studio 混搭调音台。 | 拖动把手或按 ↑/↓ 排序。拖滑块或点数字输入，双击归原；占比条表示槽位权重比例。单槽可锁定、暂停、重抽、移除，或点 ✎ 屏蔽、修改、恢复词条，不改原收藏。批量调权跳过锁定或暂停的槽。`Ctrl+K` 支持「主辅配比」「只洗权重」「追加一槽」。 |
+| ART-16 | 填入、同步与撤回。 | 可追加、置顶或替换画风词。「仅替换上次混搭」只替换本画稿当前版本上次实际插入的片段；无法唯一定位时追加，不覆盖手改内容。「同步画稿」默认关闭，开启后按同样规则写入画面正面。连续同步可一次撤回，手动改稿后重新起算。 |
+| ART-17 | 历史与保存。 | 本次会话可回看最近 30 组。可复制、引用给 AI，或指定名称、分区和封面另存。重启后恢复来源、组数、权重模式与范围、提取与填入方式、同步开关、分区和封面模式。`artist_roll_preferences` 不存提示词、图片或抽取历史。 |
 
 ## 2.0.49-public.1
 

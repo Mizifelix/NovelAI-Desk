@@ -6713,6 +6713,9 @@ async function testStage2(){
     result.blockChecks=result.passed-start;
     await testArtistRoll(ok,settle,thumb);
     await testStudioRoll(ok,settle,thumb);
+    const mixerStart=result.passed;
+    await testArtistMixer(ok,settle,thumb);
+    result.mixerChecks=result.passed-mixerStart;
     await testStudioReferences(ok,settle,thumb);
     await testPostGenReview(ok,settle);
     await settle();
@@ -7199,6 +7202,293 @@ async function testPromptBlocks(ok,settle){
   }
 }
 
+async function testArtistMixer(ok,settle,thumb){
+  const before={api,draft,artistStyles,artistSection,artistCategories,conciseModeEnabled};
+  const writes=[],prefs=[],saves=[];
+  const initial='1.4::portrait, running::, lake, soft light';
+  const stored={source:'favorites',count:2,weight:'tiered',min:.5,max:1,mode:'replace_roll',
+    extract_mode:'full',save_category:'my_favorites',cover_mode:'none',auto_sync:false};
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const click=id=>$(id).click(),change=(id,value)=>{
+    $(id).value=value;$(id).dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  const panel=$('artistRollPanel'),slots=()=>$('artistRollSources');
+  const find=(i,selector)=>slots().children[i].querySelector(selector);
+  const action=(i,name)=>find(i,'[data-slot-action="'+name+'"]');
+  const tune=name=>panel.querySelector('[data-tune="'+name+'"]').click();
+  const text=()=>$('artistRollText').textContent;
+  const names=()=>[...slots().querySelectorAll('.roll-source span')].map(node=>node.textContent);
+  const badge=i=>find(i,'.roll-weight');
+  const weights=()=>[...slots().querySelectorAll('.roll-weight')].map(node=>Number(node.textContent));
+  const shares=()=>[...slots().querySelectorAll('.roll-share')].map(node=>parseInt(node.textContent.replace('暂停 ','')));
+  function slide(i,value){
+    const range=find(i,'.roll-slider');
+    range.value=value;range.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+  function key(node,key){node.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key}));}
+  function type(i,value,finish){
+    badge(i).click();
+    const input=badge(i).querySelector('input');input.value=value;
+    if(finish==='blur')input.blur();else key(input,finish);
+  }
+  const reset=i=>badge(i).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+  const mark=(id,kind)=>$('artistList').querySelector('[data-id="'+id+'"] [data-mark="'+kind+'"]');
+  try{
+    draft=ensurePromptCores({...clone(draft),positive:initial,negative:'untouched',characters:[],
+      core:emptyPromptCore(),prompt_chunks:emptyPromptChunks()});
+    artistSection='all';
+    artistCategories=[{id:'v5_artist',label:'画师'},{id:'my_favorites',label:'我的收藏'}];
+    artistStyles=[
+      {id:'a',name:'墨',text:'1.2::artist:ink, scarf::, soft_light',category:'my_favorites',thumb},
+      {id:'b',name:'金',text:'artist:gold, soft light',category:'my_favorites'},
+      {id:'c',name:'青',text:'artist:teal',category:'v5_artist'},
+      {id:'d',name:'紫',text:'artist:violet',category:'v5_artist'},
+      {id:'e',name:'白',text:'artist:snow',category:'v5_artist'}
+    ];
+    const original=JSON.stringify(artistStyles);
+    api={...api,artist_styles:async()=>artistStyles,artist_open_quicktag:async()=>{},
+      artist_roll_preferences:async()=>stored,save_artist_roll_preferences:async value=>prefs.push(value),
+      save_draft:async value=>{writes.push(clone(value));return {saved:true,image_id:null};},
+      artist_style_save:async value=>{saves.push(value);return {...value,id:'mix'};}};
+    renderDraft();await bindArtistRoll();renderArtistStyles();showArtistPanel(false);click('artistRollToggle');
+    ok($('artistRollMode').value==='replace_roll'&&$('artistRollSaveCategory').value==='my_favorites'&&
+      $('artistRollExtractMode').value==='full'&&$('artistRollCoverMode').value==='none'&&
+      $('artistRollMin').valueAsNumber===.5&&!$('artistRollAutoSync').checked,'Mixer restores controls without writing a draft');
+    ok($('artistRollClearOwn').hidden&&$('artistRollClearRequired').hidden&&$('artistRollClearExcluded').hidden,
+      'Mixer hides unused clearing controls');
+    addArtistRollImage({id:'gallery:x',name:'例图',positive:'artist:studio',style_text:'artist:studio',thumb});
+    mark('a','lock').click();mark('b','exclude').click();
+    ok(!$('artistRollClearRequired').hidden&&!$('artistRollClearExcluded').hidden&&!$('artistRollClearOwn').hidden,'Mixer shows active mark controls');
+    click('artistRollClearRequired');click('artistRollClearExcluded');
+    ok(mark('a','lock').ariaPressed==='false'&&mark('b','exclude').ariaPressed==='false'&&
+      $('artistRollOwnList').querySelector('button').ariaPressed==='false'&&$('artistRollClearRequired').hidden&&$('artistRollClearExcluded').hidden,
+      'Mixer clears both library and image marks without removing images');
+    click('artistRollClearOwn');
+    ok($('artistRollClearOwn').hidden&&!$('artistRollOwnList').children.length,'Mixer clears own materials');
+    click('artistRollDraw');
+    ok(names().sort().join()==='墨,金'&&weights().join()==='1.25,0.7','Mixer favorites only and automatic two-slot tier');
+    change('artistRollWeight','random');
+    for(const [i,range] of ['0.5,1','0.6,1.2','0.8,1.4'].entries()){
+      $('artistRollRange').querySelectorAll('button')[i].click();
+      ok([$('artistRollMin').valueAsNumber,$('artistRollMax').valueAsNumber].join()===range,'Mixer range chip '+range);
+    }
+    await wait(300);
+    ok(prefs.length===1&&prefs[0].weight==='random'&&prefs[0].min===.8&&prefs[0].max===1.4&&
+      prefs[0].count===2&&Object.keys(prefs[0]).length===10&&!prefs[0].auto_sync,'Mixer debounces numeric settings only');
+
+    // 固定两张必出卡的顺序，测试跨槽同名词的归属和权重组内的独立叶词。
+    change('artistRollWeight','keep');change('artistRollSource','own');
+    mark('a','lock').click();mark('b','lock').click();click('artistRollDraw');
+    const first=text(),slider=find(0,'.roll-slider');
+    ok(first==='1.2::artist:ink, scarf::, soft_light, artist:gold'&&shares().join()==='50,50','Mixer preserves source group structure');
+    slide(0,1.5);slide(0,2);
+    ok(slider===find(0,'.roll-slider')&&slider.min==='0.10'&&slider.max==='2.50'&&slider.step==='0.05'&&
+      text()==='2::1.2::artist:ink, scarf::, soft_light::, artist:gold'&&shares().join()==='67,33'&&
+      find(0,'.roll-meter i').style.width==='67%','Mixer live range does not detach during drag');
+    action(0,'minus').dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true}));
+    ok(badge(0).textContent==='1.80','Mixer Shift coarse step');
+    type(0,'1.237','Enter');ok(badge(0).textContent==='1.24'&&text().startsWith('1.24::'),'Mixer direct input rounds');
+    type(0,'2','Escape');ok(badge(0).textContent==='1.24','Mixer Escape cancels');
+    type(0,'-1','blur');ok(badge(0).textContent==='0.10','Mixer blur clamps to positive minimum');
+    type(0,'9','Enter');tune('up');ok(badge(0).textContent==='3.00','Mixer scaling upper bound');
+    reset(0);ok(text().startsWith('1.2::artist:ink, scarf::, soft_light, 1.1::')&&artistRollHistory[artistRollIndex].groups[0].factor===null,'Mixer double-click restores only this slot');
+    tune('tiered');ok(weights().join()==='1.25,0.7','Mixer main and support preset');
+    tune('soft');ok(weights().join()==='0.75,0.75','Mixer soft preset');
+    tune('equal');ok(shares().join()==='50,50'&&weights().join()==='1,1','Mixer balance');
+    tune('down');ok(weights().join()==='0.9,0.9','Mixer scale down');
+    tune('up');ok(text()===first,'Mixer scale up and nearest 0.05');
+    tune('reset');ok(text()===first,'Mixer reset preset');
+    slide(0,1.55);action(0,'lock').click();
+    const tuned=text();action(0,'mute').click();
+    ok(text()==='artist:gold, soft light'&&shares().join()==='0,100'&&action(0,'mute').ariaPressed==='true'&&
+      find(0,'.roll-share').textContent==='暂停 0%'&&badge(0).textContent==='1.55'&&action(0,'reroll').disabled,'Mixer mute returns duplicate to next slot');
+    action(1,'mute').click();tune('soft');
+    ok(!text()&&$('artistRollEmpty').textContent.includes('暂停')&&$('artistRollSave').disabled&&
+      $('artistRollApply').disabled&&shares().join()==='0,0','Mixer all muted safe empty state');
+    action(0,'mute').click();action(1,'mute').click();
+    ok(text()===tuned&&action(0,'lock').ariaPressed==='true','Mixer A/B restores exact text and lock');
+    change('artistRollMin','0.85');change('artistRollMax','0.85');
+    chooseStudioCommand('混搭画师串 · 只洗权重');
+    ok(weights().join()==='1.55,0.85'&&names().join()==='墨,金','Mixer keep-mode shuffle leaves lock intact');
+    tune('locks');tune('soft');
+    ok(weights().join()==='1.55,0.85'&&$('artistRollLockAll').textContent==='全解'&&action(1,'reroll').disabled,'Mixer lock all and skip presets');
+    tune('locks');tune('reset');
+    ok(text()===first&&!action(0,'reroll').disabled,'Mixer unlock all');
+    action(0,'down').click();
+    ok(text()==='artist:gold, soft light, 1.2::artist:ink, scarf::','Mixer move down changes deduplication priority');
+    action(1,'up').click();ok(text()===first,'Mixer move up restores deduplication');
+    key(find(0,'.roll-handle'),'ArrowDown');ok(names()[0]==='金','Mixer keyboard reorder');
+    const transfer=new DataTransfer(),handle=find(1,'.roll-handle'),target=slots().firstElementChild;
+    const drag=(node,type)=>node.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:transfer,clientY:target.getBoundingClientRect().top+1}));
+    drag(handle,'dragstart');drag(target,'dragover');ok(target.classList.contains('drop-before'),'Mixer drag insertion mark');
+    drag(target,'drop');ok(text()===first&&!slots().querySelector('.drop-before'),'Mixer drag reorder');
+    action(0,'tags').click();
+    const scarf=find(0,'[data-tag="1"]');scarf.click();
+    ok(scarf.ariaPressed==='false'&&text()==='1.2::artist:ink::, soft_light, artist:gold'&&
+      getComputedStyle(scarf).textDecorationLine==='line-through','Mixer suppresses individual weighted leaf');
+    scarf.click();ok(text()===first,'Mixer restores weighted leaf');
+    const line=find(0,'.roll-tag-input');
+    line.value='artist:ink, sunrise';line.dispatchEvent(new Event('change',{bubbles:true}));
+    ok(text()==='artist:ink, sunrise, artist:gold, soft light','Mixer edits local tags');
+    action(0,'restore').click();
+    ok(text()===first&&JSON.stringify(artistStyles)===original,'Mixer restores tags without changing the collection');
+    find(0,'[data-tag="1"]').click();slide(0,1.35);action(1,'mute').click();action(0,'lock').click();
+    const historical=text();click('artistRollDraw');find(0,'[data-tag="1"]').click();click('artistRollPrevious');
+    ok(text()===historical&&action(1,'mute').ariaPressed==='true'&&find(0,'[data-tag="1"]').ariaPressed==='false'&&
+      badge(0).textContent==='1.35','Mixer history isolates muted slots, terms and tuning across locked redraw');
+    action(0,'lock').click();action(1,'mute').click();action(0,'restore').click();
+    change('artistRollSource','artist');chooseStudioCommand('混搭画师串 · 追加一槽');
+    ok(names().length===3&&new Set(names()).size===3&&badge(0).textContent==='1.35','Mixer append keeps weights');
+    chooseStudioCommand('混搭画师串 · 主辅配比');
+    ok(weights().join()==='1.25,0.75,0.5'&&shares().join()==='50,30,20','Mixer three-tier and shares');
+    click('artistRollAddSlot');click('artistRollAddSlot');tune('tiered');
+    ok(weights().join()==='1.25,0.8,0.6,0.45,0.35'&&shares().reduce((a,b)=>a+b)===100,'Mixer five-tier normalization');
+    ok(draft.positive===initial,'Mixer tuning never edits draft by default');
+
+    action(1,'mute').click();change('artistRollWeight','random');
+    for(const concise of [false,true]){
+      bindConciseMode(concise);
+      const controls=[$('artistRollToggle'),...panel.querySelectorAll('button,select,input,.roll-weight,.roll-share,.roll-source b'),
+        ...$('artistList').querySelectorAll('[data-mark]')].filter(node=>node.checkVisibility());
+      for(const node of controls){
+        const label=node.id||node.title||node.textContent;
+        for(const anim of node.getAnimations())if(anim instanceof CSSTransition)anim.finish();
+        const css=getComputedStyle(node);
+        const luminance=color=>color.match(/[\d.]+/g).slice(0,3).map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
+          .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
+        const bg=luminance(css.backgroundColor);
+        const contrast=color=>(Math.max(bg,luminance(color))+.05)/(Math.min(bg,luminance(color))+.05);
+        ok(contrast(css.color)>=4.5,'Mixer contrast '+label+' '+css.color+' / '+css.backgroundColor);
+        ok(['Top','Right','Bottom','Left'].every(side=>parseFloat(css['border'+side+'Width'])>=1&&
+          css['border'+side+'Style']==='solid'&&contrast(css['border'+side+'Color'])>=3),
+          'Mixer four borders '+label+' '+css.borderColor+' / '+css.backgroundColor);
+        if(node.matches('button,.roll-weight,.roll-share,b'))ok(node.clientWidth>0&&node.scrollWidth<=node.clientWidth+1&&node.scrollHeight<=node.clientHeight+1,
+          'Mixer control overflow '+label+' '+[node.clientWidth,node.scrollWidth,node.clientHeight,node.scrollHeight]);
+      }
+      for(const node of [panel,slots(),...panel.querySelectorAll('[data-slot],.roll-actions,.roll-controls,.roll-tags,.artist-roll-row,.roll-own-actions')])
+        if(node.checkVisibility())ok(node.scrollWidth<=node.clientWidth+1,'Mixer no overflow '+node.className+' '+concise);
+      ok($('artistRollTools').clientHeight===$('artistRollTiered').offsetHeight&&
+        panel.querySelector('.roll-own-actions').clientHeight===$('artistRollAddCurrent').offsetHeight,
+        'Mixer single-row tools and empty materials '+innerWidth+' concise='+concise);
+      ok(document.documentElement.scrollWidth===innerWidth,'Mixer page width '+innerWidth+' concise='+concise);
+    }
+    click('artistRollClearRequired');change('artistRollSource','artist');change('artistRollWeight','tiered');
+    change('artistRollCount','1');click('artistRollDraw');
+    const one=text();slide(0,1.5);reset(0);
+    ok(text()===one&&badge(0).textContent==='1.25','Mixer double-click restores numeric initial value');
+    change('artistRollMode','replace_roll');click('artistRollApply');
+    ok(draft.positive===initial+', '+one,'Mixer first replace_roll preserves exact draft');
+    draft.positive+=', walking';
+    slide(0,1.6);click('artistRollApply');
+    ok(draft.positive===initial+', '+text()+', walking','Mixer replaces only its own fragment between manual tags');
+    click('artistRollUndo');
+    ok(draft.positive===initial+', '+one+', walking','Mixer undo retains user edits');
+    draft.positive=initial;change('artistRollMode','prepend');click('artistRollApply');
+    ok(draft.positive===text()+', '+initial,'Mixer prepend before weighted scene');
+    change('artistRollMode','replace_roll');slide(0,1.7);click('artistRollApply');
+    ok(draft.positive===text()+', '+initial,'Mixer replaces previous prepended fragment in place');
+    const manual=draft.positive;
+    click('artistRollAutoSync');slide(0,1.8);slide(0,1.95);
+    await wait(65);ok(draft.positive===manual,'Mixer sync debounce does not write early');
+    await wait(100);ok(draft.positive===text()+', '+initial&&$('positive').value===draft.positive,'Mixer sync updates ordinary prompt only');
+    action(0,'mute').click();await wait(150);
+    ok(draft.positive===initial,'Mixer muted sync removes only the inserted tags');
+    action(0,'mute').click();await wait(150);
+    ok(draft.positive===text()+', '+initial,'Mixer reactivation restores original placement');
+    click('artistRollDraw');await wait(150);
+    ok(draft.positive===text()+', '+initial&&draft.negative==='untouched','Mixer sync new draw');
+    click('artistRollUndo');await flush();
+    ok(draft.positive===manual&&writes.at(-1).positive===manual,'Mixer one undo restores pre-sync persisted draft');
+    slide(0,1.85);click('artistRollAutoSync');await wait(150);
+    ok(draft.positive===manual,'Mixer disabling sync cancels pending write');
+    const originalDraft=draft;
+    click('artistRollAutoSync');slide(0,1.7);draft={...clone(draft),positive:'another scene'};await wait(150);
+    ok(draft.positive==='another scene'&&originalDraft.positive===manual,'Mixer never transfers delayed write to another draft');
+    draft=originalDraft;
+    const deferred=Promise.withResolvers();
+    api.gallery_roll_candidates=()=>deferred.promise;
+    change('artistRollSource','gallery_fav');click('artistRollDraw');
+    draft={...clone(draft),positive:'switched while drawing'};
+    deferred.resolve([]);await wait(150);
+    ok(draft.positive==='switched while drawing','Mixer gallery draw cannot follow a workspace switch');
+    draft=originalDraft;change('artistRollSource','artist');click('artistRollAutoSync');
+    $('artistRollSaveName').value='  晚霞  ';change('artistRollSaveCategory','my_favorites');click('artistRollSave');await settle();
+    ok(saves[0].name==='晚霞'&&saves[0].category==='my_favorites'&&saves[0].text===text()&&
+      $('toast').textContent.includes('我的收藏')&&$('toast').textContent.includes('晚霞'),'Mixer custom save destination and toast');
+    click('artistRollDraw');
+    ok(!$('artistRollSaveName').value&&$('artistRollSaveName').placeholder==='混搭 · '+names()[0],'Mixer new draw resets custom title');
+
+    // Use catalogue keys as user content: only the surrounding UI may be translated.
+    change('artistRollSource','own');change('artistRollWeight','keep');
+    addArtistRollImage({id:'gallery:demo',name:'当前图',positive:'均衡',style_text:'均衡',thumb,cover:{kind:'gallery',id:'demo'}});
+    click('artistRollDraw');action(0,'tags').click();change('artistRollWeight','random');
+    mark('b','exclude').click();click('artistRollPickGallery');await settle();
+    const picker=$('uiLanguage'),saveName=$('artistRollSaveName'),guide=APP_GUIDE_ITEMS.find(item=>item.title==='画师串 Roll 随机混搭');
+    saveName.value='清空';
+    const labels=[...panel.querySelectorAll('label')].flatMap(el=>[...el.childNodes])
+      .filter(node=>node.nodeType===Node.TEXT_NODE).map(node=>[node,node.data]);
+    bindAppGuide();
+    for(const code of ['en','ja','zh-CN']){
+      picker.value=code;await picker.onchange();await settle();
+      const translated=(raw,shown=DeskI18n.translate(raw))=>{
+        ok(!!shown&&shown===DeskI18n.translate(raw)&&(code==='zh-CN'||shown!==raw)&&
+          (code!=='en'||!/\p{Script=Han}/u.test(shown)),'Mixer translation '+code+' '+raw+' => '+shown);
+      };
+      ok(document.documentElement.lang===code&&names().join()==='当前图'&&text()==='均衡'&&
+        find(0,'.roll-tag-input').value==='均衡'&&find(0,'[data-tag]').textContent==='均衡'&&
+        saveName.value==='清空'&&saveName.placeholder===DeskI18n.translate('混搭')+' · 当前图'&&
+        $('artistRollSaveCategory').value==='my_favorites'&&$('artistRollMode').value==='replace_roll'&&
+        draft.positive===manual,'Mixer switch preserves user data, selected options and draft '+code);
+      translated('保存名称',saveName.getAttribute('aria-label'));
+      for(const [node,raw] of labels)translated(raw,node.data);
+      for(const node of [$('artistRollToggle'),...panel.querySelectorAll('*'),...$('artistList').querySelectorAll('[data-mark]')]){
+        if(node.matches('#artistRollText,#artistRollSaveName,[data-tag],[data-slot],[data-own-id],[data-own-id]>span,.roll-source>span'))continue;
+        if(!node.childElementCount&&/\p{Script=Han}/u.test(DeskI18n.original(node)))
+          translated(DeskI18n.original(node),node.textContent);
+        for(const attr of ['title','aria-label','placeholder']){
+          if(node.hasAttribute(attr)&&/\p{Script=Han}/u.test(DeskI18n.original(node,attr)))
+            translated(DeskI18n.original(node,attr),node.getAttribute(attr));
+        }
+      }
+      action(0,'mute').click();await settle();
+      translated('暂停 0%',find(0,'.roll-share').textContent);
+      translated('启用此槽',action(0,'mute').title);
+      translated('全部槽位已暂停，点击 👁 启用',$('artistRollEmpty').textContent);
+      for(const concise of [false,true]){
+        bindConciseMode(concise);await settle();
+        for(const node of [panel,$('artistRollToggle'),...panel.querySelectorAll('button,.roll-weight,.roll-share,.artist-roll-row,.roll-own-actions,.roll-controls,.roll-actions,.roll-tag-edit,[data-slot]'),
+          ...$('artistList').querySelectorAll('[data-mark]')]){
+          if(node.checkVisibility())ok(node.clientWidth>0&&node.scrollWidth<=node.clientWidth+1&&
+            (!node.matches('button,.roll-weight,.roll-share')||node.scrollHeight<=node.clientHeight+1),
+            'Mixer overflow '+code+' concise='+concise+' '+(node.id||node.className||node.textContent)+' '+[node.clientWidth,node.scrollWidth,node.clientHeight,node.scrollHeight]);
+        }
+        ok(panel.checkVisibility()&&document.documentElement.scrollWidth===innerWidth,'Mixer page fits '+code+' concise='+concise);
+      }
+      action(0,'mute').click();await settle();
+      for(const raw of ['混搭','去重 0%','空 0%','混搭偏好读取失败：E1','混搭偏好保存失败：E1','请先抽一组画师串'])translated(raw);
+      openQuickCommands();
+      for(const suffix of ['主辅配比','只洗权重','追加一槽']){
+        const name='混搭画师串 · '+suffix,input=$('quickCommandInput');
+        input.value=DeskI18n.translate(name);input.dispatchEvent(new Event('input'));await settle();
+        translated(name,$('quickCommandList').querySelector('[aria-selected=true] .quick-command-name').textContent);
+      }
+      click('quickCommandClose');
+      toggleAppGuide(true);
+      $('appGuideSearch').value=DeskI18n.translate(guide.title);$('appGuideSearch').oninput();await settle();
+      const card=[...$('appGuideList').querySelectorAll('.app-guide-card')].find(node=>node.querySelector('strong').textContent===$('appGuideSearch').value);
+      translated(guide.title,card.querySelector('strong').textContent);
+      translated(guide.where,card.querySelector('span').textContent);
+      translated(guide.text,card.querySelector('p').textContent);
+      closeAppGuide();$('appGuideSearch').value='';
+    }
+  }finally{
+    clearTimeout(artistRollSyncTimer);clearTimeout(artistRollPrefTimer);
+    ({api,draft,artistStyles,artistSection,artistCategories}=before);
+    artistRollHistory.length=0;artistRollMarks.clear();artistRollOwn.clear();artistRollIndex=-1;artistRollUndo=null;
+    setArtistRollOpen(false);closeArtistPanel();bindArtistRoll();renderArtistStyles();bindConciseMode(before.conciseModeEnabled);renderDraft();
+  }
+}
+
 async function testStudioRoll(ok,settle,thumb){
   const before={api,selected,artistStyles,artistSection,conciseModeEnabled,artistRollLocalId};
   const panel=$('artistRollPanel'),own=$('artistRollOwnList'),grid=$('artistRollGalleryGrid'),slots=$('artistRollSources');
@@ -7348,6 +7638,8 @@ async function testArtistRoll(ok,settle,thumb){
     ok(panel.hidden&&toggle.getAttribute('aria-expanded')==='false'&&!mark('a','lock'),'Roll default closed, ordinary card untouched');
     toggle.click();
     ok(!panel.hidden&&toggle.getAttribute('aria-expanded')==='true'&&$('artistRollCount').value==='2','Roll opens with two random slots');
+    ok($('artistRollMode').value==='append'&&!$('artistRollAutoSync').checked&&$('artistRollSaveCategory').value==='v5_artist',
+      'Roll defaults remain append, no automatic writes, artist destination');
     mark('a','lock').click();section('v5_style');mark('c','exclude').click();
     choose('artistRollSource','section');click('artistRollDraw');
     ok(rolled()===first&&$('artistRollSources').children.length===2,'Roll cross-section lock, exclusion, normalized dedup, intact weight group and positive-only bundle');
@@ -7386,10 +7678,10 @@ async function testArtistRoll(ok,settle,thumb){
     ok(saved.length===1&&saved[0].text===first&&saved[0].source_restricted&&saved[0].category==='v5_artist'&&
       artistStyles[0].id==='new-roll'&&$('artistList').querySelector('[data-id="new-roll"]'),'Roll one-click local favorite uses save API and refreshes collection');
     choose('artistRollCount','1');choose('artistRollWeight','keep');
-    for(let i=0;i<21;i++)click('artistRollDraw');
-    ok($('artistRollSources').children.length===2&&$('artistRollPosition').textContent==='20 / 20'&&$('artistRollNext').disabled,'Roll one plus lock and 20-draw cap');
-    for(let i=0;i<19;i++)click('artistRollPrevious');
-    ok($('artistRollPosition').textContent==='1 / 20'&&$('artistRollPrevious').disabled,'Roll reaches oldest retained history entry');
+    for(let i=0;i<31;i++)click('artistRollDraw');
+    ok($('artistRollSources').children.length===2&&$('artistRollPosition').textContent==='30 / 30'&&$('artistRollNext').disabled,'Roll one plus lock and 30-draw cap');
+    for(let i=0;i<29;i++)click('artistRollPrevious');
+    ok($('artistRollPosition').textContent==='1 / 30'&&$('artistRollPrevious').disabled,'Roll reaches oldest retained history entry');
     toggle.click();ok(panel.hidden&&!mark('a','lock'),'Roll collapse removes card controls');
   }finally{
     chatReferenceDrafts.delete(key);
