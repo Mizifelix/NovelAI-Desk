@@ -7,6 +7,7 @@ function quickCommandItems(){
   const needPrompt=()=>isPureChat()?'请切到提示词模式':'';
   const sequenceReason=()=>needDraft()||(!conciseModeEnabled&&needPrompt());
   const generationReason=()=>switchingImage||imagePromptVersionBusy?'正在切换画稿':'';
+  const folderOrderReason=()=>folderOperationBusy||movingImages?'正在整理文件夹':'';
   function revealAssistant(){
     if(document.body.classList.contains('ai-hidden'))$('toggleAI').click();
     showLeftPanel('chat');
@@ -102,6 +103,10 @@ function quickCommandItems(){
     gallery('载入当前图到编辑器','加载 原词 reuse load','reuseBtn','',()=>!selected?'请先选图':generationReason()),
     gallery('再来一张','重新生成 regen retry','quickRegenBtn','',generationReason),
     gallery('大画廊','浏览 theater gallery','galleryTheaterBtn'),
+    gallery('撤回上次文件夹排序','撤销 拖动排序 folder undo','folderOrderUndoBtn','',
+      ()=>folderOrderReason()||(galleryFolderOrderHistory.length?'':'本次没有可撤回的排序')),
+    gallery('恢复文件夹初始排序','重置 默认排序 folder reset','folderOrderResetBtn','',
+      ()=>folderOrderReason()||(galleryFolderOrder.length?'':'已是初始排序')),
     gallery('导入图片','导入图像 import','importBtn'),
     gallery('角色智能分组','整理 分类 sort organize','characterSortOrganizerBtn')
   ];

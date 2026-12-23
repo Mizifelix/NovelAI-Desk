@@ -7,36 +7,38 @@ function renderCharacterStrip(){
   for(const card of galleryCards.values())syncGalleryFolderJump(card);
   const strip=$('galleryCharacterStrip'),pins=galleryFolderPreferences.pinned;
   const parent=galleryFolder?.split('/')[0],value=JSON.stringify(galleryFolder);
-  const source=JSON.stringify([folders,pins,parent]);
+  const source=JSON.stringify([folders,pins,galleryFolderPreferences.sort,galleryFolderOrder,parent]);
   const changed=strip.dataset.current!==value;
   if(stripSource!==source){
     stripSource=source;
     const focused=strip.contains(document.activeElement)?document.activeElement.dataset.value:null;
-    const compare=(a,b)=>Number(pins.includes(b.name))-Number(pins.includes(a.name))||
-      b.count-a.count||a.name.localeCompare(b.name,'zh-CN',{numeric:true});
     const chip=(name,label)=>{
       const b=document.createElement('button');
-      b.type='button';b.className='quiet';b.textContent=label;
+      b.type='button';b.className='quiet';
+      if(name){
+        const caption=document.createElement('span');caption.translate=false;caption.textContent=label;
+        b.append(caption);
+      }else b.textContent=label;
       b.dataset.kind='folder';b.dataset.value=JSON.stringify(name);
       b.dataset.folderLocation=name??'';
       b.title=(name===null?'浏览全部文件夹':'浏览或拖入图片移至：'+folderLabel(name))+' · 右键打开所在文件夹';
       if(name!==null)bindFolderDropTarget(b,()=>name);
+      if(name)makeFolderDraggable(b,name);
       return b;
     };
     const folderChip=({name,count})=>chip(name,(pins.includes(name)?'★ ':'')+folderLabel(name,true)+' · '+count);
     const allCount=folders.reduce((sum,f)=>sum+(f.count||0),0);
     const count=folders.find(f=>!f.name)?.count||0;
     const chips=[chip(null,allCount>0?'全部 · '+allCount:'全部'),chip('','未分类 ('+count+')')];
-    const roots=folders.filter(f=>f.name&&!f.name.includes('/')).sort(compare);
-    for(const folder of roots){
-      chips.push(folderChip(folder));
-      if(folder.name===parent){
-        for(const child of folders.filter(f=>f.name.startsWith(parent+'/')).sort(compare)){
-          const b=folderChip(child);b.classList.add('folder-child-option');chips.push(b);
-        }
-      }
+    for(const folder of sortedGalleryFolders()){
+      if(!folder.name)continue;
+      const child=folder.name.includes('/');
+      if(child&&folder.name.split('/')[0]!==parent)continue;
+      const b=folderChip(folder);
+      if(child)b.classList.add('folder-child-option');
+      chips.push(b);
     }
-    strip.replaceChildren(...chips);strip.hidden=!roots.length;
+    strip.replaceChildren(...chips);strip.hidden=chips.length===2;
     if(focused)chips.find(b=>b.dataset.value===(changed?value:focused))?.focus({preventScroll:true});
   }
   strip.dataset.current=value;
@@ -125,10 +127,13 @@ function bindCharacterStrip(){
     const delta=Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY;
     strip.scrollLeft+=delta*(event.deltaMode===1?16:event.deltaMode===2?strip.clientWidth:1);
   };
+  bindFolderOrderDrag(strip,'strip');
   let drag,scrolled=false;
   strip.onpointerdown=e=>{
     if(e.button!==0||galleryDrag)return;
-    drag={id:e.pointerId,x:e.clientX,start:strip.scrollLeft};scrolled=false;
+    scrolled=false;
+    if(e.isTrusted&&e.target.closest('[draggable="true"]'))return;
+    drag={id:e.pointerId,x:e.clientX,start:strip.scrollLeft};
     if(e.isTrusted)e.target.setPointerCapture(e.pointerId);
   };
   strip.onpointermove=e=>{
@@ -320,7 +325,7 @@ async function applySortGroups(cards){
   sortBusy=folderOperationBusy=true;syncOrganizer();$('sortStatus').textContent='正在归档…';
   let committed=false;
   try{
-    await flushPendingImageDraft();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;
+    await flushPendingImageDraft();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;await folderOrderSave;
     const result=await api.apply_character_sort_groups(groups,$('autoCleanupEmptyFolders').checked);
     committed=true;
     for(const card of cards)card.remove();
@@ -372,8 +377,8 @@ function theaterHasTask(row,tasks){
   return row.continuous||row.continuous_root||tasks.has(row.id);
 }
 function renderTheaterNavigation(state){
-  const quick=$('theaterQuick'),roles=$('theaterRoles'),tree=$('theaterFolders');
-  quick.replaceChildren();roles.replaceChildren();tree.replaceChildren();
+  const quick=$('theaterQuick'),roles=$('theaterRoles');
+  quick.replaceChildren();roles.replaceChildren();
   const tasks=galleryTaskImageIds();
   theaterNav(quick,'quick','all','全部图片',theater.rows.length).dataset.folderLocation='';
   theaterNav(quick,'quick','uncategorized','未分类',theater.rows.filter(r=>!r.folder).length).dataset.folderLocation='';
@@ -384,12 +389,24 @@ function renderTheaterNavigation(state){
     const role=theaterNav(roles,'role',name,name,count);
     if(folderNames.has(name))role.dataset.folderLocation=name;
   }
-  for(const {name,count} of sortedGalleryFolders(state.folders)){
+  renderTheaterFolders(state.folders);
+  const active=[...document.querySelectorAll('.theater-side [data-kind]')].some(b=>b.dataset.kind===theater.kind&&b.dataset.name===theater.name);
+  if(!active){theater.kind='quick';theater.name='all';}
+}
+function renderTheaterFolders(source){
+  const tree=$('theaterFolders');
+  $('theaterResetFolderOrder').hidden=!galleryFolderOrder.length;
+  tree.replaceChildren();
+  for(const {name,count} of sortedGalleryFolders(source)){
     const line=document.createElement('div');line.className='theater-folder';line.dataset.folderLocation=name;
     const label=(galleryFolderPreferences.pinned.includes(name)?'★ ':'')+folderLabel(name,true);
     const b=theaterNav(line,'folder',name,label,count);
     b.dataset.dropFolder=name;b.title=folderLabel(name)+' · 拖入图片移动';
+    b.setAttribute('aria-pressed',String(theater.kind==='folder'&&theater.name===name));
     if(name){
+      b.firstChild.translate=false;
+      makeFolderDraggable(line,name);
+      b.title+=' · 拖动可改排序';
       const edit=document.createElement('button');edit.className='quiet theater-rename';
       edit.textContent='✎';edit.title='重命名 '+name;edit.setAttribute('aria-label',edit.title);
       edit.onclick=()=>openFolderManagement('rename',name);
@@ -397,8 +414,6 @@ function renderTheaterNavigation(state){
     }
     tree.append(line);
   }
-  const active=[...document.querySelectorAll('.theater-side [data-kind]')].some(b=>b.dataset.kind===theater.kind&&b.dataset.name===theater.name);
-  if(!active){theater.kind='quick';theater.name='all';}
 }
 function paintTheaterStar(star,favorite){
   star.textContent=favorite?'★':'☆';
@@ -499,9 +514,11 @@ function bindTheater(){
   dialog.onclose=()=>{
     if(dialog.open)return;
     ++theater.revision;clearTheaterDrag();theaterThumbs.clear();
+    if(dialog.contains($('toast')))document.body.append($('toast'));
     theater.chosen.clear();theater.visible=[];theater.rows=[];theaterSyncSelection();
     for(const id of ['theaterQuick','theaterRoles','theaterFolders'])$(id).replaceChildren();
   };
+  $('theaterResetFolderOrder').onclick=resetFolderOrder;
   $('theaterNewFolder').onclick=()=>{
     fillFolderParents('folderParent',theater.kind==='folder'?theater.name.split('/')[0]:'');
     $('folderName').value='';updateFolderPreview();
@@ -570,16 +587,17 @@ function bindTheater(){
     e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-gallery-theater',id);
   };
   grid.ondragend=clearTheaterDrag;
+  bindFolderOrderDrag(tree,'theater');
   tree.ondragover=event=>{
     const b=event.target.closest('[data-drop-folder]');
-    if(!theater.drag||!b)return;
+    if(folderOrderDrag||!theater.drag||!b||!event.dataTransfer.types.includes('application/x-gallery-theater'))return;
     event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';
     tree.querySelector('.drop-here')?.classList.remove('drop-here');b.classList.add('drop-here');
   };
   tree.ondragleave=e=>{if(!tree.contains(e.relatedTarget))tree.querySelector('.drop-here')?.classList.remove('drop-here');};
   tree.ondrop=async event=>{
     const b=event.target.closest('[data-drop-folder]');
-    if(!theater.drag||!b)return;
+    if(folderOrderDrag||!theater.drag||!b||!event.dataTransfer.types.includes('application/x-gallery-theater'))return;
     event.preventDefault();event.stopPropagation();
     const ids=theater.drag;clearTheaterDrag();
     await moveImagesToFolder(ids,b.dataset.dropFolder);

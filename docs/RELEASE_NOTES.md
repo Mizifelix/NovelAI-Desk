@@ -1,41 +1,41 @@
-# 2.0.131-public.1
+# 2.0.132-public.1
 
-[Windows x64 · v2.0.131-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.131-public.1) · [ZIP](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.131-public.1/NovelAI-Desk-2.0.131-public.1-win-x64.zip) · [SHA256SUMS.txt](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.131-public.1/SHA256SUMS.txt)
+[Windows x64 · v2.0.132-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.132-public.1) · [ZIP](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.132-public.1/NovelAI-Desk-2.0.132-public.1-win-x64.zip) · [SHA256SUMS.txt](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.132-public.1/SHA256SUMS.txt)
 
 ## 简体中文
 
-### 随机混搭 3.1、强力融合与图库续载
+### 拖动调整图库文件夹顺序
 
-- **随机画师串 3.1**：拖动槽位顶栏，按提示放到新位置。悬停在槽位、五色占比条或结果文字上，另外两处会一起高亮。滑块气泡显示权重、增减和占比；点「↺ 还原这组」回到初抽状态。
-- **入槽与强力融合**：在混搭面板展开时，点收藏卡片的「＋ 入槽」可保留已有调音。按需勾选「禁画师合作 ×2」（默认关闭），混搭末尾会保留两份 `-3::artist collaboration::`。要直接修改当前正面词，点顶栏「禁合作 ×2」或按 `Ctrl+K` 搜「强力融合」，可撤回。填入、同步、复制、引用 AI、另存收藏均保留双份，普通画师词仍会去重。
-- **图库连续浏览**：`150 / 320` 表示已加载 150 张、当前筛选共 320 张。向下滚动或点「加载全部」继续查看。放大预览从第 150 张直接翻到第 151 张，新图到来时不再退回首批 150 张。
+- **拖到金线处松手。** 在图库快切条上左右拖动文件夹，靠近两端会自动滚动。也可在「快速选择 → 文件夹」的浏览或管理模式、大画廊左栏上下拖动。顶层夹带子夹一起移动；子夹只能在同一父夹内换位。拖动图片仍是移图入夹。
+- **四处同步，重启保留。** 快切条、快选、「存入」下拉框和大画廊立即采用新顺序。重命名、合并、删除或清理空夹时，排序也会随之更新。
+- **撤回或恢复。** 在提示条、快选、文件夹右键菜单或 `Ctrl+K` 中撤回最近一次调整，本次会话最多可撤回 30 步。重启后仍可选择「恢复文件夹初始排序」，也可点大画廊左栏的「恢复初始」。误点恢复也能撤回。
 
 ## 日本語
 
-### ランダムミックス 3.1、強力ブレンドとギャラリーの自動読み込み
+### ギャラリーのフォルダーをドラッグで並べ替え
 
 初回は右上の「简体中文」から **日本語** を選びます。
 
-- **ランダムミックス 3.1**：枠の見出しをドラッグすると移動先が表示されます。枠、5 色の比率バー、結果のタグのどれかにポインターを合わせると、対応する箇所がすべて光ります。スライダーの吹き出しで重み、増減、割合を確認できます。「↺ 初期状態に戻す」で抽選時の状態に戻せます。
-- **枠の追加と強力ブレンド**：ミキサーを開いてお気に入りの「＋ 枠に追加」を押すと、ほかの枠の設定を保ったまま追加できます。「作家同士の合作を抑制 ×2」は初期設定ではオフです。オンにするとミックスの末尾に `-3::artist collaboration::` が 2 つ付きます。現在の正のプロンプトには、上部の「合作抑制 ×2」または `Ctrl+K` の「強力ブレンド」で直接追加できます。取り消しも可能です。入力、同期、コピー、AI への参照、保存のいずれでも 2 つとも残り、通常の作家タグの重複は取り除かれます。
-- **ギャラリーの連続表示**：`150 / 320` は絞り込み結果 320 枚のうち 150 枚を読み込み済みという意味です。下にスクロールするか「すべて読み込む」を選んでください。拡大表示のまま 150 枚目から 151 枚目に進めます。新しい画像が届いても、表示範囲が最初の 150 枚に戻ることはありません。
+- **金色の線を目印に。** 切り替えバーでは左右にドラッグします。端に近づくと自動でスクロールします。「クイック選択」→「フォルダー」（閲覧・管理）と「大型ギャラリー」の左側では上下にドラッグします。最上位のフォルダーは配下もまとめて移動し、サブフォルダーは同じ親の中でのみ並べ替えられます。画像をドラッグした場合は従来どおり画像が移動します。
+- **次回の起動時も同じ順序に。** 切り替えバー、クイック選択、保存先の一覧、大型ギャラリーにすぐに反映されます。フォルダーの名前変更や結合、削除、空フォルダーの整理に合わせて並びも更新されます。
+- **取り消しとリセット。** 通知、クイック選択、右クリックメニュー、`Ctrl+K` から、起動中の変更を最大 30 回分取り消せます。再起動後も「フォルダーを初期順に戻す」を選ぶか、大型ギャラリーの左側で「初期順に戻す」を押せます。誤ってリセットした場合も取り消せます。
 
 ## English
 
-### Random mix 3.1, strong blend and automatic gallery loading
+### Drag to reorder gallery folders
 
 Choose **English** from the **简体中文** menu at the top right.
 
-- **Random mix 3.1.** Drag a slot header to see where it will land. Hover over a slot, the five-color bar or a span of the resulting prompt to highlight all three. The slider shows the weight, change and share as you drag. **↺ Reset mix** restores the original draw.
-- **Add to mix and strong blend.** With the mixer open, click **＋ Add to mix** on a favorite to keep your existing adjustments. **Suppress artist collaboration ×2** is off by default. Turn it on to end the mix with two copies of `-3::artist collaboration::`. To change the current positive prompt directly, click **No collab ×2** or search for **Strong blend** with `Ctrl+K`. You can undo this change. Both copies survive applying, syncing, copying, adding an AI reference and saving a favorite. Ordinary artist tags are still deduplicated.
-- **Continuous gallery browsing.** `150 / 320` means 150 of 320 matching images have loaded. Scroll down or click **Load all**. You can step from image 150 to 151 without leaving the enlarged preview. New images no longer reset the gallery to the first 150.
+- **Drop at the gold line.** Drag a folder sideways on the gallery strip and hold it near either edge to scroll. Drag vertically in **Quick pick → Folders** (including **Manage**) or the **Large gallery** sidebar. Top-level folders move with their subfolders. Subfolders stay within their parent. Dragging an image still moves the image.
+- **One order across four views.** The strip, **Quick pick**, **Save to** list and **Large gallery** update immediately and keep your order after a restart. Renaming, merging, deleting or cleaning up empty folders updates the saved list.
+- **Undo or reset.** Undo the last move from the notification, **Quick pick**, the folder’s right-click menu or `Ctrl+K`. You can undo up to 30 changes per session. Even after a restart, choose **Reset folder order** or click **Reset** in the **Large gallery** sidebar. An accidental reset can be undone too.
 
-**隐私 / プライバシー / Privacy**：本机 CLI 仍会发送资料，分享 PNG 前请检查元数据。ローカル CLI でも資料はモデルの提供元に送信されます。PNG の共有前にメタデータをご確認ください。Local CLIs still send inputs to the model service. Check embedded metadata before sharing a PNG. [详细说明 / 詳細 / Details](https://github.com/Mizifelix/NovelAI-Desk/blob/v2.0.131-public.1/docs/PRIVACY.md)
+**隐私 / プライバシー / Privacy**：本机 CLI 仍会发送资料，分享 PNG 前请检查元数据。ローカル CLI でも資料はモデルの提供元に送信されます。PNG の共有前にメタデータをご確認ください。Local CLIs still send inputs to the model service. Check embedded metadata before sharing a PNG. [详细说明 / 詳細 / Details](https://github.com/Mizifelix/NovelAI-Desk/blob/v2.0.132-public.1/docs/PRIVACY.md)
 
 ### 下载・ダウンロード・Download
 
 Windows 10 / 11 x64 · Microsoft Edge WebView2
 
 - 升级前退出旧版并备份 / 更新前に旧版を終了しバックアップ / Close the previous version and back up: `%LOCALAPPDATA%\NovelAI Desk Public`
-- 下载 / ダウンロード / Download: **[NovelAI-Desk-2.0.131-public.1-win-x64.zip](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.131-public.1/NovelAI-Desk-2.0.131-public.1-win-x64.zip)** · [SHA256SUMS.txt](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.131-public.1/SHA256SUMS.txt)
+- 下载 / ダウンロード / Download: **[NovelAI-Desk-2.0.132-public.1-win-x64.zip](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.132-public.1/NovelAI-Desk-2.0.132-public.1-win-x64.zip)** · [SHA256SUMS.txt](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.132-public.1/SHA256SUMS.txt)
 - 完整解压到新目录，再运行 / 新しいフォルダーに展開して実行 / Extract to a new folder and run: **NovelAI Desk.exe**

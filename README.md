@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 在同一个窗口里查看图片、改提示词、排分镜和整理图库。每张图保留自己的原稿、AI 编辑版和对话，切换图片不打断已提交的任务。
 
-**[下载 Windows 版 · 2.0.131-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.131-public.1)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[下载 Windows 版 · 2.0.132-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.132-public.1)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## 界面语言
 
@@ -14,7 +14,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 ## 第一次打开
 
-1. 下载 [`NovelAI-Desk-2.0.131-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.131-public.1/NovelAI-Desk-2.0.131-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 下载 [`NovelAI-Desk-2.0.132-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.132-public.1/NovelAI-Desk-2.0.132-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
 2. 想先看看怎么用？点 **速览 → 从零开始**。预览示例词不需要生成图片。已有作品可以直接拖入 PNG 或 WebP，查看能读取到的画面、角色与参数。
 3. 要出图时连接自己的 NovelAI 账号。需要 AI 改词再配置助手。两者分别计费，开启自动生成前先核对点数和发送内容。[数据与隐私](docs/PRIVACY.md)
 
@@ -39,6 +39,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 | 从示例图推提示词 | 打开「反推研究」，可只分析一次，也可设置轮数并对比结果。无限迭代会持续消耗额度，关闭页面不等于停止。 |
 | 在资源管理器里找到图片 | 右键预览、图库缩略图或任务标签，选「打开所在文件夹并选中图片」。 |
 | 整理大量图片 | 按文件夹或角色浏览，可独立选择命名模型，查看原图和后续版本的谱系。 |
+| 调整文件夹顺序 | 在快切条上左右拖动文件夹，或在「快速选择 → 文件夹」和大画廊左栏上下拖动。对准金线松手。 |
 
 ## 给开发者
 
@@ -172,7 +173,7 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 
 ## 开始使用
 
-1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.131-public.1) 下载 `NovelAI-Desk-2.0.131-public.1-win-x64.zip`。
+1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.132-public.1) 下载 `NovelAI-Desk-2.0.132-public.1-win-x64.zip`。
 2. 解压并运行 `NovelAI Desk.exe`；系统需安装 Microsoft Edge WebView2 运行时。
 3. 连接自己的 NovelAI 账号，导入图片或输入提示词。
 4. 配置 AI 接口与模型，保存常用快捷预设。
@@ -186,11 +187,16 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 </details>
 
 <details>
-<summary><strong>2.0.131-public.1 与近期更新</strong></summary>
+<summary><strong>2.0.132-public.1 与近期更新</strong></summary>
 
 此前 2.0.50～2.0.70 的更新包括：AI 自定义技能、零额度全角色识别与三按钮整理、？速览与图库联动缩放、小说生图、全链路过滤，以及任意第三方中转站自动识别模型与协议。详见更新记录。
 
-## 当前版本：2.0.131-public.1
+## 当前版本：2.0.132-public.1
+
+- **文件夹拖动排序**：拖动顶层文件夹时，子夹会一起移动。子夹只能在同一父夹内换位。快切条、文件夹快选、「存入」下拉框和大画廊同步更新，重启后保留顺序。
+- **撤回与恢复**：拖完可在提示条点「撤回」。本次打开软件期间最多可撤回 30 步，包括误点的恢复操作。重启后仍可右键文件夹或按 `Ctrl+K` 选「恢复文件夹初始排序」。
+
+### 2.0.131
 
 - **随机画师串 3.1**：拖动槽位顶栏，按提示放到新位置。悬停在槽位、五色占比条或结果文字上，另外两处会一起高亮。滑块气泡显示权重、增减和占比；点「↺ 还原这组」回到初抽状态。
 - **入槽与强力融合**：在混搭面板展开时，点收藏卡片的「＋ 入槽」可保留已有调音。按需勾选「禁画师合作 ×2」（默认关闭），混搭末尾会保留两份 `-3::artist collaboration::`。要直接修改当前正面词，点顶栏「禁合作 ×2」或按 `Ctrl+K` 搜「强力融合」，可撤回。

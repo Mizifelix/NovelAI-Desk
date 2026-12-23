@@ -2248,6 +2248,7 @@ class AppTests(OfflinePromptTests):
 
     def test_empty_bootstrap(self):
         state=self.api.bootstrap()
+        self.assertEqual(state['gallery_folder_order'], [])
         self.assertEqual(state['draft'],DEFAULT)
         self.assertEqual(state['images'],[])
         self.assertFalse(state['connected'])
@@ -2295,7 +2296,7 @@ class AppTests(OfflinePromptTests):
             self.assertEqual(restarted.bootstrap()['draft'], original)
 
     def test_prompt_preferences_survive_new_webview_origin(self):
-        self.assertEqual(VERSION, '2.0.131-public.1')
+        self.assertEqual(VERSION, '2.0.132-public.1')
         initial = self.api.bootstrap()
         self.assertIsNone(initial['prompt_preferences'])
         layout = dict(mode='stack', size='large', zoom='sceneNegative',

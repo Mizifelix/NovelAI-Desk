@@ -136,6 +136,12 @@ def sync_references(store, conn, old, new, subtree=False, renames=None):
     pins = store.get('gallery_pinned_folders_v1', [])
     pins = [mapped(value) for value in pins]
     put('gallery_pinned_folders_v1', list(dict.fromkeys(value for value in pins if value)))
+    order = {}
+    for name in store.get('gallery_folder_order_v1', []):
+        target = mapped(name)
+        if target:
+            order.setdefault(target.casefold(), target)
+    put('gallery_folder_order_v1', list(order.values()))
     for iid, payload in conn.execute('SELECT id,payload FROM workflows').fetchall():
         value = json.loads(payload)
         if same(value.get('folder')):
@@ -343,6 +349,34 @@ class _TransactionView:
     def get(self, key, default):
         row = self.conn.execute('SELECT value FROM state WHERE key=?', (key,)).fetchone()
         return json.loads(row[0]) if row else default
+
+
+def folder_order(store):
+    with store.lock:
+        order = store.get('gallery_folder_order_v1', [])
+        if not order:
+            return []
+        existing = {name.casefold(): name for name in folder_names(store)}
+        return list(dict.fromkeys(existing[key] for key in map(str.casefold, order) if key in existing))
+
+
+def save_folder_order(store, order):
+    if (not isinstance(order, list) or len(order) > 5000
+            or any(not isinstance(name, str) or not name for name in order)):
+        raise ValueError('文件夹排序格式无效')
+    if len(set(map(str.casefold, order))) != len(order):
+        raise ValueError('文件夹排序不能重复')
+    with store.lock:
+        root = store.folder_path('')
+        names = [ordinary_folder(store, name).relative_to(root).as_posix() for name in order]
+        if len(set(map(str.casefold, names))) != len(names):
+            raise ValueError('文件夹排序不能重复')
+        store.put('gallery_folder_order_v1', names)
+        return names
+
+
+def reset_folder_order(store):
+    return save_folder_order(store, [])
 
 
 def folder_preferences(store):

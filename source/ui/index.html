@@ -407,10 +407,16 @@
   <button type="button" id="conciseAuditClear" class="text-btn">清空本图屏蔽</button>
 </section>
 <div id="galleryBrowseDialog" class="gallery-browse-dialog gallery-browse-popover" role="region" aria-label="图库快选" hidden>
-  <div class="dialog-heading"><h2>快速选择</h2><button type="button" id="galleryBrowseManage" class="text-btn" aria-pressed="false">管理</button><button type="button" id="galleryBrowseClose" class="icon-btn" aria-label="关闭快速选择">×</button></div>
+  <div class="dialog-heading">
+    <h2>快速选择</h2>
+    <button type="button" id="galleryBrowseManage" class="text-btn" aria-pressed="false">管理</button>
+    <button type="button" id="folderOrderUndoBtn" class="text-btn" hidden>撤回排序</button>
+    <button type="button" id="folderOrderResetBtn" class="text-btn" hidden>恢复初始排序</button>
+    <button type="button" id="galleryBrowseClose" class="icon-btn" aria-label="关闭快速选择">×</button>
+  </div>
   <div class="gallery-browse-tabs" role="group" aria-label="选择类型"><button type="button" id="galleryBrowseCharacters" class="quiet">角色</button><button type="button" id="galleryBrowseFolders" class="quiet">文件夹</button></div>
   <input id="galleryBrowseSearch" type="search" placeholder="搜索角色名" aria-label="搜索角色或文件夹" autocomplete="off">
-  <div id="galleryFolderTools" class="folder-management-tools" hidden><select id="galleryFolderSort" aria-label="文件夹排序"><option value="count">置顶优先 · 图片数从多到少</option><option value="name">置顶优先 · 名称排序</option></select><button type="button" id="cleanupFoldersBtn" class="quiet">清理空夹</button><button type="button" id="reclassifyFirstCharBtn" class="quiet" title="按首个角色重整已有图库并清理空夹">首角色重整</button>
+  <div id="galleryFolderTools" class="folder-management-tools" hidden><select id="galleryFolderSort" aria-label="文件夹排序"><option value="count">置顶优先 · 图片数从多到少</option><option value="name">置顶优先 · 名称排序</option><option value="custom" hidden>自定义拖动排序</option></select><button type="button" id="cleanupFoldersBtn" class="quiet">清理空夹</button><button type="button" id="reclassifyFirstCharBtn" class="quiet" title="按首个角色重整已有图库并清理空夹">首角色重整</button>
     <div class="gallery-json-cleanup"><button type="button" id="cleanupImageSidecars" class="quiet" aria-describedby="cleanupSidecarsNote">清理图库多余 JSON</button><small id="cleanupSidecarsNote">补全 PNG 信息，核验通过后才删除同名 JSON。</small></div>
   </div>
   <div id="galleryBrowseList" class="gallery-browse-list" aria-label="筛选选项"></div>
@@ -427,6 +433,8 @@
   <button type="button" role="menuitem" data-image-tool="director" hidden>导演工具（抠图/换表情/上色…）</button>
   <button type="button" role="menuitem" data-image-tool="upscale" hidden>一键放大（2×）</button>
   <button id="openFolderLocation" type="button" role="menuitem">打开所在文件夹</button>
+  <button id="undoFolderOrder" type="button" role="menuitem" hidden>撤回上次文件夹排序</button>
+  <button id="resetFolderOrder" type="button" role="menuitem" hidden>恢复文件夹初始排序</button>
 </div>
 <dialog id="directorDialog" aria-labelledby="directorTitle">
   <div class="modal-content">
@@ -597,8 +605,8 @@
     <h2 id="theaterHeading">大画廊</h2>
     <nav id="theaterQuick" aria-label="快速视图"></nav>
     <h3>角色</h3><nav id="theaterRoles" aria-label="按角色浏览"></nav>
-    <h3>文件夹 <button id="theaterNewFolder" class="quiet">＋ 新建</button></h3>
-    <nav id="theaterFolders" aria-label="文件夹 · 拖入图片移动"></nav>
+    <h3>文件夹 <button type="button" id="theaterResetFolderOrder" class="text-btn" hidden>恢复初始</button><button id="theaterNewFolder" class="quiet">＋ 新建</button></h3>
+    <nav id="theaterFolders" aria-label="文件夹 · 拖动排序，拖入图片移动"></nav>
   </aside>
   <section class="theater-content">
     <header class="theater-actions">

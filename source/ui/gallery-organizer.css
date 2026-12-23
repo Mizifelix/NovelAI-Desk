@@ -8,6 +8,13 @@
   border-radius:20px;font-size:11px;line-height:20px;height:23px;min-height:0;padding:0 9px
 }
 #galleryCharacterStrip button:focus-visible{outline-offset:-2px}
+#galleryCharacterStrip :is(.folder-order-before,.folder-order-after)::after{top:3px;bottom:3px;width:3px}
+#galleryCharacterStrip .folder-order-before::after{left:2px}
+#galleryCharacterStrip .folder-order-after::after{right:2px}
+@media(prefers-reduced-motion:no-preference){
+  #galleryCharacterStrip .folder-order-before{transform:translateX(1px)}
+  #galleryCharacterStrip .folder-order-after{transform:translateX(-1px)}
+}
 #viewerPreview #previewFolderBtn{
   flex:0 1 auto;min-width:0;max-width:min(42%,155px);padding:0 7px;border-radius:20px;
   font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
@@ -36,6 +43,7 @@
 .theater-side{background:var(--panel);padding:16px 12px;border-right:1px solid var(--line);overflow:auto}
 .theater-side h2{margin:0 8px 12px}
 .theater-side h3{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line-soft);margin:14px 0 6px;padding:12px 6px 2px;font-size:13px;color:var(--muted)}
+#galleryTheaterDialog #theaterResetFolderOrder:not([hidden])+#theaterNewFolder{padding-inline:4px}
 .theater-side nav{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
 #theaterRoles{max-height:32vh;overflow:auto}
 .theater-folder{display:flex;gap:2px}

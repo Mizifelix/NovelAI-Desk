@@ -93,7 +93,7 @@ body.gallery-resizing #galleryDivider::after{background:var(--gold)}
 .gallery-recent-filters button{flex-shrink:0;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gallery-browse-dialog{width:min(590px,92vw);max-height:80vh;padding:16px;overflow:hidden}
 .gallery-browse-dialog[open]{display:flex;flex-direction:column;gap:10px}
-.gallery-browse-dialog .dialog-heading{display:flex;justify-content:space-between;align-items:center}
+.gallery-browse-dialog .dialog-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 8px}
 .gallery-browse-dialog h2{margin:0;font-size:16px}
 .gallery-browse-tabs{display:flex;gap:6px}
 .gallery-browse-tabs button[aria-pressed="true"],.gallery-browse-option[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft,#fff2d9)}
@@ -102,6 +102,22 @@ body.gallery-resizing #galleryDivider::after{background:var(--gold)}
 .gallery-browse-option span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gallery-browse-option small{flex-shrink:0;color:var(--muted)}
 .gallery-browse-list>.empty-small{grid-column:1/-1}
+
+/* Paint the insertion guide inside the target so clipped strips and grids keep their size. */
+[data-folder-order-name]{position:relative;user-select:none;cursor:grab}
+[data-folder-order-name]>:is(.gallery-browse-option,[data-drop-folder]){cursor:inherit}
+[data-folder-order-name].is-folder-dragging{cursor:grabbing;opacity:.5;outline:1px dashed var(--gold-line);outline-offset:-2px}
+:is(.folder-order-before,.folder-order-after,.folder-order-above,.folder-order-below)::after{
+  content:"";position:absolute;z-index:1;pointer-events:none;border-radius:3px;
+  background:color-mix(in srgb,var(--gold) 65%,#f7b73a);box-shadow:0 0 3px var(--gold-line)
+}
+:is(.folder-order-above,.folder-order-below)::after{left:5px;right:5px;height:3px}
+.folder-order-above::after{top:0}
+.folder-order-below::after{bottom:0}
+@media(prefers-reduced-motion:no-preference){
+  .folder-order-above{transform:translateY(1px)}
+  .folder-order-below{transform:translateY(-1px)}
+}
 
 .gallery-quick-filters>#galleryFilterReset{flex:0 0 auto}
 
@@ -133,7 +149,7 @@ body.gallery-resizing #galleryDivider::after{background:var(--gold)}
 .folder-drop-ready{border:1.5px dashed var(--accent)!important}
 .gallery-recent-filters.folder-drop-active button.folder-drop-card.folder-drop-hover,.folder-drop-hover{background:var(--accent)!important;color:var(--bg,#fff)!important;border-style:solid!important;outline:2px solid var(--accent);outline-offset:-1px;transform:scale(1.02)}
 .gallery-recent-filters.folder-drop-active button.folder-drop-card.folder-drop-hover .folder-drop-count{color:var(--bg,#fff)!important;opacity:.9}
-#galleryBrowseManage{margin-left:auto;margin-right:8px}
+#galleryBrowseManage{margin-left:auto}
 .batch-move-hint{flex-basis:100%;font-size:10px;color:var(--muted)}
 .move-folder-dialog{width:min(480px,92vw)}
 .move-folder-matches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:48vh;overflow:auto}

@@ -2,13 +2,15 @@
 
 [首页](../README.md) · [完整功能指南](FEATURE_GUIDE.md) · [更新记录](../CHANGELOG.md)
 
-## 当前版本：2.0.131-public.1
+## 当前版本：2.0.132-public.1
 
 ### 先试一张图
 
-1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.131-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.132-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
 2. 在「？速览 → 从零开始」预览水彩橘猫的示例词，不必先调用模型。按 `Ctrl+K` 搜索命令，↑/↓ 选择，回车执行，`Esc` 返回原来的输入框。只想看说明时不要执行生成命令。
 3. [选参考图或改图](#使用精确参考)、[调整角色与画风](#设置角色位置和画风) 或 [规划分镜](#让-ai-决定分镜张数)。普通和简洁模式都能用。首次提交前核对[发送内容](PRIVACY.md)、点数及是否开启自动重画。
+
+**把常用文件夹移到前面。** 在图库快切条上按住文件夹，向左拖到目标文件夹前的金线处松手。靠近两端时快切条会自动滚动。打开「文件夹」，确认新顺序。拖错了就点提示条里的「撤回」。重启后排序仍在；想从头排，在快选里点「恢复初始排序」。[更多排序方法](#文件夹与布局)
 
 **试用随机混搭 3.1。** 打开「画师串 → 随机混搭」，抽取两组，再点一张收藏卡上的「＋ 入槽」，已有调音会保留。拖动顶栏交换顺序，再拖滑块，观察占比条、词段高亮和变化摘要。点「↺ 还原这组」恢复初始组合。想让混搭末尾带两份 `-3::artist collaboration::`，再勾选「禁画师合作 ×2（强力融合）」。默认不勾选，重启后记住你的选择。满意后点「填入画面正面」。
 
@@ -25,6 +27,8 @@
 3. `Tab` でタグ候補を確定し、`Ctrl+↑/↓` で重みを調整します。V4.5 / V5 では 5×5 のマスで位置を指定できます。`Alt+E` を押し、画像から生成するか、部分修正でマスクを塗るか、6 種類のディレクターツールから選びます。プレビュー下の「編集・拡大」から 2× 拡大も選べます。
 4. 生成には NovelAI アカウント、AI による編集やレビューには別の接続設定が必要です。「連続生成」「小説挿絵」では「参照付き生成」と「AIレビュー」を個別に設定できます。見積もりと[送信内容](PRIVACY.md#日本語)を確認してください。「タスクを停止」でも送信済みの処理は課金される場合があります。
 
+**よく使うフォルダーを先頭に置く。** ギャラリーの切り替えバーでフォルダーを左へドラッグし、先頭のフォルダーの手前に金色の線が出たら放します。バーの端に近づくと自動でスクロールします。「フォルダー」を開いて並びを確認してください。間違えたら通知の「元に戻す」を押します。次回起動時も順序は保たれます。最初から並べ直すには、クイック選択で「初期順に戻す」を押します。
+
 **ランダムミックス 3.1 を試す。** 「作家タグ」→「ランダムミックス」を開き、2 組を抽選します。お気に入りの「＋ 枠に追加」で、ほかの枠の調整を保ったまま素材を追加できます。見出しをドラッグして順番を変え、スライダーを動かすと、比率バーとタグの強調表示、変更内容が連動します。「↺ 初期状態に戻す」で元の組み合わせに戻せます。末尾に `-3::artist collaboration::` を 2 つ付けたい場合は「作家同士の合作を抑制 ×2」をオンにします。初期設定ではオフで、次回起動時も選択が引き継がれます。最後に「全体の正に入力」を押します。
 
 **ギャラリーの続きを見る。** `150 / 320` は、絞り込み結果 320 枚のうち 150 枚を読み込んだ状態です。下にスクロールするか「すべて読み込む」を選びます。拡大表示でもそのまま次のページに進めます。新しい画像が届いても最初の 150 枚だけの表示には戻りません。
@@ -39,6 +43,8 @@
 2. Press `Alt+R` to open the five reference tabs: Active, Artist mix, Saved refs, Gallery and Recent. Star an image to save it under **Artist mix → My favorites**. In **Random mix**, lock the slots you like and reroll the rest.
 3. Press `Tab` to accept a tag, `Ctrl+↑/↓` to adjust its weight, and use the 5×5 character grid with V4.5 or V5. Press `Alt+E` for Img2Img, Inpaint with a mask, or one of six Director Tools. For 2× upscaling, open **Edit/Upscale** below the preview.
 4. Connect NovelAI for generation and a separate model for AI edits or review. **Sequence** and **Novel** let you turn on **Use references** and **AI review** independently. Check the estimate and [outgoing data](PRIVACY.md#english) before confirming. **Stop task** cannot cancel charges for requests already submitted.
+
+**Put a favorite folder first.** Drag it left along the gallery strip. Hold it near the edge to scroll, then release when the gold line appears before the first folder. Open **Folders** to check the new order. If you missed the spot, click **Undo** in the notification. The order survives a restart. To start over, choose **Reset order** in **Quick pick**.
 
 **Try Random mix 3.1.** Open **Artist mix → Random mix** and draw two groups. Click **＋ Add to mix** on a favorite to add it without losing your adjustments. Drag a slot header to reorder the mix. Move a slider and watch the share bar, highlighted tags and change summary update together. **↺ Reset mix** restores the starting mix. To append two copies of `-3::artist collaboration::`, turn on **Suppress artist collaboration ×2**. It starts off and remembers your choice. Click **Apply to scene** when ready.
 
@@ -300,7 +306,9 @@
 
 浏览栏选择分类，可移动图片或新建文件夹。删除分类会将图片移到“未分类”，随后删除空文件夹。同名文件按编号处理。
 
-- 角色快切条按实际文件夹浏览，置顶在前，可展开子文件夹。滚轮横向浏览，点文件夹或在图库内按 `Alt+[` / `Alt+]` 快切，不切换当前画稿；拖图到文件夹才会移动图片。
+- 角色快切条按实际文件夹浏览，未自定义排序时置顶在前，可展开子文件夹。滚轮横向浏览，点文件夹或在图库内按 `Alt+[` / `Alt+]` 快切，不切换当前画稿；拖图到文件夹才会移动图片。
+- 在「快速选择 → 文件夹」里，浏览和管理模式都能上下拖动文件夹。若正在搜索或改名，请先清空搜索框、结束改名。也可在大画廊左栏拖动。拖顶层文件夹会带上子夹；子夹只能在同一父夹内排序。
+- 拖动后，「管理」中的排序显示「自定义拖动排序」。在快选里点「撤回排序」可逐步撤回本次会话的最近 30 次改动。点「恢复初始排序」或大画廊左栏的「恢复初始」，会重新按原有置顶和图片数或名称规则排列。误点恢复也可撤回。
 - 从主图文件栏点文件夹名，或在「全部」及筛选结果中指向缩略图，点左上角的文件夹名，即可进入所属夹并定位这张图。多选或已在同夹且未筛选时隐藏缩略图入口。浏览不改新图「存入」位置。
 - 缩略图不再标注母图、子图或代数；仍可用「图谱系」查看和整理分支。
 - 要在 Windows 中找图，右键缩略图、主预览、放大图、大画廊、任务标签或分镜等结果图，选「打开所在文件夹并选中图片」。原图不在时，仍可选「打开所在文件夹」进入尚在的目录。右键角色快切条的文件夹、所属夹名称或文件夹管理列表也可直接打开目录。

@@ -247,6 +247,7 @@ class FolderTests(OfflinePromptTests):
         import stat
         from types import SimpleNamespace
         link=self.root/'images/link';link.mkdir()
+        self.api.save_folder_order(['源'])
         before=self.snapshot();lstat=Path.lstat
         def reparse(path,*args,**kwargs):
             result=lstat(path,*args,**kwargs)
@@ -256,6 +257,7 @@ class FolderTests(OfflinePromptTests):
             return result
         with patch.object(Path,'lstat',reparse):
             with self.assertRaisesRegex(ValueError,'重解析点'): self.api.rename_folder('link','new')
+            with self.assertRaisesRegex(ValueError, '重解析点'): self.api.save_folder_order(['目标', 'link'])
             with self.assertRaisesRegex(ValueError,'重解析点'): self.api.merge_folders('源','link')
             with self.assertRaisesRegex(ValueError,'重解析点'): self.api.move_images([self.iid],'link',True)
             self.assertNotIn('link',self.api.empty_folders())
@@ -269,6 +271,82 @@ class FolderTests(OfflinePromptTests):
         for bad in [dict(value,sort='bad'),dict(value,pinned=['../x']),dict(value,stay=1)]:
             with self.assertRaises(ValueError):self.api.save_folder_preferences(bad)
         self.assertEqual(self.api.folder_preferences(),value)
+
+    def test_folder_order_restart_and_reset(self):
+        self.api.create_folder('源/A')
+        self.api.create_folder('源/B')
+        expected = ['目标', '源', '源/B', '源/A']
+        version = self.store.gallery_versions()['folders']
+        self.assertEqual(self.api.save_folder_order(['目标', '源', '源/b', '源/A']), expected)
+        self.assertEqual(self.store.gallery_versions()['folders'], version + 1)
+        self.api.close()
+        reopened = Api(self.root)
+        self.assertEqual(reopened.folder_order(), expected)
+        self.assertEqual(reopened.bootstrap()['gallery_folder_order'], expected)
+        self.assertEqual(reopened.folder_preferences(), {'pinned': [], 'sort': 'count', 'stay': True})
+        self.assertEqual(reopened.reset_folder_order(), [])
+        reopened.close()
+        reopened = Api(self.root)
+        self.assertEqual(reopened.folder_order(), [])
+        self.assertEqual(reopened.bootstrap()['gallery_folder_order'], [])
+        reopened.save_folder_order(expected)
+        self.assertEqual(reopened.save_folder_order([]), [])
+        reopened.close()
+        self.assertEqual(Api(self.root).bootstrap()['gallery_folder_order'], [])
+
+    def test_folder_order_read_reconciles_disk_without_writing(self):
+        self.api.create_folder('角色/ABC')
+        stale = ['角色/abc', '目标', '角色/ABC', '已移除', '角色']
+        self.store.put('gallery_folder_order_v1', stale)
+        version = self.store.gallery_versions()['folders']
+        self.assertEqual(self.api.folder_order(), ['角色/ABC', '目标', '角色'])
+        self.assertEqual(self.store.get('gallery_folder_order_v1', []), stale)
+        self.assertEqual(self.store.gallery_versions()['folders'], version)
+
+    def test_folder_order_rejects_invalid_input_atomically(self):
+        self.api.create_folder('Case')
+        original = self.api.save_folder_order(['Case', '源'])
+        version = self.store.gallery_versions()['folders']
+        for bad in (None, '源', {}, [''], ['目标', None], [1], ['../逃逸'], ['源/../目标'],
+                    [str(i) for i in range(5001)]):
+            with self.subTest(bad=str(bad)[:20]), self.assertRaises(ValueError):
+                self.api.save_folder_order(bad)
+        for duplicate in (['源', '源'], ['Case', 'case']):
+            with self.assertRaisesRegex(ValueError, '文件夹排序不能重复'):
+                self.api.save_folder_order(duplicate)
+        with self.assertRaises(FileNotFoundError):
+            self.api.save_folder_order(['目标', '不存在'])
+        self.assertEqual(self.store.get('gallery_folder_order_v1', []), original)
+        self.assertEqual(self.store.gallery_versions()['folders'], version)
+
+    def test_folder_order_follows_tree_rename_merge_delete_and_cleanup(self):
+        for name in ('源/源 + 变种', '源/泳装', '空一', '空二'):
+            self.api.create_folder(name)
+        self.api.save_folder_order(['空一', '源/源 + 变种', '源', '目标', '源/泳装', '空二'])
+
+        def check(expected):
+            self.assertEqual(self.store.get('gallery_folder_order_v1', None), expected)
+            self.assertEqual(self.api.folder_order(), expected)
+
+        self.api.rename_folder('源', '改名')
+        check(['空一', '改名/改名 + 变种', '改名', '目标', '改名/泳装', '空二'])
+        self.api.merge_folders('改名/改名 + 变种', '目标')
+        check(['空一', '目标', '改名', '改名/泳装', '空二'])
+        self.api.delete_folder('改名/泳装')
+        check(['空一', '目标', '改名', '空二'])
+        self.api.cleanup_empty_folders(['空一', '空二'])
+        check(['目标', '改名'])
+
+    def test_folder_order_write_failure_rolls_back_rename_and_version(self):
+        self.api.save_folder_order(['目标', '源'])
+        self.store.run("""CREATE TRIGGER deny_order BEFORE INSERT ON state
+                          WHEN NEW.key='gallery_folder_order_v1' BEGIN SELECT RAISE(ABORT,'order failed'); END""")
+        before = self.snapshot()
+        versions = self.store.gallery_versions()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'order failed'):
+            self.api.rename_folder('源', '新名')
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.store.gallery_versions(), versions)
 
     def test_pending_generation_destination_follows_rename_merge_cleanup(self):
         self.api.rename_folder('源','新')
@@ -678,6 +756,8 @@ class AutoCleanupTests(unittest.TestCase):
         self.assertTrue(self.store.folder_path('角色/泳装').exists())
 
     def test_delete_cleans_child_parent_and_all_references(self):
+        self.api.create_folder('保留')
+        self.api.save_folder_order(['角色', '保留', '角色/泳装'])
         self.store.put('gallery_folder','角色/泳装')
         self.store.put('archive_folder','角色')
         self.store.put('gallery_pinned_folders_v1',['角色','角色/泳装'])
@@ -687,6 +767,7 @@ class AutoCleanupTests(unittest.TestCase):
         self.assertEqual(self.store.get('gallery_folder',None),'')
         self.assertEqual(self.store.get('archive_folder',None),'')
         self.assertEqual(self.store.get('gallery_pinned_folders_v1',None),[])
+        self.assertEqual(self.store.get('gallery_folder_order_v1', None), ['保留'])
         self.assertEqual(json.loads(self.store.run('SELECT payload FROM workflows')[0]['payload'])['folder'],'')
         self.assertEqual(set(self.store.get('removed_gallery_folders_v1',[])),{'角色','角色/泳装'})
         self.assertEqual(self.store.get('gallery_folder_redirects_v1',{}),{'角色':'','角色/泳装':''})

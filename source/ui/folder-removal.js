@@ -1,4 +1,7 @@
 let galleryFolderPreferences={pinned:[],sort:'count',stay:true};
+const FOLDER_ORDER_DRAG_MIME='application/x-novelai-folder-order';
+let galleryFolderOrder=[],galleryFolderOrderHistory=[];
+let folderOrderSave=Promise.resolve(),folderOrderDrag=null;
 let folderPreferenceSave=Promise.resolve(),archiveFolderSave=Promise.resolve();
 let recentMoveTargets=[],folderOperationBusy=false,folderManagementAction=null,folderInlineEdit=null;
 
@@ -140,6 +143,8 @@ function bindGalleryFolderMenu(){
         (image?'所属文件夹 · ':'')+folderLabel(folder):'图库根目录 · images';
     };
     showFolder();
+    $('undoFolderOrder').hidden=!!image||!galleryFolderOrderHistory.length;
+    $('resetFolderOrder').hidden=!!image||!galleryFolderOrder.length;
     locate.hidden=!image;
     locate.disabled=!id||image.missing;
     reference.hidden=favoriteReference.hidden=!id;
@@ -228,17 +233,213 @@ async function cleanupImageSidecars(){
   }
 }
 function hierarchicalFolders(items,compare){
-  const roots=items.filter(item=>!item.name.includes('/')).sort(compare);
-  return roots.flatMap(root=>[root,...items.filter(item=>item.name.startsWith(root.name+'/')).sort(compare)]);
+  const roots=[],children=new Map();
+  for(const item of items){
+    const slash=item.name.indexOf('/');
+    if(slash<0){roots.push(item);continue;}
+    const parent=item.name.slice(0,slash);
+    if(!children.has(parent))children.set(parent,[]);
+    children.get(parent).push(item);
+  }
+  return roots.sort(compare).flatMap(root=>children.has(root.name)?[root,...children.get(root.name).sort(compare)]:[root]);
 }
 function sortedGalleryFolders(source=folders){
-  const pins=galleryFolderPreferences.pinned;
+  const {pinned,sort}=galleryFolderPreferences;
+  const ranks=new Map(galleryFolderOrder.map((name,index)=>[name.toLocaleLowerCase(),index]));
   const compare=(a,b)=>{
     if(a.name==='')return b.name===''?0:-1;if(b.name==='')return 1;
-    const pinned=Number(pins.includes(b.name))-Number(pins.includes(a.name));
-    return pinned||(galleryFolderPreferences.sort==='count'?b.count-a.count:0)||a.name.localeCompare(b.name,'zh-CN',{numeric:true});
+    if(ranks.size){
+      const x=ranks.get(a.name.toLocaleLowerCase())??ranks.size,y=ranks.get(b.name.toLocaleLowerCase())??ranks.size;
+      if(x!==y)return x-y;
+    }
+    return Number(pinned.includes(b.name))-Number(pinned.includes(a.name))||
+      (sort==='count'?b.count-a.count:0)||a.name.localeCompare(b.name,'zh-CN',{numeric:true});
   };
   return hierarchicalFolders(source,compare);
+}
+function folderOrderTarget(source,target){
+  if(!source||!target)return null;
+  if(!source.includes('/'))target=target.split('/')[0];
+  else if(!target.startsWith(source.split('/')[0]+'/'))return null;
+  return source===target?null:target;
+}
+function computeFolderReorder(sourceName,targetName,after){
+  const target=folderOrderTarget(sourceName,targetName);
+  if(!target)return null;
+  const names=sortedGalleryFolders().map(f=>f.name).filter(Boolean);
+  if(!names.includes(sourceName)||!names.includes(target))return null;
+  // Move a whole branch; inserting after a root also skips its children.
+  const branch=[],next=[];
+  for(const name of names){
+    if(name===sourceName||name.startsWith(sourceName+'/'))branch.push(name);
+    else next.push(name);
+  }
+  let index=next.indexOf(target);
+  if(after){
+    index++;
+    while(next[index]?.startsWith(target+'/'))index++;
+  }
+  next.splice(index,0,...branch);
+  return next.some((name,i)=>name!==names[i])?next:null;
+}
+function renderFolderOrder(){
+  renderFolders();
+  if($('galleryTheaterDialog').open)renderTheaterFolders(folders);
+}
+function folderOrderToast(text,showUndo){
+  toast(text);
+  if(!showUndo)return;
+  const notice=$('toast'),dialog=$('galleryTheaterDialog');
+  // A modal makes buttons outside it inert.
+  if(dialog.open)dialog.append(notice);
+  const action=(label,run)=>{
+    const button=document.createElement('button');
+    button.type='button';button.textContent=label;button.onclick=run;
+    notice.append(button);
+  };
+  if(galleryFolderOrderHistory.length)action('撤回',undoFolderOrder);
+  if(galleryFolderOrder.length)action('恢复初始',resetFolderOrder);
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>notice.hidden=true,7000);
+}
+function commitFolderOrder(nextOrder,{recordUndo=true,toastText='已保存文件夹顺序',showUndo=true}={}){
+  if(folderOperationBusy||movingImages)return;
+  const prevOrder=galleryFolderOrder.slice(),prevHistory=galleryFolderOrderHistory;
+  const historyAfter=(order,history)=>recordUndo?[...history.slice(-29),order]:history.slice(0,-1);
+  galleryFolderOrderHistory=historyAfter(prevOrder,prevHistory);
+  galleryFolderOrder=nextOrder.slice();
+  renderFolderOrder();
+  // Only the last queued write paints. Carry the last confirmed order and undo stack
+  // through the queue, so a failed intermediate write cannot become an undo target.
+  const pending=folderOrderSave.then(async(previous={order:prevOrder,history:prevHistory})=>{
+    let order;
+    try{
+      order=nextOrder.length?await api.save_folder_order(nextOrder):await api.reset_folder_order();
+    }catch(error){
+      toast('保存文件夹排序失败：'+error.message,true);
+      if(pending!==folderOrderSave)return previous;
+      galleryFolderOrder=previous.order;galleryFolderOrderHistory=previous.history;
+      renderFolderOrder();
+      return;
+    }
+    const history=historyAfter(previous.order,previous.history);
+    if(pending!==folderOrderSave)return {order,history};
+    const changed=order.length!==galleryFolderOrder.length||order.some((name,i)=>galleryFolderOrder[i]!==name);
+    galleryFolderOrder=order.slice();galleryFolderOrderHistory=history;
+    if(changed)renderFolderOrder();
+    folderOrderToast(toastText,showUndo);
+  });
+  folderOrderSave=pending;
+  return pending;
+}
+function undoFolderOrder(){
+  const previous=galleryFolderOrderHistory.at(-1);
+  if(!previous)return toast('本次没有可撤回的文件夹排序');
+  return commitFolderOrder(previous,{recordUndo:false,showUndo:false,
+    toastText:previous.length?'已撤回到上一步文件夹排序':'已撤回并恢复初始文件夹排序'});
+}
+function resetFolderOrder(){
+  if(!galleryFolderOrder.length)return toast('当前已是初始文件夹排序');
+  return commitFolderOrder([],{toastText:'已恢复最初始文件夹排序'});
+}
+function mapFolderOrders(mapped){
+  const update=order=>{
+    const names=new Map();
+    for(const name of order){
+      const target=mapped(name);
+      if(target&&!names.has(target.toLocaleLowerCase()))names.set(target.toLocaleLowerCase(),target);
+    }
+    return [...names.values()];
+  };
+  galleryFolderOrder=update(galleryFolderOrder);
+  galleryFolderOrderHistory=galleryFolderOrderHistory.map(update);
+}
+function makeFolderDraggable(node,name){
+  node.draggable=true;
+  node.dataset.folderOrderName=name;
+  node.title=(node.title||folderLabel(name))+' · 拖动可改排序';
+}
+function setFolderOrderMark(node,marker){
+  const drag=folderOrderDrag;
+  if(drag.mark===node&&drag.marker===marker)return;
+  if(drag.mark)drag.mark.classList.remove(drag.marker);
+  drag.mark=node;drag.marker=marker;
+  if(node)node.classList.add(marker);
+}
+function scrollFolderOrder(scroll,axis,step){
+  const drag=folderOrderDrag;
+  if(!step){
+    cancelAnimationFrame(drag.frame);
+    drag.frame=0;
+    return;
+  }
+  drag.scroll=scroll;drag.axis=axis;drag.step=step;
+  if(drag.frame)return;
+  const tick=()=>{
+    const {scroll,axis,step}=drag,before=scroll[axis];
+    scroll[axis]+=step;
+    drag.frame=scroll[axis]!==before?requestAnimationFrame(tick):0;
+  };
+  drag.frame=requestAnimationFrame(tick);
+}
+function clearFolderOrderMark(){
+  setFolderOrderMark(null);
+  scrollFolderOrder(null,null,0);
+}
+function endFolderOrderDrag(){
+  if(!folderOrderDrag)return;
+  clearFolderOrderMark();
+  folderOrderDrag.node.classList.remove('is-folder-dragging');
+  folderOrderDrag=null;
+  galleryIgnoreClickUntil=performance.now()+300;
+  resumeGalleryRefresh();
+}
+function bindFolderOrderDrag(container,source){
+  const horizontal=source==='strip';
+  const accepts=event=>folderOrderDrag&&event.dataTransfer.types.includes(FOLDER_ORDER_DRAG_MIME);
+  const isAfter=(event,node)=>{
+    const rect=node.getBoundingClientRect();
+    return horizontal?event.clientX>=rect.left+rect.width/2:event.clientY>=rect.top+rect.height/2;
+  };
+  container.ondragstart=event=>{
+    const node=event.target.closest('[data-folder-order-name]');
+    if(!node)return;
+    if(folderOperationBusy||movingImages||folderInlineEdit||galleryDrag||theater.drag||event.target.closest('input')){
+      event.preventDefault();return;
+    }
+    const name=node.dataset.folderOrderName;
+    event.dataTransfer.setData(FOLDER_ORDER_DRAG_MIME,name);event.dataTransfer.effectAllowed='move';
+    folderOrderDrag={name,source,node};
+    node.classList.add('is-folder-dragging');
+    node.ondragend=endFolderOrderDrag;
+  };
+  container.addEventListener('dragover',event=>{
+    if(!accepts(event))return;
+    event.preventDefault();event.stopPropagation();
+    const node=event.target.closest('[data-folder-order-name]');
+    const allowed=folderOrderTarget(folderOrderDrag.name,node?.dataset.folderOrderName);
+    event.dataTransfer.dropEffect=allowed?'move':'none';
+    if(allowed){
+      const after=isAfter(event,node);
+      setFolderOrderMark(node,horizontal?(after?'folder-order-after':'folder-order-before'):(after?'folder-order-below':'folder-order-above'));
+    }else setFolderOrderMark(null);
+    const scroll=container.closest('.theater-side,.gallery-browse-short')||container;
+    const bounds=scroll.getBoundingClientRect();
+    const start=horizontal?event.clientX-bounds.left:event.clientY-bounds.top;
+    const end=horizontal?bounds.right-event.clientX:bounds.bottom-event.clientY;
+    const step=start<36?-8:end<36?8:0;
+    scrollFolderOrder(scroll,horizontal?'scrollLeft':'scrollTop',step);
+  });
+  container.addEventListener('dragleave',event=>{
+    if(folderOrderDrag&&!container.contains(event.relatedTarget))clearFolderOrderMark();
+  });
+  container.addEventListener('drop',event=>{
+    if(!accepts(event))return;
+    event.preventDefault();event.stopPropagation();
+    const node=event.target.closest('[data-folder-order-name]');
+    const next=node&&computeFolderReorder(folderOrderDrag.name,node.dataset.folderOrderName,isAfter(event,node));
+    endFolderOrderDrag();
+    if(next)commitFolderOrder(next);
+  });
 }
 // Extend the existing browser renderer without changing the shared layout module.
 function bindFolderHierarchy(){
@@ -250,12 +451,12 @@ renderGalleryBrowseList=function(){
   if(galleryBrowseKind!=='folder')return;
   for(const button of $('galleryBrowseList').querySelectorAll('[data-value]')){
     const name=JSON.parse(button.dataset.value);
-    if(name===null)continue;
+    if(!name)continue;
     const label=button.querySelector('span');
     label.textContent=(galleryFolderPreferences.pinned.includes(name)?'★ ':'')+folderLabel(name, true);
     label.title=folderLabel(name);button.classList.toggle('folder-child-option',name.includes('/'));
-    if(galleryBrowseManaging&&name){
-      label.classList.add('folder-inline-label');label.title='点击改名 · '+folderLabel(name);
+    if(galleryBrowseManaging){
+      label.classList.add('folder-inline-label');label.title=DeskI18n.translate('点击改名')+' · '+folderLabel(name);
       label.onclick=event=>{event.preventDefault();event.stopPropagation();beginFolderInlineEdit(button,name);};
     }
   }
@@ -267,6 +468,7 @@ function beginFolderInlineEdit(button,name){
   input.className='folder-inline-name';input.value=original;input.maxLength=64;input.autocomplete='off';
   input.setAttribute('aria-label','文件夹名称');button.querySelector('span').replaceWith(input);
   folderInlineEdit=input;let finished=false;
+  for(const row of $('galleryBrowseList').querySelectorAll('[data-folder-order-name]'))row.draggable=false;
   input.onclick=event=>{event.preventDefault();event.stopPropagation();};
   const finish=async cancel=>{
     if(finished)return;finished=true;
@@ -275,7 +477,7 @@ function beginFolderInlineEdit(button,name){
     const parts=name.split('/');parts[parts.length-1]=value;const target=parts.join('/');
     folderOperationBusy=true;input.disabled=true;let committed=false;
     try{
-      await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;
+      await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;await folderOrderSave;
       const result=await api.rename_folder(name,target);committed=true;
       await syncFolderChange(name,target,result.ids,result.renames);await refreshImages('view');
     }catch(error){toast((committed?'目录已改名，刷新失败：':'')+(error.message||String(error)),true);}
@@ -354,7 +556,7 @@ function saveFolderPreferences(change){
   const write=async()=>{
     const next={...galleryFolderPreferences,...change};
     const saved=await api.save_folder_preferences(next);
-    galleryFolderPreferences=saved;renderGalleryNavigation();return saved;
+    galleryFolderPreferences=saved;renderFolderOrder();return saved;
   };
   folderPreferenceSave=folderPreferenceSave.then(write,write);
   return folderPreferenceSave;
@@ -421,7 +623,7 @@ function folderRowActions(item){
         if(!armDeleteButton(remove,'folder',item.name,item.empty?'再点删除·空夹':`再点删除·${item.count}图→未分类`,'再点一次删除分类'))return;
         folderOperationBusy=true;let committed=false;
         try{
-          await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;
+          await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;await folderOrderSave;
           if(item.empty){
             const removed=await api.cleanup_empty_folders([item.name]);committed=true;
             for(const name of removed)await syncFolderChange(name,'');
@@ -562,6 +764,7 @@ async function syncFolderChange(oldName,newName,ids=[],renames={}){
     .filter((item,index,all)=>all.findIndex(other=>other.kind===item.kind&&other.name===item.name)===index).slice(0,6);
   recentMoveTargets=[...new Set(recentMoveTargets.map(name=>mapped(name)))].slice(0,6);
   galleryFolderPreferences.pinned=[...new Set(galleryFolderPreferences.pinned.map(name=>mapped(name)).filter(Boolean))];
+  mapFolderOrders(name=>!newName&&same(name)?'':mapped(name));
   const id=selected?.id;
   if(id&&(ids.includes(id)||same(selected.folder))){
     const fresh=await api.image(id);
@@ -599,7 +802,7 @@ async function confirmFolderManagement(){
   folderOperationBusy=true;setFolderManagementBusy(true);
   let committed=false;
   try{
-    await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;
+    await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;await folderOrderSave;
     if(action.kind==='cleanup'){
       const removed=await api.cleanup_empty_folders(action.names);committed=true;
       for(const name of removed)await syncFolderChange(name,'');
@@ -639,7 +842,19 @@ function bindFolderManagement(){
       event.preventDefault();submitMoveTarget();
     }
   };
-  $('galleryFolderSort').onchange=()=>saveFolderPreferences({sort:$('galleryFolderSort').value}).catch(error=>{renderGalleryNavigation();toast(error.message,true);});
+  $('undoFolderOrder').onclick=()=>{closeGalleryFolderMenu();return undoFolderOrder();};
+  $('resetFolderOrder').onclick=()=>{closeGalleryFolderMenu();return resetFolderOrder();};
+  $('folderOrderUndoBtn').onclick=undoFolderOrder;
+  $('folderOrderResetBtn').onclick=resetFolderOrder;
+  $('galleryFolderSort').onchange=async()=>{
+    const sort=$('galleryFolderSort').value;
+    if(sort==='custom')return;
+    if(folderOperationBusy||movingImages){renderGalleryNavigation();return;}
+    try{
+      await saveFolderPreferences({sort});
+      if(galleryFolderOrder.length)await resetFolderOrder();
+    }catch(error){renderGalleryNavigation();toast(error.message,true);}
+  };
   $('cleanupFoldersBtn').onclick=async()=>{
     try{const names=await api.empty_folders();if(!names.length){toast('没有可清理的空文件夹');return;}openFolderManagement('cleanup',null,names);}
     catch(error){toast(error.message,true);}
@@ -673,7 +888,7 @@ function bindFolderRemoval(){
     folderOperationBusy=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;
     let committed=false;
     try{
-      await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;
+      await flush();await galleryFolderSave;await archiveFolderSave;await folderPreferenceSave;await folderOrderSave;
       const result=await api.delete_folder(target);committed=true;
       await syncFolderChange(target,'',result.ids);
       await refreshImages('view');dialog.close();toast('已删除分类，'+result.count+' 张图片已移到未分类');
@@ -683,6 +898,7 @@ function bindFolderRemoval(){
 }
 
 async function syncAutoCleanedFolders(){
+  await folderOrderSave;
   const next=await api.folders(),names=new Set(next.map(item=>item.name));
   const removed=folders.filter(item=>item.name&&!names.has(item.name)).map(item=>item.name),gone=new Set(removed);
   if(!removed.length)return [];
@@ -695,6 +911,7 @@ async function syncAutoCleanedFolders(){
   galleryRecentFilters=galleryRecentFilters.filter(item=>item.kind!=='folder'||!gone.has(item.name));
   recentMoveTargets=recentMoveTargets.filter(name=>!gone.has(name));
   galleryFolderPreferences.pinned=galleryFolderPreferences.pinned.filter(name=>!gone.has(name));
+  mapFolderOrders(name=>names.has(name)?name:'');
   folders=next;
   if(workflowActive)await refreshWorkflowPreviews();
   renderFolders();return removed;

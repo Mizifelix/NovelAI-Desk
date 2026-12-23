@@ -5439,6 +5439,185 @@ if(typeof window==='undefined'){
           aiRequests.get('switch')===request&&request.running,'folder navigation never retargets archive or cancels generation or AI');
         aiRequests.delete('switch');generationJobs.delete('switch');folderSwitch=checks.length-start;
       }
+      // 2.0.132: exercise native drag events on the real strip, both picker layouts and the theater.
+      {
+        await seed();
+        folderNames=['','甲','甲/子2','甲/子10','乙','乙/外','丁','空'];
+        galleryFolderPreferences.pinned=['空'];galleryFolder='甲';await refreshImages();
+        const strip=$('galleryCharacterStrip'),list=$('galleryBrowseList'),tree=$('theaterFolders'),sort=$('galleryFolderSort');
+        const custom=sort.querySelector('option[value=custom]'),mockToast=toast,writes=[];
+        let saved=[];
+        toast=originalToast;
+        api.save_folder_order=async names=>{writes.push(names.slice());saved=names.slice();return saved.slice();};
+        api.reset_folder_order=async()=>api.save_folder_order([]);
+        const initial=['空','甲','甲/子2','甲/子10','乙','乙/外','丁'];
+        const changed=['空','甲','甲/子10','甲/子2','丁','乙','乙/外'];
+        const names=host=>[...host.querySelectorAll('[data-folder-order-name]')].map(el=>el.dataset.folderOrderName);
+        const checkOrder=(expected,label)=>{
+          const archive=[...$('archiveFolder').options].map(o=>JSON.parse(o.value));
+          ok(equal(archive,[null,'',...expected])&&archiveFolder==='甲'&&galleryFolder==='甲',label+' archive and unchanged active folder');
+          ok(equal(names(strip),expected.filter(n=>n!=='乙/外'))&&fits(section),label+' strip with only current children');
+          if($('galleryBrowseDialog').open)ok(equal(names(list),expected)&&fits(list)&&fits(find('galleryBrowseDialog','.dialog-heading')),label+' picker');
+          if($('galleryTheaterDialog').open)ok(equal(names(tree),expected)&&fits(tree)&&fits($('theaterNewFolder').parentElement),label+' theater');
+          ok(document.documentElement.scrollWidth===innerWidth,label+' no page overflow');
+        };
+        const item=(host,name)=>host.querySelector('[data-folder-order-name="'+name+'"]');
+        const dragFolder=async(host,from,to,after=false)=>{
+          const source=item(host,from),target=item(host,to),dataTransfer=new DataTransfer(),horizontal=host===strip;
+          const bounds=target.getBoundingClientRect(),part=after ? .75 : .25;
+          const emit=(el,type)=>el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer,
+            clientX:bounds.left+bounds.width*(horizontal?part:.5),clientY:bounds.top+bounds.height*(horizontal ? .5 : part)}));
+          ok(source.draggable&&target.draggable&&emit(source,'dragstart')&&source.classList.contains('is-folder-dragging')&&
+            equal([...dataTransfer.types],['application/x-novelai-folder-order'])&&!galleryDrag&&!theater.drag,host.id+' dedicated drag '+from);
+          const marker=horizontal?(after?'after':'before'):(after?'below':'above');
+          ok(!emit(target,'dragover')&&host.querySelector('.folder-order-'+marker),host.id+' insert '+marker+' '+to);
+          const n=writes.length;
+          emit(target,'drop');emit(source,'dragend');
+          ok(!folderOrderDrag&&!document.querySelector('.is-folder-dragging,.folder-order-before,.folder-order-after,.folder-order-above,.folder-order-below'),
+            host.id+' clears feedback on drop');
+          await folderOrderSave;
+          ok(writes.length===n+1&&equal(saved,galleryFolderOrder)&&equal([...saved].sort(),folderNames.slice(1).sort()),host.id+' persists full order once');
+        };
+        const clickOrder=async button=>{button.click();await folderOrderSave;};
+        const toastAction=text=>[...$('toast').querySelectorAll('button')].find(b=>b.textContent===text);
+        checkOrder(initial,'defaults');
+        ok(!folderChip(null).draggable&&!folderChip('').draggable&&folderChip('甲').title.includes('拖动'),'all and unclassified stay fixed');
+        ok(computeFolderReorder('甲/子2','乙/外',true)===null&&computeFolderReorder('甲/子2','甲',false)===null&&
+          computeFolderReorder('空','甲',false)===null,'reject other parents, moving a child to root and no-op reorders');
+        await dragFolder(strip,'乙','空');
+        checkOrder(['乙','乙/外','空','甲','甲/子2','甲/子10','丁'],'unpinned before pinned');
+        ok(galleryIgnoreClickUntil>performance.now()&&shown(toastAction('撤回'))&&shown(toastAction('恢复初始')),'click guard and both toast actions');
+        folderChip('乙').dispatchEvent(new MouseEvent('click',{detail:1,bubbles:true,cancelable:true}));
+        await checkGalleryLanguages([[$('toast'),'已保存文件夹顺序','title'],[toastAction('撤回'),'撤回'],
+          [toastAction('恢复初始'),'恢复初始']],[$('toast')]);
+        await clickOrder(toastAction('撤回'));checkOrder(initial,'toast undo');
+        ok(!saved.length&&!galleryFolderOrderHistory.length,'undo first drag persists default');
+        await dragFolder(strip,'甲/子10','甲/子2');
+        await dragFolder(strip,'丁','甲/子10',true);
+        checkOrder(changed,'root dropped on child snaps to parent');
+        folderMenu(imageButton('a'));
+        ok($('undoFolderOrder').hidden&&$('resetFolderOrder').hidden,'image menu excludes order commands');closeGalleryFolderMenu();
+        $('galleryFolderBrowse').click();checkOrder(changed,'open picker');
+        ok(sort.value==='custom'&&!custom.hidden&&shown($('folderOrderUndoBtn'))&&shown($('folderOrderResetBtn')),'picker shows saved custom order and undo');
+        input('galleryBrowseSearch','甲');ok(!list.querySelector('[draggable=true]'),'filtered folders cannot be reordered');
+        $('galleryBrowseCharacters').click();
+        ok($('folderOrderUndoBtn').hidden&&$('folderOrderResetBtn').hidden&&!list.querySelector('[draggable=true]'),'no order tools for character tags');
+        $('galleryBrowseFolders').click();
+        await dragFolder(list,'丁','空');checkOrder(['丁','空','甲','甲/子10','甲/子2','乙','乙/外'],'vertical picker');
+        $('galleryBrowseManage').click();
+        ok(item(list,'丁').matches('.folder-management-row'),'management row is draggable');
+        await dragFolder(list,'丁','甲',true);checkOrder(changed,'vertical management rows');
+        const picker=$('uiLanguage'),undo=$('folderOrderUndoBtn'),reset=$('folderOrderResetBtn');
+        await checkGalleryLanguages([[undo,'撤回排序'],[reset,'恢复初始排序'],[custom,'自定义拖动排序']],
+          [undo,reset,sort,$('galleryFolderTools'),find('galleryBrowseDialog','.dialog-heading'),list]);
+        for(const code of ['en','ja','zh-CN']){
+          picker.value=code;await picker.onchange();await tick();
+          const hint=DeskI18n.translate('拖动可改排序'),row=item(list,'空');
+          ok((code==='zh-CN'||hint!=='拖动可改排序')&&row.title==='空 · '+hint&&
+            row.querySelector('.folder-inline-label').title===DeskI18n.translate('点击改名')+' · 空'&&
+            folderChip('空').title.includes('空')&&folderChip('空').title.endsWith(hint)&&
+            find('galleryBrowseList','[data-value="null"] span').textContent===DeskI18n.translate('全部')&&
+            sort.value==='custom'&&equal(names(list),changed),'translated hints preserve names and order '+code);
+          folderMenu(row);
+          for(const [id,label] of [['undoFolderOrder','撤回上次文件夹排序'],['resetFolderOrder','恢复文件夹初始排序']]){
+            const name=DeskI18n.translate(label);
+            ok((code==='zh-CN'||name!==label)&&shown($(id))&&$(id).textContent===name&&fits($(id))&&
+              quickCommandScore(quickCommandItems().find(c=>c.name===label),quickCommandKey(name))===3,
+              'folder menu and localized command '+id+' '+code);
+          }
+          closeGalleryFolderMenu();
+        }
+        item(list,'甲').querySelector('.folder-inline-label').click();
+        ok(folderInlineEdit&&!list.querySelector('[draggable=true]'),'inline rename suspends folder dragging');
+        folderInlineEdit.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+        checkOrder(changed,'cancel rename restores draggables');
+        await clickOrder($('folderOrderUndoBtn'));ok(names(list)[0]==='丁','picker undo reverses one step');
+        folderMenu(item(list,'丁'));await clickOrder($('undoFolderOrder'));checkOrder(changed,'second undo via menu');
+        closeGalleryBrowse();
+        const beforeMove=writes.length;
+        await drop(folderChip('乙'),dragStart('b'));
+        ok(allImages[1].folder==='乙'&&!galleryDrag&&writes.length===beforeMove,'chip image drop never reorders');
+        await openTheater();checkOrder(changed,'open theater');
+        const transfer=new DataTransfer();
+        find('theaterGrid','[data-view-image=b]').dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+        await drop(find('theaterFolders','[data-drop-folder="甲"]'),transfer);
+        ok(allImages[1].folder==='甲'&&!theater.drag&&writes.length===beforeMove,'theater image drop never reorders');
+        await dragFolder(tree,'丁','空');
+        const reordered=['丁','空','甲','甲/子10','甲/子2','乙','乙/外'];
+        checkOrder(reordered,'vertical theater');
+        ok($('galleryTheaterDialog').contains(toastAction('撤回'))&&shown(toastAction('恢复初始')),'toast actions stay in the active modal');
+        await checkGalleryLanguages([[$('theaterResetFolderOrder'),'恢复初始'],[tree,'文件夹 · 拖动排序，拖入图片移动','ariaLabel']],
+          [tree,$('theaterResetFolderOrder'),$('theaterNewFolder').parentElement,$('toast')]);
+        $('theaterBack').click();await settle();
+        const restart=()=>{
+          galleryFolderOrderHistory=[];galleryFolderOrder=saved.slice();renderFolders();
+          checkOrder(reordered,'restart without history');
+        };
+        const command=async name=>{
+          document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}));
+          input('quickCommandInput',name);
+          const active=find('quickCommandList','[aria-selected=true]');
+          ok($('quickCommandDialog').open&&active.ariaDisabled==='false'&&active.textContent.includes(name),'Ctrl+K '+name);
+          active.click();await folderOrderSave;
+        };
+        for(const control of ['resetFolderOrder','folderOrderResetBtn','theaterResetFolderOrder','Ctrl+K']){
+          restart();
+          if(control==='resetFolderOrder'){folderMenu(folderChip('丁'));ok($('undoFolderOrder').hidden,'no session undo after restart');}
+          if(control==='folderOrderResetBtn')$('galleryFolderBrowse').click();
+          if(control==='theaterResetFolderOrder')await openTheater();
+          const n=writes.length;
+          if(control==='Ctrl+K')await command('恢复文件夹初始排序');
+          else{ok(shown($(control)),control+' available after restart');await clickOrder($(control));}
+          checkOrder(initial,control+' resets');
+          ok(writes.length===n+1&&!saved.length&&!galleryFolderOrder.length,control+' clears persisted customization');
+          if(control==='folderOrderResetBtn')closeGalleryBrowse();
+          if(control==='theaterResetFolderOrder'){$('theaterBack').click();await settle();}
+          if(control==='Ctrl+K')await command('撤回上次文件夹排序');
+          else await clickOrder(toastAction('撤回'));
+          checkOrder(reordered,control+' reset can be undone');
+        }
+        $('galleryFolderBrowse').click();$('galleryBrowseManage').click();
+        for(const mode of ['name','count']){
+          ok(sort.value==='custom'&&!custom.hidden,'custom sort before selecting '+mode);
+          sort.value=mode;await sort.onchange();await folderOrderSave;
+          ok(!saved.length&&galleryFolderPreferences.sort===mode&&sort.value===mode&&custom.hidden,'automatic sort clears saved ranks: '+mode);
+          checkOrder(mode==='count'?initial:['空','丁','甲','甲/子2','甲/子10','乙','乙/外'],'automatic '+mode);
+          if(mode==='name')await dragFolder(list,'丁','空');
+        }
+        closeGalleryBrowse();
+        const history=clone(galleryFolderOrderHistory);
+        api.save_folder_order=async()=>{throw Error('fixture write denied');};
+        await commitFolderOrder(computeFolderReorder('丁','空',false));
+        ok(!galleryFolderOrder.length&&equal(galleryFolderOrderHistory,history)&&$('toast').textContent.includes('fixture write denied'),
+          'failed write restores history and reports the error');
+        checkOrder(initial,'failed write rolls back');
+        await checkGalleryLanguages([[$('toast'),'保存文件夹排序失败：fixture write denied']],[$('toast')]);
+        const delayed=Promise.withResolvers(),queued=[];
+        api.save_folder_order=order=>{queued.push(order);return queued.length===1?delayed.promise:order.slice();};
+        const first=commitFolderOrder(changed);
+        const last=commitFolderOrder(reordered);
+        await Promise.resolve();
+        ok(equal(queued,[changed])&&equal(galleryFolderOrder,reordered),'rapid drops paint immediately but writes are serialized');
+        delayed.reject(Error('first write denied'));await first;await last;
+        ok(equal(queued,[changed,reordered])&&equal(galleryFolderOrder,reordered)&&equal(galleryFolderOrderHistory,[...history,[]]),
+          'an earlier failure neither repaints nor adds a phantom undo step');
+        for(let i=0;i<31;i++)await commitFolderOrder(i%2?reordered:changed);
+        ok(galleryFolderOrderHistory.length===30&&equal(galleryFolderOrderHistory.at(-1),reordered),'keep exactly the latest 30 undo steps');
+        const added=[...folders,{name:'新夹',count:99},{name:'新夹/新子夹',count:12}];
+        ok(equal(sortedGalleryFolders(added).map(f=>f.name),['',...changed,'新夹','新夹/新子夹']),'new high-count folder follows ranked branches');
+        await syncFolderChange('乙','重命名',[],{'乙/外':'重命名/外'});
+        ok([galleryFolderOrder,...galleryFolderOrderHistory].every(order=>order.includes('重命名/外')&&!order.includes('乙')),
+          'rename maps every undo snapshot along with the current tree');
+        await syncFolderChange('重命名/外','丁');
+        ok([galleryFolderOrder,...galleryFolderOrderHistory].every(order=>order.filter(n=>n==='丁').length===1&&!order.includes('重命名/外')),
+          'merge deduplicates current and undo orders');
+        folderNames=folderNames.filter(n=>!n.startsWith('乙')&&n!=='丁');
+        await syncAutoCleanedFolders();
+        ok([galleryFolderOrder,...galleryFolderOrderHistory].every(order=>order.every(n=>folderNames.includes(n))),
+          'auto-cleaned paths never return through undo');
+        delete api.save_folder_order;delete api.reset_folder_order;
+        galleryFolderOrder=[];galleryFolderOrderHistory=[];toast=mockToast;clearTimeout(toastTimer);$('toast').hidden=true;
+      }
       await seed();draftDirty=false;draftImageId=null;
       const previewCalls=[],applyCalls=[];
       const group=(role,id,folder)=>({role_name:role,group_key:role,count:1,folder_exists:true,target_folder:folder,image_ids:[id],sample_ids:[id],source_summary:'提示词已含角色',preview_token:'token-'+id});
@@ -6329,7 +6508,7 @@ if(typeof window==='undefined'){
         ok(pose.textContent===['只换动作（保当前角色）','Pose only (keep current character)','ポーズのみ変更（現在のキャラを維持）'][index]&&
           replace.textContent===['替换当前角色','Replace current character','現在のキャラを置き換え'][index]&&
           host.querySelector('select').value==='1'&&card.targets[0].mode==='action_only','translated full-edit controls preserve the target '+code);
-        for(const key of ['保留当前画稿','六枚快捷按钮','普通模式在底部']){
+        for(const key of ['保留当前画稿','六枚快捷按钮','普通模式在底部','在主图或大画廊点星标收藏']){
           const text=APP_GUIDE_ITEMS.find(item=>item.text.startsWith(key)).text;
           ok((DeskI18n.translate(text)===text)===(index===0),'translated current guide '+key+' '+code);
         }

@@ -43,7 +43,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.131-public.1'
+VERSION = '2.0.132-public.1'
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -672,6 +672,8 @@ class Store:
             conn.execute('UPDATE gallery_versions SET gallery=gallery+1, characters=characters+1, sorts=sorts+1')
         elif key.startswith('ai_request_status:') and (value is None or value.get('operation') == 'character_sort'):
             conn.execute('UPDATE gallery_versions SET gallery=gallery+1, sorts=sorts+1')
+        elif key == 'gallery_folder_order_v1':
+            conn.execute('UPDATE gallery_versions SET folders=folders+1')
         elif key in ('gallery_order_v1', 'continuous_source_runs_v1'):
             conn.execute('UPDATE gallery_versions SET gallery=gallery+1')
 
@@ -1739,6 +1741,7 @@ class Api:
                 'send_filter': load_send_filter(self._store),
                 'workspace_send_filters': load_workspace_send_filters(self._store),
                 'folders': gallery['folders'], 'gallery_folder': gallery_folder, 'gallery_characters': gallery['characters'],
+                'gallery_folder_order': self.folder_order(),
                 'archive_folder': self._store.get('archive_folder', None),
                 'archive_subfolder_mode': self._store.get('archive_subfolder_mode', False),
                 'auto_cleanup_empty_folders': self._store.get('auto_cleanup_empty_folders', None),
@@ -3239,6 +3242,18 @@ class Api:
     def save_folder_preferences(self, value):
         from gallery_folders import save_folder_preferences
         return save_folder_preferences(self._store, value)
+
+    def folder_order(self):
+        from gallery_folders import folder_order
+        return folder_order(self._store)
+
+    def save_folder_order(self, order):
+        from gallery_folders import save_folder_order
+        return save_folder_order(self._store, order)
+
+    def reset_folder_order(self):
+        from gallery_folders import reset_folder_order
+        return reset_folder_order(self._store)
 
     def delete_folder(self, name):
         from gallery_folders import remove_keep_images

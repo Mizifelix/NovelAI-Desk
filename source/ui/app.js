@@ -426,9 +426,13 @@ async function showSendFilterPreview() {
 }
 
 function toast(message, error = false) {
-  if($('galleryTheaterDialog').open){
+  const theaterDialog=$('galleryTheaterDialog');
+  if(theaterDialog.open){
     $('theaterStatus').textContent=message;
     $('theaterStatus').classList.toggle('error',error);
+  }else if(theaterDialog.contains($('toast'))){
+    // The dialog is already inert while its close event is still queued.
+    document.body.append($('toast'));
   }
   clearTimeout(toastTimer);
   $('toast').textContent = message;
@@ -1354,7 +1358,7 @@ function resumeGalleryRefresh(){
   if(galleryRefreshDeferred)void queueGalleryRefresh().catch(error=>toast('图库刷新失败：'+error.message,true));
 }
 function busyGalleryRefresh(pageRefresh){
-  if(!galleryDrag&&!galleryOrderBusy&&!deletingImage&&!foregroundGalleryRead&&(!galleryLoadingMore||pageRefresh))return false;
+  if(!galleryDrag&&!folderOrderDrag&&!galleryOrderBusy&&!deletingImage&&!foregroundGalleryRead&&(!galleryLoadingMore||pageRefresh))return false;
   galleryRefreshDeferred=true;return true;
 }
 async function refreshImages(mode='force',options=null){
@@ -1592,6 +1596,7 @@ async function confirmPermanentDelete() {
       invalidateGalleryImages(removed);
       const remove=async()=>{
         await workspaceSendFilterSave;
+        await folderOrderSave;
         if(action.kind==='batch')await api.delete_images(removed,$('autoCleanupEmptyFolders').checked);
         else await api.delete_image(action.id,$('autoCleanupEmptyFolders').checked);
         for(const id of removed){
@@ -1722,6 +1727,7 @@ async function moveImagesToFolder(ids,name,create=false) {
       name=await api.create_folder(name);
       ++galleryRefreshSerial;folders.push({name,count:0,empty:true});renderFolders();
     }
+    await folderOrderSave;
     const moved=await api.move_images(ids,name,true,$('autoCleanupEmptyFolders').checked);
     completed=true;
     const current=moved.find(im=>selected&&im.id===selected.id);
@@ -3164,6 +3170,7 @@ function bind() {
   document.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('imageStage').classList.remove('dragover');});
   document.addEventListener('drop',async e=>{
     e.preventDefault();$('imageStage').classList.remove('dragover');
+    if(e.dataTransfer.types.includes(FOLDER_ORDER_DRAG_MIME))return;
     if(galleryDrag||e.dataTransfer.types.includes(GALLERY_DRAG_MIME)){clearGalleryDrag();return;}
     if(typeof artistGalleryDrag!=='undefined'&&artistGalleryDrag){clearArtistGalleryDrag();return;}
     let files;
@@ -3568,6 +3575,7 @@ window.addEventListener('pywebviewready',async()=>{
   bindWorkspaceSendFilters(initial.workspace_send_filters);
   imageLineages=initial.image_lineages;galleryHasMore=initial.hasMore;
   galleryTotal=initial.gallery_total??images.length;
+  galleryFolderOrder=Array.isArray(initial.gallery_folder_order)?initial.gallery_folder_order.slice():[];
   folders=initial.folders;galleryFolder=initial.gallery_folder;archiveFolder=initial.archive_folder;$('archiveSubfolderMode').checked=initial.archive_subfolder_mode;galleryCharacters=initial.gallery_characters;
 
   galleryLoadedView=JSON.stringify(galleryView());
@@ -3593,8 +3601,12 @@ window.addEventListener('pywebviewready',async()=>{
 
   // Independent panels never hold the editor or the current image hostage.
   void safeInit('图库偏好',async()=>{
-    const previous=galleryFolderPreferences,settings=await api.folder_preferences();
-    if(previous===galleryFolderPreferences){galleryFolderPreferences=settings;renderFolders();}
+    const previous=galleryFolderPreferences,order=galleryFolderOrder;
+    const [settings,saved]=await Promise.all([api.folder_preferences(),
+      !Array.isArray(initial.gallery_folder_order)&&api.folder_order?.()]);
+    if(order===galleryFolderOrder&&Array.isArray(saved))galleryFolderOrder=saved.slice();
+    if(previous===galleryFolderPreferences)galleryFolderPreferences=settings;
+    renderFolders();
   });
   void safeInit('图库分类与缩放栏',bindGalleryLayout);
   void safeInit('工作区布局',bindWorkspaceLayout);

@@ -153,3 +153,19 @@ html:not(:lang(zh)) #artistRollSources .roll-source :is(b,.roll-share) {
 /* Give the filter controls a full row when the loaded/total count grows. */
 html:not(:lang(zh)) #gallerySection .gallery-heading { flex-wrap: wrap; }
 html:not(:lang(zh)) #gallerySection .gallery-heading > div { flex-basis: 300px; }
+
+/* Keep translated folder actions readable in the compact picker and sidebar. */
+html:not(:lang(zh)) #galleryBrowseDialog .dialog-heading .text-btn {
+  padding-inline: 3px;
+  white-space: nowrap;
+}
+html:not(:lang(zh)) #galleryFolderSort { flex-basis: 100%; min-width: 0; }
+html:not(:lang(zh)) #galleryFolderMenu :is(#undoFolderOrder,#resetFolderOrder) {
+  white-space: normal;
+  line-height: 1.4;
+}
+html:not(:lang(zh)) .theater-side h3:has(#theaterResetFolderOrder:not([hidden])) {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+html:not(:lang(zh)) .theater-side h3 button { flex: none; }

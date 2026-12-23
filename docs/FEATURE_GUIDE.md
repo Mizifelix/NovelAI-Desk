@@ -1,8 +1,8 @@
 # NovelAI Desk 功能与修改对照指南
 
-## 当前版本：2.0.131-public.1
+## 当前版本：2.0.132-public.1
 
-### 2.0.120–2.0.131 · 新入口
+### 2.0.120–2.0.132 · 新入口
 
 | 想完成的操作 | 入口 | 对照项 |
 | --- | --- | --- |
@@ -14,10 +14,13 @@
 | 在指定位置安排角色、调整用词 | 角色栏的 5×5 站位、提示词框的 Tag 联想 | PRM-14～15 |
 | 组合画风、保存例图 | 「画师串 → 随机混搭」的 Studio 调音台、「我的收藏」 | ART-13～19 |
 | 浏览更多图片 | 主图库向下滚动，或放大预览后翻到下一张 | LIB-22 |
+| 调整文件夹顺序 | 在快切条、文件夹快选或大画廊左栏拖动文件夹；右键或 `Ctrl+K` 撤回、恢复 | LIB-23～24 |
 | 区分分镜参考、成品审核和停止操作 | 「连续出图 / 小说生图」的「生图带参考」「AI 审核」「终止任务」 | AIA-34、AIA-40～41 |
 
 ### 日本語
 
+- **フォルダーの並べ替え**：切り替えバーでは左右に、「クイック選択」→「フォルダー」（閲覧・管理）と「大型ギャラリー」の左側では上下にドラッグします。検索欄を空にし、名前の編集を終えてから操作してください。最上位のフォルダーは配下もまとめて移動します。サブフォルダーは同じ親の中でのみ並べ替えられます。並びは「保存先」にも反映され、再起動後も保たれます。
+- **取り消しとリセット**：並べ替えると「管理」の表示は「手動（ドラッグ）」になります。「初期順に戻す」で、固定したフォルダーを優先し、画像数順または名前順で並べる設定に戻ります。「並べ替えを元に戻す」で、リセットも含めて起動中の変更を最大 30 回分取り消せます。右クリックメニューや `Ctrl+K` からも操作できます。
 - **ランダムミックス 3.1**：「作家タグ」で 1～5 組を抽選し、見出しをドラッグして枠を並べ替えます。スライダーか数値入力で重みを変え、ダブルクリックで初期値に戻します。👁 で一時的に外し、✎ でその枠のタグだけを編集できます。`Ctrl+K` の「主従配分」と「重みをシャッフル」は、固定中または停止中の枠を変更しません。「枠を追加」で別の素材を加えられます。枠、比率バー、結果のタグが連動して光ります。「↺ 初期状態に戻す」で抽選時の状態に戻せます。
 - **枠の追加と強力ブレンド**：ミキサーを開いてお気に入りの「＋ 枠に追加」を押すと、ほかの枠の設定を保ったまま追加できます。「作家同士の合作を抑制 ×2」は初期設定ではオフです。オンにするとミックスの末尾に `-3::artist collaboration::` が 2 つ付きます。現在の正のプロンプトには、上部の「合作抑制 ×2」または `Ctrl+K` の「強力ブレンド」で直接追加できます。取り消しも可能です。
 - **ギャラリーの連続表示**：`150 / 320` は絞り込み結果 320 枚のうち 150 枚を読み込み済みという意味です。下にスクロールするか「すべて読み込む」を選んでください。拡大表示のまま 150 枚目から 151 枚目に進めます。新しい画像が届いても、表示範囲が最初の 150 枚に戻ることはありません。
@@ -30,6 +33,8 @@
 
 ### English
 
+- **Folder order.** Drag sideways on the gallery strip or vertically in **Quick pick → Folders** (including **Manage**) or the **Large gallery** sidebar. Clear the search field and finish any inline rename first. A top-level folder takes its subfolders with it. Subfolders can only change position within their parent. The **Save to** list updates too, and the order persists across restarts.
+- **Undo and reset.** After a drag, **Manage** shows **Custom (drag to reorder)**. **Reset order** restores pinned folders first, then your previous sort by image count or name. **Undo reorder** reverses up to 30 changes this session, including a reset. Both commands are also available by right-clicking a folder or pressing `Ctrl+K`.
 - **Random mix 3.1.** In **Artist mix**, draw 1–5 groups and drag any slot header to reorder slots. Use a slider or enter an exact weight. Double-click the weight to reset it. Click 👁 to mute a slot or ✎ to edit just its tags. In `Ctrl+K`, **Tiered** and **Shuffle weights** skip locked and muted slots. Choose **Add slot** to include another source. The share bar, slots and prompt highlight together. Use **↺ Reset mix** to restore the original draw.
 - **Add to mix and strong blend.** With the mixer open, click **＋ Add to mix** on a favorite to keep your existing adjustments. **Suppress artist collaboration ×2** is off by default. Turn it on to end the mix with two copies of `-3::artist collaboration::`. To change the current positive prompt directly, click **No collab ×2** or search for **Strong blend** with `Ctrl+K`. You can undo this change.
 - **Continuous gallery browsing.** `150 / 320` means 150 of 320 matching images have loaded. Scroll down or click **Load all**. You can step from image 150 to 151 without leaving the enlarged preview. New images no longer reset the gallery to the first 150.
@@ -109,7 +114,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 
 完整更新见[发布说明](RELEASE_NOTES.md)。沿用独立公开版数据目录、按需词表下载和用户自配模型指令；不附带私人数据。以下保留既有功能基线及历史说明，发生冲突时以当前版本为准。
 
-当前功能基线：2.0.131-public.1。更新日期：2026-12-22；下方历史修改表保留版本沿革。
+当前功能基线：2.0.132-public.1。更新日期：2026-12-23；下方历史修改表保留版本沿革。
 
 用途：使用说明、既有功能清单、后续修改前后的对照基线。
 
@@ -181,12 +186,14 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | LIB-14 | 删除当前分类文件夹。 | 保留图片、参数、名称和 ID，移到未分类后删除空目录；同名只对磁盘文件编号，不覆盖。未知文件/子目录或缺失文件明确报错，不递归删除。同步存入及故事目录引用，已提交旧目录的生图不重建刚删除的目录；用户明确新建同名目录仍可使用。 |
 | LIB-15 | 图谱系自动记录、快速筛选与手动归系。 | 旧图/独立图为母图；从图片生成时绑定提交来源，兄弟图同系，子图继续生成保存上级与代数；手动生图、AI 填入后生图、重试和分镜生成共用同一路径，切图不改来源。图库保留全部、仅母图和母系快捷筛选；“同系”进入独立谱系页面，跨文件夹查看。单张或多选可选上级、重设为独立母图，后代随归属更新，禁止循环。谱系独立保存，不移动文件、不改提示词/角色/预设/会话；母图删除后其余子系保留，改名/移动/重启不打散，同内容去重不改写已有谱系。旧图不猜测历史来源，可手动归系。 |
 | LIB-16 | 独立图谱系大类、母系卡片、分支树与细分设置。 | 顶部独立入口；首页按母系显示缩略图，点进先显示母图和直接子图，再点子图逐层浏览其后代。支持全部后代、路径返回、树状导航、折叠、搜索和仅有子系筛选。缩略图按可见范围加载，不向 AI 发送图片；读取失败可见。母系/分支可自定义显示名称、调整上级或拆系，名称和上级原子保存，循环禁止，不改文件名或提示词。删除中间图保留缺失节点和后代导航。仅查看不改工作区或生成来源、不触发生图；明确“以此图编辑”才载入所选图片，已有任务不停。返回工作台恢复原界面，后台刷新与晚到请求不抢浏览层级。 |
-| LIB-17 | 角色文件夹快切。 | 快切条对应实际文件夹，置顶优先，再按图片数排列；支持行内子夹、滚轮横向浏览和拖图移入。点选或在图库内按 `Alt+[` / `Alt+]` 只切浏览列表，清除角色筛选，不切换画稿。输入、弹窗及输入法组字时不触发快捷键。 |
+| LIB-17 | 角色文件夹快切。 | 快切条对应实际文件夹，未自定义排序时置顶优先，再按图片数或名称排列；支持行内子夹、滚轮横向浏览和拖图移入。点选或在图库内按 `Alt+[` / `Alt+]` 只切浏览列表，清除角色筛选，不切换画稿。输入、弹窗及输入法组字时不触发快捷键。 |
 | LIB-18 | 从主图或图库进入所属夹。 | 点主图文件栏或缩略图左上角的文件夹名，清除冲突筛选，选中并定位该图，不改变新图「存入」位置。缩略图入口悬停、聚焦或选中时出现，多选及同夹无筛选时隐藏。缩略图省去母图、子图和代数角标，保留连续进度、角色状态及完整谱系功能。 |
 | LIB-19 | 单 PNG 图库。 | 图片生成、导入、编辑、改名、移夹和旧回收站恢复不再新建配套 JSON。PNG 内嵌标准生成信息及 Desk 快照，包含可用的画稿、AI 版本和谱系。更新元数据不改变 PNG 非文本数据，图库标识保持不变。 |
 | LIB-20 | 文件夹管理 → 清理图库多余 JSON。 | 仅处理在库 PNG 对应的旧伴随文件。核对图片身份和字段，必要时原子补写 PNG，回读确认后再删同名 JSON。数据冲突、无法核实或文件异常时保留并跳过。结果列出检查、补写、清理、释放字节和跳过数量。 |
 | LIB-21 | 右键定位。 | 右键缩略图、主预览、放大图、大画廊、任务标签及连续、小说、反推和分镜结果图，选「打开所在文件夹并选中图片」或「打开所在文件夹」。原图缺失时可打开仍存在的目录。角色快切、所属夹、图库空白区、文件夹管理及存入列表也可打开对应目录。输入框保留原生菜单。 |
 | LIB-22 | 连续加载与跨页预览。 | 首批最多 150 张，顶栏显示已加载数 / 筛选总数，「全部」显示整库总数。多选区区分已选、已加载与筛选总数。向下滚动自动续载，底部可加载下一批、剩余或全部。切换筛选从首批开始；新图刷新保留已加载的页数。放大预览可从第 150 张翻到第 151 张。排序上限 50,000 张。 |
+| LIB-23 | 文件夹拖动排序。 | 快切条横拖，靠近两端自动滚动；文件夹快选（浏览、管理）和大画廊左栏纵拖，金线指示插入位置。搜索时快选不排序，行内改名不触发拖动。顶层夹携子夹一起移动，子夹只在同一父夹内换位。快切条、快选、「存入」和大画廊同步更新，不移动图片，也不改变存入目标。 |
+| LIB-24 | 文件夹顺序保存、撤回与恢复。 | 单独保存自定义顺序，重启首屏沿用。重命名（含子夹）、合并、删除及自动清理空夹时在同一事务中更新顺序。保存提示、快选、右键菜单和 `Ctrl+K` 可撤回或恢复初始排序，大画廊左栏也可点「恢复初始」。恢复只清除自定义顺序，保留置顶与排序偏好。会话内最多撤回 30 步，包括误点恢复；重启后可恢复初始排序，不能撤回上次会话的步骤。 |
 
 ## 4. 提示词基础编辑与查看
 
@@ -383,7 +390,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 
 | 拟修改内容 | 同时需要保留的关联项 |
 | --- | --- |
-| 顶部标签、图库或图片切换 | UI-03～06、LIB-12/17/18、AIA-05～09、NAM-09、GEN-10；只改呈现，不释放后台任务或删除工作区。 |
+| 顶部标签、图库或图片切换 | UI-03～06、LIB-12/17/18/23/24、AIA-05～09、NAM-09、GEN-10；只改呈现，不释放后台任务或删除工作区。 |
 | 命名或整理 | NAM-01～10、LIB-05/06/12、REF-05；模型设置独立，文件写入一致，不修改提示词、参考和生图参数。 |
 | AI 连接、模型或账号 | AIA-01～04/08/30、NAM-01/02/09、STY-07；不得把两个独立选择器重新绑成同一个全局变量。 |
 | 提示词编辑与返回填入 | PRM-01～13、ADV-01～08、AIA-31～32、CHK-04～06、PST-03～06、GEN-09/10；兼顾核心开关和两种对话模式。 |
@@ -412,7 +419,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | `source/ui/workspace-tabs.js` | 顶部任务标签，`refreshV2WorkspaceTabs`、`v2WorkspaceTitle`。 |
 | `source/ui/image-naming.js` | 单张/整库命名整理、独立模型，`imageNamingSelection`、`loadImageNamingModels`、`requestImageAIBatchOrganize`。 |
 | `source/ui/gallery-layout.js` / `gallery-layout.css` | 编辑界面预览/图库高度分配、缩略图大小及名称样式，`bindGalleryLayout`。 |
-| `source/ui/gallery-organizer.js` | 角色文件夹快切、主图与缩略图进入所属夹。 |
+| `source/ui/gallery-organizer.js` | 角色文件夹快切、大画廊左栏及两处拖动入口，主图与缩略图进入所属夹。 |
 | `source/ui/continuous-generation.js` | 连续出图和小说生图面板、后台规划、报价确认及续跑。 |
 | `source/ui/ai-status.js` | 请求注册、状态、图库任务优先，`galleryTaskImageIds`、`beginAIRequest`、`endAIRequest`。 |
 | `source/ui/ai-workspaces.js` | 每工作区 AI 状态、模型、草稿与会话恢复。 |
@@ -441,7 +448,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | `source/ui/post-gen-review.js`、`ui-seamless.js` | 成品审核与重画、快速命令与工具栏。 |
 | `source/ui/character-sorting.js` | 角色识别依据、未识别重试、生成后后台归档。 |
 | `source/ui/ai-quick-tools.js` | 指令库和 AI 快捷预设。 |
-| `source/ui/folder-removal.js` | 浏览分类快捷删除及前端目录同步。 |
+| `source/ui/folder-removal.js` | 浏览分类快捷删除及前端目录同步；同级排序、拖动、保存队列、撤回与恢复。 |
 | `source/ui/image-prompt-reverse.js` / `image-prompt-reverse.css` | 示例导入、模型反推入口、生成对比和意见迭代。 |
 | `source/ui/image-lineage.js` / `image-lineage.css` | 独立图谱系浏览、母系卡片、逐层分支导航、缩略图加载、归系和分支设置。 |
 
@@ -481,7 +488,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | `source/workflow_core.py` | 分镜核心识别结果及结构。 |
 | `source/build.py` | 客户端打包；不得把私人数据并入程序包。 |
 | `source/ai_shortcuts.py` | 持久指令库、预设、切图沿用及新工作区默认。 |
-| `source/gallery_folders.py` | 保留图片删除分类、同名处理与目录引用更新。 |
+| `source/gallery_folders.py` | 保留图片删除分类、同名处理与目录引用更新。`gallery_folder_order_v1` 独立保存顺序；`sync_references` 同步路径，`folder_preferences()` 仍返回原三项。 |
 | `source/image_prompt_reverse.py` | 示例与结果图片校验、图像输入、任务指令及谱系来源。 |
 | `source/image_processing.py` | 按操作保存成功记录、跳过/重新整理范围与并行选项。 |
 | `source/image_lineage.py` | 母子关系、缺失节点、分支显示名、循环校验和设置原子保存。 |
