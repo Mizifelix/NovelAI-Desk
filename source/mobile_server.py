@@ -253,6 +253,11 @@ def _public(value):
     return value
 
 
+class _MobileHTTPServer(ThreadingHTTPServer):
+    request_queue_size = 128
+    daemon_threads = True
+
+
 class MobileServer:
     def __init__(self, api, render, icons):
         self.api = api
@@ -274,7 +279,7 @@ class MobileServer:
             html = _remote_html(self.render())
             compressed = gzip.compress(html, compresslevel=6)
             icons = self.icons()
-            server = ThreadingHTTPServer(('0.0.0.0', port), _Handler)
+            server = _MobileHTTPServer(('0.0.0.0', port), _Handler)
             # Keep each listener's immutable payload alive through outstanding responses.
             server.html, server.compressed, server.png = html, compressed, icons
             server.mobile = self

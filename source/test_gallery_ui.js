@@ -7940,12 +7940,14 @@ async function testRemoteScreens(){
     await send('Runtime.enable');await send('Network.enable');
     for(const [width,height] of [[390,844],[360,720],[768,1024],[769,1024],[820,1180],[1024,768],
         [1080,720],[1080,746],[1440,746],[1080,900],[1440,900],[1366,768],[2560,1440],[3840,2160]]){
+      await execute('window.__staleViewport=true').catch(()=>{});
       await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<=1024});
       await send('Emulation.setTouchEmulationEnabled',{enabled:width<=1024});
       await send('Page.navigate',{url:width===390?url:new URL('/',url).href});
       for(let i=0;i<150;i++){
         await delay(60);
-        if(await execute("document.readyState==='complete'&&typeof draft==='object'&&!!draft&&!!document.querySelector('#model option')"))break;
+        const ready=await execute("!window.__staleViewport&&document.readyState==='complete'&&typeof draft==='object'&&!!draft&&!!document.querySelector('#model option')").catch(()=>false);
+        if(ready)break;
       }
       const matrix=width===390||((width===1080||width===1440)&&height===900);
       const reports=[];
