@@ -193,3 +193,35 @@ html:not(:lang(zh)) .theater-side h3:has(#theaterResetFolderOrder:not([hidden]))
   gap: 4px;
 }
 html:not(:lang(zh)) .theater-side h3 button { flex: none; }
+
+/* Allow translated actions to wrap without squeezing the preview or prompt fields. */
+@container viewerpane (max-width: 520px) {
+  html:not(:lang(zh)) #viewerPreview .viewer-heading { flex-wrap: wrap; }
+  html:not(:lang(zh)) #viewerPreview .viewer-identity { min-width: 0; flex-basis: 100%; }
+  html:not(:lang(zh)) #viewerPreview .viewer-heading .inline-actions { margin-left: auto; }
+}
+html:not(:lang(zh)) #editorActiveFlowBar strong { min-width: 0; overflow-wrap: anywhere; }
+html:not(:lang(zh)) :is(#imageEditPanel,#preciseReferencePanel) .flow-prompt-actions button,
+html:not(:lang(zh)) #imageEditPanel [data-starter-edit] {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:not(:lang(zh)) #chatPanel #chatInput:not(:placeholder-shown) { padding-right: 62px; }
+html:not(:lang(zh)) body.ui-polish .prompt-tools :is([data-prompt-tidy],[data-prompt-clear]) {
+  width: 39px;
+  padding-inline: 0;
+}
+@container promptcolumn (max-width: 210px) {
+  html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish .editor-scroll .prompt-tools:has([data-prompt-clear]) {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish .editor-scroll .prompt-tools :is([data-prompt-tidy],[data-prompt-clear]) {
+    width: 36px;
+    font-size: 10px;
+  }
+}

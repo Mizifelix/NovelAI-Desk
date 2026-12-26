@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT License](LICENSE.md)　|　[Checks](https://githu
 
 Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
 
-**[Download for Windows · 2.0.133-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.133-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Download for Windows · 2.0.134-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## Interface language
 
@@ -14,7 +14,7 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 ## First session
 
-1. Extract [`NovelAI-Desk-2.0.133-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.133-public.1/NovelAI-Desk-2.0.133-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
+1. Extract [`NovelAI-Desk-2.0.134-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.134-public.1/NovelAI-Desk-2.0.134-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
 2. Choose **English** from the **简体中文** menu beside the account button. Open **? Tour → First steps** to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
 3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md#english)
 
@@ -26,6 +26,9 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 | Goal | Where to start |
 | --- | --- |
+| Fix a detail in the preview | Press `Alt+E`, choose **Edit a region**, paint the mask and ask AI for an inpainting prompt. Check **Show source to AI** before sending. |
+| Switch AI models | Press `Alt+M` and search by provider, account or model. Use ↑/↓ and `Enter` to switch. Pin with ☆ or pick from the last five choices. |
+| Rename an image or get the PNG | Click the name or press `F2`. Drag the image to the desktop or right-click **Copy image file** to paste it into a folder. |
 | Limit an AI edit to specific changes | Select **Strict** in the assistant and describe just those changes. If you attach a reference, preview **Artist mixes / Reference cards** under **Filters** first. |
 | Replace a tag or adjust several weights | In Studio, choose **Blocks**, click a tag and open **Suggestions**. Search in English or Chinese. `Ctrl`-click several tags and press `Ctrl+↑/↓` to adjust them together. |
 | Edit a long prompt beside the image | Choose **Wide** to stack the positive and negative fields, or press `Alt+Z` to expand the active field in place. The gallery and AI assistant stay usable. Press again to restore. |
@@ -90,7 +93,7 @@ The task panel also lets you copy the exact submitted instruction after success 
 
 Import, search, favorite, rename, batch-select, reorder and move images between folders. Deleting a category moves its images into Uncategorized before removing the empty folder.
 
-Run AI naming, naming with folder organization, or main-character classification for one image, a selection or the full library. Choose a separate endpoint, model and account for these operations. Character recognition prioritizes image input, with explicit visual and prompt-only modes.
+Open **Name / sort** above the preview for AI naming, naming with folder organization, or main-character classification for one image, a selection or the full library. Choose a separate endpoint, model and account for these operations. Character recognition prioritizes image input, with explicit visual and prompt-only modes.
 
 Unidentified images retain their folder and receive a persistent marker. Retry only unidentified images after changing settings. New generation results become visible immediately and can be classified in the background.
 
@@ -113,7 +116,7 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract [`NovelAI-Desk-2.0.133-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.133-public.1).
+2. Download and extract [`NovelAI-Desk-2.0.134-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1).
 3. Run `NovelAI Desk.exe` and configure your own service connections.
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
@@ -121,9 +124,16 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 </details>
 
 <details>
-<summary><strong>2.0.133-public.1 and recent changes</strong></summary>
+<summary><strong>2.0.134-public.1 and recent changes</strong></summary>
 
-## Current release: 2.0.133-public.1
+## Current release: 2.0.134-public.1
+
+- **Edit from the preview.** Press `Alt+E` to edit a region, refine the whole image, use Director Tools or ask AI to help. Desk uses the preview unless you’ve selected another source. Check the source label and expand **Advanced settings** for noise and mask edges.
+- **Use references with draft prompts.** Edit the positive prompt in place or return to the full draft without losing the mask. Use `Alt+R` to reference the character or style in the preview, or add the edit source as a reference. The assistant receives the active edit and reference settings. Uncheck **Show source to AI** to omit the source. Otherwise, Desk sends a copy without metadata and keeps the image out of chat history.
+- **Models and input.** `Alt+M` restores the connection, account, model and supported settings. Adjust reasoning effort and speed at the bottom. In any of the four prompt fields, use **Tidy** or click **Clear** twice within 3 seconds. Press `Ctrl+Z` to undo. One click clears the assistant input without removing attachments.
+- **Gallery and QuickTag.** **Name / sort** starts collapsed. Drag an original PNG from the preview, gallery or large gallery. Only the first image in a selection is exported. QuickTag’s collapsible toolbar leaves the zoom button accessible. Saving no longer waits for a window refresh. If the image download times out, Desk keeps the complete prompts.
+
+### 2.0.133
 
 - **Strict edits.** Choose **Strict** at the top of the assistant or via `Ctrl+K` to ask for just one change, such as a blue coat. **Prompt** and **Strict** share a chat and attachments but save separate system prompts. **Direct** keeps its own context.
 - **Reference filters.** With **Filters** on, artist mixes and cards are filtered by default. Style-only references omit character prompts from the outgoing copy and do not restore them later. **Full edit** keeps those fields and filters them. Check **Artist mixes / Reference cards** in the preview.

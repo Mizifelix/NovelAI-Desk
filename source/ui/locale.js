@@ -18,7 +18,8 @@ const DeskI18n = (() => {
     '#aiQuickManagePreset option', '#aiQuickPreset option:not([value=""])', '.ai-reference-card summary > span',
     '.ai-image-heading strong', '.concise-audit-term > span', '.send-filter-preset-chips span', '.delete-target',
     '#previousState', '#basisSummary', '#starterOutput', '#aiResponseText', '.ai-filter-keyword span', '.ai-skill-desc',
-    '#previewTitle', '#promptCompareImage', '#artistPreviewTitle', '#theaterPreviewTitle', '#qtTitle',
+    '#previewTitle', '#previewTitleBadge > span', '#aiQuickSwitcherList [data-model] strong',
+    '#promptCompareImage', '#artistPreviewTitle', '#theaterPreviewTitle', '#qtTitle',
     '.preset-card', '.chunk-label', '.chunk-library-name', '[data-suggest-chunk]',
     '.artist-body strong', '#galleryFolderContextName', '.gallery-browse-option span', '.folder-drop-name',
     '[data-view-image] strong', '[data-view-image] small', '#archiveFolder option:not([value="null"]):not([value=\'""\'])',
@@ -70,6 +71,18 @@ const DeskI18n = (() => {
   function translate(raw) {
     if (language === 'zh-CN' || !/[\u3400-\u9fff]/.test(raw)) return raw;
     const original = raw.trim();
+    // The AI flow lists reference types; the editor instead shows a price or "not used".
+    const types = /^精确参考 ×(\d+)（((?:角色\+画风|角色|画风|服装)(?:、(?:角色\+画风|角色|画风|服装))*)）$/.exec(original);
+    if (types) {
+      const labels = types[2].split('、').map(format).join(language === 'en' ? ', ' : '、');
+      return format('精确参考 ×{0}（{1}）').replace('{0}', types[1]).replace('{1}', labels);
+    }
+    const tiers = /(?:^| · )(默认|关闭|最低|低|中|高|极高|超高|最高|Max|Ultra|持续思考) \/ (默认|快速|优先|高速|极速|灵活调度)$/.exec(original);
+    if (tiers) {
+      if (tiers.index) return original.split(' · ').map(translate).join(' · ');
+      const effort = ['高', '关闭'].includes(tiers[1]) ? '推理档位 ' + tiers[1] : tiers[1];
+      return format(effort) + ' / ' + format(tiers[2]);
+    }
     // A bilingual Antigravity effort label is one unit, even in a longer model summary.
     const key = /^(?:思考 |(?:跟随 AI 助手 · |本轮已锁定：|逐张用 )?本机 Antigravity · )/.test(original)
       ? original.replace(/(?:低 · Low|中 · Medium|高 · High|超高 · Extra|最高 · Max)(?= · | 写提示词，|$)/g, format)
@@ -111,7 +124,13 @@ const DeskI18n = (() => {
     }
     if (attr === 'title' && (node.matches('[data-slot],.prompt-tag') ||
         (node.matches('[data-own-id],[data-roll-image]') && !/(^|\n)无独立画风词/.test(raw)))) return;
-    const shown = node.parentElement?.id === 'sequenceQuoteNote' ? translateQuote(raw) : translate(raw);
+    let shown;
+    if (language !== 'zh-CN' && /^(高|关闭)$/.test(raw) &&
+        (attr === 'data' ? node.parentElement : node).matches('[data-effort], #chatReasoningEffort, #chatReasoningEffort option')) {
+      shown = format('推理档位 ' + raw);
+    } else {
+      shown = node.parentElement?.id === 'sequenceQuoteNote' ? translateQuote(raw) : translate(raw);
+    }
     if (shown === value) return;
     if (!sources.has(node)) sources.set(node, {});
     sources.get(node)[attr] = {raw, shown};

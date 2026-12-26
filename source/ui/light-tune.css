@@ -5,6 +5,8 @@
 :root{color-scheme:light}
 body.workspace26.workspace-v2.ui-polish{
   color-scheme:light;
+  --studio-panel:#f7f2e9;--studio-inset:#efe8da;--studio-field:#fcf8f0;
+  --studio-float:#faf5eb;--studio-edge:#d0c3ae;--studio-hairline:#e3d9ca;
   --bg:#e9e3d8;--panel:#f5f0e6;--panel-2:#efe9dc;--field:#faf6ed;--overlay:#f7f2e8;
   --line:#cdc1ae;--line-soft:#ded5c5;--border:var(--line);--muted:#62594c;--text:#3a3027;
   --btn-border-strong:#8a7c66;

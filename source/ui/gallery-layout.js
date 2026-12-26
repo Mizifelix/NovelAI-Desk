@@ -413,5 +413,7 @@ async function bindGalleryLayout(){
   const observer=new ResizeObserver(()=>{
     if(!resizeFrame)resizeFrame=requestAnimationFrame(resizeViewer);
   });
+  // The mode changes the height basis. Apply it before a bottom scroll can use the old limit.
+  document.addEventListener('concisemodechange',render);
   observer.observe(viewer);observer.observe(divider);render();
 }

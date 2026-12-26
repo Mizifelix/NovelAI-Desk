@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import math
 import re
 from contextvars import ContextVar
 
@@ -13,6 +14,7 @@ INSTRUCTIONS_KEY = 'ai_fixed_instructions_v1'
 STRICT_INSTRUCTIONS_KEY = 'ai_strict_instructions_v1'
 # Pin the mode through callbacks shared by the ChatGPT and alternate transports.
 STRICT_TURN = ContextVar('strict_turn', default=False)
+ACTIVE_EDIT_TURN = ContextVar('active_edit_turn', default=None)
 MESSAGE_INPUT_NOTICE = (
     '本次所需的画稿提示词、角色设定与提示词、参考资料和图片均已直接附在下方消息中。'
     '没有可供读取的外部代码仓库或本地工作区。禁止尝试读取工作区、文件或调用任何工具，'
@@ -68,7 +70,55 @@ _VIEWPOINT_REQUEST_RE = re.compile(
 )
 
 
+def validate_active_edit_context(edit):
+    """The editor bridge carries metadata only, never image payloads or local paths."""
+    from precise_reference import REFERENCE_TYPES
+    if edit is None:
+        return None
+    flags = ('has_mask', 'keep_original', 'source_matches_draft')
+    if (not isinstance(edit, dict) or set(edit) != {'edit_mode', 'strength', 'noise', 'mask_coverage',
+                                                   'precise_references', *flags}
+            or edit['edit_mode'] not in ('generate', 'infill', 'img2img')
+            or any(type(edit[key]) is not bool for key in flags)
+            or not isinstance(edit['precise_references'], list)):
+        raise ValueError('改图联动上下文无效')
+    for key in ('strength', 'noise', 'mask_coverage'):
+        value = edit[key]
+        if edit['edit_mode'] == 'generate' and key != 'mask_coverage' and value is None:
+            continue
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError('改图强度、噪声与蒙版比例须在 0–1 之间')
+    for ref in edit['precise_references']:
+        if (not isinstance(ref, dict) or set(ref) != {'name', 'type', 'strength'}
+                or not isinstance(ref['name'], str)
+                or re.search(r'data:image/|file:/|^\s*(?:[a-z]:)?[\\/]', ref['name'], re.I)
+                or ref['type'] not in REFERENCE_TYPES
+                or type(ref['strength']) not in (int, float) or not math.isfinite(ref['strength'])):
+            raise ValueError('精确参考联动信息无效')
+    return edit
+
+
 def viewpoint_turn_reminder(message):
+    # assistant_input calls this turn-only hook for prompt/strict, never pure chat.
+    edit = ACTIVE_EDIT_TURN.get()
+    if edit is not None and STRICT_TURN.get():
+        return ''
+    reminder = _viewpoint_reminder(message)
+    if edit is None:
+        return reminder
+    if edit['edit_mode'] == 'infill':
+        reminder += '\n当前处于局部重绘模式：请精准修改用户点名的局部区域相关词，保持未重绘区的画风、光影与角色身份一致，不无故大改全局构图与背景。'
+    elif edit['edit_mode'] == 'img2img':
+        reminder += (f"\n当前处于图生图模式（重绘强度 {edit['strength']:.2f}）：请结合当前重绘强度优化正负面与角色词，"
+                     '保留底图合理主体结构并清晰强化用户要求的改动细节。')
+    if edit['precise_references']:
+        labels = {'character': '角色', 'style': '画风', 'character&style': '角色+画风', 'outfit': '服装'}
+        types = '、'.join(dict.fromkeys(labels[ref['type']] for ref in edit['precise_references']))
+        reminder += f'\n当前已挂载精确参考图（{types}）：请优先写好构图、动作、场景与细节，避免写入与已挂参考图类型直接矛盾的标签。'
+    return reminder
+
+
+def _viewpoint_reminder(message):
     if not isinstance(message, str):
         return ''
     # Quoted tags describe a reference, not a request to change cameras.

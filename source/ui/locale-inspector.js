@@ -220,5 +220,21 @@ DeskI18n.add({
   "助手输入：命中性化 / 裸露词，需结合完整上下文人工核对，不等于自动判定违规。": ["Assistant input: Possible sexualization or nudity terms detected. Review the full context manually. This is not an automatic finding of a violation.","アシスタント入力：性的表現や露出に関する語があります。前後の文脈を手動で確認してください。違反を自動判定するものではありません。"],
   "助手输入：检测到日常动作，未命中已收录的性化 / 裸露词；不因年龄线索单独判违规。": ["Assistant input: Everyday activity detected. No listed sexualization or nudity terms found. Age cues alone do not indicate a violation.","アシスタント入力：日常動作を検出。登録済みの性的表現・露出語に一致せず、年齢の手がかりだけで違反とは判定しません。"],
   "助手输入：线索不足，不判断成年或违规；外观、服饰和角色名不能证明年龄。": ["Assistant input: Not enough information to determine adulthood or a violation. Appearance, clothing and character names cannot prove age.","アシスタント入力：情報不足のため成人・違反の判定はできません。外見、服装、キャラ名は年齢の証明になりません。"],
-  "角色智能分组": ["Group by character","キャラ別に自動整理"]
+  "角色智能分组": ["Group by character","キャラ別に自動整理"],
+  "整理": ["Tidy","整形"],
+  "整理逗号、空格和重复短词，保留权重组 · Ctrl+Z 撤回": ["Fix spacing and commas, remove duplicate short tags and keep weighted groups intact · Ctrl+Z to undo","カンマと空白を整え、重複する短いタグを削除。重み付きグループは維持します · Ctrl+Z で元に戻す"],
+  "连点两下清空本框 · Ctrl+Z 撤回": ["Click twice to clear this field · Ctrl+Z to undo","2 回クリックでこの欄をクリア · Ctrl+Z で元に戻す"],
+  "再点清空": ["Clear?","消去確認"],
+  "再点清空本框": ["Click again to clear this field","もう一度クリックしてこの欄をクリア"],
+  "提示词或工作区已变化，未改动": ["The prompts or workspace changed. Nothing was modified.","プロンプトまたはワークスペースが変わったため、変更しませんでした。"],
+  "请先关闭正在操作的弹窗": ["Close the current dialog first.","先に操作中のダイアログを閉じてください。"],
+  "无法修改提示词": ["Cannot edit the prompt.","プロンプトを変更できません。"],
+  "整理画面正面前": ["Before tidying the scene positive prompt","全体の正のプロンプトを整形する前"],
+  "整理画面负面前": ["Before tidying the scene negative prompt","全体の負のプロンプトを整形する前"],
+  "整理人物正面前": ["Before tidying the character positive prompt","キャラの正のプロンプトを整形する前"],
+  "整理人物负面前": ["Before tidying the character negative prompt","キャラの負のプロンプトを整形する前"],
+  "清空画面正面前": ["Before clearing the scene positive prompt","全体の正のプロンプトをクリアする前"],
+  "清空画面负面前": ["Before clearing the scene negative prompt","全体の負のプロンプトをクリアする前"],
+  "清空人物正面前": ["Before clearing the character positive prompt","キャラの正のプロンプトをクリアする前"],
+  "清空人物负面前": ["Before clearing the character negative prompt","キャラの負のプロンプトをクリアする前"]
 });

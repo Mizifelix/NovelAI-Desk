@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 在同一个窗口里查看图片、改提示词、排分镜和整理图库。每张图保留自己的原稿、AI 编辑版和对话，切换图片不打断已提交的任务。
 
-**[下载 Windows 版 · 2.0.133-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.133-public.1)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[下载 Windows 版 · 2.0.134-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## 界面语言
 
@@ -14,7 +14,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 ## 第一次打开
 
-1. 下载 [`NovelAI-Desk-2.0.133-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.133-public.1/NovelAI-Desk-2.0.133-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 下载 [`NovelAI-Desk-2.0.134-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.134-public.1/NovelAI-Desk-2.0.134-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
 2. 想先看看怎么用？点 **速览 → 从零开始**。预览示例词不需要生成图片。已有作品可以直接拖入 PNG 或 WebP，查看能读取到的画面、角色与参数。
 3. 要出图时连接自己的 NovelAI 账号。需要 AI 改词再配置助手。两者分别计费，开启自动生成前先核对点数和发送内容。[数据与隐私](docs/PRIVACY.md)
 
@@ -26,6 +26,9 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 | 目标 | 从这里开始 |
 | --- | --- |
+| 从预览图改一处，再让 AI 帮忙写词 | `Alt+E` →「涂哪改哪」→ 涂蒙版 →「AI 写局部重绘词」。发送前核对「AI 看改图底图」，不用重新导入当前图。 |
+| 切换常用 AI 模型 | 按 `Alt+M` 搜平台、账号或模型，↑/↓ 选中，`Enter` 切换。点 ☆ 置顶，或从最近 5 套中选。 |
+| 改名或取出 PNG | 点图名或按 `F2`；可把图片拖到桌面，也可右键「复制图片文件」后粘贴到文件夹。 |
 | 只让 AI 改指定的几处 | 在助手顶部选「专注执行」，写明要改的部分。带参考时，先在「总过滤 → 设置」预览「画师串 / 引用资料卡」。 |
 | 改一个词或调整多块权重 | 在 Studio 点「分块」，选中卡片后点「联想换词」，可用中文或英文查找 Tag。按住 `Ctrl` 点选多块，再按 `Ctrl+↑/↓` 一起调权。 |
 | 边看图边编辑长提示词 | 选「宽框」让正负面上下排，或按 `Alt+Z` 原位放大当前框，再按一次还原。图库和 AI 助手仍可操作。 |
@@ -136,7 +139,7 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 
 图库支持搜索、收藏、文件夹筛选、批量选择、拖动排序、重命名、移动、新建文件夹和图片导出。删除分类时，图片移到“未分类”，再移除空文件夹。
 
-展开“AI 命名 / 角色归档”，独立选择连接、模型和账号：
+点预览上方默认收起的「命名/整理」，独立选择连接、模型和账号：
 
 | 操作 | 用法 |
 | --- | --- |
@@ -174,7 +177,7 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 
 ## 开始使用
 
-1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.133-public.1) 下载 `NovelAI-Desk-2.0.133-public.1-win-x64.zip`。
+1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1) 下载 `NovelAI-Desk-2.0.134-public.1-win-x64.zip`。
 2. 解压并运行 `NovelAI Desk.exe`；系统需安装 Microsoft Edge WebView2 运行时。
 3. 连接自己的 NovelAI 账号，导入图片或输入提示词。
 4. 配置 AI 接口与模型，保存常用快捷预设。
@@ -188,11 +191,18 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 </details>
 
 <details>
-<summary><strong>2.0.133-public.1 与近期更新</strong></summary>
+<summary><strong>2.0.134-public.1 与近期更新</strong></summary>
 
 此前 2.0.50～2.0.70 的更新包括：AI 自定义技能、零额度全角色识别与三按钮整理、？速览与图库联动缩放、小说生图、全链路过滤，以及任意第三方中转站自动识别模型与协议。详见更新记录。
 
-## 当前版本：2.0.133-public.1
+## 当前版本：2.0.134-public.1
+
+- **从预览图开始改图**：`Alt+E` 提供局部重绘、整图微调、导演工具和 AI 协助四个入口。未选底图时使用当前预览，已有底图则保留并标明来源。需要调噪声或蒙版边缘时再展开「进阶细调」。
+- **改图、参考图和提示词**：可原地微调正面词，返回完整画稿时保留底图和蒙版。`Alt+R` 可按角色或画风挂接预览图，也能在改图栏把底图同步为参考图。助手会结合当前改图和参考设置改词。发送前可取消「AI 看改图底图」；勾选时发送去元数据副本，图片不写入对话历史。
+- **模型与输入**：`Alt+M` 可恢复连接、账号、模型和可用档位，底部可调思考强度与速度。四个提示词框可分别「整理」或在 3 秒内点两次「清空」，支持 `Ctrl+Z`；助手输入框单击清空文字，保留附件。
+- **图库与法典**：「命名/整理」默认收起。主预览、图库和大画廊支持拖出原始 PNG，多选时只导出第一张。法典左下角工具栏可折叠并避开放大键，保存不再等待主窗刷新，例图下载超时仍保留完整提示词。
+
+### 2.0.133
 
 - **专注执行**：只想换外套颜色，不想改背景？在助手顶部或 `Ctrl+K` 选「专注执行」，写明要改的部分。它与「提示词」共用对话和附件，两套系统提示词分别保存。「纯净对话」保留独立上下文。
 - **引用过滤**：开启「总过滤」后，默认同步过滤画师串和资料卡。仅参考画风时不发送、不回填参考角色词；完整改图保留角色并过滤。可在「画师串 / 引用资料卡」预览核对。

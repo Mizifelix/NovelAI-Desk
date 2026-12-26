@@ -147,6 +147,10 @@ function bindGalleryFolderMenu(){
     $('resetFolderOrder').hidden=!!image||!galleryFolderOrder.length;
     locate.hidden=!image;
     locate.disabled=!id||image.missing;
+    const copyFile=$('copyGalleryImageFile');
+    copyFile.hidden=!id;
+    copyFile.disabled=locate.disabled;
+    copyFile.onclick=()=>{closeGalleryFolderMenu();return copyImageFile(id);};
     reference.hidden=favoriteReference.hidden=!id;
     reference.disabled=favoriteReference.disabled=locate.disabled;
     favoriteReference.onclick=()=>{

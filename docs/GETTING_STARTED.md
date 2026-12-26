@@ -2,13 +2,15 @@
 
 [首页](../README.md) · [完整功能指南](FEATURE_GUIDE.md) · [更新记录](../CHANGELOG.md)
 
-## 当前版本：2.0.133-public.1
+## 当前版本：2.0.134-public.1
 
 ### 先试一张图
 
-1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.133-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
 2. 在「？速览 → 从零开始」预览水彩橘猫的示例词，不必先调用模型。按 `Ctrl+K` 搜索命令，↑/↓ 选择，回车执行，`Esc` 返回原来的输入框。只想看说明时不要执行生成命令。
 3. [选参考图或改图](#使用精确参考)、[调整角色与画风](#设置角色位置和画风) 或 [规划分镜](#让-ai-决定分镜张数)。普通和简洁模式都能用。首次提交前核对[发送内容](PRIVACY.md)、点数及是否开启自动重画。
+
+**只修一只手。** 先关闭「AI 填入后生图」，选择要改的图，按 `Alt+E` →「涂哪改哪」。涂出手部，点「完成蒙版」→「AI 写局部重绘词」。确认「AI 看改图底图」是否勾选，补一句「只修左手，姿势不变」再发送。看完回填的提示词，核对蒙版和点数，再决定是否生成。[其他三种改图入口](#改图与放大)
 
 **只改外套颜色。** 先关闭「AI 填入后生图」，在助手顶部或 `Ctrl+K` 选「专注执行」，输入「只把外套改成蓝色，其他词不变」。发送前检查附件和[引用过滤](#核心锁定与独立发送过滤)，收到回复后对照原稿。让 AI 同时检查构图与冲突时，切回「提示词」。
 
@@ -28,6 +30,18 @@
 2. `Alt+R` で参照画像を開き、適用中、作家タグ、参照お気に入り、ギャラリー、履歴の 5 タブから選びます。星を付けた画像は「作家タグ」→「お気に入り」にも保存されます。「ランダムミックス」で好みの枠を固定し、ほかの枠だけ引き直せます。
 3. `Tab` でタグ候補を確定し、`Ctrl+↑/↓` で重みを調整します。V4.5 / V5 では 5×5 のマスで位置を指定できます。`Alt+E` を押し、画像から生成するか、部分修正でマスクを塗るか、6 種類のディレクターツールから選びます。プレビュー下の「編集・拡大」から 2× 拡大も選べます。
 4. 生成には NovelAI アカウント、AI による編集やレビューには別の接続設定が必要です。「連続生成」「小説挿絵」では「参照付き生成」と「AIレビュー」を個別に設定できます。見積もりと[送信内容](PRIVACY.md#日本語)を確認してください。「タスクを停止」でも送信済みの処理は課金される場合があります。
+
+**画像を直す。** 「AI入力後に生成」をオフにして画像を選び、`Alt+E` を押します。元画像を指定していなければプレビュー中の画像が使われ、画像がなければファイルを選べます。「塗った部分を修正」で手を塗ってマスクを確定します。全体を描き直すなら「全体を調整・画風変更」、背景を消すなら「切り抜き・表情変更」、言葉で伝えるなら「AI に編集を依頼」を選びます。「詳細設定」でノイズなどを調整できます。
+
+**AI と下書きを調整する。** 画像編集では「＋ 参照にも使う」で元画像を参照にできます。別のプレビュー画像なら `Alt+R` でキャラや画風を選びます。正のプロンプトをその場で調整するか、マスクを残して下書きに戻れます。部分修正用のプロンプトを AI に頼み、「左手だけ直して」と書き足します。送信前に「元画像を AI に見せる」を確認してください。オンなら編集元の画像がメタデータを除いて送られ、画像は会話履歴に残りません。返信が下書きに反映されたら、生成前にプロンプトと費用を確認します。
+
+**モデルを切り替える。** `Alt+M` で接続先やモデル名を検索し、↑/↓ と `Enter` でアカウントや対応する設定もまとめて呼び出します。☆ でピン留めするか、直近の 5 組から選べます。下部で推論の強度や速度を調整します。
+
+**プロンプトを整理する。** 全体とキャラの正負 4 欄で「整形」を押すと余分なコンマ、空白、重複する短いタグを除き、重みのグループを残します。「クリア」を 3 秒以内に 2 回押すと、その欄だけを空にできます。`Ctrl+Z` で元に戻せます。AI 入力欄では 1 回で文字だけが消え、添付資料は残ります。
+
+**名前を付けて共有する。** 折りたたまれた「命名・整理」を開くか、画像名をクリックするか `F2` を押して改名します。プレビュー、サムネイル、大型ギャラリーからデスクトップにドラッグするか、右クリックの「画像ファイルをコピー」でフォルダーに貼り付けます。複数選択時にドラッグで書き出せるのは先頭の 1 枚です。元の PNG のメタデータは残るため、共有前に確認してください。
+
+**QuickTag の作例を保存する。** 左下のツールバーは拡大ボタンを遮らず、▾ で折りたためます。メイン画面の更新を待たずに保存できます。画像のダウンロードがタイムアウトしてもプロンプトは残ります。
 
 **コートの色だけを変える。** 「AI入力後に生成」をオフにし、アシスタント上部か `Ctrl+K` で「指示厳守」を選び、「コートだけ青にして」と入力します。「プロンプト」と会話を共有し、システム指示は別々に保存できます。「全体フィルター」をオンにして「作家タグ / 参考カード」のプレビューを確認します。画風だけを借りる場合、初期設定では参照元のキャラのプロンプトが送信用のコピーから除外されます。
 
@@ -51,6 +65,18 @@
 2. Press `Alt+R` to open the five reference tabs: Active, Artist mix, Saved refs, Gallery and Recent. Star an image to save it under **Artist mix → My favorites**. In **Random mix**, lock the slots you like and reroll the rest.
 3. Press `Tab` to accept a tag, `Ctrl+↑/↓` to adjust its weight, and use the 5×5 character grid with V4.5 or V5. Press `Alt+E` for Img2Img, Inpaint with a mask, or one of six Director Tools. For 2× upscaling, open **Edit/Upscale** below the preview.
 4. Connect NovelAI for generation and a separate model for AI edits or review. **Sequence** and **Novel** let you turn on **Use references** and **AI review** independently. Check the estimate and [outgoing data](PRIVACY.md#english) before confirming. **Stop task** cannot cancel charges for requests already submitted.
+
+**Fix a hand.** Turn off **Generate after AI fills prompts**, select an image and press `Alt+E`. Desk uses the preview unless you’ve already chosen a source. If there is no preview, pick a local file. Choose **Edit a region**, paint the hand and finish the mask. For other edits, choose **Refine or restyle**, **Cutout or expression** or **Ask AI to edit**. Expand **Advanced settings** for noise and mask edges.
+
+**Edit prompts with AI.** Use **＋ Use as reference** for the source or `Alt+R` to reference the character or style in the preview. Edit the positive prompt in place or return to the draft without losing the mask. Select **AI prompts for Inpaint**, then add “Fix only the left hand.” Before sending, check **Show source to AI**. When enabled, it sends the actual source without metadata. The image is not saved in chat history. Review the updated draft and cost before generating.
+
+**Switch models.** Press `Alt+M` and search by provider or model. Use ↑/↓ and `Enter` to switch accounts, models and supported settings together. Pin with ☆ or choose from the last five. Adjust reasoning effort and speed at the bottom.
+
+**Tidy up.** In any of the four scene and character fields, **Tidy** removes extra commas, spaces and repeated short tags without splitting weighted groups. Click **Clear** twice within 3 seconds to empty one field. Press `Ctrl+Z` to undo. One click in the assistant clears the message text and keeps attachments.
+
+**Rename and share.** Open the collapsed **Name / sort** panel, click the image name or press `F2` to rename. Drag from the preview, thumbnails or large gallery to the desktop, or right-click **Copy image file** and paste into a folder. Dragging a selection out exports only its first image. Check the original PNG’s metadata before sharing.
+
+**Save from QuickTag.** Use the toolbar at the lower left. It stays clear of the zoom button and folds away with ▾. Saving no longer waits for the main window to refresh. If the image download times out, Desk keeps the complete prompts.
 
 **Change just the coat color.** Turn off **Generate after AI fills prompts**, choose **Strict** in the assistant or via `Ctrl+K`, and enter “Make only the coat blue.” **Prompt** and **Strict** share a chat but save separate system prompts. Turn on **Filters** and preview **Artist mixes / Reference cards**. By default, a style-only reference omits the source character prompts from the copy sent to AI.
 
@@ -154,9 +180,19 @@
 5. 普通模式点发送按钮右侧的「＋ 新建对话」；简洁模式用 `＋新窗` 新建对话，`删窗` 删除当前对话；「删旧」会在新开窗口时移除旧窗口。删除前确认无须保留的对话；图片本身不受影响。
 6. 删除图片、对话、技能或文件夹，在同一删除位置连续点两下；「直删」开启时一下即删除。图片删除不可恢复，请谨慎操作。
 
+## 整理或清空一个提示词框
+
+画面和角色各有正面、负面两个框。在要修改的框头点「整理」，比如 `cat,  cat,,  lake` 会变成 `cat, lake`。整理保留权重组。清空时，3 秒内再点一次同一个「清空」按钮；点别处就取消。改错了按 `Ctrl+Z` 撤回。左栏 AI 输入框只需点一次「清空」，会保留附件。
+
+## 快速切换 AI 模型
+
+1. 普通或简洁模式都可按 `Alt+M`、点左栏顶部的模型按钮，或在 `Ctrl+K` 搜「快速切换 AI 模型」。
+2. 输入平台、模型名或账号。按 ↑/↓ 选一行，`Enter` 一起切换连接、账号、模型和支持的档位。仅搜索不刷新列表；需要更新时，点对应平台的「刷新」。
+3. 点 ☆ 把常用设置置顶，最多 12 套，点 ★ 取消。「最近使用」可找回 5 套，模型下方的圆框仍显示最近 3 套。查看同一模型的不同档位，在面板底部可直接调整当前模型支持的思考强度和速度。按 `Esc` 或点面板外收起。
+
 ## 保存与调用 AI 快捷预设
 
-普通和简洁模式都可点模型下方的圆框，恢复最近使用的 **3 套 AI 设置**。每套包含连接、模型、账号选择、运行模式、思考强度和速度，重启保留，不另存密钥。同一模型有多种设置时，悬停查看完整配置。要给配置起名或一并保存指令，可在提示词模式手动存为预设：
+模型快切记录在重启后保留，不另存密钥。要给配置起名或一并保存指令，可在提示词模式手动存为预设：
 
 1. 先选好接口、模型、账号、思考模式、强度与速度。
 2. 按需要在输入框填写常用指令。
@@ -261,7 +297,11 @@
 
 ## 使用精确参考
 
-按 `Alt+R` 或点中栏「参考图」。可直接拖入主图、图库多选、画师串例图或本地文件，也可在面板中用 `Ctrl+V` 粘贴图片。五个页签各有不同用途：
+按 `Alt+R` 或点中栏「参考图」。想让右侧预览图提供画风但不沿用人物，点「仅画风」；也可以选「仅角色」或「角色+画风」。想用正在修改的底图，在图生图或局部重绘中点「＋ 同步为参考图」。
+
+看中栏和助手状态条，确认哪些参考图已启用。可点「编辑提示词」回到当前画稿，或点「AI 配合参考改词」，补一句「保留画风，换成湖畔黄昏」再发送。助手会结合生效的参考类型、强度和当前画稿改词。参考图名走总过滤。启用精确参考并不等于把参考图像素发给助手。
+
+也可拖入主图、图库多选、画师串例图或本地文件，在面板中用 `Ctrl+V` 粘贴图片。五个页签各有不同用途：
 
 | 页签 | 怎么用 |
 | --- | --- |
@@ -275,7 +315,22 @@
 
 ## 改图与放大
 
-选中图库图片，在预览下点「改图/放大」，或按 `Alt+E` 打开改图工坊。可从图库收藏选择底图。先确认你要改的是画面本身，还是只让助手改写提示词；以下处理均由 NovelAI 提供。
+按 `Alt+E` 或点中栏「改图」。从文生图开始时有四张卡片：
+
+| 想做什么 | 选哪一张 | 下一步 |
+| --- | --- | --- |
+| 只修手、脸或衣服 | 涂哪改哪 | 在打开的蒙版画布上涂要改的部分。 |
+| 保留构图换风格 | 整图微调 / 换风格 | 先选图生图预设，再调强度。 |
+| 去背景或调整表情 | 一键抠图 / 换表情 | 在导演工具里选操作，确认后再处理。 |
+| 用自己的话描述修改 | 让 AI 帮我改这张图 | 进入图生图，在左侧补充要求，再发送。 |
+
+**先看来源。** 没选底图时，进入图生图、局部重绘或导演工具会用当前预览图；从卡片开始但没有预览图时，会让你从本地选图。切换改图模式时保留原底图。也可从图库收藏选择，或点「切回当前预览图」。换了底图要重画蒙版。先试预设和强度，想调噪声或蒙版边缘时再展开默认收起的「进阶细调」。
+
+**再看用词。** 图生图与局部重绘默认用当前画稿的词，不自动套用底图原词。可展开「快速微调正面词」原地修改，或点「编辑提示词」返回全稿，底图和蒙版会保留。普通画稿可点「载入底图提示词与角色」，用图库底图的词和角色替换当前内容，保留生成参数。
+
+**需要助手时。** 点「AI 写图生图词」「AI 写局部重绘词」或按 `Ctrl+K` 搜对应命令。助手会收到改图模式、强度、蒙版覆盖率等信息。已确认支持看图的模型会自动勾选「AI 看改图底图」，发送的是当前底图的去元数据副本，即使它来自收藏或本地导入。图片不写入对话历史。不想发底图时取消勾选，并检查其他附件。纯净对话不会预填引导句。发送后核对回填的词与状态条；如果开启了「AI 填入后生图」，还会自动提交生成。
+
+也可从预览下方点「改图/放大」。以下图像处理由 NovelAI 提供，提交前请核对费用。
 
 图生图和局部重绘时，若输出尺寸与底图推荐尺寸不同，点「对齐底图」采用推荐宽高。「复位参数」恢复当前模式的重绘强度、噪声和适用的蒙版选项，不会擦掉已画的蒙版。
 
@@ -297,7 +352,9 @@
 
 ## 命名、整理与角色归档
 
-展开图片区“AI 命名 / 角色归档”，选择独立的连接、模型、账号和识别依据。
+预览上方的「命名/整理」默认收起。点图名或在非输入状态下按 `F2`，输入新名，按 `Enter` 或点到别处保存。按 `Esc` 还原未保存的修改，再按一次收起。改的是图库 PNG 的文件名和内嵌标题，不是下一张画稿名。
+
+要让 AI 命名或归档，点「命名/整理」展开，选择独立的连接、模型、账号和识别依据。
 
 - 单张：选中图片后执行对应命名或归档操作。
 - 多选：在图库选中多张图片，再从批量工具执行。
@@ -318,6 +375,10 @@
 ### 复制失败任务的输入
 
 在 AI 任务下拉框选择对应请求，点击“复制我的指令”。历史输入也可在“管理 / 指令”中选择后复制。
+
+## 拖出或复制 PNG 文件
+
+从主预览、图库缩略图或大画廊把图片拖到桌面、资源管理器或支持文件拖放的程序，即可导出原始 PNG。多选外拖只取第一张，在工作台内移动仍是整组。也可以右键图片，或在预览下方「⋯ 更多」里点「复制图片文件」，再到文件夹或支持粘贴文件的聊天窗口按 `Ctrl+V`。这两种方式都保留原 PNG 的元数据，分享前请先检查。
 
 ## 图谱系
 
@@ -361,6 +422,8 @@
 ## 画师串与法典图鉴
 
 在「画师串」点「✦ 法典图鉴 ↗」浏览词条。用「AI 附例图 · 开 / 关」决定新加入的画师串、法典或拖图资料卡是否附带例图。默认开启，重启后沿用上次的选择。关闭后仍填入提示词，不会移除已有附件；无词图片仍作看图附件。
+
+把鼠标移到例图上，左下角可点「保存到 App」。工具栏会给网站的放大键让位，点 ▾ 可收起，点 ✦ 展开。保存不再等待主窗口刷新，处理中不必重复点。下载例图超时（15 秒）会提示，完整提示词仍会保留。若提示整个操作超时，请先到收藏核对结果再重试。
 
 1. 在法典图鉴或社区例图上完整保存画面正负面、各角色正负面和可用例图，或仅存画师串。不同图包的同名图片分开保存。旧收藏会自动核对，也可在「画师串」点「补全提示词」重查；有多种匹配结果时保留原内容。
 2. 点「完整填入 AI」引用全部字段，不沿用上次分区勾选。只要部分内容时用「分区填入 App」选字段，再点「仅将所选填入 AI」。收藏卡片可直接点「AI」。这些操作都不会自动发送。

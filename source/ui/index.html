@@ -51,6 +51,9 @@
       </div>
       <div id="imagePromptVersions" class="segmented image-prompt-versions" aria-label="图片提示词版本" hidden><button id="imagePromptOriginal" type="button" aria-pressed="false">原图提示词</button><button id="imagePromptAI" type="button" class="active" aria-pressed="true">AI 编辑版</button></div>
       <section id="aiConnectCard" class="ai-connect-card" aria-label="AI 连接与模型">
+        <button id="aiQuickSwitcherBtn" type="button" title="点击或按 Alt+M 跨平台极速切换模型" aria-haspopup="dialog" aria-controls="aiQuickSwitcherPopover" aria-expanded="false" aria-keyshortcuts="Alt+M">
+          <span id="aiQuickProvider">AI</span><strong id="aiQuickModel">切换模型</strong><small id="aiQuickTiers"></small><span aria-hidden="true">▾</span>
+        </button>
         <label class="ai-source-label" for="aiProvider">平台</label><div class="ai-source-row"><select id="aiProvider" aria-label="选择 AI 连接"><option value="chatgpt">ChatGPT · 订阅</option></select><button id="aiSettings" type="button" class="quiet" title="管理 AI 连接">连接</button></div>
         <div id="apiModelControls" class="api-model-controls" hidden>
           <div class="api-model-row"><label class="ai-model-select"><span>模型</span><select id="apiModelPicker" aria-label="选择 API 模型"><option value="">选择模型…</option></select></label><button id="apiRefreshModels" type="button" class="quiet" title="从当前 API 地址刷新模型列表；中转站可选自动协议或 OpenAI 兼容" aria-label="刷新模型列表">刷新</button></div>
@@ -103,6 +106,11 @@
       <div id="chatEmptyState" class="chat-empty-state" hidden>开始这段对话</div>
       <div id="chatMessages" class="chat-messages" aria-label="AI 对话"></div>
       <div id="aiAttachments" class="ai-attachments" hidden></div>
+      <div id="v2AIActiveFlowBar" hidden>
+        <span id="v2AIActiveFlowStatus"></span>
+        <label id="aiUseEditSourceLabel"><input type="checkbox" id="aiUseEditSourceToggle">AI 看改图底图</label>
+        <span id="aiEditVisionHint" hidden></span>
+      </div>
       <div class="chat-controls ai-composer-tools">
         <button type="button" id="aiAttach" class="text-btn" aria-label="添加附件" title="添加附件">附件</button>
         <button type="button" id="chatFixedPrompt" class="text-btn" title="查看和编辑 AI 助手的系统提示词">系统提示词</button>
@@ -122,6 +130,7 @@
       <div id="conciseAttachments" class="ai-attachments" aria-label="待发送附件" hidden></div>
       <div id="aiReferenceCards" aria-label="引用资料卡" hidden></div>
       <textarea id="chatInput" aria-label="告诉 AI 画面需求" spellcheck="false" placeholder="用中文说想画什么，或哪里要改。例如：保留构图，把白天改成傍晚。"></textarea>
+      <button type="button" id="chatInputClear" aria-label="清空 AI 输入" title="只清空文字，保留附件">清空</button>
       <div id="chatStatus" class="chat-status" role="status" aria-live="polite"></div>
       <button type="button" id="aiWorkspaceRetry" class="quiet" hidden>重试加载 AI 工作区</button>
       <button type="button" id="chatManualApply" class="quiet" hidden>填入对应任务</button>
@@ -199,6 +208,14 @@
         </nav>
       </header>
       <section id="preciseReferenceCurrentView" role="tabpanel" aria-label="当前生效">
+      <div id="preciseReferencePromptBridge" class="flow-prompt-bridge">
+        <strong id="referencePromptStatus"></strong>
+        <span class="flow-prompt-summary" id="referencePromptSummary"></span>
+        <div class="flow-prompt-actions">
+          <button type="button" id="preciseReferenceAskAI" class="accent-btn">✨ AI 配合参考改词</button>
+          <button type="button" id="preciseReferenceToPrompts" class="quiet">编辑提示词 ↗</button>
+        </div>
+      </div>
       <p id="preciseReferenceTip" class="panel-plain-tip">想让新画的图保持某张图的“角色长相 / 画风 / 服装”？把图拖进来或右键图片点「设为精确参考图」就行。每开启 1 张参考图会多花 5 点，想省点时点「全部暂停」即可，不用删图。</p>
       <div id="preciseReferenceWarning" class="precise-reference-warning" role="alert" hidden>
         <span id="preciseReferenceWarningText"></span>
@@ -213,6 +230,12 @@
         <div class="precise-reference-toolbar">
           <button id="preciseReferenceImport" type="button" class="accent-btn">＋ 导入参考图</button>
           <button id="preciseReferenceCurrent" type="button" class="quiet" disabled>使用当前图片</button>
+        </div>
+        <div id="preciseReferenceQuickCurrentTypes" role="group" aria-label="当前预览图按类型快挂">
+          <span>当前图快挂</span>
+          <button type="button" data-current-type="character&amp;style" disabled>角色+画风</button>
+          <button type="button" data-current-type="style" disabled>仅画风</button>
+          <button type="button" data-current-type="character" disabled>仅角色</button>
         </div>
         <span>拖入图片或按 Ctrl+V 粘贴</span>
         <small>支持图库多选、画师例图和 PNG / JPEG / WebP</small>
@@ -250,6 +273,20 @@
       </section>
     </details>
     <div class="editor-scroll">
+    <div id="editorActiveFlowBar" role="group" aria-label="当前生图设置" hidden>
+      <div id="flowEditBlock" hidden>
+        <button type="button" id="flowSourceThumb" hidden><img id="flowSourcePreview" alt="改图底图"><img id="flowSourceOverlay" alt="蒙版" hidden></button>
+        <strong id="flowEditStatus"></strong>
+        <button type="button" id="flowOpenMask">涂抹蒙版</button>
+        <button type="button" id="flowEdit">调改图</button>
+        <button type="button" id="flowExitEdit">退出改图</button>
+      </div>
+      <div id="flowReferenceBlock" hidden>
+        <strong id="flowReferenceStatus"></strong>
+        <button type="button" id="flowReferences">调参考</button>
+        <button type="button" id="flowPauseReferences">暂停参考</button>
+      </div>
+    </div>
     <div class="editor-heading">
       <input id="draftTitle" placeholder="新出图预设名称" title="只作用于点「生成图片」生成的新图文件名；要直接给右边已有图片改名，请用右侧名称栏「改名」或多选「分配角色并命名」" aria-label="画稿名称">
       <span id="draftContextTag" class="draft-context-tag">独立新画稿</span>
@@ -318,8 +355,18 @@
     <div id="viewerContent">
     <div id="viewerPreview">
     <div class="viewer-meta">
-    <div class="viewer-heading"><div><h2>图片</h2></div><div class="inline-actions"><button id="favoriteBtn" class="icon-btn" title="收藏" disabled>☆</button><button id="moveImageBtn" class="quiet" disabled>移动</button><label class="seamless-delete-toggle" title="开启后删图不再二次确认，直接删除"><input id="seamlessDirectDelete" type="checkbox">直删</label><button id="deleteImageBtn" class="quiet danger" title="永久删除当前图片 · Delete" disabled>永久删除</button></div></div>
-    <div class="image-filebar"><button type="button" id="previewFolderBtn" class="quiet" hidden></button><input id="imageTitle" aria-label="图片名称" aria-description="回车或移开焦点保存，Esc 撤销" placeholder="图片名称 · 回车保存" maxlength="124" autocomplete="off" disabled><button id="renameImageBtn" class="quiet" title="保存图片名称 · Enter" disabled>改名</button></div>
+    <div class="viewer-heading">
+      <div class="viewer-identity">
+        <h2>图片</h2>
+        <button type="button" id="previewFolderBtn" class="quiet" hidden><span></span></button>
+        <button type="button" id="previewTitleBadge" class="text-btn" aria-controls="viewerNamingDrawer" hidden><span></span></button>
+        <button type="button" id="viewerNamingToggle" class="quiet" aria-expanded="false" aria-controls="viewerNamingDrawer" title="命名/整理 · F2 改名">命名/整理</button>
+      </div>
+      <div class="inline-actions"><button id="favoriteBtn" class="icon-btn" title="收藏" disabled>☆</button><button id="moveImageBtn" class="quiet" disabled>移动</button><label class="seamless-delete-toggle" title="开启后删图不再二次确认，直接删除"><input id="seamlessDirectDelete" type="checkbox">直删</label><button id="deleteImageBtn" class="quiet danger" title="永久删除当前图片 · Delete" disabled>永久删除</button></div>
+    </div>
+    <div id="viewerNamingDrawer" role="region" aria-labelledby="viewerNamingToggle" hidden>
+      <div class="image-filebar"><input id="imageTitle" aria-label="图片名称" aria-description="回车或移开焦点保存，Esc 撤销" placeholder="图片名称 · 回车保存" maxlength="124" autocomplete="off" disabled><button id="renameImageBtn" class="quiet" title="保存图片名称 · Enter" disabled>改名</button></div>
+    </div>
     </div>
     <div id="seamlessDeleteBar" class="seamless-delete-bar" role="region" aria-label="删除确认" hidden><div id="seamlessDeleteSummary" class="seamless-delete-summary"></div><div id="seamlessDeletePreviews" class="seamless-delete-previews"></div><div class="seamless-delete-actions"><button id="seamlessDeleteConfirm" type="button" class="primary danger-solid">确认永久删除</button><button id="seamlessDeleteCancel" type="button" class="quiet">取消</button></div></div>
     <div id="imageStage" class="image-stage">
@@ -354,6 +401,7 @@
       <button id="previewMoreBtn" type="button" class="quiet more-trigger" aria-label="图片更多操作" popovertarget="previewMoreMenu" aria-controls="previewMoreMenu" aria-expanded="false"><span class="studio-symbol" aria-hidden="true">⋯</span> 更多</button>
       <div id="previewMoreMenu" class="action-menu" popover="auto" role="group" aria-label="图片更多操作">
         <button id="exportBtn" class="quiet" disabled>导出</button>
+        <button id="copyImageFileBtn" class="quiet" disabled>复制图片文件</button>
         <button id="locateImageBtn" class="quiet" title="打开所在文件夹并选中图片" disabled>定位</button>
         <button id="promptAutoNameBtn" class="quiet" title="免费对照图库已有角色与手动命名提示词，补全全部角色名与图名，命中已有角色夹时按首角色顺手归档（不调用 AI）" aria-label="提示词命名" disabled><span class="viewer-detail">提示词</span>命名</button>
         <button id="inspectBtn" class="quiet" aria-label="提示词参数" title="查看提示词参数" disabled><span class="viewer-detail">提示词</span>参数</button>
@@ -430,6 +478,7 @@
   <small id="galleryFolderTarget"></small>
   <small id="galleryFolderNotice" role="status"></small>
   <button id="locateFolderImage" type="button" role="menuitem" hidden>打开所在文件夹并选中图片</button>
+  <button id="copyGalleryImageFile" type="button" role="menuitem" hidden>复制图片文件</button>
   <button id="setPreciseReferenceImage" type="button" role="menuitem" hidden>设为精确参考图</button>
   <button id="favoritePreciseReferenceImage" type="button" role="menuitem" hidden>收藏到参考图库</button>
   <button id="saveGalleryToArtist" type="button" role="menuitem" hidden>存入画师串（完整信息）</button>
@@ -565,6 +614,13 @@
 <dialog id="chunkCategoryDialog"><div class="modal-content"><div class="modal-heading"><h2>新建分类</h2><button type="button" class="close" data-close="chunkCategoryDialog" aria-label="关闭">×</button></div><input id="chunkCategoryName" maxlength="64" aria-label="分类名称"><button type="button" id="chunkCategorySave" class="primary">保存</button></div></dialog>
 <div id="chunkSuggest" class="chunk-suggest" popover="manual" role="listbox" aria-label="提示词块候选"></div>
 
+<dialog id="aiQuickSwitcherPopover" aria-labelledby="aiQuickSwitcherTitle">
+  <header><h2 id="aiQuickSwitcherTitle">切换 AI 模型</h2><button type="button" id="aiQuickManage">管理连接</button><button type="button" id="aiQuickClose" aria-label="关闭">×</button></header>
+  <input type="search" id="aiQuickSwitcherSearch" placeholder="搜索模型、平台或账号 · ↑ ↓ 选择，Enter 切换" aria-label="跨平台搜索模型" aria-controls="aiQuickSwitcherList" autocomplete="off" autofocus>
+  <div id="aiQuickSwitcherList"></div>
+  <div id="aiQuickSwitcherStatus" role="status"></div>
+  <div id="aiQuickSwitcherOptions" aria-label="当前模型档位"></div>
+</dialog>
 <dialog id="aiSettingsDialog" class="ai-settings-dialog"><div class="modal-content">
 <div class="modal-heading"><h2>AI 连接</h2><button type="button" class="close" data-close="aiSettingsDialog" aria-label="关闭">×</button></div>
 <section id="aiLocalConnections" aria-label="本机连接">

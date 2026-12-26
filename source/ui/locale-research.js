@@ -1018,5 +1018,13 @@ DeskI18n.add({
   "未开启 AI 审核自动重画": ["Automatic redraw is off in AI review.","AIレビューの自動再生成はオフです。"],
   "图库收藏须包含完整提示词和分区": ["Gallery favorites require full prompts and a section.","ギャラリーのお気に入りには全プロンプトとセクションが必要です。"],
   "图库收藏来源不一致": ["Gallery favorite source mismatch.","ギャラリーのお気に入りの保存元が一致しません。"],
-  "画师串来源标识无效": ["Invalid artist mix source ID.","作家タグの出典 ID が正しくありません。"]
+  "画师串来源标识无效": ["Invalid artist mix source ID.","作家タグの出典 ID が正しくありません。"],
+  "已挂载当前图": ["Current image added as reference","現在の画像を参照に設定しました"],
+  "当前画稿正面词 + {0} 个角色": ["Draft positive prompt + characters: {0}","下書きの正のプロンプト＋キャラ {0} 人"],
+  "当前画稿正面词 + {0} 个角色将与参考图共同生效": ["References will be used with the draft’s positive prompt and characters ({0}).","参照画像と一緒に、下書きの正のプロンプトとキャラ {0} 人が適用されます。"],
+  "导演工具不使用参考图": ["Director Tools ignore references","ディレクターツールでは参照画像を使用しません"],
+  "启用参考图后共同生效": ["Enable references to use them together","参照画像を有効にすると一緒に適用されます"],
+  "精确参考 ×{0}（本次不使用）": ["Precise refs ×{0} (not used this time)","精密参照 ×{0}（今回は不使用）"],
+  "精确参考 ×{0}（+{1}点）": ["Precise refs ×{0} (+{1} points)","精密参照 ×{0}（＋{1} ポイント）"],
+  "精确参考 ×{0}（{1}）": ["Precise refs ×{0} ({1})","精密参照 ×{0}（{1}）"]
 });

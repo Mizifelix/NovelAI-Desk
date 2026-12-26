@@ -75,12 +75,13 @@ function syncGalleryFolderJump({image,jump}){
 }
 function syncPreviewFolder(){
   closeGalleryFolderMenu();
+  syncPreviewTitleBadge();
   const button=$('previewFolderBtn'),locator=$('galleryLocatedPreview');
   button.hidden=!selected||selected.missing;
   if(locator&&(locator.dataset.previewImage!==selected?.id||!inImageFolder(selected.folder)||galleryCards.has(selected.id)||!galleryHasMore))locator.remove();
   if(!selected)return;
   const name=folderLabel(selected.folder);
-  button.textContent='📁 '+name;
+  button.firstElementChild.textContent='📁 '+name;
   button.title='切入所属文件夹并定位当前图片：'+name+' · 右键打开所在文件夹';
   button.setAttribute('aria-label','所属文件夹：'+name);
 }
@@ -275,7 +276,7 @@ function renderSortCard(group,index,unknown=false){
         $('sortStatus').textContent='已有批次或移图操作进行中，请稍后再试';return;
       }
       $('characterSortOrganizerDialog').close();
-      $('imageAITools').open=true;
+      setViewerNamingDrawer(true);
       return requestImageAIBatchOrganize(true,false,false,false,true,false,group.image_ids.slice());
     };
     card.append(actions);
@@ -584,7 +585,11 @@ function bindTheater(){
     if(!b||movingImages||deletingImage||folderOperationBusy){e.preventDefault();return;}
     const id=b.dataset.viewImage;
     theater.drag=theater.chosen.has(id)?[...theater.chosen]:[id];
-    e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-gallery-theater',id);
+    e.dataTransfer.effectAllowed='copyMove';
+    e.dataTransfer.setData('application/x-gallery-theater',id);
+    e.dataTransfer.setData(GALLERY_DRAG_MIME,galleryDragData(theater.drag));
+    const first=selected?.id===theater.drag[0]?selected:theater.visible.find(row=>row.id===theater.drag[0]);
+    if(!first.missing)attachExternalImageDrag(e.dataTransfer,first.id,first.title);
   };
   grid.ondragend=clearTheaterDrag;
   bindFolderOrderDrag(tree,'theater');

@@ -12,13 +12,16 @@ let chatInputRevision=0,chatPendingRestore=null;
 const chatEditedDrafts=new Set(),chatDeferredDrafts=new Map(),chatListViews=new Map();
 const CHAT_EFFORT_LABELS={default:'接口默认',none:'关闭',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'Max',ultra:'Ultra'};
 
+function aiActiveEdit(){
+  return imageEdit?.mode==='director'?null:imageEdit;
+}
 function chatContext(enabled=advancedPromptsActive()) {
   const full=clone(currentCoreReviewDraft()), scene=workflowActive?clone(workflowScene()):null;
   ensurePromptCores(full);
   const fields=owner=>({positive:owner.positive,negative:owner.negative});
   const core=owner=>enabled?clone(owner.core):emptyPromptCore();
   const blocks=owner=>Object.fromEntries(['positive','negative'].map(side=>[side,activePromptChunks(owner,side).map(c=>c.text).filter(t=>t.trim()).join(',\n')]));
-  return {
+  const context={
     positive:!enabled?ordinaryPromptText(scene||full,scene?scene.basis:full,'positive',false):scene?scene.positive:variableWithoutCore(full.positive,ownerProtectedText(full,'positive',enabled)),
     negative:!enabled?ordinaryPromptText(scene||full,scene?scene.basis:full,'negative',false):scene?scene.negative:variableWithoutCore(full.negative,ownerProtectedText(full,'negative',enabled)),
     core:core(full),
@@ -30,6 +33,17 @@ function chatContext(enabled=advancedPromptsActive()) {
     story:scene?{name:workflow.name,scene:scene.title,previous_state:full.workflow.previous_state,current_state:scene.state}:null,
     character_limit:full.model.startsWith('nai-diffusion-5-')?22:6,
   };
+  const edit=aiActiveEdit(),references=activeFlowReferences();
+  if(edit||references.length){
+    const infill=edit?.mode==='infill',coverage=infill&&edit.paint?edit.paint.coverage:0;
+    context.active_edit_context={
+      edit_mode:edit?edit.mode:'generate',strength:edit?edit.strength[edit.mode]:null,noise:edit?edit.noise:null,
+      has_mask:coverage>0,mask_coverage:coverage,keep_original:infill&&edit.keep,
+      source_matches_draft:!!edit?.source&&editSourceMatchesDraft(),
+      precise_references:references.map(({name,type,strength})=>({name,type,strength})),
+    };
+  }
+  return context;
 }
 function chatEditorStamp() {
   return JSON.stringify({revision:chatEditorRevision,workflow:workflowActive,selected:selected?selected.id:null,draft:currentCoreReviewDraft(),send_filter:effectiveSendFilter(),advanced_prompts_enabled:advancedPromptsActive()});
@@ -308,6 +322,12 @@ function syncConciseUseCurrentImage(){
   button.setAttribute('aria-pressed',String(source.checked));
 }
 function bindChatDraftInput(){
+  $('chatInputClear').onclick=()=>{
+    const input=$('chatInput');
+    input.value='';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    input.focus();
+  };
   for(const type of ['input','compositionstart'])$('chatInput').addEventListener(type,recordChatInput);
   $('chatInput').addEventListener('input',syncReferenceStyleChoice);
   $('chatInput').addEventListener('input',syncV2AIComposer);
@@ -855,6 +875,25 @@ async function applyChatResult(result, expectedStamp, filterSettings=effectiveSe
   appendChatViewWarning(plan.draft,plan.viewCleanup);
   return true;
 }
+async function transientEditImage(source){
+  // Redraw pixels on an opaque surface: never pass the original file or its metadata to the bridge.
+  if(source.width*source.height>40000000)throw Error('改图底图超过 4000 万像素，请缩小后再发送');
+  const image=new Image();
+  image.src=source.src;
+  await image.decode();
+  const canvas=document.createElement('canvas');
+  canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+  canvas.getContext('2d',{alpha:false}).drawImage(image,0,0);
+  return canvas.toDataURL('image/png');
+}
+function notifyActiveFlowApplied(request){
+  if(!request.context?.active_edit_context||request.workspaceId!==editorAIWorkspace())return;
+  syncActiveFlow();
+  const edit=request.autoGenerationReceipt?.enabled?null:aiActiveEdit();
+  const next=edit&&!edit.source?'，请先选择改图底图':edit?.mode==='infill'&&!edit.paint?.coverage?'，请先涂抹蒙版':
+    edit?'，可点击「'+DeskI18n.translate($('generateBtn').firstChild.nodeValue.trim())+'」':'';
+  toast('AI 已更新提示词'+next);
+}
 async function sendChatPrompt(reverseImages=null) {
   if(chatActionsBusy())return;
   if(switchingImage){chatStatus('图片切换完成后再发送');return;}
@@ -868,9 +907,11 @@ async function sendChatPrompt(reverseImages=null) {
     if(aiAttachmentPending.has(aiAttachmentScope().key))throw new Error('例图正在读取，请等附件显示后再发送');
     const workspaceId=currentAIWorkspace(),selection=clone(aiRequestSelection()),{pid,model,reasoning}=selection,profileId=pid==='chatgpt'?chatState.active:null;
     const filterSettings=effectiveSendFilter(sendFilter);
-    const imageId=!reverseImages&&$('chatUseCurrentImage').checked?(selected?selected.id:null):null;
-    if(!reverseImages&&$('chatUseCurrentImage').checked&&!imageId)throw new Error('请先选择要参考的图片');
-    if(imageId&&selected.missing)throw new Error('当前图片文件缺失，请重新选择图片');
+    const editSource=!reverseImages&&aiOptions.image_input!==false&&$('aiUseEditSourceToggle').checked?aiActiveEdit()?.source:null;
+    const usePreview=!reverseImages&&!editSource&&$('chatUseCurrentImage').checked;
+    if(usePreview&&!selected)throw new Error('请先选择要参考的图片');
+    if(usePreview&&selected.missing)throw new Error('当前图片文件缺失，请重新选择图片');
+    const imageId=usePreview?selected.id:editSource?.id??null;
     if(aiOptions.image_input===false&&(imageId||reverseImages||aiAttachments.some(sendsImagePixels)))
       throw new Error('当前模型不支持图片，请选仅图片信息、换看图模型或移除图片；输入和附件已保留');
     const cid=chatConversations.active,attachmentIds=aiAttachments.map(a=>a.id),inputRevision=chatInputRevision;
@@ -907,10 +948,11 @@ async function sendChatPrompt(reverseImages=null) {
       const pending=flushDirtyDraft();
       if(pending&&await pending===false)toast('画稿未保存，已按发送时的快照请求 AI',true);
     }catch(error){toast('画稿未保存，已按发送时的快照请求 AI：'+(error.message||String(error)),true);}
+    const transient=editSource&&!imageId?await transientEditImage(editSource):null;
     if(request.conversationDeleted)throw Error('原对话已删除，未发送');
     request.dispatched=true;
     if(pid==='local_agy')renderAgyStop();
-    const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId,reverseImages,skills,references,imageModes,pure,chatMode);
+    const reply=await api.ai_ask(pid,message,model,context,reasoning,attachmentIds,request.id,imageId,budgetDraft,filterSettings,cid,profileId,workspaceId,reverseImages,skills,references,imageModes,pure,chatMode,transient);
     if(pure&&(reply.workspace_id!==workspaceId||reply.request_id!==request.id||reply.mode!==request.operation))
       throw new Error('AI 回复与发送任务不匹配，未填入');
     submitted=null;
@@ -923,6 +965,7 @@ async function sendChatPrompt(reverseImages=null) {
     request.applying=true;
     try{
       const applied=await applyChatTargetResult(reply.prompts,target,filterSettings,protectionSource,request);
+      if(applied)notifyActiveFlowApplied(request);
       const message=applied?(target.kind==='image'?'已保存到 AI 编辑版':'已填入对应任务'):'原任务已编辑，结果已保留';
       await recordAIApply(request,applied,message);
     }finally{
@@ -996,6 +1039,7 @@ async function applyPendingChatResult() {
     const plan=planChatReplacement(task.result,task.target.draft,task.target.scene,task.filterSettings,task.protectionSource,task.target.draft.advanced_prompts_enabled,task.operation==='pure_chat'?null:task.instructionText||'');
     task.viewCleanup=plan.viewCleanup;
     const applied=await applyChatTargetPlan(task.target,plan,task);
+    if(applied)notifyActiveFlowApplied(task);
     if(applied&&localChatTarget(task.target)&&aiSelectedRequestId===task.id)appendChatViewWarning(plan.draft,plan.viewCleanup);
     const message=applied?'已填入对应任务':'原任务已编辑，结果已保留';
     await recordAIApply(task,applied,message);

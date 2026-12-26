@@ -151,6 +151,58 @@ class SendFilterTests(unittest.TestCase):
         self.assertEqual(files, history[0]['attachments'])
         self.assertEqual(files[0]['reference']['characters'][0]['name'], 'Other')
 
+    def test_active_edit_assistant_input_keeps_facts_and_only_guides_prompt_turns(self):
+        from app import Api, DEFAULT
+        from assistant_settings import ACTIVE_EDIT_TURN
+        from chatgpt_client import assistant_input
+        from continuous_generation import frame_context
+        rules = settings(scene_positive='secret, img2img', scene_negative='mist', character_positive='cape',
+                         character_negative='glove', character_rules={'6': owner('ribbon', 'grain')})
+        refs = [dict(name='secret mist cape glove ribbon grain 14yo.png', type='character&style', strength=.8),
+                dict(name='secret.png', type='outfit', strength=.7),
+                dict(name='水彩', type='style', strength=1)]
+        with TemporaryLibrary() as root:
+            api = Api(Path(root))
+            api._ai.config['profiles'] = [dict(id='relay', provider='compatible', base_url='https://offline.invalid')]
+            answer = '{"positive":"sky","characters":[]}'
+            for mode, strength, marker in [('infill', 1, '精准修改用户点名的局部区域'),
+                                           ('img2img', .6, '图生图模式（重绘强度 0.60）'),
+                                           ('generate', None, '')]:
+                active = dict(edit_mode=mode, strength=strength, noise=None if mode == 'generate' else .1,
+                              has_mask=mode == 'infill', mask_coverage=.125 if mode == 'infill' else 0,
+                              keep_original=mode == 'infill', source_matches_draft=False, precise_references=refs)
+                context = dict(frame_context(DEFAULT, True), story=None, active_edit_context=active)
+                before = copy.deepcopy(context)
+                self.assertEqual(filter_outbound_context(context, DEFAULT_SEND_FILTER), before)
+                preview = filter_outbound_context(context, rules)['active_edit_context']
+                self.assertNotRegex(json.dumps(preview), 'secret|mist|cape|glove|ribbon|grain|14yo')
+                self.assertEqual(preview['precise_references'][-1], refs[-1])
+                for chat in ('prompt', 'strict', 'pure_chat'):
+                    with (self.subTest(mode=mode, chat=chat),
+                          patch('ai_providers.assistant_input', wraps=assistant_input) as formatter,
+                          patch.object(api._ai, '_request', return_value=answer) as wire):
+                        message = '修好左手' if chat == 'prompt' else '改为俯拍'
+                        api.ai_ask('relay', message, 'offline', context, {}, [], mode + '-' + chat,
+                                   budget_draft=DEFAULT, send_filter=rules, chat_mode=chat)
+                        formatter.assert_called_once()
+                        checked, audit = prepare_outbound_payload(wire.call_args.args[2], rules)
+                        self.assertEqual(audit['remaining_blocks'], 0)
+                        text = checked['messages'][-1]['content'][0]['text']
+                        editor = json.JSONDecoder().raw_decode(text, len(EDITOR_PREFIX))[0]
+                        self.assertEqual(editor['active_edit_context'], preview)
+                        self.assertNotRegex(text, 'secret|mist|cape|glove|ribbon|grain|14yo')
+                        if chat == 'prompt':
+                            if marker:
+                                self.assertIn(marker, text)
+                            else:
+                                self.assertNotRegex(text, '局部重绘模式|图生图模式')
+                            self.assertIn('当前已挂载精确参考图（角色+画风、服装、画风）', text)
+                            self.assertIn('避免写入与已挂参考图类型直接矛盾的标签', text)
+                        else:
+                            self.assertTrue(text.endswith('本次需求：\n' + message))
+                        self.assertIsNone(ACTIVE_EDIT_TURN.get())
+                        self.assertEqual(context, before)
+
     def test_artist_text_reference_filter_prompt_and_pure_chat(self):
         from chatgpt_client import assistant_input
         rules = settings(character_positive='hat', character_rules={'6': owner('cape', 'noise')})

@@ -4,6 +4,50 @@ body.ui-polish{
   --seamless-fade:opacity .14s ease,color .14s ease,background-color .14s ease,border-color .14s ease;
 }
 
+@media(max-height:840px){
+  /* Keep both legacy pickers available without pushing Send below the dock. */
+  body.concise-mode-on:not(.workflow-on) #chatPanel #aiConnectCard{
+    display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);padding-inline:3px
+  }
+  body.concise-mode-on #aiConnectCard :is(#aiQuickSwitcherBtn,#aiRecentModels){grid-column:1/-1}
+  body.concise-mode-on #aiConnectCard :is(#apiModelControls,#chatModelControls){min-width:0}
+  body.concise-mode-on #aiConnectCard .ai-model-select>span{left:3px;padding-right:2px;font-size:10px}
+  body.concise-mode-on #aiConnectCard :is(#apiModelPicker,#chatModel){padding-left:29px}
+}
+@media(max-height:735px){
+  body.workspace26.workspace-v2.ui-polish:not(.workflow-on) #chatPanel{gap:2px}
+  body.workspace26.workspace-v2.ui-polish:not(.workflow-on) #chatPanel>.v2-ai-composer{gap:1px;padding-top:2px}
+  body.ui-polish #leftSidebar #chatPanel #aiConnectCard{gap:1px;padding-block:0}
+  body.workspace26.workspace-v2.ui-polish #chatPanel #aiChatMode{padding-block:0}
+  body.workspace26.workspace-v2.ui-polish #chatPanel :is(#conciseAttach,#conciseAuditPeekBtn,#conciseAuditToggle){
+    min-height:24px;height:24px;padding-block:1px
+  }
+}
+
+/* Three surface levels, shared by paper and charcoal. */
+body.workspace26.workspace-v2.ui-polish{
+  --panel:var(--studio-panel,#282724);--panel-2:var(--studio-inset,#312f2c);--field:var(--studio-field,#201f1d);
+  --overlay:var(--studio-float,#302e2b);--line:var(--studio-edge,#56524b);--line-soft:var(--studio-hairline,#413e38);
+  --r-md:10px;--r-lg:14px;
+}
+body.workspace26.workspace-v2.ui-polish .topbar{
+  border-bottom:1px solid var(--line-soft);box-shadow:var(--shadow-1);background:var(--panel)
+}
+body.workspace26.workspace-v2.ui-polish .workspace>.panel{
+  background:var(--panel);border-color:var(--line-soft);border-radius:14px;
+  box-shadow:var(--shadow-card,var(--shadow-1))
+}
+body.workspace26.workspace-v2.ui-polish :is(.editor-quickbar,.editor-heading,.editor-footer,.gallery-section,.gallery-heading){
+  border-color:var(--line-soft)
+}
+body.workspace26.workspace-v2.ui-polish :is(.parameter-drawer,.prompt-parts,.ai-connect-card,.image-stage){
+  border-radius:12px;border-color:var(--line-soft)
+}
+@media (min-width:1320px) and (min-height:800px){
+  body.workspace26.workspace-v2.ui-polish .topbar{padding-inline:16px}
+  body.workspace26.workspace-v2.ui-polish .workspace{padding:12px}
+}
+
 /* 检查与标签由原模块创建；归入菜单前不参与首帧排版。 */
 body.ui-polish .editor-quickbar>:is(#promptInspectorBtn,#promptInspectorAIAuditBtn,#promptTagModeBar){display:none}
 body.workspace26.workspace-v2.ui-polish .editor-quickbar .editor-actions{
@@ -134,7 +178,10 @@ body.workspace26.workspace-v2.ui-polish .panel :is(#draftTitle,#imageTitle){
   color:var(--text);background:transparent;border:1px solid transparent;box-shadow:none;
   padding-inline:6px;transition:var(--seamless-fade)
 }
-body.workspace26.workspace-v2.ui-polish #draftTitle::placeholder{font-weight:400;opacity:.7}
+body.workspace26.workspace-v2.ui-polish .panel #draftTitle{
+  height:26px;margin:0;padding:1px 5px;border-radius:7px;font-size:14px;line-height:1.4
+}
+body.workspace26.workspace-v2.ui-polish .panel #draftTitle::placeholder{font-weight:400;font-size:12px;opacity:.5}
 body.ui-polish .panel :is(#draftTitle,#imageTitle):not(:disabled):hover{background:var(--field)}
 body.workspace26.workspace-v2.ui-polish .panel :is(#draftTitle,#imageTitle):focus{
   background:var(--field);border-color:var(--gold-line);outline:none
@@ -183,7 +230,7 @@ body.workspace26.workspace-v2.ui-polish :is(
   &:not(:disabled):is(:hover,:focus-visible,:has(:focus-visible)){
     background:var(--panel-2);border-color:var(--gold-line)
   }
-  &:is([aria-pressed=true],[aria-checked=true],[aria-expanded=true],[aria-selected=true],
+  &:is([aria-pressed=true],[aria-checked=true],[aria-expanded=true],[aria-selected=true],.flow-highlight,
        :has(input:checked),.active,.is-replacing,[data-state=active],details[open]>summary,
        .workflow-on #workflowToggle):not(.is-standby){
     background:var(--accent-soft);border-color:var(--gold);color:var(--gold);font-weight:600
@@ -203,6 +250,45 @@ body.workspace26.workspace-v2.ui-polish .topbar .top-actions #accountBtn{
 }
 body.workspace26.workspace-v2.ui-polish .topbar .top-actions #accountBtn:hover{border-color:var(--focus)}
 
+/* Prompt controls stay in the existing scroll panes, never in the generation footer. */
+#editorActiveFlowBar,.flow-prompt-bridge{
+  min-width:0;padding:6px 8px;border:1px solid var(--gold-line);border-radius:9px;
+  background:var(--accent-soft);color:var(--text);line-height:1.45
+}
+#editorActiveFlowBar{
+  display:flex;flex:none;flex-wrap:wrap;gap:4px 8px;padding:4px 6px;margin-bottom:-8px;font-size:11px
+}
+#editorActiveFlowBar>div,.flow-prompt-actions{
+  display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0
+}
+#editorActiveFlowBar>div{flex:auto}
+#editorActiveFlowBar strong{flex:1 1 92px;font-weight:600;font-variant-numeric:tabular-nums}
+#editorActiveFlowBar button,:is(#imageEditPanel,#preciseReferencePanel) .flow-prompt-actions button{
+  border:1px solid var(--line);background:var(--field);color:var(--text);
+  border-radius:6px;min-height:24px;font-size:11px;padding:2px 5px
+}
+#editorActiveFlowBar button:enabled:is(:hover,:focus-visible),
+:is(#imageEditPanel,#preciseReferencePanel) .flow-prompt-actions button:is(:hover,:focus-visible,.flow-highlight){
+  border-color:var(--gold);color:var(--gold)
+}
+#editorActiveFlowBar #flowSourceThumb{
+  flex:none;position:relative;width:32px;height:32px;overflow:hidden;padding:0;border:0
+}
+#flowSourceThumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.flow-prompt-bridge{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;margin:6px 0;font-size:12px}
+.flow-prompt-summary{
+  color:var(--muted);overflow-wrap:anywhere;white-space:normal;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden
+}
+:is(#imageEditPanel,#preciseReferencePanel) .flow-prompt-actions .accent-btn{
+  font-weight:600;color:var(--gold);border-color:var(--gold-line)
+}
+@media(max-height:840px){
+  /* Make the existing attachment scroller absorb the extra row, not the send button. */
+  body.workspace26.workspace-v2 #chatPanel #v2AIActiveFlowBar:not([hidden])~#aiReferenceCards{
+    max-height:clamp(80px,100vh - 620px,164px)
+  }
+}
 /* 低窗口沿用更紧凑的短屏布局。只缩减控件间的留白，不改变展开和滚动方式。 */
 @media (height > 840px){
   #leftSidebar>#chatPanel{gap:4px}
@@ -384,3 +470,50 @@ body.ui-polish :is(#aiChatMode,#chatFixedPromptMode)>button{
     transition:none!important;animation:none!important;scroll-behavior:auto!important
   }
 }
+
+/* Keep a fixed footprint when the destructive action asks for a second click. */
+body.ui-polish .prompt-tools :is([data-prompt-tidy],[data-prompt-clear]){
+  flex:none;width:31px;height:26px;min-height:0;min-width:0;padding:0;
+  border:1px solid transparent;border-radius:6px;color:var(--muted);
+  background:transparent;font-size:11px;line-height:1.1;white-space:normal
+}
+body.ui-polish .prompt-tools [data-prompt-tidy]:is(:hover,:focus-visible){
+  color:var(--gold);border-color:var(--gold-line);background:var(--accent-soft)
+}
+body.ui-polish .prompt-tools [data-prompt-clear]:enabled:not(.is-armed):is(:hover,:focus-visible){
+  color:var(--danger);background:var(--error-bg)
+}
+body.ui-polish .prompt-tools [data-prompt-clear].is-armed{
+  background:#a4272d;color:#fff;font-weight:600;font-size:10px;line-height:1.05;transition:none
+}
+@container promptcolumn (max-width:180px){
+  body.ui-polish .prompt-tools :is([data-prompt-tidy],[data-prompt-clear]){width:26px}
+}
+/* Keep the five tools together below the caption. Only a manually narrowed
+   column needs to wrap its buttons onto more than one row. */
+@container promptcolumn (96px <= width <= 160px){
+  body.workspace26.workspace-v2.ui-polish .editor-scroll .prompt>span:has([data-prompt-clear]){
+    padding-inline:2px
+  }
+  body.workspace26.workspace-v2.ui-polish .editor-scroll .prompt-tools:has([data-prompt-clear]){
+    display:grid;flex-basis:100%;grid-template-columns:repeat(3,minmax(0,1fr)) repeat(2,16%);gap:1px;
+    &>button{min-width:0;width:100%;padding:0;font-size:10px;letter-spacing:-.4px}
+    &>button svg{max-width:100%}
+  }
+}
+@container promptcolumn (96px <= width < 110px){
+  body.workspace26.workspace-v2.ui-polish .editor-scroll .prompt-tools:has([data-prompt-clear])>button{
+    font-size:9px;border-width:0
+  }
+}
+
+/* The textarea is also populated and reset directly on chat switches. */
+#chatInput{anchor-name:--chat-input}
+#chatInput:placeholder-shown + #chatInputClear{display:none}
+#chatPanel #chatInput:not(:placeholder-shown){padding-right:50px}
+#chatInputClear{
+  position:absolute;position-anchor:--chat-input;top:calc(anchor(top) + 6px);right:calc(anchor(right) + 11px);
+  min-height:21px;padding:1px 5px;border-radius:6px;border:1px solid var(--line);
+  color:var(--muted);background:var(--panel-2);font-size:11px;line-height:1.3
+}
+#chatInputClear:is(:hover,:focus-visible){color:var(--danger);background:var(--error-bg)}

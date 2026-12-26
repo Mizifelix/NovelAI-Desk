@@ -222,10 +222,29 @@ def has_outbound_protection(draft, settings=None):
 
 
 def filter_outbound_context(context, settings=None):
+    from assistant_settings import ACTIVE_EDIT_TURN
     settings = validate_send_filter(settings)
+    edit = ACTIVE_EDIT_TURN.get()
+    if edit is not None:
+        context = {**context, 'active_edit_context': edit}
     result = copy.deepcopy(context)
     if not settings['enabled']:
         return result
+    if 'active_edit_context' in result:
+        # A gallery title can occur twice when the base is also a precise reference.
+        names = list(result['active_edit_context']['precise_references'])
+        if 'name' in result.get('reference_image', {}):
+            names.append(result['reference_image'])
+        keywords = _merged_reference_keywords(settings, 'positive') + _merged_reference_keywords(settings, 'negative')
+        for ref in names:
+            name = ref['name']
+            # File separators can otherwise hide an exact tag (e.g. private.png).
+            words = re.sub(r'[._-]+', ' ', name)
+            if filter_text_tags(words, keywords, settings['minor_protection']) != words:
+                ref['name'] = '参考图'
+            else:
+                clean = filter_text_tags(name, keywords, settings['minor_protection'])
+                ref['name'] = replace_outbound_character_mentions(clean, context['characters'])
     _filter_owner(result, 'scene', settings)
     _filter_owner(result['readonly']['style'], 'scene', settings)
     for owners in (result['characters'], result['readonly']['characters']):
@@ -341,7 +360,7 @@ def filter_outbound_structure(data, settings, characters=(), *, reference=False)
                     result[key] = filter_prompt_tags(item, _keywords(local, scope + '_' + side), settings['minor_protection'])['text']
                 elif key == 'name' and reference and isinstance(item, str):
                     result[key] = prose(item)
-                elif key in ('id', 'name', 'model', 'type', 'purpose', 'target_mode'):
+                elif key in ('id', 'name', 'model', 'type', 'purpose', 'target_mode', 'edit_mode'):
                     if settings['minor_protection'] and isinstance(item, str) and contains_minor_risk(item):
                         raise ValueError('结构标识命中未成年人保护规则，已阻止发送；原内容未修改')
                     result[key] = item

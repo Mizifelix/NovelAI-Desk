@@ -4,7 +4,7 @@
 const imageEditSessions=new Map();
 let editWorkspace,editDraftRevision;
 const imageEditTips={
-  generate:'当前是普通文生图模式。想修改已有图片，点上方「图生图」「局部重绘」或「导演工具」，或者把右边任意图片直接拖进来。',
+  generate:'当前是普通文生图模式。选一招直接改右侧预览图，没有图就从本地选。',
   img2img:'照着这张底图重新画：强度越低越像原图（适合精修），越高改动越大（适合换风格或大改细节）。点下方「图生图生成」才会扣点出图。',
   infill:'只想改画面里的某一块（比如修崩了的手、换表情、换衣服）：先点「涂抹蒙版」把要改的地方涂成洋红色，没涂的地方会尽量保持原样。',
   director:'不用写复杂提示词，一键让官方工具帮你抠图去背景、改表情、给线稿上色、提线稿、转草图，或者抹掉画面里的多余文字和杂物。'
@@ -63,6 +63,89 @@ function forgetImageEdits(ids){
     syncImageEdit();scheduleCost();
   }
 }
+function activeFlowReferences(){
+  // Match the generation request: older drafts may repeat the same image.
+  const active=new Map();
+  for(const ref of preciseReferences())if(ref.enabled&&!active.has(ref.id))active.set(ref.id,ref);
+  return [...active.values()];
+}
+function editSourceMatchesDraft(){
+  const id=imageEdit?.source?.id;
+  return !!id&&id===(workflowActive?workflowScene().image_id:draftImageId);
+}
+function activeFlowEditLabel(){
+  const {mode,director,strength,paint,source}=imageEdit;
+  if(mode==='director')return '导演工具 · '+directorTools[director.tool][1];
+  const infill=mode==='infill',name=infill?'局部重绘':'图生图';
+  if(!source)return name+' · 待选底图';
+  const label=name+' · 强度 '+strength[mode].toFixed(2);
+  if(!infill)return label;
+  if(!paint?.coverage)return label+' · 未涂蒙版';
+  const percent=paint.coverage*100;
+  return label+' · 已涂 '+(percent<.1?'<0.1':percent.toFixed(1))+'%';
+}
+function syncImageEditSourceBadge(){
+  const source=imageEdit?.source,current=$('imageEditCurrent');
+  current.disabled=!selected||selected.missing;
+  const other=!!source&&!current.disabled&&source.id!==selected.id;
+  current.textContent=other?'切回当前预览图':'使用当前预览图';
+  current.classList.toggle('flow-highlight',other);
+  $('imageEditSourceBadge').textContent=source?'来源：'+(!source.id?'本地导入图':
+    source.id===selected?.id?'当前预览图':'图库其他图'):'';
+}
+function syncPromptBridges(){
+  const mode=imageEdit?.mode,editing=mode==='img2img'||mode==='infill';
+  const referenced=preciseReferences().some(ref=>ref.enabled);
+  $('imageEditPromptBridge').hidden=!editing;
+  $('preciseReferenceAskAI').disabled=!referenced;
+  if(!editing&&!$('preciseReferencePanel').open&&!referenced)return;
+  const positive=composeChunkSide(draft,'positive').replace(/\s+/g,' ');
+  const chars=Array.from(positive),roles=draft.characters.length+' 个角色';
+  const summary=positive?(chars.length>65?chars.slice(0,65).join('')+'…':positive):'正面词还没写';
+  $('referencePromptStatus').textContent='当前画稿正面词 + '+roles+
+    (mode==='director'?' · 导演工具不使用参考图':referenced?'将与参考图共同生效':' · 启用参考图后共同生效');
+  $('referencePromptSummary').translate=!positive;
+  $('referencePromptSummary').textContent=summary;
+  if(!editing)return;
+  const load=$('imageEditLoadPrompt'),other=!load.hidden&&!editSourceMatchesDraft();
+  load.classList.toggle('flow-highlight',other);
+  $('imageEditPromptStatus').textContent=roles+(other?' · 底图与画稿不同，可载入底图词':' · '+(workflowActive?'当前分镜':'当前画稿'));
+  $('imageEditPromptSummary').translate=!positive;
+  $('imageEditPromptSummary').textContent=summary;
+  $('imageEditAskAI').textContent=mode==='infill'?'✨ AI 写局部重绘词':'✨ AI 写图生图词';
+  const quick=$('imageEditQuickPositive');
+  const value=workflowActive?ordinaryPromptText(workflowScene(),workflowScene().basis,'positive'):$('positive').value;
+  if(quick.value!==value)quick.value=value;
+  $('imageEditQuickPromptBox').querySelector('summary').textContent=workflowActive?'快速微调本镜场景正面词':'快速微调正面词';
+}
+function syncActiveFlow(){
+  const count=activeFlowReferences().length;
+  const mode=imageEdit?.mode,source=imageEdit?.source,infill=mode==='infill';
+  $('editorActiveFlowBar').hidden=!imageEdit&&!count;
+  $('flowEditBlock').hidden=!imageEdit;
+  $('flowEditStatus').textContent=imageEdit?activeFlowEditLabel():'';
+  const thumb=$('flowSourceThumb'),overlay=infill&&imageEdit.paint?.overlay;
+  thumb.hidden=!source;
+  thumb.title=infill?'涂抹蒙版':'调整改图';
+  $('flowSourceOverlay').hidden=!overlay;
+  for(const [img,src] of [[$('flowSourcePreview'),source?.src],[$('flowSourceOverlay'),overlay]]){
+    if(!src)img.removeAttribute('src');
+    else if(img.src!==src)img.src=src;
+  }
+  $('flowOpenMask').hidden=!infill;
+  $('flowOpenMask').disabled=!source;
+  $('flowReferenceBlock').hidden=!count;
+  $('flowReferenceStatus').textContent='精确参考 ×'+count+(mode==='director'?'（本次不使用）':'（+'+count*5+'点）');
+  $('flowPauseReferences').disabled=$('imageEditPauseReferences').disabled;
+  syncPromptBridges();
+  syncAIActiveFlow();
+}
+function returnToFlowPrompts(){
+  closeEditorOverlays();
+  document.querySelector('.editor-scroll').scrollTop=0;
+  const target=imageEdit?'flowEdit':activeFlowReferences().length?'flowReferences':'preciseReferenceQuickBtn';
+  $(target).focus({preventScroll:true});
+}
 function syncImageEdit(){
   const workspace=editorAIWorkspace();
   if(editDraftRevision!==ordinaryDraftRevision){
@@ -86,10 +169,12 @@ function syncImageEdit(){
   $('generateBtn').classList.toggle('image-edit-active',!!state);
   $('imageEditPanel').dataset.mode=mode;
   $('imageEditPanel').dataset.hasSource=String(!!source);
+  $('imageEditStarterCards').hidden=mode!=='generate';
+  if(!state)$('imageEditAdvancedBox').open=false;
   $('imageEditTip').textContent=imageEditTips[mode];
   for(const button of $('imageEditPanel').querySelectorAll('[data-edit-mode]'))
     button.setAttribute('aria-pressed',String(button.dataset.editMode===mode));
-  $('imageEditCurrent').disabled=!selected||selected.missing;
+  syncImageEditSourceBadge();
   const upscale=$('imageEditUpscale');
   upscale.disabled=!source?.id&&$('imageEditCurrent').disabled;
   upscale.title=source?.id?'放大改图底图':upscale.disabled?'请先在图库中选择图片':'放大右侧预览图（不处理本地底图）';
@@ -99,9 +184,12 @@ function syncImageEdit(){
   $('imageEditOutput').hidden=$('imageEditArrow').hidden=director;
   $('imageEditMatchSize').hidden=!source||director||(draft.width===source.output_width&&draft.height===source.output_height);
   $('imageEditMaskTools').hidden=!infill;
+  $('imageEditFeatherRow').hidden=!infill;
   $('imageEditKeepRow').hidden=!infill;
   $('imageEditSource').hidden=!source;
   $('imageEditLoadPrompt').hidden=director||!source?.id||workflowActive;
+  $('imageEditAddReference').hidden=!source||director;
+  syncActiveFlow();
   const coverage=infill?state.paint?.coverage*100:0;
   $('imageEditOpenMask').textContent=coverage>0?`编辑蒙版（已涂 ${coverage<.01?'<0.01':coverage.toFixed(1)}%）`:'涂抹蒙版';
   $('imageEditOpenMask').disabled=!source;
@@ -142,7 +230,15 @@ function paintEditRange(range){
 function syncImageEditStrength(){
   paintEditRange($('imageEditStrengthRange'));
   paintEditRange($('imageEditNoiseRange'));
-  const {mode,strength,noise,keep}=imageEdit,n=strength[mode];
+  const {mode,strength,noise,keep,feather}=imageEdit,n=strength[mode];
+  const summary=$('imageEditAdvancedSummary'),infill=mode==='infill';
+  const fields=['噪声 '+(noise?noise.toFixed(2):'0')];
+  if(infill){
+    fields.push(feather?DeskI18n.original($('imageEditFeather').selectedOptions[0]):'边缘精准');
+    if(!keep)fields.push('不保留未涂区域');
+  }
+  summary.textContent=fields.join(' · ');
+  summary.classList.toggle('changed',noise!==0||(infill&&(feather!==0||!keep)));
   $('imageEditStrengthTip').textContent=n<=.45?'改动轻微：基本保持原图长相和姿势，只做小幅精修':
     n<=.75?'中等改动：保留原图大构图，重新细化局部或风格':'大幅重画：几乎按新提示词重新生成，适合换掉整块内容';
   for(const button of $('imageEditPresets').children){
@@ -202,9 +298,9 @@ async function loadImageEditFile(file){
   catch{throw Error('无法读取底图，请选择有效的图片文件');}
   const width=img.naturalWidth,height=img.naturalHeight,size={width,height};
   alignGenerationSize(size);
-  return {src:img.src,width,height,output_width:size.width,output_height:size.height};
+  return {src:img.src,name:file.name,width,height,output_width:size.width,output_height:size.height};
 }
-async function openImageEdit(imageId,mode,file=null){
+async function openImageEdit(imageId,mode,file=null,options={}){
   if(switchingImage||draftCreation)return toast('画稿切换完成后再改图');
   setImageEditOpen(true);
   const ticket=editLoading={};
@@ -219,7 +315,8 @@ async function openImageEdit(imageId,mode,file=null){
   const sameFile=file&&!imageEdit?.source?.id&&imageEdit?.source?.src===source.src;
   setImageEditMode(mode,reuse||sameFile?null:{...source,id:imageId});
   $('imageEditPanel').scrollTop=0;
-  if(mode==='infill')await openImageEditMask();
+  if(mode==='infill'&&options.autoOpenMask!==false)await openImageEditMask();
+  return true;
 }
 async function openImageEditMask(){
   if(editLoading)return;
@@ -259,6 +356,8 @@ function bindImageEditInputs(){
         scheduleCost();
       }
       syncImageEditStrength();
+      $('flowEditStatus').textContent=activeFlowEditLabel();
+      syncAIActiveFlow();
     };
     number.onchange=()=>{
       if(number.value===''||!number.validity.valid){
@@ -284,7 +383,12 @@ function bindImageEditInputs(){
     toast('已恢复默认改图参数');
   };
   $('imageEditKeep').onchange=event=>{imageEdit.keep=event.target.checked;syncImageEditStrength();};
-  $('imageEditFeather').onchange=event=>{imageEdit.feather=Number(event.target.value);};
+  $('imageEditFeather').onchange=event=>{imageEdit.feather=Number(event.target.value);syncImageEditStrength();};
+}
+async function startImageEdit(starter,id,file=null){
+  const mode=starter==='ai_edit'?'img2img':starter;
+  const opened=await openImageEdit(id,mode,file,{autoOpenMask:true});
+  if(opened&&starter==='ai_edit')stageActiveFlowAIInstruction('img2img');
 }
 function bindImageEditDrops(){
   const importFile=file=>openImageEdit(null,imageEdit?.mode||'img2img',file);
@@ -327,10 +431,20 @@ function bindImageEditDrops(){
     event.preventDefault();event.stopImmediatePropagation();
     return importFile(image);
   },true);
-  $('imageEditImport').onclick=()=>$('imageEditFile').click();
-  $('imageEditFile').onchange=event=>{
-    const [file]=event.target.files;event.target.value='';
-    if(file)return importFile(file);
+  const picker=$('imageEditFile');
+  let pendingStarter;
+  for(const button of $('imageEditStarterCards').children)button.onclick=()=>{
+    const starter=button.dataset.starterEdit;
+    if(selected&&!selected.missing)return startImageEdit(starter,selected.id);
+    pendingStarter=starter;
+    picker.click();
+  };
+  $('imageEditImport').onclick=()=>{pendingStarter=null;picker.click();};
+  picker.oncancel=()=>{pendingStarter=null;};
+  picker.onchange=()=>{
+    const [file]=picker.files,starter=pendingStarter;
+    picker.value='';pendingStarter=null;
+    if(file)return starter?startImageEdit(starter,null,file):importFile(file);
   };
 }
 function syncDirectorControls(){
@@ -361,6 +475,7 @@ function bindDirectorTools(){
   for(const button of $('directorTools').children)button.onclick=()=>{
     imageEdit.director.tool=button.dataset.directorTool;
     syncDirectorControls();
+    syncActiveFlow();
     return scheduleCost();
   };
   for(const button of $('directorEmotions').children)button.onclick=()=>{
@@ -534,6 +649,12 @@ function bindImageEdit(){
         <button data-edit-mode="director">导演工具</button>
       </div>
       <p class="panel-plain-tip" id="imageEditTip"></p>
+      <div id="imageEditStarterCards" role="group" aria-label="想怎么改图？" hidden>
+        <button type="button" data-starter-edit="infill"><strong>🖌 涂哪改哪</strong><small>修手、换衣服、换表情，直接用当前图涂抹</small></button>
+        <button type="button" data-starter-edit="img2img"><strong>🎨 整图微调 / 换风格</strong><small>照着当前图重画，保构图改细节</small></button>
+        <button type="button" data-starter-edit="director"><strong>✂ 一键抠图 / 换表情</strong><small>不用写词：去背景、23 种表情、上色提线稿</small></button>
+        <button type="button" data-starter-edit="ai_edit"><strong>✨ 让 AI 帮我改这张图</strong><small>自动挂当前底图，直接告诉 AI 想怎么改</small></button>
+      </div>
       <div id="imageEditConflictNotice" class="slot-conflict-notice" role="status" hidden>
         <span></span>
         <button id="imageEditPauseReferences" type="button" class="quiet">暂停参考</button>
@@ -546,7 +667,10 @@ function bindImageEdit(){
             <span id="imageEditOriginal"></span><span id="imageEditArrow">→</span><button id="imageEditOutput" title="调整输出宽高"></button>
             <button type="button" id="imageEditMatchSize" class="quiet" hidden title="将画稿输出宽高对齐到当前底图的推荐比例尺寸">对齐底图</button>
           </div>
-          <button id="imageEditLoadPrompt" class="text-btn" title="用底图的提示词与角色替换当前画稿内容">载入底图提示词与角色</button>
+          <div class="edit-source-actions">
+            <span id="imageEditSourceBadge"></span>
+            <button type="button" id="imageEditAddReference" class="quiet" hidden>＋ 同步为参考图</button>
+          </div>
         </div>
         <div class="edit-choices">
           <button id="imageEditCurrent" class="accent-btn" disabled>使用当前预览图</button>
@@ -579,17 +703,34 @@ function bindImageEdit(){
         <div id="imageEditMaskTools" hidden>
           <button id="imageEditOpenMask" class="primary">涂抹蒙版</button>
           <div><span id="imageEditCoverage" aria-live="polite"></span><button id="imageEditClearMask" class="text-btn">清除蒙版</button></div>
-          <label>边缘：
-            <select id="imageEditFeather">
-              <option value="0">精准（默认）</option><option value="4">轻柔</option><option value="10">柔和</option>
-            </select>
-          </label>
         </div>
         <div id="imageEditPresets" role="group" aria-label="场景预设"></div>
         ${slider('imageEditStrength','重绘强度',.01)}
         <p class="panel-plain-tip" id="imageEditStrengthTip"></p>
-        ${slider('imageEditNoise','额外噪声',0)}
-        <label id="imageEditKeepRow"><input type="checkbox" id="imageEditKeep" checked>保持原图未涂抹区域一致</label>
+        <div id="imageEditPromptBridge" class="flow-prompt-bridge" hidden>
+          <strong>本次改图同步使用当前画稿提示词</strong>
+          <span id="imageEditPromptSummary" class="flow-prompt-summary"></span>
+          <span id="imageEditPromptStatus"></span>
+          <div class="flow-prompt-actions">
+            <button type="button" id="imageEditAskAI" class="accent-btn"></button>
+            <button type="button" id="imageEditToPrompts" class="quiet">编辑提示词 ↗</button>
+            <button type="button" id="imageEditLoadPrompt" class="text-btn" title="用底图的提示词与角色替换当前画稿内容">载入底图提示词与角色</button>
+          </div>
+          <details id="imageEditQuickPromptBox">
+            <summary>快速微调正面词</summary>
+            <textarea id="imageEditQuickPositive" aria-label="快速微调正面词" spellcheck="false" placeholder="写下想画的内容…"></textarea>
+          </details>
+        </div>
+        <details id="imageEditAdvancedBox" class="edit-advanced-box">
+          <summary>进阶细调 <span id="imageEditAdvancedSummary"></span></summary>
+          ${slider('imageEditNoise','额外噪声',0)}
+          <label id="imageEditFeatherRow">蒙版边缘柔化
+            <select id="imageEditFeather">
+              <option value="0">精准（默认）</option><option value="4">轻柔</option><option value="10">柔和</option>
+            </select>
+          </label>
+          <label id="imageEditKeepRow"><input type="checkbox" id="imageEditKeep" checked>保持原图未涂抹区域一致</label>
+        </details>
         <div class="edit-actions">
           <button type="button" id="imageEditResetParams" class="quiet" title="将当前改图模式的重绘强度、噪声与蒙版选项恢复默认">复位参数</button>
           <button id="imageEditExit" class="quiet">退出改图（回文生图）</button>
@@ -605,7 +746,32 @@ function bindImageEdit(){
     openPreciseReferenceTab('current');
     $('preciseReferenceBack').focus();
   };
-  for(const button of panel.querySelectorAll('[data-edit-mode]'))button.onclick=()=>setImageEditMode(button.dataset.editMode);
+  for(const button of panel.querySelectorAll('[data-edit-mode]'))button.onclick=()=>{
+    const mode=button.dataset.editMode;
+    if(mode!=='generate'&&!imageEdit?.source&&selected&&!selected.missing)
+      return openImageEdit(selected.id,mode,null,{autoOpenMask:false});
+    setImageEditMode(mode);
+  };
+  $('imageEditAddReference').onclick=()=>{
+    const {source}=imageEdit;
+    if(source.id)return addPreciseReferenceImages([source.id],false);
+    return importReferenceBatch(async()=>[await api.precise_reference_from_bytes(source.name,source.src.split(',')[1])],false);
+  };
+  $('imageEditAskAI').onclick=()=>stageActiveFlowAIInstruction(imageEdit.mode);
+  $('imageEditToPrompts').onclick=returnToFlowPrompts;
+  $('imageEditQuickPositive').oninput=event=>{
+    // Route through the editor so core, chunk and storyboard bindings stay identical.
+    const field=$(workflowActive?'scenePositive':'positive');
+    field.value=event.target.value;
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    refreshPromptTags(field.id);
+  };
+  $('flowOpenMask').onclick=openImageEditMask;
+  $('flowEdit').onclick=()=>{setImageEditOpen(true);panel.scrollTop=0;};
+  $('flowSourceThumb').onclick=()=>imageEdit.mode==='infill'?openImageEditMask():$('flowEdit').click();
+  $('flowExitEdit').onclick=()=>setImageEditMode('generate');
+  $('flowReferences').onclick=()=>openPreciseReferenceTab('current');
+  $('flowPauseReferences').onclick=toggleAllReferences;
   $('imageEditCurrent').onclick=()=>openImageEdit(selected.id,imageEdit?.mode||'img2img');
   $('imageEditFromFav').onclick=()=>$('imageEditFavPicker').hidden?showEditFavorites():closeEditFavorites();
   $('imageEditThumb').onclick=openImageEditMask;

@@ -151,6 +151,7 @@ let workflowActive = false, workflow = null;
 let batchSelecting = false, batchSelection = new Set(), switchingImage = false;
 let galleryRangeAnchor = null;
 const GALLERY_DRAG_MIME='application/x-novelai-gallery';
+let dragExportBase='';
 let galleryDrag=null, galleryOrderBusy=false, galleryLoadedView='', galleryRefreshSerial=0;
 let galleryScrollFrame=0, galleryScrollStep=0, galleryIgnoreClickUntil=0;
 let galleryBrowseSerial=0, galleryFolderSave=Promise.resolve();
@@ -498,6 +499,7 @@ function persist(promptsChanged=true) {
   draftDirty=true;++draftDirtyRevision;
   ++chatEditorRevision;
   if(promptsChanged){
+    syncPromptBridges();
     scheduleSendFilterPreview();
     schedulePromptTokens();
   }
@@ -1294,6 +1296,22 @@ async function saveGalleryOrder(ids,view) {
 function galleryDragData(ids) {
   return ids.length===1?ids[0]:JSON.stringify(ids);
 }
+function attachExternalImageDrag(dataTransfer,imageId,title){
+  dataTransfer.effectAllowed='copyMove';
+  if(!dragExportBase||!imageId)return;
+  let stem=Array.from((title||imageId).replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g,'_').trim()
+    .replace(/\.png$/i,'').replace(/^[. ]+|[. ]+$/g,'')).slice(0,120).join('');
+  if(!stem)stem=imageId;
+  if(/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(stem))stem='_'+stem;
+  const safeName=stem+'.png';
+  dataTransfer.setData('DownloadURL','image/png:'+safeName+':'+dragExportBase+'/'+encodeURIComponent(imageId)+'/'+encodeURIComponent(safeName));
+}
+async function copyImageFile(imageId){
+  try{
+    await api.copy_image_file(imageId);
+    toast('已复制图片文件，可直接 Ctrl+V 粘贴到聊天或文件夹');
+  }catch(error){toast('复制图片文件失败：'+DeskI18n.translate(error.message),true);}
+}
 function showGalleryDrag(drag) {
   galleryDrag=drag;
   for(const item of $('gallery').querySelectorAll('[data-image]'))if(drag.moveIds.includes(item.dataset.image))item.closest('.thumb-item').classList.add('dragging');
@@ -1306,6 +1324,8 @@ function bindGalleryDrag() {
     if(!button||galleryOrderBusy||movingImages||folderOperationBusy||deletingImage||switchingImage||JSON.stringify(view)!==galleryLoadedView){e.preventDefault();return;}
     const id=button.dataset.image,moveIds=batchSelection.has(id)?[...batchSelection]:[id];
     e.dataTransfer.effectAllowed='copyMove';e.dataTransfer.setData(GALLERY_DRAG_MIME,galleryDragData(moveIds));
+    const first=selected?.id===moveIds[0]?selected:galleryCards.get(moveIds[0])?.image;
+    if(first&&!first.missing)attachExternalImageDrag(e.dataTransfer,first.id,first.title);
     showGalleryDrag({id,view,ids:images.map(im=>im.id),moveIds,reorder:!batchSelecting&&moveIds.length===1&&!galleryTaskImageIds().has(id)});
   });
   gallery.addEventListener('dragover',e=>{
@@ -1350,14 +1370,15 @@ function clearImage() {
   syncFavoriteButton();
   renderDraftContext();
   if ($('imagePreviewDialog').open&&previewMode==='gallery') $('imagePreviewDialog').close();
-  $('zoomImageBtn').disabled = $('imageEditTools').disabled = $('imageEditCurrent').disabled = true;
+  $('zoomImageBtn').disabled = $('imageEditTools').disabled = true;
+  syncImageEditSourceBadge();
   $('mainImage').draggable = false;
   $('mainImage').hidden = true; $('imageEmpty').hidden = false;
   $('imageEmpty').querySelector('h3').textContent = '把图片放进来';
   $('imageTitle').value = ''; $('imageTitle').title = '';
   syncImageTitleState();
   $('imageSummary').textContent = '—'; $('imageSummary').title = '';
-  for (const id of ['favoriteBtn','exportBtn','inspectBtn','reuseBtn','moveImageBtn','deleteImageBtn','imageTitle','renameImageBtn','promptAutoNameBtn','locateImageBtn']) $(id).disabled = true;
+  for (const id of ['favoriteBtn','exportBtn','copyImageFileBtn','inspectBtn','reuseBtn','moveImageBtn','deleteImageBtn','imageTitle','renameImageBtn','promptAutoNameBtn','locateImageBtn']) $(id).disabled = true;
   syncImageNamingUI();
   syncPreciseReferenceSource();
   if(typeof renderContinuousViewerBar==='function')renderContinuousViewerBar();
@@ -1794,7 +1815,8 @@ async function selectImage(id,keepContinuousWindow=false,revision=++gallerySelec
   if (!selected.missing) $('mainImage').src = selected.image;
   $('mainImage').draggable = !selected.missing;
   $('mainImage').hidden = selected.missing; $('imageEmpty').hidden = !selected.missing;
-  $('zoomImageBtn').disabled = $('imageEditTools').disabled = $('imageEditCurrent').disabled = selected.missing;
+  $('zoomImageBtn').disabled = $('imageEditTools').disabled = selected.missing;
+  syncImageEditSourceBadge();
   $('imageEmpty').querySelector('h3').textContent = selected.missing ? '原图缺失 · 提示词与参数仍可载入' : '把图片放进来';
   $('imageTitle').value = selected.title;
   $('imageTitle').title = selected.path;
@@ -1806,7 +1828,7 @@ async function selectImage(id,keepContinuousWindow=false,revision=++gallerySelec
   ].filter(Boolean).join(' · ');
   syncFavoriteButton();
   for (const id of ['favoriteBtn','exportBtn','inspectBtn','reuseBtn','moveImageBtn','deleteImageBtn','imageTitle','renameImageBtn','promptAutoNameBtn','locateImageBtn']) $(id).disabled = false;
-  for (const id of ['exportBtn','moveImageBtn','imageTitle','renameImageBtn','promptAutoNameBtn','locateImageBtn']) $(id).disabled = selected.missing;
+  for (const id of ['exportBtn','copyImageFileBtn','moveImageBtn','imageTitle','renameImageBtn','promptAutoNameBtn','locateImageBtn']) $(id).disabled = selected.missing;
   syncGalleryActiveSelection();
   if(!switchingImage)syncImageNamingUI();
   syncPreciseReferenceSource();
@@ -2131,14 +2153,14 @@ function bindImagePreview() {
   $('mainImage').onclick = openImagePreview;
   $('mainImage').tabIndex = 0;
   $('mainImage').setAttribute('role', 'button');
-  $('mainImage').title = '点击放大预览 · 可拖到 AI 助手、「参考图」或「改图」';
+  $('mainImage').title = '点击放大预览 · 可拖到桌面、AI 助手、「参考图」或「改图」';
   $('mainImage').draggable = !!selected&&!selected.missing;
   $('mainImage').ondragstart = e => {
     if(!selected||selected.missing||switchingImage){e.preventDefault();return;}
-    // Only the saved ID travels, never the native image URL or a folder move.
+    // Strip the browser's data URL; internal tools still consume only the saved ID.
     e.dataTransfer.clearData();
-    e.dataTransfer.effectAllowed='copy';
     e.dataTransfer.setData(GALLERY_DRAG_MIME,selected.id);
+    attachExternalImageDrag(e.dataTransfer,selected.id,selected.title);
   };
   $('mainImage').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') {e.preventDefault();openImagePreview();} };
   bindPreviewImage($('previewImage'));
@@ -3126,6 +3148,7 @@ function bind() {
   bindImagePreview();
   $('deleteImageBtn').onclick=()=>deleteImage(selected.id);
   $('locateImageBtn').onclick=()=>api.locate_image(selected.id);
+  $('copyImageFileBtn').onclick=()=>copyImageFile(selected.id);
   $('trashBtn').onclick=showTrash;
   $('trashList').onclick=e=>{const b=e.target.closest('[data-purge-image]');if(b)requestPermanentDelete('trash',b.dataset.purgeImage,b.dataset.title,b);};
   $('emptyTrashBtn').onclick=()=>requestPermanentDelete('all',null,$('emptyTrashBtn').textContent,$('emptyTrashBtn'));
@@ -3169,7 +3192,7 @@ function bind() {
   $('generationRetryDialog').addEventListener('close',()=>{generationRetryTarget=null;});
   document.addEventListener('keydown',e=>{
     if(e.isComposing||e.defaultPrevented)return;
-    if(e.key==='F2' && selected && !selected.missing && !e.target.closest('input,textarea,select,[contenteditable]') && !document.querySelector('dialog[open]')) {e.preventDefault();$('imageTitle').focus();$('imageTitle').select();return;}
+    if(e.key==='F2' && selected && !selected.missing && !e.target.closest('input,textarea,select,[contenteditable]') && !document.querySelector('dialog[open]')) {e.preventDefault();focusImageTitle();return;}
     if(e.key==='Delete' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (selected || batchSelection.size) &&
        !isTextEntry(e.target) && !isTextEntry(document.activeElement) &&
        !document.querySelector('dialog[open],:popover-open,#galleryBrowseDialog:not([hidden]),#conciseAuditPopover:not([hidden]),#appGuidePopover:not([hidden])')) {
@@ -3416,6 +3439,7 @@ async function cachedPromptCounts(model,texts){
 }
 function schedulePromptTokens() {
   if(!promptToolsReady)return;
+  for(const button of promptClearButtons)button.disabled=!$(button.dataset.promptClear).value;
   clearTimeout(promptTokenTimer);
   const serial=++promptTokenSerial;
   promptTokenTimer=setTimeout(()=>updatePromptTokens(serial),120);
@@ -3481,6 +3505,75 @@ function renderPromptTokenLabels() {
     $('promptEditorTokenBar').max=Math.max(data.sum,data.used,1);$('promptEditorTokenBar').value=data.used;
   }
 }
+// Scan a same-length copy so the original bytes inside weighted/quoted groups
+// survive intact, including their commas, line breaks and deliberate spacing.
+function tidyPromptText(source){
+  const parsed=scanPromptTags(source.replace(/[，\n]/g,','));
+  if(!parsed.safe){toast(parsed.reason+'；原文未改动',true);return source;}
+  const seen=new Set();
+  let result='',end=0;
+  for(const tag of parsed.tags){
+    let text=source.slice(tag.start,tag.end);
+    if(!/::|[{}\[\]()"\\]/.test(text)){
+      text=text.replace(/\s+/g,' ');
+      if(seen.has(text))continue;
+      if(text.length<=64)seen.add(text);
+    }
+    if(result)result+=source.slice(end,tag.start).includes('\n')?',\n':', ';
+    result+=text;end=tag.end;
+  }
+  return result;
+}
+const promptClearButtons=[];
+function bindPromptActions(area,tools){
+  const field=area.id;
+  const tidy=document.createElement('button'),clear=document.createElement('button');
+  tidy.type=clear.type='button';
+  tidy.dataset.promptTidy=clear.dataset.promptClear=field;
+  tidy.textContent='整理';clear.textContent='清空';
+  tidy.title='整理逗号、空格和重复短词，保留权重组 · Ctrl+Z 撤回';
+  clear.title='连点两下清空本框 · Ctrl+Z 撤回';
+  tools.append(tidy,clear);promptClearButtons.push(clear);
+  let blockUndo;
+  area.addEventListener('input',()=>{
+    clearArmedDelete('prompt');clear.disabled=!area.value;blockUndo=null;
+  });
+  tidy.onclick=clear.onclick=async event=>{
+    event.preventDefault();
+    const view=promptTagViews.get(field);
+    if(!area.value||!promptTagWritable(view))return;
+    const binding=promptTagBinding(view),empty=event.currentTarget===clear;
+    if(empty&&!armDeleteButton(clear,'prompt',JSON.stringify([binding.workspace,binding.entryId,binding.source]),'再点清空','再点清空本框')){
+      const pending=armedDelete;
+      setTimeout(()=>{if(pending===armedDelete)clearArmedDelete('prompt');},3000);
+      return;
+    }
+    const next=empty?'':tidyPromptText(binding.source);
+    if(next===binding.source)return;
+    const current=draftEditBinding();
+    await checkpoint((empty?'清空':'整理')+PROMPT_FIELDS[field]+'前');
+    if(!current()||!samePromptTagBinding(view,binding)||!promptTagWritable(view))
+      return toast('提示词或工作区已变化，未改动',true);
+    if(area.getClientRects().length){
+      // Keep the browser's text undo/redo chain, not just the draft checkpoint.
+      area.focus();
+      if(document.activeElement!==area)return toast('请先关闭正在操作的弹窗',true);
+      area.select();
+      if(!document.execCommand(empty?'delete':'insertText',false,next))toast('无法修改提示词',true);
+      closePromptTagSuggestions();
+    }else if(commitPromptTagChange(view,binding,next)){
+      // In block view the source textarea is hidden, so native undo cannot target it.
+      blockUndo={binding:promptTagBinding(view),source:binding.source};
+      tidy.focus();
+    }
+  };
+  tools.addEventListener('keydown',event=>{
+    if(!blockUndo||event.isComposing||event.altKey||event.shiftKey||!(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=='z')return;
+    event.preventDefault();
+    commitPromptTagChange(promptTagViews.get(field),blockUndo.binding,blockUndo.source);
+    blockUndo=null;
+  });
+}
 function bindPromptEditor() {
   const icon='<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/></svg>';
   for(const [id,title] of Object.entries(PROMPT_FIELDS)){
@@ -3488,6 +3581,7 @@ function bindPromptEditor() {
     const tools=document.createElement('span');tools.className='prompt-tools';
     const mini=document.createElement('span');mini.className='prompt-mini-token';mini.dataset.miniField=id;tools.append(mini);
     const copy=heading.querySelector('.copy');if(copy)tools.append(copy);
+    if(['positive','negative','characterPositive','characterNegative'].includes(id))bindPromptActions(area,tools);
     const lock=heading.querySelector('.core-lock');if(lock)tools.append(lock);
     const expand=document.createElement('button');expand.type='button';expand.className='prompt-expand';expand.dataset.expandPrompt=id;
     expand.title='展开'+title;expand.setAttribute('aria-label','展开'+title);expand.innerHTML=icon;
@@ -3579,10 +3673,11 @@ window.addEventListener('pywebviewready',async()=>{
   bindV2InputComposition();
   bindChatDraftInput();
   const initial=await api.bootstrap();
+  dragExportBase=initial.drag_export_base;
   DeskI18n.init(initial.ui_language,api);
   artistAiImageEnabled=initial.artist_ai_image;
   setPromptAutocomplete(initial.prompt_autocomplete!==false);
-  loadAIRecentSelections(initial.ai_recent_selections);
+  loadAIRecentSelections(initial.ai_switcher_recent_models,initial.ai_pinned_models);
   conciseWorkspaceLayout=initial.concise_workspace_ui;
 
   applyAutoCleanupSetting(initial.auto_cleanup_empty_folders);

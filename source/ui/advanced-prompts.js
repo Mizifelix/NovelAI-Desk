@@ -104,11 +104,13 @@ function arrangeConciseTools(){
   if(tools.length)$('editorMoreToolsLabel').before(...tools);
 }
 function renderConciseMode(){
-  if(document.body.classList.contains('concise-mode-on')!==!!conciseModeEnabled){
+  const changed=document.body.classList.contains('concise-mode-on')!==!!conciseModeEnabled;
+  if(changed){
     saveChatListView($(conciseModeEnabled?'chatMessages':'concisePromptList'));
   }
   document.body.classList.toggle('concise-mode-on', !!conciseModeEnabled);
   if(typeof renderWorkspaceLayout==='function')renderWorkspaceLayout();
+  if(changed)document.dispatchEvent(new Event('concisemodechange'));
   $('conciseModeToggle').checked=conciseModeEnabled;
   renderConciseAutoAudit();
   if(typeof syncV2AIComposer==='function')syncV2AIComposer();

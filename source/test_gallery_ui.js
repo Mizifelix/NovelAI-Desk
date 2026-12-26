@@ -1,4 +1,5 @@
 // Offline interaction suite against the exact HTML and scripts rendered by app.main.
+const studioLocales={'zh-CN':0,ja:0,en:0};
 if(typeof window==='undefined'){
   // Run this suite under the same offline Chrome bridge as unittest.
   require('node:child_process').execFileSync('python',
@@ -87,7 +88,9 @@ if(typeof window==='undefined'){
   const noDeletePrompt=label=>ok(!$('deleteDialog').open&&$('seamlessDeleteBar').hidden&&!$('chatDeleteDialog').open&&!$('removeFolderDialog').open,label+' zero delete modal and bar');
   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
-  const settle=async()=>{for(let i=0;i<4;i++)await tick();};
+  // Chrome clamps nested timers to 4 ms. Keep the full interaction suite inside
+  // its 15 s virtual-time budget; await longer operations explicitly.
+  const settle=async()=>{for(let i=0;i<3;i++)await tick();};
   let allImages=[],folderNames=[],taskIds=new Set(),rejectMove=false,releaseMove=null;
   const thumb='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const photoFile=id=>({id,kind:'image',name:'sample.png',preview:thumb,size:140,mode:'info',
@@ -310,8 +313,10 @@ if(typeof window==='undefined'){
     ok(!errors.length,'all real injected scripts evaluated');
     const removed=['imageFolderBadge','imageFolderMove','galleryFolder','deleteFolderBtn','moveFolder','moveNumberConflicts','moveStay','moveNewFolder','confirmMove','moveRecentTargets'];
     ok(removed.every(id=>!$(id)),'redundant controls removed from DOM, not hidden');
-    ok(equal([...document.querySelector('.image-filebar').children].map(n=>n.id),['previewFolderBtn','imageTitle','renameImageBtn'])&&
-      $('previewMoreMenu').contains($('locateImageBtn')),'file bar browses the preview folder; Explorer stays in more');
+    ok(equal([...document.querySelector('#viewerNamingDrawer .image-filebar').children].map(n=>n.id),['imageTitle','renameImageBtn'])&&
+      $('viewerNamingDrawer').hidden&&!$('viewerNamingDrawer').offsetHeight&&$('viewerNamingToggle').ariaExpanded==='false'&&
+      $('previewFolderBtn').closest('.viewer-heading')&&$('previewMoreMenu').contains($('locateImageBtn')),
+      'folder stays in heading, file bar occupies no space, Explorer stays in more');
     ok(!!$('moveImageBtn')&&typeof $('moveImageBtn').onclick==='function','title-bar move retained and bound');
     ok(equal([...$('galleryQuickFilters').children].map(n=>n.id),['galleryFolderBrowse','galleryCharacterBrowse','galleryFilterReset']),'one filter row only');
     ok(document.querySelector('.folder-controls').querySelectorAll('select').length===1&&$('newFolderBtn').textContent==='＋新建','compact archive row without duplicate browse');
@@ -337,6 +342,10 @@ if(typeof window==='undefined'){
     await locateAt(imageButton('c').querySelector('img'),'c');
     await locateAt(imageButton('b').closest('.thumb-item'),'b');
     await locateAt($('mainImage'),'a');await locateAt($('imageStage'),'a');
+    api.copy_image_file=async id=>calls.push(['copy-file',id]);
+    folderMenu(imageButton('b'));await $('copyGalleryImageFile').onclick();
+    ok(calls.findLast(c=>c[0]==='copy-file')[1]==='b'&&calls.at(-1)[1].includes('Ctrl+V')&&
+       !$('galleryFolderMenu').matches(':popover-open'),'copy targets the clicked file and acknowledges paste');
     {
       const saves=[],action=$('saveGalleryToArtist');
       let refreshes=0;
@@ -1298,6 +1307,14 @@ if(typeof window==='undefined'){
     ok(calls.some(c=>c[0]==='auto-name-prompt'&&c[1]==='a')&&$('imageTitle').value==='殇、凛 · red dress'&&draft.characters[0].name==='殇'&&draft.characters[1].name==='凛','prompt auto-name updates image title, active draft characters, and returns folder');
 
     const aiButtons=[...document.querySelectorAll('#imageAITools .image-ai-name-row button')].map(b=>b.id);
+    {
+      const savedBatch=imageOrganizeBatch,toggle=$('viewerNamingToggle');
+      imageOrganizeBatch={running:true,done:2,total:5,message:'正在整理'};
+      syncViewerNamingProgress();
+      ok(toggle.classList.contains('is-running')&&toggle.textContent==='2/5'&&$('viewerNamingDrawer').hidden,'collapsed naming shows live progress without opening');
+      imageOrganizeBatch=savedBatch;syncViewerNamingProgress();
+      ok(!toggle.classList.contains('is-running')&&toggle.textContent==='命名/整理','naming trigger returns to idle');
+    }
     ok(equal(aiButtons,['imageAICharacterBtn','imageAIOrganizeAll','imageAIOrganizeBtn']),'streamlined AI organizing panel exposes exactly three action buttons');
     ok(!$('imageAINameBtn')&&!$('imageAINameAll')&&!$('imageAICharacterAll')&&!$('characterSortMode')&&!document.querySelector('.image-parallel-tools'),'removed redundant naming buttons, duplicate mode select, and nested parallel details');
     ok(!!$('imageAIParallelScope')&&!!$('imageAIParallelCount')&&['unclassified','skip','force','selected'].every(v=>!!$('imageAIParallelScope').querySelector('option[value="'+v+'"]')),'inline parallel scope and concurrency selectors available');
@@ -1494,6 +1511,8 @@ if(typeof window==='undefined'){
       $('locateImageBtn').disabled=false;
       $('previewMoreBtn').click();$('locateImageBtn').click();
       ok(located===selected.id&&!$('previewMoreMenu').matches(':popover-open'),'more locates in Explorer and closes before dispatch');
+      $('previewMoreBtn').click();$('copyImageFileBtn').click();await tick();
+      ok(calls.findLast(c=>c[0]==='copy-file')[1]===selected.id&&!$('previewMoreMenu').matches(':popover-open'),'copy file from preview more');
       api.locate_image=priorLocate;
       $('editorMoreBtn').click();$('previewMoreBtn').click();
       ok(!$('editorMoreMenu').matches(':popover-open')&&$('previewMoreMenu').matches(':popover-open'),'only one menu at a time');
@@ -1720,9 +1739,16 @@ if(typeof window==='undefined'){
     checkReveals();
     const retained=['#leftSidebar','#leftDivider','#aiProvider','#chatModel','#chatInput','#chatStatus','#chatSend','#draftTitle',
       '#positive','#negative','#characterName','#characterPositive','#characterNegative','.parameter-drawer','#costPanel',
-      '#generateBtn','#generationStatus','#imageStage','#gallery','#galleryDivider','#imageTitle','#renameImageBtn',
+      '#generateBtn','#generationStatus','#imageStage','#gallery','#galleryDivider','#viewerNamingToggle',
       '#imageSearch','#favoriteFilter','#previewEditBtn','#reuseBtn'];
     for(const selector of retained)ok(shown(document.querySelector(selector)),'concise retains positive geometry '+selector);
+    $('viewerNamingToggle').click();
+    ok(['imageTitle','renameImageBtn','imageAITools','imageAIOrganizeBtn'].every(id=>shown($(id))&&$('viewerNamingDrawer').contains($(id)))&&
+      $('imageAITools').contains($('imageAIToolsStatus')),
+      'one click restores all naming tools in concise mode');
+    await checkStudioLocales(ok,[$('viewerNamingDrawer'),document.querySelector('.viewer-heading'),$('viewerNamingToggle')],
+      [$('viewerNamingToggle'),$('copyImageFileBtn'),$('copyGalleryImageFile')]);
+    $('viewerNamingToggle').click();
     const inputRect=$('chatInput').getBoundingClientRect(),sendRect=$('chatSend').getBoundingClientRect();
     ok(inputRect.height>=112&&inputRect.height<=260&&sendRect.top>=inputRect.bottom&&sendRect.top-inputRect.bottom<=48&&sendRect.bottom<=innerHeight,'concise input stays comfortably bounded right above send button '+JSON.stringify({inputH:inputRect.height,gap:sendRect.top-inputRect.bottom,sendBottom:sendRect.bottom,innerHeight}));
     const panelRect=$('chatPanel').getBoundingClientRect(),composerRect=document.querySelector('.v2-ai-composer').getBoundingClientRect(),feedRect=$('concisePromptFeed').getBoundingClientRect();
@@ -1765,10 +1791,14 @@ if(typeof window==='undefined'){
       $('preciseReferenceQuickBtn').click();await settle();
       ok(shown($('preciseReferencePanel'))&&fits($('preciseReferencePanel'))&&shown($('preciseReferenceImport')),'concise precise references open without overflow');
       $('preciseReferenceBack').click();api.recent_precise_references=recent;
-      $('imageEditQuickBtn').click();document.querySelector('[data-edit-mode=director]').click();
+      const source=api.image_edit_source,quote=api.quote_director_tool;
+      api.image_edit_source=async()=>({src:thumb,width:320,height:256});
+      api.quote_director_tool=async()=>({known:false,input_width:320,input_height:256});
+      $('imageEditQuickBtn').click();document.querySelector('[data-edit-mode=director]').click();await settle();
       ok(shown($('directorPanel'))&&fits($('imageEditPanel'))&&document.querySelectorAll('#directorTools [data-director-tool]').length===6,
         'concise edit opens all six director tools without overflow');
       document.querySelector('[data-edit-mode=generate]').click();
+      api.image_edit_source=source;api.quote_director_tool=quote;
       $('characterCoordsToggle').click();
       ok(shown($('characterCoordsPanel'))&&fits($('characterCoordsPanel'))&&$('characterCoordsGrid').querySelectorAll('[data-cell]').length===25&&
          shown(document.querySelector('[data-cell=D3]')),'concise one-click 5×5 character placement');
@@ -2190,6 +2220,7 @@ if(typeof window==='undefined'){
       runGenerationTask=oldRun;bindAIAutoGeneration(false);draft=before;renderDraft();
       aiRequests.clear();aiSelectedRequestId='';renderAIRequests();renderConcisePromptFeed();chatStatus('');
     }
+    const activeFlow=await testActiveFlow(ok,settle,thumb,shown,equal);
     {
       const origApply=applyChatTargetPlan,origAsk=api.ai_ask,origRemember=api.remember_ai_instruction,origDraft=clone(draft);
       const captured=[],remembered=[],plans=[],beforeFilter=clone(sendFilter);
@@ -2673,7 +2704,7 @@ if(typeof window==='undefined'){
             rect(bar).top>=rect($('chatPanel')).top-1&&getComputedStyle(surface).overflowY==='auto'&&
             getComputedStyle(surface).position!=='absolute',label+' full-height independent scrolling form '+JSON.stringify(r));
         }
-        if(['imageAITools','galleryToolsToggle','characterCoordsToggle','continuousOpen','novelGenOpen','galleryFolderBrowse',
+        if(['viewerNamingToggle','imageAITools','galleryToolsToggle','characterCoordsToggle','continuousOpen','novelGenOpen','galleryFolderBrowse',
           'galleryCharacterBrowse','editorMoreBtn','previewEditBtn','previewMoreBtn','appGuideBtn','conciseAuditPeekBtn'].includes(id)){
           ok(r.left>=0&&r.top>=0&&r.right<=innerWidth+.5&&r.bottom<=innerHeight+.5,label+' inside viewport '+JSON.stringify(r));
           for(const xx of [r.left+6,r.right-6])for(const yy of [r.top+6,r.bottom-6]){
@@ -2682,7 +2713,7 @@ if(typeof window==='undefined'){
           }
         }
       }
-      if(id==='imageAITools'||id==='galleryToolsToggle'){
+      if(id==='viewerNamingToggle'||id==='imageAITools'||id==='galleryToolsToggle'){
         ok(stage.height===rect($('imageStage')).height&&stage.y===rect($('imageStage')).y&&
           gallery.height===rect($('gallerySection')).height,label+' preserves preview and gallery '+[stage.height,rect($('imageStage')).height]);
       }
@@ -2705,19 +2736,23 @@ if(typeof window==='undefined'){
           'ten toolbar icons use the same stroke '+compact);
         for(const node of [...primaryTools,$('generateBtn'),...document.querySelectorAll('#aiChatMode button,.lineage-major-tabs button')])
           if(shown(node))assertStudioControl(ok,node);
+        const namingToggle=$('viewerNamingToggle'),namingDrawer=$('viewerNamingDrawer');
+        await assertInPlaceToggle(namingToggle,()=>!namingDrawer.hidden,'naming drawer '+compact);
         if(!compact){
           const naming=$('imageAITools'),summary=naming.querySelector('summary');
-          naming.open=false;
+          namingToggle.click();
+          ok(naming.open&&shown($('imageAIOrganizeBtn')),'AI naming opens with the drawer');
+          summary.click();
           await assertInPlaceToggle(summary,()=>naming.open,'AI naming');
           summary.click();document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
-          ok(!naming.open,'AI naming closes on outside pointer');
-          summary.click();summary.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-          ok(!naming.open&&document.activeElement===summary,'AI naming Escape restores focus');
+          ok(!naming.open&&namingDrawer.hidden,'AI naming closes on outside pointer');
+          namingToggle.click();summary.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+          ok(!naming.open&&namingDrawer.hidden&&document.activeElement===namingToggle,'AI naming Escape restores focus');
           await assertInPlaceToggle($('galleryToolsToggle'),()=>!$('galleryToolsDrawer').hidden,'gallery drawer');
           const drawer=$('galleryToolsDrawer'),toggle=$('galleryToolsToggle');
-          toggle.click();summary.click();
+          toggle.click();namingToggle.click();
           ok(drawer.hidden&&toggle.ariaExpanded==='false'&&naming.open,'naming replaces the gallery drawer');
-          toggle.click();ok(!naming.open&&!drawer.hidden&&toggle.ariaExpanded==='true','gallery drawer replaces naming');
+          toggle.click();ok(namingDrawer.hidden&&!naming.open&&!drawer.hidden&&toggle.ariaExpanded==='true','gallery drawer replaces naming');
           document.body.click();ok(drawer.hidden,'outside click closes drawer');
           toggle.click();$('saveDialog').showModal();
           $('saveDialog').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
@@ -3558,6 +3593,15 @@ if(typeof window==='undefined'){
     conciseWorkspaceLayout=quickLayoutBefore;$('chatInput').value=quickInputBefore;stashChatConversationDraft();bindConciseMode(false);renderWorkspaceLayout();
     {
       const bridge=api,input=$('chatInput'),panel=$('chatPanel'),host=$('aiReferenceCards'),main=$('mainImage');
+      const fileDrag=new DataTransfer();
+      attachExternalImageDrag(fileDrag,'a','本地');
+      ok(!fileDrag.getData('DownloadURL'),'no download when loopback server is absent');
+      dragExportBase='http://127.0.0.1:50001/export-drag/test';
+      attachExternalImageDrag(fileDrag,'a','CON.png');
+      ok(fileDrag.getData('DownloadURL')==='image/png:_CON.png:'+dragExportBase+'/a/_CON.png','Windows reserved file names protected');
+      attachExternalImageDrag(fileDrag,'a','a/b:c?.PNG');
+      ok(fileDrag.getData('DownloadURL')==='image/png:a_b_c_.png:'+dragExportBase+'/a/a_b_c_.png','Windows separators sanitized and no double extension');
+      const downloads=(dt,id)=>dt.getData('DownloadURL').startsWith('image/png:')&&dt.getData('DownloadURL').includes('.png:'+dragExportBase+'/'+id+'/');
       const priorInput=input.value,priorActivate=activateGalleryImage,priorDraftId=draftImageId;
       const reads=[],uploads=[],released=[],unexpected=[];
       const transferEvent=(target,type,dataTransfer,relatedTarget=null)=>{
@@ -3665,8 +3709,8 @@ if(typeof window==='undefined'){
         await switchAIChatMode('prompt');
         ok(!isPureChat()&&input.value==='  保留现有输入  ','switch back restores prompt draft before reference drops '+mode);
         const mainDrag=start(main);
-        ok(shown(main)&&main.draggable&&mainDrag.effectAllowed==='copy'&&!galleryDrag&&mainDrag.getData(GALLERY_DRAG_MIME)==='a',
-          'main stage only copies the saved ID '+mode);
+        ok(shown(main)&&main.draggable&&mainDrag.effectAllowed==='copyMove'&&!galleryDrag&&mainDrag.getData(GALLERY_DRAG_MIME)==='a'&&downloads(mainDrag,'a'),
+          'main stage copies the saved ID and offers a lossless external PNG '+mode);
         mainDrag.items.add(new File(['native image bytes'],'native.png',{type:'image/png'}));
         over(mainDrag);ok(mainDrag.dropEffect==='copy','assistant chooses copy '+mode);release(mainDrag);await settle();
         checkCard(cards()[0],'a');
@@ -3675,7 +3719,7 @@ if(typeof window==='undefined'){
         unchanged();await clearCards();
         ok(transferEvent($('previewImage'),'dragstart',new DataTransfer()).defaultPrevented,'large preview keeps pan instead of HTML drag '+mode);
         const single=start(imageButton('b'));
-        ok(single.effectAllowed==='copyMove'&&single.getData(GALLERY_DRAG_MIME)==='b','single thumbnail permits copy and move');
+        ok(single.effectAllowed==='copyMove'&&single.getData(GALLERY_DRAG_MIME)==='b'&&downloads(single,'b'),'single thumbnail permits external copy and internal move');
         over(single);release(single);imageButton('b').click();await settle();
         checkCard(cards()[0],'b');
         ok(message().includes('湖畔')&&message().includes('可点「只换画风 / 只留角色重画」或输入要求'),'single drop receipt names shortcuts '+mode);
@@ -3689,7 +3733,7 @@ if(typeof window==='undefined'){
         unchanged();await clearCards();
         batchSelecting=true;batchSelection=new Set(['b','a']);renderGallery();
         const batch=start(imageButton('a'));
-        ok(batch.effectAllowed==='copyMove'&&equal(JSON.parse(batch.getData(GALLERY_DRAG_MIME)),['b','a']),'multi drag encodes ordered moveIds');
+        ok(batch.effectAllowed==='copyMove'&&equal(JSON.parse(batch.getData(GALLERY_DRAG_MIME)),['b','a'])&&downloads(batch,'b'),'multi drag encodes ordered moveIds and exports first PNG');
         over(batch);release(batch);await settle();
         ok(cards().length===2&&equal(reads.slice(-2),['b','a'])&&equal([...batchSelection],['b','a'])&&host.querySelectorAll('summary img').length===2,
           'one ordered card per selected image, selection retained '+mode);
@@ -4105,6 +4149,14 @@ if(typeof window==='undefined'){
       const key=key=>name.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
       const dirty=expected=>[bar,save].every(node=>node.classList.contains('is-dirty')===expected);
       renameRequests.length=0;
+      ok($('previewTitleBadge').textContent===original,'preview title mirrors active image');
+      $('previewTitleBadge').click();
+      ok(document.activeElement===name&&!$('viewerNamingDrawer').hidden,'title badge opens the field');
+      key('Escape');
+      ok($('viewerNamingDrawer').hidden,'Escape without edits closes naming');
+      document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'F2',bubbles:true,cancelable:true}));
+      ok(!($('viewerNamingDrawer').hidden)&&document.activeElement===name&&name.selectionStart===0&&name.selectionEnd===name.value.length,
+        'F2 opens naming, focuses and selects all');
       assertVisibleTools(name,[save],'image title rename');
       const before=save.getBoundingClientRect();
       edit('  '+original+'  ');name.blur();
@@ -4128,6 +4180,7 @@ if(typeof window==='undefined'){
       ok(renameRequests.length===3&&selected.title==='点按提交'&&dirty(false),'click only submits once');
       edit('切换前未提交');await selectImage('nav-11');name.blur();await settle();
       ok(renameRequests.length===3&&dirty(false)&&name.value===selected.title&&selected.id==='nav-11','selection change clears stale edit without renaming next photo');
+      setViewerNamingDrawer(false);
     }
 
     const legacyBridge=api,mergedCalls=[];
@@ -5247,6 +5300,7 @@ if(typeof window==='undefined'){
             }
           }
           hitVisible(menu,area+' anchored menu');
+          if(area==='preview')hitVisible($('copyImageFileBtn'),'copy original PNG file');
           for(const item of items)hitVisible(item,area+' '+item.id);
           ++actionMenus.cases;actionMenus.items+=items.length;
           actionMenus.overflow=Math.max(actionMenus.overflow,...[trigger,menu,...items].map(n=>n.scrollWidth-n.clientWidth));
@@ -5373,12 +5427,12 @@ if(typeof window==='undefined'){
       const section=$('gallerySection'),left=$('viewerPreview'),dock=$('galleryDockBtn');
       const checkNamingBody=host=>{
         const tools=$('imageAITools'),body=tools.querySelector('.image-ai-tools-body');
-        tools.open=true;
+        setViewerNamingDrawer(true);
         const r=body.getBoundingClientRect(),bounds=host.getBoundingClientRect();
         ok(r.width>0&&r.left>=bounds.left&&r.right<=bounds.right&&r.top>=0&&r.bottom<=innerHeight&&fits(body)&&
           [r.left+7,r.right-7].every(x=>body.contains(document.elementFromPoint(x,r.bottom-7))),
           'AI naming body inside narrow preview '+JSON.stringify([bounds.width,r.left,r.right,r.width,body.scrollWidth]));
-        tools.open=false;
+        setViewerNamingDrawer(false);
       };
       for(const size of [320,360,420,454,455]){
         viewer.style.setProperty('width',size+'px','important');checkNamingBody(viewer);
@@ -5605,6 +5659,8 @@ if(typeof window==='undefined'){
         await openTheater();checkOrder(changed,'open theater');
         const transfer=new DataTransfer();
         find('theaterGrid','[data-view-image=b]').dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+        ok(transfer.getData(GALLERY_DRAG_MIME)==='b'&&transfer.getData('application/x-gallery-theater')==='b'&&
+          transfer.getData('DownloadURL').includes('.png:'+dragExportBase+'/b/'),'theater exports PNG without losing either internal format');
         await drop(find('theaterFolders','[data-drop-folder="甲"]'),transfer);
         ok(allImages[1].folder==='甲'&&!theater.drag&&writes.length===beforeMove,'theater image drop never reorders');
         await dragFolder(tree,'丁','空');
@@ -6077,6 +6133,54 @@ if(typeof window==='undefined'){
       await change('apiModelPicker','other-agy');
       ok(currentAIModel()==='other-agy'&&aiOptionsReady(),'recovered Antigravity model can be changed manually');
       api.ai_models=readModels;api.ai_model_options=optionsAPI;
+      {
+        const trigger=$('aiQuickSwitcherBtn'),dialog=$('aiQuickSwitcherPopover'),search=$('aiQuickSwitcherSearch');
+        const list=$('aiQuickSwitcherList'),tiersBar=$('aiQuickSwitcherOptions'),savedPins=[];
+        api.save_ai_pinned_models=async items=>{savedPins.push(clone(items));return items;};
+        const press=(key,mods={})=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,...mods,bubbles:true,cancelable:true}));
+        const filter=value=>{search.value=value;search.dispatchEvent(new Event('input',{bubbles:true}));};
+        const highlighted=()=>list.querySelector('.is-highlighted');
+        const chooseOption=async selector=>{await tiersBar.querySelector(selector).onclick();};
+        ok(shown(trigger)&&trigger.textContent.includes('other-agy')&&trigger.textContent.includes('Antigravity')&&
+          quickCommandItems().some(c=>c.key==='Alt+M'&&c.enabled()),'switcher reflects traditional platform and model selectors, available in Ctrl+K');
+        press('m',{altKey:true});
+        ok(dialog.open&&document.activeElement===search&&fits(dialog)&&fits(list)&&
+          [...list.querySelectorAll('section')].find(s=>s.querySelector('header').textContent==='最近使用').querySelectorAll('[data-model]').length===5&&
+          buttons().length===3,'Alt+M focuses search, shows five recents without growing the compact bar');
+        await checkStudioLocales(ok,[dialog,list,tiersBar,trigger],
+          [$('aiQuickSwitcherTitle'),$('aiQuickManage'),[search,'placeholder'],[trigger,'title'],[list.querySelector('[data-pin]'),'title']]);
+        filter('HELIUM');
+        ok(highlighted().dataset.pid==='local_agy'&&highlighted().dataset.model==='gemini-helium','case-insensitive cached model search');
+        filter('relay api-a');
+        const first=highlighted();
+        press('ArrowDown');ok(highlighted()!==first,'keyboard moves across model groups');
+        press('ArrowUp');ok(highlighted()===first&&first.dataset.pid===pid,'keyboard returns to the intended connection');
+        await first.nextElementSibling.onclick();
+        ok(savedPins[0][0].pid===pid&&savedPins[0][0].model==='api-a'&&list.firstChild.textContent.includes('★ 常用')&&
+          highlighted().nextElementSibling.textContent==='★','pin persists a public model snapshot and promotes it to the first group');
+        press('Enter');await aiModelChange;
+        ok(!dialog.open&&currentAI()===pid&&$('aiProvider').value===pid&&$('apiModelPicker').value==='api-a'&&
+          equal(selectedAIOptions(),tiers)&&!fold.open,'Enter restores pinned connection, model and exact tiers');
+        trigger.click();
+        await chooseOption('[data-effort="persistent"]');await chooseOption('[data-speed="priority"]');
+        ok(dialog.open&&selectedAIOptions().speed==='priority'&&selectedAIOptions().effort==='persistent'&&
+          equal(aiWorkspaceProfile(pid).options,selectedAIOptions())&&!fold.open&&fits(tiersBar),'direct effort and speed capsules save through the same settings path');
+        await list.querySelector('[data-pin="api-a"]').onclick();
+        ok(!savedPins.at(-1).length&&!list.firstChild.textContent.includes('★ 常用'),'unpin persists immediately');
+        press('Escape');bindConciseMode(true);
+        ok(!dialog.open&&shown(trigger)&&fits(card),'Escape dismisses; trigger remains in compact mode');
+        trigger.click();filter('second account chat-b');press('Enter');await aiModelChange;
+        ok(!dialog.open&&currentAI()==='chatgpt'&&chatState.active===otherAccount&&$('chatModel').value==='chat-b',
+          'search in compact mode restores an alternate subscription account and model');
+        bindConciseMode(false);trigger.click();
+        const refreshes=[];api.ai_models=async id=>{refreshes.push(id);return [{id:'deepseek-neon',name:'Neon'}];};
+        await list.querySelector('[data-refresh="backup-api"]').onclick();filter('neon');
+        ok(equal(refreshes,['backup-api'])&&highlighted().dataset.pid==='backup-api'&&currentAI()==='chatgpt',
+          'refresh only the requested connection without switching or sending');
+        api.ai_models=readModels;
+        dialog.dispatchEvent(new MouseEvent('click',{clientX:0,clientY:0,bubbles:true}));
+        ok(!dialog.open,'click outside dismisses quick switcher');
+      }
       ok(fits(card)&&fits($('leftSidebar'))&&document.documentElement.scrollWidth<=innerWidth,'assistant remains within viewport '+innerWidth);
       await switchAIWorkspace('workflow:bar-fixture');
       ok(!shown(recent)&&![...$('aiProvider').options].some(o=>o.value==='local_codex'),'recent choices do not expose unsupported workflow providers');
@@ -6674,7 +6778,7 @@ if(typeof window==='undefined'){
     }
     ok(!errors.length,'filter panel interactions have no uncaught errors');
     const overflow=Math.max(0,document.documentElement.scrollWidth-innerWidth);
-    const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},overflow,quickGrid,newDraft:draftReport,aiDrops,pureChat,folderSwitch,actionMenus,promptLayout,checks,errors});document.body.append(output);
+    const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},overflow,quickGrid,newDraft:draftReport,aiDrops,pureChat,activeFlow,studioLocales,folderSwitch,actionMenus,promptLayout,checks,errors});document.body.append(output);
   }catch(error){
     const output=document.createElement('pre');output.id='gallery-test-result';output.textContent=JSON.stringify({passed:checks.length,viewport:{width:innerWidth,height:innerHeight},checks,error:String(error.stack),errors});document.body.append(output);
   }
@@ -6882,6 +6986,36 @@ async function testQuickCommands(ok,compact,settle){
   $('previewClose').click();await settle();
 }
 
+// Exercise the real picker on live editor state, not just the initial HTML.
+async function checkStudioLocales(ok,boxes,labels){
+  const picker=$('uiLanguage');
+  if(!picker.onchange)DeskI18n.init('zh-CN',{save_ui_language:async code=>code});
+  const read=item=>Array.isArray(item)?item[0].getAttribute(item[1]):item.textContent.trim();
+  const initial=labels.map(read);
+  for(const code of ['en','ja','zh-CN']){
+    picker.value=code;await picker.onchange();
+    ok(document.documentElement.lang===code&&document.documentElement.scrollWidth===innerWidth&&
+      !window.__galleryErrors.length,'studio viewport and script errors '+code);
+    if(boxes.includes($('aiQuickSwitcherPopover'))){
+      const high=$('aiQuickSwitcherOptions').querySelector('[data-effort="high"]');
+      ok(high.textContent===(code==='en'?'High':'高'),'reasoning effort is not image height '+code);
+      const tiers=quickTierText({mode:'default',effort:'none',speed:'flex'},'chatgpt');
+      ok(DeskI18n.translate(tiers)===({'zh-CN':'关闭 / 灵活调度',ja:'オフ / フレックス',en:'Off / Flex'})[code],
+        'reasoning and service tiers '+code);
+    }
+    for(const el of boxes){
+      ok(el.clientWidth>0&&el.scrollWidth<=el.clientWidth,
+        'studio overflow '+code+' '+(el.id||el.className)+' '+el.scrollWidth+'/'+el.clientWidth);
+    }
+    for(const [i,item] of labels.entries()){
+      const value=read(item);
+      ok(value&&value===DeskI18n.translate(initial[i])&&(code!=='en'||!/[\u3400-\u9fff]/.test(value)),
+        'studio translation '+code+' '+initial[i]+' -> '+value);
+    }
+    studioLocales[code]++;
+  }
+}
+
 // Use the real language switch and actual rendered text, including dynamically created controls.
 async function checkPanelLanguages(ok,panel,controls){
   const picker=$('uiLanguage');
@@ -6931,6 +7065,226 @@ function chooseStudioCommand(name){
   $('quickCommandInput').dispatchEvent(new Event('input'));
   $('quickCommandList').querySelector('[aria-selected=true]').click();
 }
+// Exercise the editor, both AI layouts, real draft writeback and the two image paths.
+async function testActiveFlow(ok,settle,thumb,shown,equal){
+  const bar=$('editorActiveFlowBar'),ai=$('v2AIActiveFlowBar'),vision=$('aiUseEditSourceToggle');
+  const edit=$('imageEditPanel'),refs=$('preciseReferencePanel'),quick=$('imageEditQuickBtn');
+  const bridge=$('imageEditPromptBridge'),refBridge=$('preciseReferencePromptBridge'),small=$('imageEditQuickPositive');
+  const input=$('chatInput'),current=$('chatUseCurrentImage'),mask=$('inpaintMaskDialog');
+  const before={api,draft,selected,sendFilter,advancedPromptsEnabled,activeCharacter,conciseModeEnabled,
+    support:aiOptions.image_input,text:input.value,checked:current.checked};
+  const requests=[],sources=[],uploads=[],saved=[],report={layouts:0,overflow:0};
+  const fixture=id=>({id,name:'样图 '+id,type:'character',strength:.8,fidelity:.9,prefer_same_outfit:true,enabled:true});
+  const mode=name=>edit.querySelector('[data-edit-mode="'+name+'"]').click();
+  const write=(node,text)=>{node.value=text;node.dispatchEvent(new Event('input',{bubbles:true}));};
+  const fits=(...nodes)=>{
+    for(const node of nodes){
+      const excess=Math.max(0,node.scrollWidth-node.clientWidth,document.documentElement.scrollWidth-innerWidth);
+      report.overflow=Math.max(report.overflow,excess);
+      ok(shown(node)&&!excess,'flow visible without overflow '+node.id+' '+node.scrollWidth+'/'+node.clientWidth+' @'+innerWidth);
+    }
+  };
+  const command=name=>quickCommandItems().find(item=>item.name===name);
+  const editCommand='让 AI 写改图/重绘提示词',refCommand='让 AI 配合参考图改词';
+  const waitMask=async label=>{
+    for(let n=0;n<25&&!mask.open;n++)await settle();
+    ok(mask.open,label);
+  };
+  api={...api,
+    save_draft:async value=>{saved.push(clone(value));return {saved:true,image_id:null};},
+    image_edit_source:async id=>{sources.push(id);return {src:thumb,width:320,height:256,output_width:320,output_height:256};},
+    quote_director_tool:async()=>({known:false,input_width:320,input_height:256}),
+    gallery_snapshot:async()=>({images:[{id:'fav',title:'收藏底图',favorite:true}]}),
+    gallery_previews:async()=>({fav:thumb}),
+    precise_reference_from_image:async id=>fixture(id),
+    precise_reference_from_bytes:async(name,data)=>{uploads.push(data);return fixture('local');},
+    precise_reference_thumbnails:async ids=>Object.fromEntries(ids.map(id=>[id,thumb])),
+    recent_precise_references:async()=>[],update_recent_precise_reference:async()=>{},
+    append_precise_references:async(target,added)=>[...preciseReferences(),...added],
+    ai_ask:async(...args)=>{
+      requests.push(args);
+      return {prompts:{positive:'amber garden '+requests.length,negative:'mist',core:{positive:'overwrite',negative:null},
+        characters:[{id:1,source_index:0,name:'小岚',positive:'walking',negative:''}]}};
+    }
+  };
+  selected={id:'live',image:thumb,title:'当前预览',missing:false};
+  draft=ensurePromptCores({...clone(draft),positive:'quiet garden',negative:'',characters:[newPromptCharacter('小岚')],
+    core:{...emptyPromptCore(),positive:'watercolor',positive_locked:true},prompt_chunks:emptyPromptChunks(),
+    model:'nai-diffusion-5-full',precise_references:[]});
+  draft.prompt_chunks.positive.push({id:'locked-flow',name:'固定光线',text:'rim light',enabled:true,locked:true});
+  sendFilter={...sendFilter,enabled:true,scene_positive:'keep light'};
+  advancedPromptsEnabled=true;aiOptions.image_input=true;showLeftPanel('chat');renderDraft();
+  ok(bar.hidden&&ai.hidden&&!chatContext().active_edit_context&&!command(editCommand).enabled()&&!command(refCommand).enabled(),
+    'plain draft: both flow bars and AI context absent, commands unavailable');
+  for(const name of ['director','infill','img2img']){
+    quick.click();
+    ok(!imageEdit&&edit.dataset.mode==='generate'&&!shown(bridge)&&!shown($('imageEditSource')),'quick entry stays in generate');
+    mode(name);await settle();
+    ok(imageEdit.mode===name&&imageEdit.source.id==='live'&&sources.at(-1)==='live'&&$('imageEditPreview').src===thumb&&
+      shown($('imageEditSourceBadge'))&&$('imageEditSourceBadge').textContent.includes('当前预览图'),'segment auto-binds preview '+name);
+    if(name==='director'){
+      ok(ai.hidden&&!shown(bridge)&&!shown($('imageEditAddReference'))&&!chatContext().active_edit_context,'director uses no prompt or AI edit context');
+      $('imageEditBack').click();ok(shown(bar)&&bar.textContent.includes('导演工具'),'director state remains in editor');
+      $('flowExitEdit').click();
+    }else{
+      const label=name==='infill'?'局部重绘':'图生图';
+      ok(!mask.open&&shown(bridge)&&bridge.textContent.includes('quiet garden')&&shown(ai)&&ai.textContent.includes(label)&&
+        command(editCommand).enabled()&&!command(refCommand).enabled(),'live prompt and AI context '+name);
+      if(name==='infill'){
+        ok(shown($('imageEditOpenMask'))&&!$('imageEditOpenMask').disabled,'infill ready without modal');
+        mode('generate');
+      }
+    }
+  }
+  ok(equal(sources,['live','live','live']),'no extra import or source request on opening the panel');
+  const box=$('imageEditQuickPromptBox');
+  ok(!box.open&&small.value===draft.positive,'quick tweak starts folded with current draft');
+  box.querySelector('summary').click();
+  write(small,'blue garden');
+  ok(draft.positive==='blue garden'&&$('positive').value===draft.positive&&bridge.textContent.includes(draft.positive)&&draftDirty,
+    'inline prompt updates draft, persistence and editor immediately');
+  await flush();ok(saved.at(-1).positive==='blue garden','quick tweak persists through normal save');
+  $('imageEditToPrompts').click();
+  ok(edit.hidden&&imageEdit.mode==='img2img'&&shown(bar)&&!shown($('flowOpenMask')),'return preserves img2img');
+  write($('positive'),'white garden, 1.3::keep light::');
+  ok(small.value===draft.positive&&bridge.textContent.includes('white garden'),'editor changes propagate back into bridge');
+  $('flowEdit').click();await $('imageEditFromFav').onclick();await $('imageEditFavPicker').querySelector('button').onclick();
+  ok(selected.id==='live'&&imageEdit.source.id==='fav'&&$('imageEditSourceBadge').textContent.includes('图库')&&
+    $('imageEditCurrent').textContent.includes('切回')&&shown($('imageEditLoadPrompt')),'distinct favorite source offers switch and prompt import');
+  write(input,'修好左手');$('toggleAI').click();$('imageEditAskAI').click();
+  const staged=input.value;chooseStudioCommand(editCommand);
+  ok(shown(input)&&document.activeElement===input&&input.selectionStart===staged.length&&input.value===staged&&
+    staged.includes('修好左手')&&staged.includes('图生图')&&vision.checked&&!requests.length,'reveal AI, preserve input, de-duplicate and opt in');
+  await $('imageEditAddReference').onclick();
+  ok(shown(edit)&&!refs.open&&preciseReferences()[0].id==='fav','sync favorite base without leaving edit');
+  mode('infill');
+  const painting=$('imageEditOpenMask').onclick();await waitMask('open canvas on demand');
+  $('inpaintInvert').click();$('inpaintDone').click();await painting;
+  write($('imageEditStrengthRange'),'0.65');write($('imageEditNoiseRange'),'0.2');
+  $('imageEditToPrompts').click();
+  ok(shown($('flowOpenMask'))&&shown($('flowSourceThumb'))&&bar.textContent.includes('100.0%')&&bar.textContent.includes('0.65')&&
+    [...bar.querySelectorAll('img')].some(img=>img.src===imageEdit.paint.overlay&&shown(img)),'flow shows live strength, coverage and overlay');
+  $('flowSourceThumb').click();await waitMask('editor thumbnail opens mask directly');$('inpaintCancel').click();await settle();
+  $('flowReferences').click();await settle();
+  const chips=$('preciseReferenceQuickCurrentTypes');
+  ok(refs.open&&shown(refBridge)&&shown(chips)&&['style','character','character&style'].every(type=>shown(chips.querySelector('[data-current-type="'+type+'"]'))),
+    'current-image quick type choices in references');
+  await chips.querySelector('[data-current-type=style]').onclick();
+  ok(preciseReferences().length===2&&preciseReferences()[1].id==='live'&&preciseReferences()[1].type==='style'&&
+    command(refCommand).enabled(),'current image directly mounted as style');
+  for(const concise of [false,true]){
+    bindConciseMode(concise);
+    fits(ai,$('chatPanel'),refs,refBridge,chips);
+    await checkStudioLocales(ok,[ai,$('chatPanel'),refs,refBridge,chips],
+      [$('preciseReferenceAskAI'),$('referencePromptStatus'),$('v2AIActiveFlowStatus'),$('aiUseEditSourceLabel')]);
+    $('preciseReferenceToPrompts').click();fits(bar,$('flowOpenMask'),$('flowEdit'),$('flowExitEdit'),$('flowReferences'),$('flowPauseReferences'));
+    await checkStudioLocales(ok,[bar,$('flowOpenMask'),$('flowExitEdit'),$('flowReferences')],
+      [$('flowEditStatus'),$('flowReferenceStatus'),$('flowReferences')]);
+    ok(bar.textContent.includes('+10')&&ai.textContent.includes('局部重绘')&&ai.textContent.includes('精确参考')&&shown(vision),'both flows in editor and AI '+concise);
+    $('flowEdit').click();fits(edit,bridge,$('imageEditAskAI'),$('imageEditToPrompts'),$('imageEditAddReference'));
+    await checkStudioLocales(ok,[edit,bridge,$('imageEditAskAI'),$('imageEditToPrompts'),$('imageEditAddReference')],
+      [$('imageEditSourceBadge'),$('imageEditPromptStatus'),$('imageEditAskAI'),$('imageEditToPrompts'),[small,'placeholder']]);
+    $('imageEditViewReferences').click();report.layouts++;
+  }
+  $('preciseReferenceViewEdit').click();write(input,'');$('imageEditAskAI').click();
+  ok(input.value.includes('局部重绘')&&vision.checked,'infill stages editable instruction and checks base');
+  current.checked=true;
+  await sendChatPrompt();await settle();
+  const args=requests[0],ctx=args?.[3].active_edit_context;
+  ok(args?.[7]==='fav'&&!args[19]&&!args[5].length&&ctx.edit_mode==='infill'&&ctx.strength===.65&&ctx.noise===.2&&
+    ctx.has_mask&&ctx.mask_coverage===1&&ctx.keep_original&&ctx.source_matches_draft===false&&
+    equal(ctx.precise_references.map(r=>[r.name,r.type,r.strength]),[['样图 fav','character',.8],['样图 live','style',.8]])&&
+    !JSON.stringify(ctx).includes('base64')&&!JSON.stringify(ctx).includes(imageEdit.paint.mask),'metadata only; favorite overrides preview: '+$('chatStatus').textContent);
+  ok(selectedAIRequest().applied&&draft.positive.includes('amber garden 1')&&draft.positive.includes('1.3::keep light::')&&
+    draft.core.positive==='watercolor'&&draft.prompt_chunks.positive[0].text==='rim light'&&small.value===draft.positive&&
+    [bridge,refBridge].every(n=>n.textContent.includes('amber garden 1')&&n.textContent.includes('rim light')),
+    'AI fill refreshes both bridges and preserves locks and original filtered weights: '+$('chatStatus').textContent);
+  mode('img2img');
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
+  const pixels=Uint8Array.from(atob(canvas.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
+  await openImageEdit(null,'img2img',new File([pixels,'private-marker'],'source.png',{type:'image/png'}));
+  ok($('imageEditSourceBadge').textContent.includes('本地')&&!shown($('imageEditLoadPrompt')),'local source identified without gallery prompt action');
+  await $('imageEditAddReference').onclick();
+  ok(uploads.length===1&&uploads[0]&&preciseReferences().at(-1).id==='local'&&shown(edit),'local source sync uses bytes');
+  $('imageEditAskAI').click();await sendChatPrompt();await settle();
+  const local=requests[1],url=local?.[19];
+  ok(!local?.[7]&&url?.startsWith('data:image/')&&!atob(url.split(',')[1]).includes('private-marker')&&
+    local[3].active_edit_context.edit_mode==='img2img'&&!local[3].active_edit_context.has_mask&&!local[5].length&&
+    !JSON.stringify(selectedAIRequest()).includes(url)&&!JSON.stringify(saved).includes('base64'),'sanitized transient local vision only: '+$('chatStatus').textContent);
+  current.checked=false;aiOptions.image_input=false;renderChatState(chatState);
+  ok(vision.disabled&&ai.textContent.includes('不支持看图'),'text-only model disables edit vision with guidance');
+  $('imageEditAskAI').click();await sendChatPrompt();await settle();
+  ok(!requests[2]?.[7]&&!requests[2]?.[19]&&requests[2]?.[3].active_edit_context.edit_mode==='img2img','text-only model still receives edit metadata');
+  $('imageEditExit').click();
+  ok(shown(bar)&&shown(ai)&&!shown(vision)&&!command(editCommand).enabled()&&command(refCommand).enabled(),'only references remain active');
+  $('flowReferences').click();$('preciseReferenceAskAI').click();
+  const referenceText=input.value;chooseStudioCommand(refCommand);
+  ok(referenceText.includes('精确参考')&&input.value===referenceText&&document.activeElement===input,'reference shortcut and command are idempotent');
+  await sendChatPrompt();await settle();
+  ok(requests[3]?.[3].active_edit_context.precise_references.length===3&&refBridge.textContent.includes('amber garden 4'),'reference-only send and fill');
+  aiChatMode='pure_chat';renderAIChatMode();input.value='原对话';$('preciseReferenceAskAI').click();
+  ok(input.value==='原对话','pure chat never appends editing instructions');
+  aiChatMode='prompt';renderAIChatMode();
+  $('preciseReferenceToPrompts').click();$('flowPauseReferences').click();
+  ok(preciseReferences().every(r=>!r.enabled)&&bar.hidden&&ai.hidden&&!chatContext().active_edit_context,'pause removes both bars and context');
+  const cards=$('imageEditStarterCards'),advanced=$('imageEditAdvancedBox'),summary=$('imageEditAdvancedSummary');
+  const starter=name=>cards.querySelector('[data-starter-edit="'+name+'"]');
+  aiOptions.image_input=true;write(input,'');
+  ok(!shown($('chatInputClear')),'empty AI composer has no clear button');
+  for(const name of ['infill','img2img','director','ai_edit']){
+    quick.click();
+    fits(cards,...cards.children);
+    if(name==='infill')await checkStudioLocales(ok,[cards,...cards.children],[...cards.querySelectorAll('strong,small')]);
+    ok(cards.children.length===4&&edit.dataset.mode==='generate'&&edit.dataset.hasSource!=='true'&&
+      cards.children[0].offsetTop===cards.children[1].offsetTop&&cards.children[2].offsetTop>cards.children[0].offsetTop,
+      'four starter actions in a 2×2 grid without preloading a source');
+    const action=starter(name).onclick();
+    if(name==='infill'){await waitMask('starter opens the mask immediately');$('inpaintCancel').click();}
+    await action;
+    ok(!shown(cards)&&imageEdit.source.id==='live'&&imageEdit.mode===(name==='ai_edit'?'img2img':name),
+      'starter binds the selected preview '+name);
+    if(name==='infill'){
+      ok(!advanced.open&&!shown($('imageEditNoise'))&&summary.textContent==='噪声 0 · 边缘精准','advanced defaults folded');
+      advanced.querySelector('summary').click();
+      fits(advanced,$('imageEditNoise'),$('imageEditNoiseRange'),$('imageEditKeepRow'),$('imageEditFeather'));
+      write($('imageEditNoiseRange'),'0.2');
+      $('imageEditFeather').value='10';$('imageEditFeather').dispatchEvent(new Event('change'));
+      ok(summary.classList.contains('changed')&&summary.textContent==='噪声 0.20 · 柔和','live advanced summary');
+      await checkStudioLocales(ok,[edit,advanced,$('imageEditFeatherRow')],[summary]);
+    }
+    if(name==='img2img'){
+      ok(!advanced.open,'new edit starts folded');advanced.querySelector('summary').click();
+      ok(shown($('imageEditNoise'))&&!shown($('imageEditKeepRow'))&&!shown($('imageEditFeather')),'mask controls limited to infill');
+    }
+    if(name==='ai_edit'){
+      const clear=$('chatInputClear'),pos=clear.getBoundingClientRect(),box=input.getBoundingClientRect();
+      ok(document.activeElement===input&&vision.checked&&input.value.includes('图生图')&&requests.length===4,
+        'AI starter focuses the prompt and opts into vision without sending');
+      ok(shown(clear)&&pos.top>=box.top&&pos.top<box.top+15&&pos.right<=box.right&&pos.right>box.right-22,
+        'AI clear action sits inside input at the top right');
+      clear.click();
+      ok(!input.value&&!shown(clear)&&document.activeElement===input&&vision.checked,'AI clear preserves focus and base');
+    }
+    mode('generate');
+  }
+  const preview=selected,picker=$('imageEditFile');
+  let picks=0;
+  selected=null;quick.click();
+  picker.addEventListener('click',event=>{event.preventDefault();picks++;},{once:true});
+  starter('director').click();
+  ok(picks===1&&!imageEdit,'no preview opens the local chooser');
+  const chosen=new DataTransfer();
+  chosen.items.add(new File([pixels],'chosen.png',{type:'image/png'}));picker.files=chosen.files;
+  await picker.onchange();
+  ok(imageEdit.mode==='director'&&!imageEdit.source.id&&imageEdit.source.name==='chosen.png','local choice retains starter mode');
+  mode('generate');selected=preview;
+  await flush();
+  ({api,draft,selected,sendFilter,advancedPromptsEnabled,activeCharacter}=before);
+  aiOptions.image_input=before.support;current.checked=before.checked;write(input,before.text);box.open=false;
+  aiRequests.clear();aiSelectedRequestId='';bindConciseMode(before.conciseModeEnabled);renderAIRequests();renderDraft();chatStatus('');
+  return {...report,requests:requests.length};
+}
+
 async function testStudioReferences(ok,settle,thumb){
   const before={api,draft,selected,flush,persist,scheduleCost,conciseModeEnabled,referenceFavorites,recentReferences,artistStyles,artistCategories,artistSection};
   const fixture=id=>({id,name:'样图 '+id,type:'character',strength:.8,fidelity:.9,prefer_same_outfit:true,enabled:true});
@@ -7240,7 +7594,7 @@ async function testSlotConflicts(ok,settle,thumb,fixture){
 
 // Fresh offline document for each theme/width; no generation or AI transport.
 async function testStage2(){
-  const result={passed:0,width:innerWidth,errors:window.__galleryErrors};
+  const result={passed:0,width:innerWidth,errors:window.__galleryErrors,studioLocales};
   const ok=(value,label)=>{if(!value)throw Error(label);result.passed++;};
   const settle=async()=>{for(let i=0;i<4;i++)await new Promise(resolve=>setTimeout(resolve,0));};
   const thumb='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -7562,6 +7916,33 @@ async function testPromptBlocks(ok,settle){
   try{
     bindPromptTags();
     ok(promptTagMode==='text'&&pressed('promptQuickTextMode')&&pressed('promptTextMode'),'bind defaults to text');
+    const checkpoints=[];
+    api.checkpoint=async(snapshot,label)=>checkpoints.push([snapshot,label]);
+    for(const field of ['positive','negative','characterPositive','characterNegative']){
+      const box=$(field),tidy=document.querySelector('[data-prompt-tidy="'+field+'"]');
+      const clear=document.querySelector('[data-prompt-clear="'+field+'"]');
+      const grouped='1.4::orange,  {lemon, lime}::, [a, b], "p,q", x\\,y';
+      const text='  blue  sky,,, blue sky， Blue sky , '+grouped+',, ';
+      const starting=box.value,count=checkpoints.length;
+      input(box,text);tidy.click();await settle();
+      ok(box.value==='blue sky, Blue sky, '+grouped&&promptTagEntry(field).owner[promptTagEntry(field).key]===box.value&&
+        checkpoints.length===count+1,'tidy deduplicates exact short tags and preserves group internals '+field);
+      ok(document.execCommand('undo')&&box.value===text,'native Ctrl+Z after tidying '+field);
+      clear.click();
+      ok(clear.textContent==='再点清空'&&clear.classList.contains('is-armed')&&box.value===text&&
+        clear.scrollWidth<=clear.clientWidth+1&&clear.scrollHeight<=clear.clientHeight+1,'clear arms without clipping '+field);
+      await checkStudioLocales(ok,[tidy,clear,tidy.parentElement],[tidy,clear,[tidy,'title'],[clear,'title']]);
+      document.body.click();
+      ok(clear.textContent==='清空'&&box.value===text,'outside click cancels '+field);
+      clear.click();clear.click();await settle();
+      ok(!box.value&&clear.disabled&&checkpoints.length===count+2&&draft.core.positive==='locked style',
+        'second click clears only the selected prompt '+field);
+      ok(document.execCommand('undo')&&box.value===text&&!clear.disabled,'native Ctrl+Z after clear '+field);
+      input(box,starting);
+    }
+    const malformed='1.2::unclosed, tag, tag';
+    ok(tidyPromptText(malformed)===malformed&&tidyPromptText('1::a, b::, 1::a, b::')==='1::a, b::, 1::a, b::',
+      'unsafe groups and repeated weighted layers are never rewritten');
     const view=promptTagViews.get('positive'),chip=i=>view.chips.get(i);
     const action=name=>view.wrapper.querySelector('.prompt-tag-actionbar [data-action="'+name+'"]');
     const tail=()=>view.list.querySelector('.prompt-tag-quick-add');

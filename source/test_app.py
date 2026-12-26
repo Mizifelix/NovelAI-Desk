@@ -92,6 +92,45 @@ def linked_draft_fixture(api, data):
     return iid
 
 
+class PinnedModelTests(unittest.TestCase):
+    def test_pins_survive_restart_and_reject_credentials_and_wrong_fields(self):
+        root = self.enterContext(TemporaryLibrary())
+        api = Api(root)
+        self.assertEqual(api.ai_pinned_models(), [])
+        item = dict(pid='local_codex', model='codex', label='本机 Codex', profile_id=None,
+                    options=dict(mode='default', effort='high', speed='fast'))
+        pins = [item, dict(item, pid='chatgpt', profile_id='account', model='chat', options={})]
+        self.assertEqual(api.save_ai_pinned_models(pins), pins)
+        for bad in (None, [item] * 13, ['bad'], [dict(item, key='secret')], [dict(item, model='')],
+                    [dict(item, label='sk-' + 'x' * 14)], [dict(item, profile_id='wrong')],
+                    [dict(item, options={'key': 'secret'})],
+                    [dict(item, options=dict(item['options'], effort='secret'))]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                api.save_ai_pinned_models(bad)
+        self.assertEqual(api._store.get('ai_pinned_models_v1', None), pins)
+        api.close()
+        reopened = Api(root)
+        self.assertEqual(reopened.bootstrap()['ai_pinned_models'], pins)
+        reopened.save_ai_pinned_models([])
+        self.assertEqual(reopened.ai_pinned_models(), [])
+
+    def test_switcher_keeps_five_recents_and_legacy_bar_keeps_three(self):
+        root = self.enterContext(TemporaryLibrary())
+        api = Api(root)
+        pid = 'local_agy'
+        for model in ('one', 'two', 'three', 'four', 'five', 'six', 'three'):
+            entry = dict(model=model, profile_id=None, options={})
+            api.save_ai_workspace('draft', dict(active=pid, profiles={pid: entry}))
+        api.close()
+        reopened = Api(root)
+        state = reopened.bootstrap()
+        recent = state['ai_switcher_recent_models']
+        self.assertEqual([item['model'] for item in recent], ['three', 'six', 'five', 'four', 'two'])
+        self.assertEqual(state['ai_recent_selections'], recent[:3])
+        reopened.forget_ai_recent_selection(recent[-1])
+        self.assertEqual(reopened.bootstrap()['ai_switcher_recent_models'], recent[:-1])
+
+
 class EditorInteractionTests(unittest.TestCase):
     def test_offline_dispatch_and_draft_queue(self):
         with TemporaryLibrary() as directory:
@@ -634,6 +673,91 @@ class AppTests(OfflinePromptTests):
             self.assertEqual(desk['snapshot'], json.loads(original.info['NovelAI Desk'])['snapshot'])
             self.assertEqual(desk['draft']['positive'], 'moon')
         self.assertFalse(path.with_suffix('.json').exists())
+
+    def test_precise_reference_quick_mount_retypes_without_duplicating_or_resetting_settings(self):
+        api = self.api
+        iid = api._store.archive(self.data, '底图')
+        ref = api.precise_reference_from_image(iid)
+        paused = dict(ref, name='原设置', type='style', strength=.65, fidelity=.55, enabled=False)
+        draft = dict(DEFAULT, precise_references=[paused])
+        api.save_draft(draft)
+        project = api.create_workflow('分镜', draft)
+        image = api._store.archive(fixture(color='red')[0], '图稿', draft)
+        targets = [dict(kind='draft'), dict(kind='image', image_id=image),
+                   dict(kind='workflow', project_id=project['id'], scene_id=project['active'])]
+        for target in targets:
+            expected = dict(paused, enabled=True)
+            self.assertEqual(api.append_precise_references(target, [ref]), [expected])
+            for kind in ('character', 'character&style', 'style'):
+                chosen = dict(ref, type=kind)
+                expected = dict(expected, type=kind)
+                self.assertEqual(api.append_precise_references(target, [chosen, chosen], True), [expected])
+                self.assertEqual(api.append_precise_references(target, [ref]), [expected])
+                self.assertEqual(api.recent_precise_references()[0]['type'], kind)
+        self.assertEqual(api._store.get('draft', {})['precise_references'], [expected])
+        self.assertEqual(api._store.get('image_draft:' + image, {})['precise_references'], [expected])
+        self.assertEqual(api.workflow(project['id'])['scenes'][0]['parameters']['precise_references'], [expected])
+
+    def test_transient_edit_image_is_clean_once_and_absent_from_saved_conversations(self):
+        from assistant_settings import ACTIVE_EDIT_TURN
+        from continuous_generation import frame_context
+        api = self.api
+        api._ai.config['profiles'] = [dict(id='relay', provider='compatible', base_url='https://offline.invalid')]
+        api._ai.models['relay'] = [dict(id='visual', image_input=True), dict(id='text', image_input=False)]
+        active = dict(edit_mode='infill', strength=1, noise=0, has_mask=True, mask_coverage=.125,
+                      keep_original=True, source_matches_draft=False, precise_references=[])
+        context = dict(frame_context(DEFAULT, True), story=None, active_edit_context=active)
+        encoded = base64.b64encode(self.data).decode()
+        url = 'data:image/png;base64,' + encoded
+
+        def send(rid, image, model='visual', **kwargs):
+            return api.ai_ask('relay', '修好左手', model, context, {}, [], rid, budget_draft=DEFAULT,
+                              transient_edit_image=image, **kwargs)
+
+        with patch.object(api._ai, '_request', return_value='{"positive":"sky","characters":[]}') as wire:
+            with self.assertRaisesRegex(ValueError, '不支持图片'):
+                send('unsupported', url, 'text')
+            with self.assertRaises(ValueError):
+                send('invalid', 'data:image/png;base64,!!')
+            with patch('ai_attachments.MAX_BYTES', len(self.data) - 1), self.assertRaisesRegex(ValueError, '20 MB'):
+                send('oversized', encoded)
+            with self.assertRaisesRegex(ValueError, '改图联动'):
+                api.ai_ask('relay', '修好左手', 'visual', dict(context, active_edit_context=dict(active, image=url)),
+                           {}, [], 'injection', budget_draft=DEFAULT)
+            for name in (url, '/private/sample.png', 'file:///private.png', 'X:/private/example.png'):
+                edit = dict(active, precise_references=[dict(name=name, type='style', strength=.8)])
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, '精确参考联动'):
+                    api.ai_ask('relay', '修好左手', 'visual', dict(context, active_edit_context=edit),
+                               {}, [], 'bad-name', budget_draft=DEFAULT)
+            wire.assert_not_called()
+            send('local', url)
+            text, photo = wire.call_args.args[2]['messages'][-1]['content']
+            self.assertIn('当前处于局部重绘模式', text['text'])
+            self.assertNotIn('base64', text['text'])
+            self.assertEqual(json.JSONDecoder().raw_decode(text['text'].split('\n', 1)[1])[0]['active_edit_context'], active)
+            clean = photo['image_url']['url'].split(',')[1]
+            with Image.open(io.BytesIO(base64.b64decode(clean))) as image, Image.open(io.BytesIO(self.data)) as original:
+                self.assertEqual(image.tobytes(), original.tobytes())
+                self.assertEqual(image.info, {})
+            self.assertIsNone(ACTIVE_EDIT_TURN.get())
+            self.assertEqual(context['active_edit_context'], active)
+            api.ai_ask('relay', '下一轮', 'visual', dict(frame_context(DEFAULT, True), story=None),
+                       {}, [], 'next', budget_draft=DEFAULT)
+            self.assertNotRegex(json.dumps(wire.call_args.args[2]), 'image_url|base64|active_edit_context')
+            raw = api._store.run("SELECT value FROM state WHERE key='ai_conversations_v1:relay'")[0]['value']
+            self.assertNotIn(encoded, raw)
+            self.assertNotIn(clean, raw)
+            self.assertNotIn('base64', raw)
+            receipt, = json.loads(raw)['items'][0]['messages'][0]['attachments']
+            self.assertTrue(receipt['turn_only'])
+            self.assertNotIn('data', receipt)
+            self.assertFalse(receipt['preview'])
+            iid = api._store.archive(self.data, '底图')
+            send('gallery', 'not-base64', current_image_id=iid)
+            text, photo = wire.call_args.args[2]['messages'][-1]['content']
+            self.assertIn(iid, text['text'])
+            self.assertEqual(photo['type'], 'image_url')
+            self.assertEqual(photo['image_url']['url'].split(',')[1], clean)
 
     def test_pure_chat_reverse_keeps_the_example_without_reverse_writing_instructions(self):
         from continuous_generation import frame_context
@@ -2408,7 +2532,7 @@ class AppTests(OfflinePromptTests):
             self.assertEqual(restarted.bootstrap()['draft'], original)
 
     def test_prompt_preferences_survive_new_webview_origin(self):
-        self.assertEqual(VERSION, '2.0.133-public.1')
+        self.assertEqual(VERSION, '2.0.134-public.1')
         initial = self.api.bootstrap()
         self.assertIsNone(initial['prompt_preferences'])
         layout = dict(mode='stack', size='large', zoom='sceneNegative',
@@ -3701,6 +3825,170 @@ class AppTests(OfflinePromptTests):
         self.assertEqual(saved['text'], 'artist:star')
         self.assertEqual(saved['ai_reference'], bundle)
 
+    def test_quicktag_toolbar_uses_saved_language_and_follows_changes(self):
+        import sys
+        import threading
+        from types import SimpleNamespace
+        from quicktag import INJECT_JS, SITE_TITLES
+
+        class Event(list):
+            def __iadd__(self, callback):
+                self.append(callback)
+                return self
+
+        self.api.save_ui_language('en')
+        window = Mock(events=SimpleNamespace(loaded=Event(), closed=Event()))
+        webview = Mock()
+        webview.create_window.return_value = window
+        with patch.dict(sys.modules, webview=webview):
+            self.api.artist_open_quicktag()
+        self.assertEqual(webview.create_window.call_args.args[0], SITE_TITLES['en'])
+        window.events.loaded[0]()
+        window.evaluate_js.assert_called_once_with(INJECT_JS.replace('/*UI_LANGUAGE*/', '"en"'))
+        switched = threading.Event()
+        window.evaluate_js.side_effect = lambda script: switched.set()
+        self.api.save_ui_language('ja')
+        self.assertTrue(switched.wait(2))
+        window.set_title.assert_called_once_with(SITE_TITLES['ja'])
+        window.evaluate_js.assert_called_with('window.__naiDeskArtist?.("ja")')
+
+    def test_quicktag_bar_native_controls_debounce_and_timeout(self):
+        from quicktag import INJECT_JS
+        script = INJECT_JS + r"""
+(async()=>{
+  const $=id=>document.getElementById(id),wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const check=(value,name)=>{if(!value)throw Error(name);};
+  const bar=$('naiDeskBar'),save=$('naiDeskSave'),fold=$('naiDeskCollapse'),img=$('sample'),reads=[];
+  let frame,url='https://assets.quicktagcloud.com/cards/pack/one.webp';
+  Object.defineProperty(img,'currentSrc',{get:()=>url});
+  window.requestAnimationFrame=cb=>{frame=cb;return 1;};
+  const move=(x,y)=>{
+    document.dispatchEvent(new MouseEvent('mousemove',{clientX:x,clientY:y}));
+    frame();
+  };
+  const bridge={
+    saved_sources:async()=>['codex:pack/two.png'],
+    entry_data:async src=>{reads.push(src);return {source_key:'codex:pack/two.png'};},
+    import_entry:()=>new Promise(()=>{}),send_entry:async()=>{}
+  };
+  window.pywebview={api:bridge};
+  dispatchEvent(new Event('pywebviewready'));await wait(0);
+  move(160,110);
+  const box=bar.getBoundingClientRect(),r=img.getBoundingClientRect();
+  check(box.left===r.left+8&&Math.abs(box.bottom-r.bottom+8)<1,'bottom left of linked image');
+  check(getComputedStyle(bar).pointerEvents==='none'&&getComputedStyle(save).pointerEvents==='auto','button hit targets');
+  check(document.elementFromPoint(fold.getBoundingClientRect().right+2,box.top+10)===img,'gap passes through');
+  fold.click();check(!save.offsetWidth&&fold.textContent==='✦','collapse');
+  fold.click();check(save.offsetWidth&&fold.textContent==='▾','expand');
+  for(const [lang,hide,open,notice] of [
+    ['en','Collapse toolbar','Expand toolbar','sample download timed out'],
+    ['ja','ツールバーを折りたたむ','ツールバーを展開','タイムアウトしました'],
+    ['zh-CN','收起工具栏','展开工具栏','例图下载超时']
+  ]){
+    window.__naiDeskArtist(lang);
+    check(fold.title===hide&&bar.getBoundingClientRect().right<=innerWidth,'collapse label and bounds '+lang);
+    fold.click();check(fold.title===open,'expand label '+lang);fold.click();
+    bridge.send_ai=async()=>({status:'text_only',image_notice:'例图下载超时，完整提示词已保留。'});
+    $('naiDeskAI').click();await wait(0);
+    check($('naiDeskToast').textContent.includes(notice),'translated timeout '+lang);
+  }
+  move(35,35);check(!bar.offsetWidth&&document.elementFromPoint(35,35).closest('button')===$('zoom'),'zoom button');
+  move(160,110);move(130,35);check(!bar.offsetWidth,'native data-zoom');
+  move(160,110);await wait(80);url=url.replace('one','two');move(160,110);
+  await wait(200);check(!reads.length,'no early lookup');
+  await wait(40);check(reads.length===1&&reads[0]===url&&save.classList.contains('saved'),'latest lookup only');
+  img.style.height='150vh';dispatchEvent(new Event('resize'));
+  check(Math.abs(bar.getBoundingClientRect().bottom-innerHeight+8)<1,'clamped to viewport');
+  save.click();check(save.textContent.includes('保存中'),'pending indicator');
+  await wait(30010);
+  check(!save.classList.contains('busy')&&$('naiDeskToast').textContent.includes('超时'),'timeout releases save');
+  bridge.import_entry=async()=>{throw Error('离线异常');};save.click();await wait(0);
+  check(!save.classList.contains('busy')&&$('naiDeskToast').textContent.includes('离线异常'),'error releases save');
+})().then(()=>document.body.textContent='passed',error=>document.body.textContent=error.stack);
+"""
+        syntax = subprocess.run(['node', '--check', '-'], input=script, capture_output=True, encoding='utf-8')
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        page = self.root / 'site.html'
+        page.write_text("""<!doctype html><meta charset=utf-8><body>
+<a href="#sample"><img id="sample" style="position:fixed;left:20px;top:20px;width:600px;height:350px"></a>
+<button id="zoom" style="position:fixed;left:25px;top:25px;width:64px;height:28px">放大</button>
+<div data-zoom style="position:fixed;left:120px;top:25px;width:30px;height:28px"></div>
+<script>""" + script + '</script>', encoding='utf-8')
+        browser = Path(os.environ['PROGRAMFILES'])/'Google/Chrome/Application/chrome.exe'
+        run = subprocess.run([str(browser), '--headless=new', '--disable-gpu', '--in-process-gpu',
+                              '--no-sandbox', '--disable-background-networking', '--disable-component-update',
+                              '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions',
+                              '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND',
+                              '--user-data-dir='+str(self.root/'chrome'), '--window-size=1080,720',
+                              '--virtual-time-budget=32000', '--dump-dom', page.as_uri()],
+                             capture_output=True, encoding='utf-8', timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('<body>passed</body>', run.stdout)
+
+    def test_quicktag_download_timeout_preserves_prompts(self):
+        from quicktag import ASSET_BASE, MAX_IMAGE, QuickTagCatalog
+        site = self.api._quicktag = QuickTagCatalog(self.root)
+        example = dict(tags='artist:c', negative='fog', characterPrompts=[dict(prompt='red')]), dict(path='one.png'), 'pack'
+        url = ASSET_BASE + '/images/pack/one.png'
+        with patch.object(site, '_find', return_value=example), patch('quicktag._get', return_value=self.data) as get:
+            site.fetch_image(url)
+            get.assert_called_once_with(url, MAX_IMAGE, timeout=15)
+            site.fetch_image(url, timeout=4)
+            get.assert_called_with(url, MAX_IMAGE, timeout=4)
+            wrapped = RuntimeError('连接超时')
+            wrapped.__cause__ = TimeoutError()
+            for error in (TimeoutError(), OSError(), wrapped):
+                get.side_effect = error
+                result = self.api._quicktag_save(url)
+                self.assertEqual(result['text'], '例图下载超时，完整提示词已保存。')
+            get.side_effect = RuntimeError('无效重定向')
+            with self.assertRaisesRegex(RuntimeError, '无效重定向'):
+                self.api._quicktag_image(url)
+        saved, = self.api.artist_styles()
+        self.assertFalse(saved['has_example'])
+        prompt = saved['prompt_data']
+        self.assertEqual((prompt['positive'], prompt['negative'], prompt['characters'][0]['positive']),
+                         ('artist:c', 'fog', 'red'))
+
+    def test_quicktag_background_refresh_and_legacy_scan(self):
+        import threading
+        from quicktag import QuickTagCatalog
+        site = self.api._quicktag = QuickTagCatalog(self.root)
+        artists = self.api._artist_styles()
+        example = dict(tags='artist:c'), dict(path='one.png'), 'pack'
+        workers, started, release = [], threading.Event(), threading.Event()
+
+        def refresh(script):
+            workers.append(threading.current_thread())
+            started.set()
+            release.wait(3)
+
+        window = self.api._window = Mock()
+        window.evaluate_js.side_effect = refresh
+        with (patch.object(site, '_find', return_value=example) as find,
+              patch.object(site, 'fetch_image', return_value=self.data),
+              patch.object(artists, 'sync_site_prompts', wraps=artists.sync_site_prompts) as sync):
+            try:
+                first = self.api._quicktag_save('offline')
+                self.assertTrue(started.wait(2))
+                worker, = workers
+                self.assertIsNot(worker, threading.current_thread())
+                self.assertTrue(worker.daemon and worker.is_alive())
+                window.evaluate_js.assert_called_once_with("typeof loadArtistStyles==='function'&&loadArtistStyles()")
+            finally:
+                release.set()
+            worker.join(2)
+            self.api._window = None
+            artists.save(dict(text='artist:a', source='one.png'))
+            self.assertEqual(self.api._quicktag_save('offline')['id'], first['id'])
+            sync.assert_not_called()
+            legacy = artists.save(dict(text='artist:c', source='old.png',
+                                       prompt_data=dict(positive='artist:c', negative='', characters=[])))
+            find.return_value = example[0], dict(path='old.png'), example[2]
+            with patch.object(site, '_prompt_examples', return_value=[find.return_value]):
+                self.assertEqual(self.api._quicktag_save('offline')['id'], legacy['id'])
+            sync.assert_called_once_with(site, legacy_source='old.png')
+
     def test_quicktag_same_filename_isolated_by_asset_and_kind(self):
         from quicktag import QuickTagCatalog, ASSET_BASE, artist_tags
         catalog = self.api._quicktag = QuickTagCatalog(self.root)
@@ -4029,6 +4317,85 @@ class AppTests(OfflinePromptTests):
             self.api.artist_style_import_to_gallery(no_img['id'])
         with self.assertRaises(ValueError):
             self.api.artist_style_import_to_gallery(full['id'],'../bad')
+
+
+class ImageFileExportTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryLibrary()
+        self.addCleanup(temp.cleanup)
+        self.api = Api(Path(temp.name))
+        self.iid = self.api._store.archive(fixture()[0], '海边')
+        self.path = self.api._gallery_image_path(self.iid)
+
+    def test_loopback_drag_download(self):
+        from app import _start_ui_server
+        from urllib.error import HTTPError
+        from urllib.parse import quote
+        from urllib.request import Request, urlopen
+        self.assertEqual(self.api.bootstrap()['drag_export_base'], '')
+        server, url = _start_ui_server(b'page', api=self.api)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = self.api.bootstrap()['drag_export_base']
+        self.assertTrue(base.startswith(url + 'export-drag/'))
+        original = self.path.read_bytes()
+        for name in ['example.png', '我的 图.png']:
+            with urlopen(f'{base}/{self.iid}/{quote(name)}', timeout=3) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers['Content-Type'], 'image/png')
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                self.assertIn('attachment; filename="', response.headers['Content-Disposition'])
+                self.assertIn(quote(name), response.headers['Content-Disposition'])
+                self.assertEqual(response.read(), original)
+        for route, code in [(f'{url}export-drag/not-token/{self.iid}/x.png', 403),
+                            (f'{base}/{"0"*64}/x.png', 404),
+                            (f'{base}/%2e%2e/x.png', 404),
+                            (f'{base}/{self.iid}/../x.png', 400),
+                            (f'{base}/{self.iid}/..%5Cx.png', 400),
+                            (f'{base}/{self.iid}/..%2Fx.png', 400),
+                            (f'{base}/{self.iid}/x%0d%0a.png', 400),
+                            (f'{base}/{self.iid}/NUL.png', 400),
+                            (f'{base}/{self.iid}/.hidden.png', 400),
+                            (f'{base}/{self.iid}/x.html', 400)]:
+            with self.subTest(route=route), self.assertRaises(HTTPError) as raised:
+                urlopen(route, timeout=3)
+            self.assertEqual(raised.exception.code, code)
+            raised.exception.close()
+        for method, code in [('HEAD', 404), ('POST', 501)]:
+            with self.subTest(method=method), self.assertRaises(HTTPError) as refused:
+                urlopen(Request(f'{base}/{self.iid}/x.png', method=method), timeout=3)
+            self.assertEqual(refused.exception.code, code)
+            refused.exception.close()
+        self.assertEqual(self.path.read_bytes(), original)
+        self.path.write_bytes(b'not a PNG')
+        with self.assertRaises(HTTPError) as refused:
+            urlopen(f'{base}/{self.iid}/x.png', timeout=3)
+        self.assertEqual(refused.exception.code, 404)
+        refused.exception.close()
+
+    def test_clipboard_file_drop(self):
+        import ctypes
+        block = ctypes.create_string_buffer(2048)
+        kernel, user = Mock(), Mock()
+        kernel.GlobalAlloc.return_value = 123
+        kernel.GlobalLock.return_value = ctypes.addressof(block)
+        with patch('app.sys.platform', 'win32'), patch.object(ctypes, 'WinDLL', create=True,
+                side_effect=lambda name, **kw: {'kernel32': kernel, 'user32': user}[name]):
+            self.assertTrue(self.api.copy_image_file(self.iid))
+            user.SetClipboardData.assert_called_once_with(15, 123)
+            user.CloseClipboard.assert_called_once()
+            kernel.GlobalFree.assert_not_called()
+            size = kernel.GlobalAlloc.call_args.args[1]
+            offset = int.from_bytes(block[:4], 'little')
+            self.assertEqual(int.from_bytes(block[offset-4:offset], 'little'), 1)
+            self.assertEqual(block[offset:size].decode('utf-16-le'), str(self.path) + '\0\0')
+        with patch('app.sys.platform', 'linux'), self.assertRaisesRegex(OSError, 'Windows'):
+            self.api.copy_image_file(self.iid)
+        with self.assertRaises(ValueError):
+            self.api.copy_image_file('../outside')
+        self.path.unlink()
+        with self.assertRaisesRegex(FileNotFoundError, '原图不存在'):
+            self.api.copy_image_file(self.iid)
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -41,6 +41,7 @@ from image_naming import (NAMING_INSTRUCTIONS, title_schema, validate_title,
 from workflow_core import CORE_INSTRUCTIONS, core_schema, validate_cores
 
 RECENT_SELECTIONS = 'ai_recent_selections_v1'
+SWITCHER_TAIL = 'ai_recent_selections_tail_v1'
 LOCAL_CLI = ('local_codex', 'local_agy')
 BUILTIN = ('chatgpt', *LOCAL_CLI)
 
@@ -1135,22 +1136,24 @@ class AIProviders:
                        for p in self.chatgpt.state['profiles'])
         return item['pid'] in LOCAL_CLI or any(p['id'] == item['pid'] for p in self.config['profiles'])
 
-    def _recent_selections_locked(self):
-        items = self.store.get(RECENT_SELECTIONS, [])
+    def _recent_selections_locked(self, key=RECENT_SELECTIONS):
+        items = self.store.get(key, [])
         if not isinstance(items, list):
             return []
+        # Preserve the original three-chip contract; the switcher can also show #4 and #5.
+        limit = 3 if key == RECENT_SELECTIONS else 2
         available = self._workspace_accounts()
-        return [choice for item in items if (choice := self._workspace_choice(item, available)) and self._recent_available(choice)][:3]
+        return [choice for item in items if (choice := self._workspace_choice(item, available)) and self._recent_available(choice)][:limit]
 
-    def recent_selections(self):
+    def recent_selections(self, include_tail=False):
         with self.lock, self.chatgpt.lock if self.chatgpt else nullcontext():
-            return self._recent_selections_locked()
+            head = self._recent_selections_locked()
+            return head + self._recent_selections_locked(SWITCHER_TAIL) if include_tail else head
 
     def forget_recent_selections(self, matches):
         with self.lock, self.chatgpt.lock if self.chatgpt else nullcontext():
-            items = self._recent_selections_locked()
-            kept = [item for item in items if not matches(item)]
-            self.store.put(RECENT_SELECTIONS, kept)
+            for key in (RECENT_SELECTIONS, SWITCHER_TAIL):
+                self.store.put(key, [item for item in self._recent_selections_locked(key) if not matches(item)])
 
     def save_workspace(self, workspace_id, state, remember=True):
         with self.lock, self.chatgpt.lock if self.chatgpt else nullcontext():
@@ -1187,8 +1190,10 @@ class AIProviders:
                           profile_id=selected['profile_id'] if pid == 'chatgpt' else None)
             items = self._recent_selections_locked()
             if (remember or not items) and self._recent_available(choice):
+                items.extend(self._recent_selections_locked(SWITCHER_TAIL))
                 others = [item for item in items if item != choice]
                 self.store.put(RECENT_SELECTIONS, [choice, *others[:2]])
+                self.store.put(SWITCHER_TAIL, others[2:4])
         return copy.deepcopy(state)
 
     def _validated_profile(self, value):

@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 import weakref
@@ -43,7 +44,8 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.133-public.1'
+VERSION = '2.0.134-public.1'
+AI_PINNED_MODELS_KEY = 'ai_pinned_models_v1'
 AI_CHAT_MODES = ('prompt', 'strict', 'pure_chat')
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
@@ -1669,9 +1671,58 @@ def _roll_style_text(positive):
                                                         leaf['key'])])
 
 
+def _copy_png_to_clipboard(path):
+    """CF_HDROP owns a movable global block after a successful SetClipboardData."""
+    class DropFiles(ctypes.Structure):
+        _fields_ = [('pFiles', wintypes.DWORD), ('pt', wintypes.POINT),
+                    ('fNC', wintypes.BOOL), ('fWide', wintypes.BOOL)]
+
+    user = ctypes.WinDLL('user32', use_last_error=True)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel.GlobalLock.argtypes = kernel.GlobalUnlock.argtypes = kernel.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    kernel.GlobalLock.restype = ctypes.c_void_p
+    kernel.GlobalFree.restype = wintypes.HGLOBAL
+    user.OpenClipboard.argtypes = user.DestroyWindow.argtypes = [wintypes.HWND]
+    user.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user.SetClipboardData.restype = wintypes.HANDLE
+    user.CreateWindowExW.restype = wintypes.HWND
+    # A bridge worker has no active window. EmptyClipboard needs a non-null owner.
+    owner = user.CreateWindowExW(0, 'STATIC', '', 0, 0, 0, 0, 0, wintypes.HWND(-3), None, None, None)
+    if not owner:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not user.OpenClipboard(owner):
+            raise OSError('剪贴板正在被占用，请稍后重试')
+        try:
+            header = DropFiles(pFiles=ctypes.sizeof(DropFiles), fWide=True)
+            data = bytes(header) + (str(path) + '\0\0').encode('utf-16-le')
+            handle = kernel.GlobalAlloc(2, len(data))  # GMEM_MOVEABLE
+            if not handle:
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                pointer = kernel.GlobalLock(handle)
+                if not pointer:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                ctypes.memmove(pointer, data, len(data))
+                kernel.GlobalUnlock(handle)
+                if not user.EmptyClipboard() or not user.SetClipboardData(15, handle):  # CF_HDROP
+                    raise ctypes.WinError(ctypes.get_last_error())
+                handle = None
+            finally:
+                if handle:
+                    kernel.GlobalFree(handle)
+        finally:
+            user.CloseClipboard()
+    finally:
+        user.DestroyWindow(owner)
+
+
 class Api:
     def __init__(self, root):
         self._store = Store(root)
+        self._drag_export_base = ''
         self._folder_cache = None
         self._gallery_preview_cache = {}
         self._character_cache = None
@@ -1722,6 +1773,7 @@ class Api:
         gallery = self.gallery_snapshot('', False, gallery_folder)
         return {'version': VERSION, 'ui_language': self._store.get('ui_language', 'zh-CN'),
                 'draft': self._store.get('draft', DEFAULT),
+                'drag_export_base': self._drag_export_base,
                 'prompt_autocomplete': self._store.get('prompt_autocomplete', True),
                 'prompt_preferences': self._store.get('prompt_preferences', None),
                 'advanced_prompts_enabled': self._store.get('advanced_prompts_enabled', False),
@@ -1733,6 +1785,8 @@ class Api:
                 'artist_ai_image': self._store.get('artist_ai_image', True),
                 'ai_chat_mode': self.ai_chat_mode(),
                 'ai_recent_selections': self.ai_recent_selections(),
+                'ai_switcher_recent_models': self._ai.recent_selections(include_tail=True),
+                'ai_pinned_models': self.ai_pinned_models(),
                 'ai_replace_clean': bool(self._store.get('ai_replace_clean_enabled', True)),
                 'ai_new_chat_replace_old': bool(self._store.get('ai_new_chat_replace_old', False)),
                 'draft_image_id': self._store.get('draft_image_id', None),
@@ -1926,6 +1980,39 @@ class Api:
 
     def ai_recent_selections(self):
         return self._ai.recent_selections()
+
+    def ai_pinned_models(self):
+        return self._store.get(AI_PINNED_MODELS_KEY, [])
+
+    def save_ai_pinned_models(self, items):
+        from ai_model_options import EFFORTS
+        if not isinstance(items, list) or len(items) > 12:
+            raise ValueError('常用模型最多 12 套')
+        tiers = {
+            'mode': ('default', 'standard', 'pro', 'enabled', 'disabled', 'adaptive', 'between_tools'),
+            'effort': ('default', 'persistent', *EFFORTS),
+            'speed': ('default', 'priority', 'fast', 'ultrafast', 'flex'),
+        }
+        # Never persist a connection object, credential field or arbitrary option payload.
+        for item in items:
+            if not isinstance(item, dict) or item.keys() != {'pid', 'model', 'profile_id', 'label', 'options'}:
+                raise ValueError('常用模型字段无效')
+            fields = {'pid': 100, 'model': 200, 'label': 200}
+            if item['pid'] == 'chatgpt':
+                fields['profile_id'] = 100
+            elif item['profile_id'] is not None:
+                raise ValueError('常用模型账号无效')
+            for field, limit in fields.items():
+                value = item[field]
+                if (not isinstance(value, str) or not value.strip() or len(value) > limit or
+                        re.search(r'[\x00-\x1f]|(?:sk-|AIza)[\w-]{12,}|Bearer\s|(?:key|token)=', value, re.I)):
+                    raise ValueError('常用模型名称或标识无效，请勿填写密钥')
+            options = item['options']
+            if not isinstance(options, dict) or (options and
+                    (options.keys() != tiers.keys() or any(options[k] not in tiers[k] for k in tiers))):
+                raise ValueError('常用模型档位无效')
+        self._store.put(AI_PINNED_MODELS_KEY, items)
+        return items
 
     def forget_ai_recent_selection(self, selection):
         self._ai.forget_recent_selections(lambda item: item == selection)
@@ -2151,8 +2238,9 @@ class Api:
         return self.ai_prompt_budget(draft)
 
     def ai_ask(self, pid, message, model, context, reasoning, attachment_ids, request_id,
-               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None, reverse_images=None, skills=None, references=None, image_modes=None, pure_chat=None, chat_mode=None):
-        from assistant_settings import STRICT_TURN
+               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None, reverse_images=None, skills=None, references=None, image_modes=None, pure_chat=None, chat_mode=None,
+               transient_edit_image=None):
+        from assistant_settings import ACTIVE_EDIT_TURN, STRICT_TURN, validate_active_edit_context
         from ai_attachments import decode_attachment, reference_attachments, _clean_image, MAX_BYTES, MAX_TOTAL
         from send_filter_settings import reference_protection
         from prompt_core import compose_prompt_cores
@@ -2179,6 +2267,9 @@ class Api:
         allow_empty = has_outbound_protection(compose_prompt_cores(budget_draft), send_filter)
         # Token counts are local editor statistics, not instructions to shorten a reply.
         context = {**context, 'token_budget': {'advanced_prompts_enabled': enabled}}
+        # Both transports validate a fixed legacy envelope before assistant_input.
+        # Keep the optional edit data request-local until the outbound filter runs.
+        active_edit = validate_active_edit_context(context.pop('active_edit_context', None))
         if pure_chat:
             skills = None
         else:
@@ -2186,11 +2277,12 @@ class Api:
             skills = normalize_selection([] if skills is None else skills, self._store)
         owner = workspace_id, pid, conversation_id
         attachments = self._attachments.resolve(attachment_ids, *owner, image_modes)
-        if (current_image_id is not None or any(a['kind'] == 'image' for a in attachments)) and self._ai.image_input_support(pid, model, chatgpt_profile_id) is False:
+        has_source = current_image_id is not None or bool(transient_edit_image)
+        if (has_source or any(a['kind'] == 'image' for a in attachments)) and self._ai.image_input_support(pid, model, chatgpt_profile_id) is False:
             raise ValueError('当前模型不支持图片，请切换为仅图片信息或移除图片')
         if reverse_images is not None:
             from image_prompt_reverse import prepare_request
-            if current_image_id is not None:
+            if has_source:
                 raise ValueError('示例反推已包含图片，请勿重复添加当前图')
             if self._ai.image_input_support(pid, model, chatgpt_profile_id) is False:
                 raise ValueError('所选模型不支持看图，请选择支持图片输入的模型')
@@ -2212,8 +2304,14 @@ class Api:
                 pixels = path.read_bytes()
             reference = decode_attachment(path.name, pixels)
             reference.update(id='current-image:' + current_image_id, name='当前图片：' + row['title'])
-            attachments.append(_clean_image(reference) if pure_chat else reference)
+            attachments.append(_clean_image(reference) if pure_chat or active_edit else reference)
             context['reference_image'] = {'id': current_image_id, 'name': row['title']}
+        elif transient_edit_image:
+            if not isinstance(transient_edit_image, str) or len(transient_edit_image) > 28 * 1024 * 1024:
+                raise ValueError('改图底图须为 20 MB 以内的图片')
+            reference = decode_attachment('edit.png', image_edit.decode(transient_edit_image))
+            reference['id'] = 'edit-source'
+            attachments.append(_clean_image(reference))
         cards = reference_attachments(references, context['character_limit']) if references is not None else []
         protection = reference_protection(cards, references, send_filter) if cards else []
         if any(item.get('target_mode') == 'action_only' and item['target_id'] > len(context['characters'])
@@ -2246,6 +2344,7 @@ class Api:
         with self._attachments.sending(attachment_ids, *owner), ExitStack() as requests:
             # Shared with the subscription client and reference formatter; scoped to this request.
             requests.callback(STRICT_TURN.reset, STRICT_TURN.set(chat_mode == 'strict'))
+            requests.callback(ACTIVE_EDIT_TURN.reset, ACTIVE_EDIT_TURN.set(active_edit))
             if pid == 'local_agy':
                 stop = threading.Event()
                 with self._ai.lock:
@@ -2842,6 +2941,15 @@ class Api:
         if language not in ('zh-CN', 'en', 'ja'):
             raise ValueError('Unsupported interface language')
         self._store.put('ui_language', language)
+        window = getattr(self, '_quicktag_window', None)
+        if window is not None:
+            from quicktag import SITE_TITLES
+
+            def update_toolbar():
+                window.set_title(SITE_TITLES[language])
+                window.evaluate_js(f'window.__naiDeskArtist?.({json.dumps(language)})')
+
+            threading.Thread(target=update_toolbar, daemon=True).start()
         return language
 
     def workspace_ui(self):
@@ -3643,6 +3751,25 @@ class Api:
             raise ValueError('图片记录不存在')
         return self._store.image_paths(rows[0])['image.png']
 
+    def _export_png_path(self, image_id):
+        if not isinstance(image_id, str) or not re.fullmatch('[0-9a-f]{64}', image_id):
+            raise ValueError('无效的图库图片标识')
+        path = self._gallery_image_path(image_id)
+        if not path.is_file():
+            raise FileNotFoundError('原图不存在，无法导出图片文件')
+        with path.open('rb') as file:
+            if path.suffix.lower() != '.png' or file.read(8) != b'\x89PNG\r\n\x1a\n':
+                raise ValueError('只能导出图库中的 PNG 图片')
+        return path
+
+    def copy_image_file(self, image_id):
+        with self._store.lock:
+            path = self._export_png_path(image_id)
+        if sys.platform != 'win32':
+            raise OSError('仅 Windows 支持复制图片文件')
+        _copy_png_to_clipboard(path)
+        return True
+
     def image_folder(self, iid):
         """查询列表外图片的所属目录，不读取原图；缺图时仍可打开目录。"""
         path = self._gallery_image_path(iid)
@@ -4290,7 +4417,7 @@ class Api:
 
     def artist_open_quicktag(self):
         import webview
-        from quicktag import SITE_URL, INJECT_JS
+        from quicktag import SITE_URL, SITE_TITLES, INJECT_JS
         window = getattr(self, '_quicktag_window', None)
         if window is not None:
             try:
@@ -4299,9 +4426,15 @@ class Api:
                 return True
             except Exception:
                 self._quicktag_window = None
-        window = webview.create_window('法典图鉴 · 画师串', url=SITE_URL, js_api=QuickTagBridge(self),
+        window = webview.create_window(SITE_TITLES[self._store.get('ui_language', 'zh-CN')],
+                                       url=SITE_URL, js_api=QuickTagBridge(self),
                                        width=1320, height=880, min_size=(900, 600), text_select=True)
-        window.events.loaded += lambda: window.evaluate_js(INJECT_JS)
+
+        def loaded():
+            language = self._store.get('ui_language', 'zh-CN')
+            window.evaluate_js(INJECT_JS.replace('/*UI_LANGUAGE*/', json.dumps(language)))
+
+        window.events.loaded += loaded
 
         def closed():
             self._quicktag_window = None
@@ -4316,6 +4449,7 @@ class Api:
         return self._quicktag.entry(url)
 
     def _quicktag_image(self, url):
+        from http.client import HTTPException
         from urllib.error import HTTPError
         try:
             return self._quicktag.fetch_image(url), ''
@@ -4325,6 +4459,11 @@ class Api:
             if error.code not in (401, 403):
                 raise
             return None, '例图需要网站访问权限；完整提示词已保留，未下载例图。'
+        except (OSError, RuntimeError) as error:
+            # open_response wraps connection and read failures, retaining the original cause.
+            if isinstance(error, RuntimeError) and not isinstance(error.__cause__, (OSError, HTTPException)):
+                raise
+            return None, '例图下载超时，完整提示词已保存。'
 
     def _quicktag_save(self, url, only_artist=False):
         from prompt_bundle import artist_tags, prompt_bundle
@@ -4332,9 +4471,12 @@ class Api:
         entry = self._quicktag_entry(url)
         bundle = prompt_bundle(entry)
         artists = self._artist_styles()
-        artists.sync_site_prompts(self._quicktag, legacy_source=entry['filename'])
         key = entry['source_key']
         existing = artists.find_source(key, full=not only_artist)
+        if not existing and any(item.get('source') == entry['filename'] and not item.get('source_key')
+                                and not item.get('reference_detached') for item in artists._items()):
+            artists.sync_site_prompts(self._quicktag, legacy_source=entry['filename'])
+            existing = artists.find_source(key, full=not only_artist)
         data, image_notice = None, ''
         if not existing or not (existing['has_example'] or existing.get('image_removed')):
             data, image_notice = self._quicktag_image(url)
@@ -4349,10 +4491,10 @@ class Api:
             saved = artists.save(value, data)
             category = artists.set_section(saved['id'], section)['category']
         status = 'saved' if not existing else 'updated' if data else 'exists'
-        try:
-            self._window.evaluate_js("typeof loadArtistStyles==='function'&&loadArtistStyles()")
-        except Exception:
-            pass
+        # Never wait on another WebView2 window from the site bridge callback.
+        if self._window is not None:
+            threading.Thread(target=self._window.evaluate_js, daemon=True,
+                             args=("typeof loadArtistStyles==='function'&&loadArtistStyles()",)).start()
         return {'status': status, 'id': saved['id'], 'source_key': key, 'name': entry['title'][:80],
                 'text': image_notice, 'category': dict(CATEGORIES)[category], 'category_id': category}
 
@@ -4370,6 +4512,7 @@ class Api:
         entry = self._quicktag_entry(url)
         try:
             data, entry['image_notice'] = self._quicktag_image(url)
+            entry['image_notice'] = entry['image_notice'].replace('完整提示词已保存。', '完整提示词已保留。')
         except (OSError, ValueError) as error:
             if not to_ai:
                 raise
@@ -4421,11 +4564,19 @@ class Api:
         from precise_reference import ReferenceImages
         return ReferenceImages(self._store.root).thumbnails(ids)
 
-    def append_precise_references(self, target, references):
+    def append_precise_references(self, target, references, replace_type=False):
         from precise_reference import merge_references, validate_references
         if not isinstance(target, dict) or target.get('kind') not in ('image', 'draft', 'workflow'):
             raise ValueError('精确参考的目标工作区无效')
         validate_references(references)
+
+        def merge(existing):
+            # Only an explicit type shortcut overrides a previous mount of the same image.
+            if replace_type:
+                types = {item['id']: item['type'] for item in references}
+                existing = [dict(item, type=types[item['id']]) if item['id'] in types else item for item in existing]
+            return merge_references(existing, references)
+
         if target['kind'] == 'workflow':
             with self._store.lock:
                 project = self._workflows.get(target['project_id'])
@@ -4433,7 +4584,7 @@ class Api:
                 if scene is None:
                     raise ValueError('精确参考对应的分镜已删除')
                 current = scene['parameters']
-                current['precise_references'] = merge_references(current['precise_references'], references)
+                current['precise_references'] = merge(current['precise_references'])
                 self._workflows.write(project)
         else:
             with self._store.draft_transaction() as store:
@@ -4446,7 +4597,7 @@ class Api:
                     key = 'ordinary_draft'
                     active = store.get('draft_image_id', None) is None
                     current = store.get(key, store.get('draft', DEFAULT) if active else DEFAULT)
-                current = dict(current, precise_references=merge_references(current.get('precise_references', []), references))
+                current = dict(current, precise_references=merge(current.get('precise_references', [])))
                 store.put(key, current)
                 if active:
                     store.put('draft', current)
@@ -5008,17 +5159,42 @@ def render_ui_html(ui: Path | None = None) -> str:
     return html
 
 
-def _start_ui_server(payload: bytes):
+def _start_ui_server(payload: bytes, api=None):
     """通过本机回环 HTTP 提供组装后的 UI，规避 WebView2 NavigateToString 体积上限导致白屏卡死。"""
+    drag_token = secrets.token_urlsafe(16)
+
     class UiHandler(BaseHTTPRequestHandler):
-        def _send_meta(self, status: int, content_type: str = '', length: int = 0):
+        def _send_meta(self, status: int, content_type: str = '', length: int = 0, filename=''):
             self.send_response(status)
             if content_type:
                 self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(length))
             self.send_header('Cache-Control', 'no-store')
+            if filename:
+                fallback = filename if filename.isascii() else 'image.png'
+                self.send_header('Content-Disposition',
+                                 f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{urllib.parse.quote(filename)}')
             self.send_header('Connection', 'close')
             self.end_headers()
+
+        def _export_drag(self, path):
+            parts = path.split('/')
+            if not secrets.compare_digest(parts[2].encode(), drag_token.encode()):
+                return self._send_meta(403)
+            if len(parts) != 5:
+                return self._send_meta(400)
+            name = urllib.parse.unquote(parts[4])
+            if (not re.fullmatch(r'[^\\/:*?"<>|\x00-\x1f\x7f]{1,160}\.png', name, re.I)
+                    or name.startswith('.') or RESERVED_FOLDER.fullmatch(name)):
+                return self._send_meta(400)
+            try:
+                # The name is a download hint only; resolve the ID via the live library.
+                with api._store.lock:
+                    data = api._export_png_path(parts[3]).read_bytes()
+            except (ValueError, OSError):
+                return self._send_meta(404)
+            self._send_meta(200, 'image/png', len(data), name)
+            self.wfile.write(data)
 
         def _dispatch(self, send_body: bool):
             path = self.path.split('?', 1)[0]
@@ -5026,6 +5202,8 @@ def _start_ui_server(payload: bytes):
                 self._send_meta(200, 'text/html; charset=utf-8', len(payload))
                 if send_body:
                     self.wfile.write(payload)
+            elif send_body and api is not None and path.startswith('/export-drag/'):
+                self._export_drag(path)
             else:
                 self._send_meta(404)
 
@@ -5040,6 +5218,8 @@ def _start_ui_server(payload: bytes):
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), UiHandler)
     server.daemon_threads = True
+    if api is not None:
+        api._drag_export_base = f'http://127.0.0.1:{server.server_address[1]}/export-drag/{drag_token}'
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f'http://127.0.0.1:{server.server_address[1]}/'
 
@@ -5053,7 +5233,7 @@ def main():
     api = Api(data)
     import webview
     payload = render_ui_html().encode('utf-8')
-    ui_server, ui_url = _start_ui_server(payload)
+    ui_server, ui_url = _start_ui_server(payload, api)
     api._window = webview.create_window('NovelAI Desk', url=ui_url, js_api=api,
                                         width=1440, height=900, min_size=(1080, 720),
                                         background_color='#f3f1ec', text_select=True)

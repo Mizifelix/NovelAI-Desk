@@ -48,7 +48,21 @@
 #imageEditPanel[data-has-source=true] #imageEditThumb{
   aspect-ratio:var(--edit-aspect);width:min(100%,100px * var(--edit-aspect));margin-bottom:4px
 }
-#imageEditSource{margin-bottom:6px}
+#imageEditSource{
+  display:grid;grid-template-columns:minmax(0,36%) minmax(0,1fr);align-items:center;
+  gap:4px 6px;margin-bottom:6px
+}
+#imageEditThumb{grid-row:1/3}
+.edit-source-actions{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}
+#imageEditSourceBadge{font-size:11px;color:var(--green);font-weight:600}
+#imageEditPanel #imageEditAddReference{font-size:11px;padding:2px 5px;min-height:24px}
+#imageEditPromptStatus{font-size:11px;color:var(--muted)}
+#imageEditControls #imageEditPromptBridge{margin:0}
+#imageEditQuickPromptBox>summary{cursor:pointer;color:var(--gold);width:fit-content;font-size:11px}
+#imageEditQuickPositive{
+  display:block;margin-top:4px;padding:6px 8px;height:76px;resize:vertical;min-height:48px;
+  font-size:12px;background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:6px
+}
 #imageEditPanel #imageEditThumb{
   display:block;position:relative;margin:0 auto 8px;border-radius:8px;overflow:hidden;
   padding:0;min-height:0;border:0;box-shadow:var(--shadow-2)
@@ -63,6 +77,28 @@
 #imageEditPanel .edit-modes{gap:2px;display:grid;grid-template-columns:1.55fr .93fr 1.15fr 1.15fr}
 #imageEditPanel .edit-modes button{min-width:0;padding-inline:2px;white-space:normal;text-wrap:balance;line-height:1.25;height:100%}
 #imageEditPanel .edit-choices button{flex:auto}
+#imageEditStarterCards{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px
+}
+#imageEditPanel [data-starter-edit]{
+  --tone:var(--gold);display:flex;flex-direction:column;align-items:start;gap:5px;
+  padding:12px 10px;min-width:0;white-space:normal;text-align:left;line-height:1.45;
+  border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-1);
+  background:linear-gradient(135deg,color-mix(in srgb,var(--tone) 9%,var(--field)),var(--field) 80%);
+  color:var(--text);transition:var(--seamless-fade)
+}
+#imageEditPanel [data-starter-edit=infill]{--tone:var(--rose)}
+#imageEditPanel [data-starter-edit=director]{--tone:var(--green)}
+#imageEditPanel [data-starter-edit=ai_edit]{--tone:var(--focus)}
+#imageEditPanel [data-starter-edit]:is(:hover,:focus-visible){
+  border-color:var(--tone);box-shadow:var(--shadow-2)
+}
+#imageEditStarterCards strong{font-size:13px;text-wrap:balance}
+#imageEditStarterCards small{font-size:11px;color:var(--muted)}
+@container editorpane (max-width:375px){
+  #imageEditPanel [data-starter-edit]{padding:9px 7px}
+  #imageEditStarterCards strong{font-size:12px}
+}
 #imageEditFavPicker{
   display:grid;grid-template-columns:repeat(auto-fill,minmax(min(76px,100%),1fr));
   gap:5px;max-height:190px;overflow-y:auto;overscroll-behavior:contain;margin-top:8px;overflow-wrap:anywhere
@@ -101,7 +137,16 @@
   appearance:none;width:14px;height:14px;background:var(--field);
   border:3px solid var(--gold);border-radius:50%;box-shadow:var(--shadow-1)
 }
-#imageEditKeepRow{display:flex;align-items:center;gap:6px}
+.edit-advanced-box{
+  border-radius:10px;background:var(--panel-2);border:1px solid var(--line);
+  padding:6px 9px;color:var(--text)
+}
+.edit-advanced-box summary{cursor:pointer;font-weight:600}
+.edit-advanced-box summary:hover{color:var(--gold)}
+#imageEditAdvancedSummary{color:var(--muted);font-size:11px;font-weight:400;margin-left:6px;font-variant-numeric:tabular-nums}
+#imageEditAdvancedSummary.changed{color:var(--gold);font-weight:600}
+.edit-advanced-box>:not(summary){margin-top:7px}
+#imageEditKeepRow,#imageEditFeatherRow{display:flex;align-items:center;gap:6px}
 #imageEditKeep{accent-color:var(--gold)}
 #imageEditFeather{padding:3px 8px;font-size:12px}
 #imageEditPanel #imageEditPresets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}

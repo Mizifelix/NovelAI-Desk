@@ -104,8 +104,17 @@ function syncImageOrganizingBatchUI(){
   $('imageAINameBatchStatus').textContent=imageOrganizeBatch?.message||'';
   $('imageAIOrganizeBatchStatus').textContent=imageOrganizeBatch?.message||'';
 }
+function syncViewerNamingProgress(){
+  const toggle=$('viewerNamingToggle'),batch=imageOrganizeBatch;
+  const busy=batch?.running||Array.from(aiRequests.values()).some(task=>
+    task.running&&(task.operation==='image_name'||task.operation==='character_sort'));
+  toggle.classList.toggle('is-running',busy);
+  toggle.textContent=batch?.running&&batch.total?batch.done+'/'+batch.total:busy?'整理中…':'命名/整理';
+  toggle.title=batch?.running?batch.message:busy?'AI 正在命名或整理图片':'命名/整理 · F2 改名';
+}
 function syncImageNamingUI(){
   const button=$('imageAIOrganizeBtn');if(!button)return;
+  syncViewerNamingProgress();
   syncImageNamingConnections();
   const id=selected?.id,job=id?imageNameJobs.get(id):null;
   const running=!!job?.request.running,queued=imageOrganizeQueued.has(id);
@@ -166,6 +175,7 @@ function applyNamingItem(item,changes=[],inputTitle=null){
     const input=$('imageTitle');
     if(input.value===(inputTitle??previousTitle))input.value=title;
     input.title=path;
+    syncImageTitleState();
     if($('imagePreviewDialog').open)void updateImagePreview();
   }
   if(draftImageId===id&&changes.length&&applyNamingRoles(id,draft.characters,changes,true)){
@@ -339,7 +349,7 @@ async function bindImageNaming(){
   candidate.title='仅填入名称框，检查后点击“改名”';
   candidate.onclick=()=>{
     const job=selected&&imageNameJobs.get(selected.id);
-    if(job?.result&&!job.result.renamed){$('imageTitle').value=job.result.title;$('imageTitle').focus();$('imageTitle').select();}
+    if(job?.result&&!job.result.renamed){$('imageTitle').value=job.result.title;syncImageTitleState();focusImageTitle();}
   };
   const tools=document.createElement('details');tools.id='imageAITools';tools.className='image-ai-tools';
   const summary=document.createElement('summary');summary.append('AI 命名 / 整理');
@@ -348,19 +358,7 @@ async function bindImageNaming(){
   const body=document.createElement('div');body.className='image-ai-tools-body';
   result.append(status,candidate);body.append(settings,row,allRow,unifyRow,result);
   tools.append(summary,body);document.querySelector('.image-filebar').after(tools);
-  tools.addEventListener('toggle',()=>{
-    if(tools.open&&!$('galleryToolsDrawer').hidden)setGalleryToolsDrawer(false);
-  });
-  const dismissOutside=event=>{
-    if(tools.open&&!tools.contains(event.target)&&!document.querySelector('dialog[open]'))tools.open=false;
-  };
-  document.addEventListener('pointerdown',dismissOutside,true);
-  document.addEventListener('click',dismissOutside,true);
-  document.addEventListener('keydown',event=>{
-    if(!tools.open||event.key!=='Escape'||event.isComposing||document.querySelector('dialog[open],:popover-open'))return;
-    event.preventDefault();event.stopPropagation();
-    tools.open=false;summary.focus({preventScroll:true});
-  },true);
+  tools.open=!$('viewerNamingDrawer').hidden;
 
   const applyBatchZeroCostRenameResult=async(res,emptyMsg,verbLabel)=>{
     const items=res?.items||[];

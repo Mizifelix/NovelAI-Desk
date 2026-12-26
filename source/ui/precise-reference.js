@@ -30,6 +30,8 @@ function preciseReferenceLocalDraft(target){
 function syncPreciseReferenceSource(){
   $('preciseReferenceImport').disabled=preciseReferenceImportBusy;
   $('preciseReferenceCurrent').disabled=!selected||selected.missing;
+  for(const button of $('preciseReferenceQuickCurrentTypes').querySelectorAll('button'))
+    button.disabled=$('preciseReferenceCurrent').disabled;
   $('referenceFavoriteCurrent').disabled=$('preciseReferenceCurrent').disabled;
   syncConciseUseCurrentImage();
 }
@@ -179,6 +181,7 @@ function renderPreciseReferences(){
   $('preciseReferenceWarning').hidden=!warning;
   $('preciseReferenceWarningText').textContent=warning;
   syncSlotConflictNotices();
+  syncActiveFlow();
   $('preciseReferenceFix').textContent=unsupported?'一键暂停全部参考':'服装改为角色+画风';
   $('preciseReferenceTip').hidden=total>0;
   $('preciseReferenceBatch').hidden=!total;
@@ -365,12 +368,13 @@ function referenceAddedToast(message,offerOpen){
     setPreciseReferenceOpen(true);
   };
 }
-async function importReferenceBatch(read,open=true){
+async function importReferenceBatch(read,open=true,quickType=null){
   const target=preciseReferenceTarget(),revision=ordinaryDraftRevision,key=preciseReferenceTargetKey(target);
   await flush();
   const added=await read();
   if(!added.length)return;
   for(const reference of added){
+    if(quickType)reference.type=quickType;
     if(preciseReferenceThumbnails.get(reference.id)===null)preciseReferenceThumbnails.delete(reference.id);
   }
   await flush();
@@ -384,7 +388,7 @@ async function importReferenceBatch(read,open=true){
     if(visible())renderPreciseReferences();
     let references;
     try{
-      references=await api.append_precise_references(target,added);
+      references=await api.append_precise_references(target,added,!!quickType);
     }finally{
       preciseReferenceApplyingTargets.delete(key);
       if(!references&&visible())renderPreciseReferences();
@@ -394,7 +398,8 @@ async function importReferenceBatch(read,open=true){
       toast('参考图已加入对应'+(target.kind==='workflow'?'分镜':target.kind==='image'?'图片':'画稿'));
       return;
     }
-    const message=added.some(r=>!previous.has(r.id))?`已加入精确参考（共 ${references.length} 张）`
+    const message=quickType?'已挂载当前图 · '+preciseReferenceTypes[quickType]
+      :added.some(r=>!previous.has(r.id))?`已加入精确参考（共 ${references.length} 张）`
       :added.some(r=>!previous.get(r.id))?'已在参考列表，已为你启用':'该图已在精确参考中';
     referenceAddedToast(message,!open);
     if(wasOpen)void loadRecentReferences();
@@ -757,6 +762,12 @@ function bindPreciseReferences(){
   });
   $('preciseReferenceImport').onclick=()=>addPreciseReferences();
   $('preciseReferenceCurrent').onclick=()=>addPreciseReferences(true);
+  for(const button of $('preciseReferenceQuickCurrentTypes').querySelectorAll('button'))button.onclick=()=>{
+    const id=selected.id;
+    return importReferenceBatch(async()=>[await api.precise_reference_from_image(id)],true,button.dataset.currentType);
+  };
+  $('preciseReferenceAskAI').onclick=()=>stageActiveFlowAIInstruction('reference');
+  $('preciseReferenceToPrompts').onclick=returnToFlowPrompts;
   $('preciseReferenceHeaderToggle').onclick=$('preciseReferenceToggleAll').onclick=toggleAllReferences;
   $('preciseReferenceResetStrength').onclick=resetReferenceStrengths;
   $('preciseReferenceClear').onclick=clearPreciseReferences;

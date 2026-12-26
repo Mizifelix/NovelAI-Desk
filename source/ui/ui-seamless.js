@@ -94,9 +94,14 @@ function quickCommandItems(){
       ai('切换至'+label,aliases,()=>document.querySelector('#aiChatMode [data-chat-mode="'+mode+'"]'),'',null,button=>{
         revealAssistant();button.click();
       })),
+    ai('让 AI 写改图/重绘提示词','局部重绘 图生图 infill img2img','imageEditAskAI','',
+      ()=>aiActiveEdit()?generationReason():'请先开启图生图或局部重绘'),
+    ai('让 AI 配合参考图改词','精确参考 reference','preciseReferenceAskAI','',
+      ()=>activeFlowReferences().length?generationReason():'请先启用参考图'),
     ai('连续出图','连续生成 continuous sequence','continuousOpen','',sequenceReason,openSequence),
     ai('小说生图','小说出图 novel','novelGenOpen','',sequenceReason,openSequence),
     ai('反推研究','看图 反推提示词 reverse research','reverseResearchOpen'),
+    ai('快速切换 AI 模型（Alt+M）','模型 常用 置顶 switch model','aiQuickSwitcherBtn','Alt+M'),
     ai('AI 连接与模型管理','接口 API model','aiSettings'),
     ai('系统提示词','固定指令 system instructions','chatFixedPrompt','',needPrompt),
     ai('总过滤设置','发送过滤 filter','topSendFilterSettingsBtn','',()=>$('topSendFilterSettingsBtn').hidden?'请先开启总过滤':''),
@@ -218,6 +223,12 @@ function bindQuickCommands(){
   document.addEventListener('keydown',event=>{
     if(composing||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
     const key=event.key;
+    if(event.altKey&&!event.ctrlKey&&!event.shiftKey&&!event.metaKey&&key.toLowerCase()==='m'){
+      if(document.querySelector('dialog[open]:not(#aiQuickSwitcherPopover)'))return;
+      event.preventDefault();
+      if(!event.repeat)$('aiQuickSwitcherBtn').click();
+      return;
+    }
     if(event.ctrlKey&&!event.altKey&&!event.shiftKey&&!event.metaKey&&key.toLowerCase()==='k'){
       if(document.querySelector('dialog[open]:not(#quickCommandDialog)'))return;
       event.preventDefault();
@@ -236,7 +247,16 @@ function bindQuickCommands(){
   },true);
 }
 
+function syncPreviewTitleBadge(){
+  const badge=$('previewTitleBadge');
+  badge.hidden=!selected;
+  badge.disabled=!!selected?.missing;
+  badge.firstElementChild.textContent=selected?.title||'';
+  badge.title=badge.textContent+' · 点此改名（F2）';
+}
+
 function syncImageTitleState(){
+  syncPreviewTitleBadge();
   const input=$('imageTitle'),button=$('renameImageBtn');
   const dirty=!!selected&&!selected.missing&&input.value.trim()!==selected.title;
   input.closest('.image-filebar').classList.toggle('is-dirty',dirty);
@@ -244,9 +264,47 @@ function syncImageTitleState(){
   button.textContent=dirty?'保存':'改名';
 }
 
+function setViewerNamingDrawer(open){
+  if(open){
+    if(!$('galleryToolsDrawer').hidden)setGalleryToolsDrawer(false);
+    if($('galleryBrowseDialog').open)closeGalleryBrowse();
+    for(const menu of document.querySelectorAll('.action-menu:popover-open'))menu.hidePopover();
+  }
+  $('viewerNamingDrawer').hidden=!open;
+  $('viewerNamingToggle').setAttribute('aria-expanded',String(open));
+  // The naming module loads after the main editor.
+  const tools=$('imageAITools');
+  if(tools)tools.open=open;
+}
+function focusImageTitle(){
+  $('imageTitle').focus({preventScroll:true});
+  $('imageTitle').select();
+}
 function bindInlineImageTitle(){
   const input=$('imageTitle'),button=$('renameImageBtn');
+  const drawer=$('viewerNamingDrawer'),toggle=$('viewerNamingToggle'),badge=$('previewTitleBadge');
   let composing=false;
+  toggle.onclick=()=>setViewerNamingDrawer(drawer.hidden);
+  badge.onclick=focusImageTitle;
+  // Existing callers focus the field directly, including AI name suggestions.
+  const focus=input.focus.bind(input);
+  input.focus=options=>{
+    if(drawer.hidden&&!input.disabled)setViewerNamingDrawer(true);
+    focus(options);
+  };
+  const dismiss=event=>{
+    if(drawer.hidden||drawer.contains(event.target)||toggle.contains(event.target)||badge.contains(event.target)||
+       document.querySelector('dialog[open]'))return;
+    if(!composing)setViewerNamingDrawer(false);
+  };
+  document.addEventListener('pointerdown',dismiss,true);
+  document.addEventListener('click',dismiss,true);
+  document.addEventListener('keydown',event=>{
+    if(drawer.hidden||event.key!=='Escape'||composing||event.isComposing||event.keyCode===229||
+       button.classList.contains('is-dirty')||document.querySelector('dialog[open],:popover-open'))return;
+    event.preventDefault();event.stopPropagation();
+    setViewerNamingDrawer(false);toggle.focus({preventScroll:true});
+  },true);
   input.addEventListener('input',syncImageTitleState);
   input.addEventListener('compositionstart',()=>{composing=true;});
   input.addEventListener('compositionend',()=>{composing=false;syncImageTitleState();});

@@ -22,18 +22,56 @@ function v2AIInstruction(key) {
   }[key];
 }
 function stageV2AIInstruction(key) {
-  const input=$('chatInput'),instruction=v2AIInstruction(key);
   if(switchingImage||isPureChat())return;
-  if(!input.value.includes(instruction)){
+  stageAIInstructionText(v2AIInstruction(key));
+}
+function stageAIInstructionText(instruction){
+  const input=$('chatInput');
+  if(instruction&&!input.value.includes(instruction)){
     input.value+=input.value?'\n\n'+instruction:instruction;
     input.dispatchEvent(new Event('input',{bubbles:true}));
   }
   stashChatConversationDraft();
   input.focus();input.setSelectionRange(input.value.length,input.value.length);
 }
+let aiFlowSource=null;
+function syncAIActiveFlow(){
+  const edit=aiActiveEdit(),source=edit?.source,refs=activeFlowReferences();
+  const bar=$('v2AIActiveFlowBar'),toggle=$('aiUseEditSourceToggle'),hint=$('aiEditVisionHint');
+  const unsupported=aiOptions?.image_input===false;
+  // Consent belongs to the displayed base, not the next file or workspace.
+  if(source!==aiFlowSource||unsupported)toggle.checked=false;
+  aiFlowSource=source;
+  bar.hidden=!edit&&!refs.length;
+  if(bar.hidden)return;
+  const status=edit?[activeFlowEditLabel()]:[];
+  if(refs.length){
+    const types=[...new Set(refs.map(ref=>preciseReferenceTypes[ref.type]))];
+    status.push('精确参考 ×'+refs.length+'（'+types.join('、')+'）');
+  }
+  $('v2AIActiveFlowStatus').textContent=status.join(' · ');
+  $('aiUseEditSourceLabel').hidden=!source;
+  toggle.disabled=!source||unsupported;
+  hint.hidden=!source||!unsupported;
+  hint.textContent=hint.hidden?'':'当前模型不支持看图，仍会同步改图文字上下文';
+}
+function stageActiveFlowAIInstruction(kind){
+  if(switchingImage)return;
+  revealChatPanel();
+  syncAIActiveFlow();
+  const toggle=$('aiUseEditSourceToggle');
+  if(kind!=='reference'&&aiActiveEdit()?.source&&aiOptions?.image_input===true&&!toggle.checked)toggle.click();
+  const instructions={
+    infill:'局部重绘：请只改涂抹区域相关的提示词，保留其他部分。需要改的是：',
+    img2img:'图生图：请结合底图和重绘强度调整提示词，保留主体结构。想改成：',
+    reference:'请配合已启用的精确参考图类型调整提示词，避免与参考设定冲突。具体要求：',
+  };
+  stageAIInstructionText(isPureChat()?null:DeskI18n.translate(instructions[kind]));
+}
 function syncV2AIComposer() {
   const target=$('v2AITarget');
   if(!target)return;
+  syncAIActiveFlow();
   const id=editorAIWorkspace(),pure=isPureChat(),strict=aiChatMode==='strict',prefix=pure?'纯净':strict?'专注':'';
   const label=workflowActive?'本镜 · '+workflowScene().title:draftImageId?'本图 · '+(selected?.title?.trim() || '未命名图片'):draft.title?'普通画稿 · '+draft.title:'独立新画稿';
   target.textContent=target.title=(pure?'纯净模式 · ':strict?'专注执行 · ':'')+label;
@@ -83,7 +121,16 @@ function bindV2AIComposer() {
     }
   };
   quick.append(toggle);
-  composer.append(target,quick);
+  $('aiUseEditSourceToggle').onchange=event=>{
+    if(event.target.checked){
+      $('chatUseCurrentImage').checked=false;
+      syncConciseUseCurrentImage();
+    }
+  };
+  $('chatUseCurrentImage').addEventListener('change',event=>{
+    if(event.target.checked)$('aiUseEditSourceToggle').checked=false;
+  });
+  composer.append(target,$('v2AIActiveFlowBar'),quick);
   const start=panel.querySelector('.chat-controls');
   if(start){
     const nodes=[];for(let node=start;node;node=node.nextElementSibling)nodes.push(node);
