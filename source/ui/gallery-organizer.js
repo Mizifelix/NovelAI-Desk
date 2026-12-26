@@ -348,14 +348,29 @@ function openSortOrganizer(){
 
 // The full gallery has its own view, selection and zoom. Only the explicit
 // load button enters an editor workspace. File actions use the existing paths.
-const theater={chosen:new Set(),rows:[],visible:[],multiple:false,revision:0,zoom:null};
+const theater={chosen:new Set(),rows:[],visible:[],multiple:false,revision:0,zoom:null,
+  cards:[],headers:new Map(),cursor:0,culling:false,rejected:new Set(),visibleRejected:new Set()};
 let theaterThumbs;
+function selectedGalleryRows(rows,selection){
+  const picked=new Map();
+  for(const row of rows)if(selection.has(row.id))picked.set(row.id,row);
+  return [...selection].map(id=>picked.get(id));
+}
+function galleryMangaItems(){
+  const inTheater=$('galleryTheaterDialog').open;
+  const rows=inTheater?theater.visible:galleryDisplayImages(),selection=inTheater?theater.chosen:batchSelection;
+  return selection.size?selectedGalleryRows(rows,selection):rows.slice(0,4);
+}
 function theaterSyncSelection(){
   const count=theater.chosen.size;
   $('theaterCount').textContent=theater.visible.length+' 张'+(theater.multiple?' · 已选 '+count:'');
   $('theaterSelect').textContent=theater.multiple?'取消多选':'多选';
   $('theaterSelect').setAttribute('aria-pressed',String(theater.multiple));
   $('theaterAll').disabled=!theater.visible.length;
+  const compare=$('theaterCompareBtn');
+  compare.disabled=theater.multiple?count!==2:theater.visible.length<2;
+  compare.title=theater.multiple?'按点选顺序比较两张图':'对比当前图和下一张';
+  $('theaterMangaBtn').disabled=!theater.visible.length;
   for(const id of ['theaterClear','theaterMove','theaterDelete'])$(id).disabled=!count;
   $('theaterGrid').classList.toggle('selecting',theater.multiple);
   for(const b of $('theaterGrid').querySelectorAll('[data-view-image]')){
@@ -421,12 +436,70 @@ function paintTheaterStar(star,favorite){
   star.title=favorite?'取消收藏':'收藏';
   star.setAttribute('aria-pressed',String(!!favorite));
 }
+async function syncTheaterFavorite(id,result){
+  const current=theater.rows.find(r=>r.id===id);
+  if(current){
+    current.favorite=result.confirmed;
+    const button=$('theaterGrid').querySelector('[data-star="'+CSS.escape(id)+'"]');
+    if(button)paintTheaterStar(button,result.confirmed);
+  }
+  if(!result.saved)return;
+  if(favoriteOnly)return refreshImages('favorite');
+  if(!current||!$('galleryTheaterDialog').open)return;
+  if(!theater.culling)return refreshTheater(true);
+  // In culling mode a single star need not invalidate every thumbnail.
+  const counter=$('theaterQuick').querySelector('[data-name=favorite] small');
+  counter.textContent=theater.rows.reduce((n,r)=>n+Number(!!r.favorite),0);
+  if(theater.kind==='quick'&&theater.name==='favorite'||
+     $('theaterQuickFilters').querySelector('[data-filter=favorite][aria-pressed=true]'))renderTheaterGrid();
+}
+// Calendar boundaries are local midnights; UTC or fixed 24h increments
+// would put some pictures in the wrong group near midnight or DST changes.
+function theaterDates(){
+  const now=new Date();
+  const day=n=>new Date(now.getFullYear(),now.getMonth(),now.getDate()-n).getTime()/1000;
+  return {today:day(0),tomorrow:day(-1),yesterday:day(1),week:day((now.getDay()+6)%7),last7:day(6)};
+}
+function theaterMatches(row,filter,orientation,dates){
+  if(filter==='favorite'&&!row.favorite||filter==='uncategorized'&&row.folder)return false;
+  if(filter==='today'||filter==='week'){
+    if(!(row.created>=(filter==='today'?dates.today:dates.last7)&&row.created<dates.tomorrow))return false;
+  }
+  if(orientation==='all')return true;
+  const {width,height}=row;
+  return width>0&&height>0&&orientation===(width>height?'landscape':width<height?'portrait':'square');
+}
+function groupTheaterByDate(dates){
+  const groups={'今天':[],'昨天':[],'本周':[],'更早':[]};
+  for(const row of theater.visible){
+    groups[row.created>=dates.today?'今天':row.created>=dates.yesterday?'昨天':row.created>=dates.week?'本周':'更早'].push(row);
+  }
+  theater.visible=[];
+  for(const [label,rows] of Object.entries(groups)){
+    if(!rows.length)continue;
+    const head=document.createElement('header');head.className='theater-date-header';
+    head.innerHTML='<strong></strong><button class="quiet">全选本组</button>';
+    head.firstChild.textContent=label+' · '+rows.length+' 张';
+    head.lastChild.onclick=()=>{
+      theater.multiple=true;
+      for(const row of rows)theater.chosen.add(row.id);
+      theaterSyncSelection();
+    };
+    theater.headers.set(theater.visible.length,head);
+    for(const row of rows)theater.visible.push(row);
+  }
+}
 function appendTheaterCards(){
-  const grid=$('theaterGrid'),start=grid.childElementCount;
+  const fragment=document.createDocumentFragment(),start=theater.cards.length;
   for(const row of theater.visible.slice(start,start+96)){
+    const index=theater.cards.length,head=theater.headers.get(index);
+    if(head)fragment.append(head);
     const card=document.createElement('article');card.className='theater-card';
-    card.innerHTML='<button class="theater-image" draggable="true"><img alt="" draggable="false"><strong></strong><span><small></small><small></small></span></button><button class="theater-star"></button>';
+    card.innerHTML='<button class="theater-image" draggable="true"><img alt="" draggable="false"><strong></strong><span><small></small><small></small></span></button><button class="theater-star"></button><b class="theater-reject">待清</b>';
     const [b,star]=card.children;
+    card.classList.toggle('rejected',theater.rejected.has(row.id));
+    b.dataset.index=index;
+    if(index===theater.cursor)b.setAttribute('aria-current','true');
     b.dataset.viewImage=row.id;b.title=row.title+' · '+folderLabel(row.folder);
     b.setAttribute('aria-pressed',String(theater.chosen.has(row.id)));
     b.querySelector('strong').textContent=row.title;
@@ -435,16 +508,22 @@ function appendTheaterCards(){
     names.dataset.folderLocation=row.folder;
     family.textContent=imageLineageLabel(row.lineage);
     star.dataset.star=row.id;paintTheaterStar(star,row.favorite);
-    grid.append(card);theaterThumbs.observe(b.firstChild,row.id);
+    theater.cards.push(b);fragment.append(card);theaterThumbs.observe(b.firstChild,row.id);
   }
+  $('theaterGrid').append(fragment);
 }
 function renderTheaterGrid(reset=false){
   const {kind,name,rows}=theater,grid=$('theaterGrid'),tasks=galleryTaskImageIds();
   const query=$('theaterSearch').value.trim().toLowerCase(),order=$('theaterSort').value;
+  const filters=$('theaterQuickFilters'),dates=theaterDates();
+  const filter=filters.querySelector('[data-filter][aria-pressed=true]').dataset.filter;
+  const orientation=filters.querySelector('[data-orientation][aria-pressed=true]').dataset.orientation;
+  const current=theater.visible[theater.cursor]?.id;
   for(const b of document.querySelectorAll('.theater-side [data-kind]')){
     b.setAttribute('aria-pressed',String(kind===b.dataset.kind&&name===b.dataset.name));
   }
   theater.visible=rows.filter(r=>{
+    if(!theaterMatches(r,filter,orientation,dates))return false;
     if(query&&![r.title,r.folder,...r.character_names].some(s=>s.toLowerCase().includes(query)))return false;
     if(kind==='role')return r.character_names.includes(name);
     if(kind==='folder')return r.folder===name;
@@ -455,14 +534,20 @@ function renderTheaterGrid(reset=false){
   });
   if(order==='title')theater.visible.sort((a,b)=>a.title.localeCompare(b.title,'zh-CN',{numeric:true}));
   if(order==='recent'||order==='oldest')theater.visible.sort((a,b)=>(order==='recent'?-1:1)*(a.created-b.created));
+  theater.headers.clear();
+  if($('theaterGroupByDate').getAttribute('aria-pressed')==='true')groupTheaterByDate(dates);
   const ids=new Set(theater.visible.map(row=>row.id));
   for(const id of theater.chosen)if(!ids.has(id))theater.chosen.delete(id);
-  const top=reset?0:grid.scrollTop,keep=reset?0:grid.childElementCount;
+  theater.visibleRejected=new Set([...theater.rejected].filter(id=>ids.has(id)));
+  const top=reset?0:grid.scrollTop,keep=reset?0:theater.cards.length;
+  const cursor=reset?-1:theater.visible.findIndex(row=>row.id===current);
+  theater.cursor=reset?0:cursor>=0?cursor:Math.max(0,Math.min(theater.cursor,ids.size-1));
+  theater.cards.length=0;
   theaterThumbs.clear();
   if(!ids.size)grid.innerHTML='<p class="empty-small">没有符合条件的图片</p>';
-  else do{appendTheaterCards();}while(grid.childElementCount<ids.size&&
-    (grid.childElementCount<keep||grid.scrollHeight<=grid.clientHeight));
-  grid.scrollTop=top;theaterSyncSelection();
+  else do{appendTheaterCards();}while(theater.cards.length<ids.size&&
+    (theater.cards.length<keep||grid.scrollHeight<=grid.clientHeight));
+  grid.scrollTop=top;theaterSyncSelection();syncTheaterCull();
 }
 async function refreshTheater(afterFavorite=false){
   const revision=++theater.revision;
@@ -470,6 +555,10 @@ async function refreshTheater(afterFavorite=false){
     const state=await api.gallery_snapshot('',false,null,null,null,imageLineages.version,false,true);
     if(revision!==theater.revision||!$('galleryTheaterDialog').open)return;
     theater.rows=state.images;
+    if(theater.rejected.size){
+      const ids=new Set(theater.rows.map(row=>row.id));
+      for(const id of theater.rejected)if(!ids.has(id))theater.rejected.delete(id);
+    }
     renderTheaterNavigation(state);renderTheaterGrid();
   }catch(error){
     if(revision!==theater.revision||!$('galleryTheaterDialog').open)return;
@@ -479,6 +568,11 @@ async function refreshTheater(afterFavorite=false){
 }
 async function openTheater(){
   theater.kind='quick';theater.name='all';theater.multiple=false;theater.chosen.clear();
+  theater.cursor=0;theater.culling=false;theater.rejected.clear();theater.visibleRejected.clear();
+  for(const chip of $('theaterQuickFilters').querySelectorAll('button')){
+    chip.setAttribute('aria-pressed',String((chip.dataset.filter||chip.dataset.orientation)==='all'));
+  }
+  syncTheaterCull();
   $('theaterSearch').value='';$('theaterStatus').textContent='';
   $('galleryTheaterDialog').showModal();
   $('theaterCount').textContent='读取图库…';
@@ -488,6 +582,7 @@ async function theaterZoom(id){
   closeGalleryFolderMenu();
   const dialog=$('theaterPreview'),index=theater.visible.findIndex(r=>r.id===id);
   theater.zoom=id;
+  focusTheaterCard(index,false);
   $('theaterPrev').disabled=index===0;$('theaterNext').disabled=index===theater.visible.length-1;
   $('theaterPreviewTitle').textContent=theater.visible[index].title;
   $('theaterPicture').removeAttribute('src');$('theaterLoad').disabled=true;
@@ -503,18 +598,236 @@ function stepTheater(delta){
   const index=theater.visible.findIndex(r=>r.id===theater.zoom);
   if(index>=0&&theater.visible[index+delta])return theaterZoom(theater.visible[index+delta].id);
 }
+
+// Keep both full-resolution files outside the editor's active draft. Compare
+// scene and character tags separately, so a negative tag never cancels a positive.
+let imageCompare;
+function comparePromptTags(owner,side){
+  if(!owner)return [];
+  const source=[owner.core?.[side],...activePromptChunks(owner,side).map(chunk=>chunk.text),owner[side]];
+  return coreUnits(source.filter(Boolean).join(', ')).map(part=>part.text.trim()).filter(Boolean);
+}
+function renderComparePrompt(container,source,other){
+  const owners=source.composed_manga?[]:[source,...(source.characters||[])];
+  const against=other.composed_manga?[]:[other,...(other.characters||[])];
+  for(const [i,owner] of owners.entries()){
+    for(const side of ['positive','negative']){
+      const tags=comparePromptTags(owner,side);
+      if(!tags.length)continue;
+      const peers=new Map();
+      for(const tag of comparePromptTags(against[i],side))peers.set(tag,(peers.get(tag)||0)+1);
+      const line=document.createElement('div'),label=document.createElement('b');
+      label.textContent=(i?(owner.name||'角色 '+i)+' · ':'')+(side==='positive'?'正面':'负面')+'　';
+      line.append(label);
+      tags.forEach((tag,index)=>{
+        if(index)line.append(', ');
+        if(peers.get(tag)){
+          line.append(tag);peers.set(tag,peers.get(tag)-1);
+        }else{
+          const mark=document.createElement('mark');mark.textContent=tag;line.append(mark);
+        }
+      });
+      container.append(line);
+    }
+  }
+  if(!container.childElementCount)container.textContent='无提示词';
+}
+function paintComparison(){
+  const {views,actual,zoom,x,y}=imageCompare;
+  for(const view of views){
+    const {pane,img}=view,w=img.naturalWidth,h=img.naturalHeight;
+    const k=zoom*(actual?1:Math.min(pane.clientWidth/w,pane.clientHeight/h));
+    view.width=w*k;view.height=h*k;
+    const dx=Math.max(0,(view.width-pane.clientWidth)/2),dy=Math.max(0,(view.height-pane.clientHeight)/2);
+    view.x=Math.max(-dx,Math.min(dx,x*view.width));view.y=Math.max(-dy,Math.min(dy,y*view.height));
+    img.style.transform='translate(-50%,-50%) translate('+view.x+'px,'+view.y+'px) scale('+k+')';
+  }
+}
+function resetComparison(actual){
+  Object.assign(imageCompare,{actual,zoom:1,x:0,y:0,drag:null});
+  paintComparison();
+}
+function bindImageCompare(){
+  const dialog=$('imageCompareDialog'),panes=dialog.querySelectorAll('.compare-pane');
+  $('compareClose').onclick=()=>dialog.close();
+  dialog.onclose=()=>{
+    if(dialog.open)return;
+    imageCompare=null;
+    for(const pane of panes)pane.firstElementChild.removeAttribute('src');
+  };
+  $('compareActual').onclick=()=>resetComparison(true);
+  $('compareFit').onclick=()=>resetComparison(false);
+  window.addEventListener('resize',()=>{if(imageCompare?.ready)paintComparison();});
+  panes.forEach((pane,i)=>{
+    pane.onwheel=e=>{
+      e.preventDefault();
+      if(!imageCompare?.ready)return;
+      const state=imageCompare,view=state.views[i],box=pane.getBoundingClientRect();
+      const zoom=Math.max(.1,Math.min(32,state.zoom*(e.deltaY<0?1.2:1/1.2)));
+      const ratio=1-state.zoom/zoom;
+      state.x=(view.x-(e.clientX-box.left-box.width/2)*ratio)/view.width;
+      state.y=(view.y-(e.clientY-box.top-box.height/2)*ratio)/view.height;
+      state.zoom=zoom;paintComparison();
+    };
+    pane.onpointerdown=e=>{
+      if(e.button!==0||!imageCompare?.ready)return;
+      const view=imageCompare.views[i];
+      imageCompare.drag={id:e.pointerId,x:e.clientX-view.x,y:e.clientY-view.y};
+      if(e.isTrusted)pane.setPointerCapture(e.pointerId);
+    };
+    pane.onpointermove=e=>{
+      const drag=imageCompare?.drag;
+      if(!drag||drag.id!==e.pointerId)return;
+      const view=imageCompare.views[i];
+      imageCompare.x=(e.clientX-drag.x)/view.width;
+      imageCompare.y=(e.clientY-drag.y)/view.height;
+      paintComparison();
+    };
+    pane.onpointerup=pane.onpointercancel=pane.onlostpointercapture=()=>{if(imageCompare)imageCompare.drag=null;};
+    const [star,keep]=dialog.querySelectorAll('.compare-info')[i].querySelectorAll('button');
+    star.onclick=async()=>{
+      const state=imageCompare,{id}=state.rows[i];
+      star.disabled=true;
+      const result=await toggleGalleryFavorite(state.rows[i]);
+      if(state===imageCompare){
+        star.disabled=!!result?.confirmed;
+        star.setAttribute('aria-pressed',String(star.disabled));
+        $('compareStatus').textContent=star.disabled?'已收藏'+(i?'右图':'左图'):'收藏失败，请重试';
+      }
+      if(result){
+        try{await syncTheaterFavorite(id,result);}
+        catch(error){$('compareStatus').textContent='收藏已保存，但列表刷新失败：'+error.message;}
+      }
+    };
+    keep.onclick=async()=>{
+      if(movingImages||folderOperationBusy||deletingImage)return;
+      const state=imageCompare,drop=state.rows[1-i];
+      try{
+        const deleted=await requestPermanentDelete('image',drop.id,drop.title,keep,state.rows,true);
+        if(deleted&&state===imageCompare)dialog.close();
+      }catch(error){if(state===imageCompare)$('compareStatus').textContent=error.message;}
+    };
+  });
+}
+async function openImageCompare(rows){
+  const dialog=$('imageCompareDialog'),status=$('compareStatus');
+  if(rows.length!==2||dialog.open)return;
+  const views=[...dialog.querySelectorAll('.compare-pane')].map((pane,i)=>({
+    pane,img:pane.firstElementChild,info:dialog.querySelectorAll('.compare-info')[i]
+  }));
+  const state=imageCompare={rows,views,ready:false};
+  for(const button of dialog.querySelectorAll('button:not(#compareClose)'))button.disabled=true;
+  views.forEach(({img,info},i)=>{
+    img.removeAttribute('src');img.style.transform='';
+    info.firstElementChild.textContent=(i?'B　':'A　')+rows[i].title;
+    info.querySelector('.compare-meta').textContent='';
+    info.querySelector('.compare-prompts').replaceChildren();
+    info.querySelector('button').setAttribute('aria-pressed',String(!!rows[i].favorite));
+  });
+  status.textContent='正在读取原图…';dialog.showModal();
+  try{
+    const pair=await Promise.all(rows.map(row=>cachedGalleryImage(row.id)));
+    if(state!==imageCompare||!dialog.open)return;
+    if(pair.some(image=>image.missing))throw Error('原图缺失，无法对比');
+    await Promise.all(views.map(({img},i)=>{img.src=pair[i].image;return img.decode();}));
+    if(state!==imageCompare||!dialog.open)return;
+    views.forEach(({img,info},i)=>{
+      const d=pair[i].snapshot;
+      const size=(rows[i].width||d.width||img.naturalWidth)+' × '+(rows[i].height||d.height||img.naturalHeight);
+      info.querySelector('.compare-meta').textContent=d.composed_manga?size+' · 本地漫画拼页':
+        [size,'模型 '+(d.model||'—'),'步数 '+(d.steps??'—'),'Seed '+(d.seed??'—')].join(' · ');
+      renderComparePrompt(info.querySelector('.compare-prompts'),d,pair[1-i].snapshot);
+      const [star,keep]=info.querySelectorAll('button');
+      star.disabled=!!rows[i].favorite;keep.disabled=false;
+    });
+    state.ready=true;resetComparison(false);
+    $('compareActual').disabled=$('compareFit').disabled=false;
+    status.textContent='滚轮同步缩放 · 拖动同步平移 · 高亮仅此图含有的提示词';
+  }catch(error){if(state===imageCompare)status.textContent='对比失败：'+error.message;}
+}
 function clearTheaterDrag(){
   theater.drag=null;
   $('theaterFolders').querySelector('.drop-here')?.classList.remove('drop-here');
 }
+function focusTheaterCard(index,reveal){
+  if(!theater.visible[index])return;
+  const {cards}=theater;
+  cards[theater.cursor]?.removeAttribute('aria-current');
+  theater.cursor=index;
+  while(index>=cards.length)appendTheaterCards();
+  cards[index].setAttribute('aria-current','true');
+  if(reveal){
+    cards[index].focus({preventScroll:true});
+    cards[index].scrollIntoView({block:'nearest'});
+  }
+}
+function syncTheaterCull(){
+  const {culling,rejected,visibleRejected}=theater,count=visibleRejected.size,hidden=rejected.size-count;
+  $('theaterCullToggle').setAttribute('aria-pressed',String(culling));
+  $('theaterGrid').classList.toggle('culling',culling);
+  $('theaterCullBar').hidden=!culling;
+  $('theaterCullCount').textContent='已标废 '+count+' 张'+(hidden?' · 筛选外另 '+hidden+' 张不清理':'');
+  const button=$('theaterCullDelete');
+  if(armedDelete?.button===button&&armedDelete.key!==JSON.stringify(['batch',[...visibleRejected]]))clearArmedDelete();
+  if(armedDelete?.button!==button)button.textContent='清理 '+count+' 张废片';
+  button.disabled=!count;
+}
+function theaterCullKey(e){
+  if(!theater.culling||e.defaultPrevented||e.isComposing||e.altKey||e.metaKey||e.ctrlKey||
+     isTextEntry(e.target)||isTextEntry(document.activeElement)||!$('galleryTheaterDialog').open||
+     document.querySelector('dialog[open]:not(#galleryTheaterDialog),:popover-open'))return;
+  const {cursor,cards,rejected,visibleRejected}=theater,key=e.key.toLowerCase(),card=cards[cursor];
+  if(!card||!['arrowleft','arrowright','f','x','m'].includes(key))return;
+  e.preventDefault();clearArmedDelete();
+  if(key.startsWith('arrow'))return focusTheaterCard(cursor+(key==='arrowleft'?-1:1),true);
+  if(e.repeat)return;
+  const id=card.dataset.viewImage;
+  if(key==='m')return openMoveDialog([id]);
+  if(key==='f')return card.nextElementSibling.click();
+  const mark=!rejected.has(id);
+  for(const ids of [rejected,visibleRejected])mark?ids.add(id):ids.delete(id);
+  card.parentElement.classList.toggle('rejected',mark);
+  syncTheaterCull();
+}
+function bindTheaterReview(){
+  const filters=$('theaterQuickFilters'),group=$('theaterGroupByDate');
+  filters.onclick=e=>{
+    const button=e.target.closest('button');
+    if(!button)return;
+    if(button===group)group.setAttribute('aria-pressed',String(group.getAttribute('aria-pressed')!=='true'));
+    else{
+      if(button.getAttribute('aria-pressed')==='true')return;
+      for(const chip of button.parentElement.children)chip.setAttribute('aria-pressed',String(chip===button));
+    }
+    renderTheaterGrid(true);
+  };
+  $('theaterCullToggle').onclick=()=>{
+    theater.culling=!theater.culling;syncTheaterCull();
+    if(theater.culling)focusTheaterCard(theater.cursor,true);
+  };
+  document.addEventListener('keydown',theaterCullKey);
+  $('theaterCullDelete').onclick=async e=>{
+    if(!theater.visibleRejected.size||movingImages||folderOperationBusy||deletingImage)return;
+    try{await requestPermanentDelete('batch',[...theater.visibleRejected],'',e.currentTarget,theater.rows,true);}
+    catch(error){$('theaterStatus').textContent=error.message;}
+  };
+  $('theaterCompareBtn').onclick=()=>{
+    const {visible,cursor,multiple,chosen}=theater;
+    return openImageCompare(multiple?selectedGalleryRows(visible,chosen):[visible[cursor],visible[(cursor+1)%visible.length]]);
+  };
+  $('theaterMangaBtn').onclick=()=>openMangaStudio(galleryMangaItems());
+}
 function bindTheater(){
   const dialog=$('galleryTheaterDialog'),grid=$('theaterGrid'),tree=$('theaterFolders');
   theaterThumbs=dialogThumbnails(grid,$('theaterStatus'));
+  bindTheaterReview();bindImageCompare();
   $('galleryTheaterBtn').onclick=openTheater;
   $('theaterBack').onclick=()=>dialog.close();
   dialog.onclose=()=>{
     if(dialog.open)return;
     ++theater.revision;clearTheaterDrag();theaterThumbs.clear();
+    theater.culling=false;theater.rejected.clear();theater.visibleRejected.clear();syncTheaterCull();
+    theater.cards.length=0;theater.headers.clear();
     if(dialog.contains($('toast')))document.body.append($('toast'));
     theater.chosen.clear();theater.visible=[];theater.rows=[];theaterSyncSelection();
     for(const id of ['theaterQuick','theaterRoles','theaterFolders'])$(id).replaceChildren();
@@ -531,10 +844,14 @@ function bindTheater(){
   $('theaterSearch').oninput=$('theaterSort').onchange=()=>renderTheaterGrid(true);
   $('theaterSize').oninput=e=>{
     grid.style.setProperty('--theater-size',e.target.value+'px');
-    while(grid.childElementCount<theater.visible.length&&grid.scrollHeight<=grid.clientHeight)appendTheaterCards();
+    while(theater.cards.length<theater.visible.length&&grid.scrollHeight<=grid.clientHeight)appendTheaterCards();
   };
   grid.onscroll=()=>{
-    if(grid.scrollTop+grid.clientHeight>grid.scrollHeight-480)appendTheaterCards();
+    if(theater.cards.length<theater.visible.length&&grid.scrollTop+grid.clientHeight>grid.scrollHeight-480)appendTheaterCards();
+  };
+  grid.onfocusin=e=>{
+    const card=e.target.closest('.theater-card')?.firstElementChild;
+    if(card)focusTheaterCard(Number(card.dataset.index),false);
   };
   grid.onclick=async e=>{
     const star=e.target.closest('[data-star]'),b=e.target.closest('[data-view-image]');
@@ -546,15 +863,7 @@ function bindTheater(){
         const result=await toggleGalleryFavorite(row);
         if(!result)return;
         saved=result.saved;
-        const current=theater.rows.find(r=>r.id===id);
-        if(current){
-          current.favorite=result.confirmed;
-          const button=grid.querySelector('[data-star="'+CSS.escape(id)+'"]');
-          if(button)paintTheaterStar(button,result.confirmed);
-        }
-        if(!saved)return;
-        if(favoriteOnly)await refreshImages('favorite');
-        else if(dialog.open)await refreshTheater(true);
+        await syncTheaterFavorite(id,result);
       }catch(error){
         toast((saved?'收藏已保存，但列表刷新失败：':'收藏写入失败：')+(error.message||String(error)),true);
       }finally{
@@ -562,6 +871,8 @@ function bindTheater(){
       }
     }else if(b){
       const id=b.dataset.viewImage;
+      focusTheaterCard(Number(b.dataset.index),theater.culling);
+      if(theater.culling&&!theater.multiple&&e.detail<2)return;
       if(!theater.multiple)return theaterZoom(id);
       if(theater.chosen.has(id))theater.chosen.delete(id);else theater.chosen.add(id);
       theaterSyncSelection();

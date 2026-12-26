@@ -1,0 +1,241 @@
+/* Pairing belongs to the desktop. Remote clients never collect credentials. */
+body.remote-web-client :is(#mobileConnectBtn,#tokenPage,#accountDialog label:has(#token),
+  #aiSettings,#aiQuickManage,#aiProvider option[value^="setup:"],#chatSignIn,#chatAddAccount,
+  #chatLogout,#chatManageUsage,#chatWelcomeUsage,#artistQuicktag,#folderBtn,#openGalleryFolder,
+  #openFolderLocation,#locateImageBtn,#copyImageFileBtn) { display:none!important; }
+#mobileConnectBtn { position:relative; }
+#mobileConnectBtn.online::after {
+  content:"";position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;
+  background:#40b97b;box-shadow:0 0 0 2px var(--panel),0 0 9px #40b97b80;
+}
+#mobileConnectDialog { width:min(580px,92vw); padding:0; max-height:94dvh; overflow:auto; }
+#mobileConnectDialog .modal-content { display:grid; gap:16px; padding:24px; }
+#mobileConnectDialog .modal-heading { margin:0; }
+#mobileConnectDialog h2 { font-size:17px; }
+.mobile-server-bar { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+.mobile-server-bar strong { font-size:13px; font-weight:500; }
+#mobileServerToggle[aria-pressed=true] { color:var(--green); border-color:currentColor; }
+#mobilePairDetails {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center;
+  gap:20px; border:1px solid var(--line); border-radius:14px; padding:16px; background:var(--field);
+}
+#mobileQrCode svg { display:block; width:100%; height:auto; background:white; border-radius:10px; }
+.mobile-pair-info { display:grid; grid-template-columns:1fr; gap:5px; min-width:0; }
+.mobile-pair-info :is(span,label) { color:var(--muted); font-size:12px; }
+.mobile-pair-info span { margin-top:8px; }
+#mobileServerAddress { width:100%; font-size:13px; font-variant-numeric:tabular-nums; opacity:1; }
+#mobilePairCode { font:600 32px/1.2 Consolas,monospace; color:var(--text); letter-spacing:.2em; user-select:all; }
+.mobile-pair-info button { justify-self:start; color:var(--accent); padding:4px 0; }
+#mobileServerWarning { color:var(--danger); overflow-wrap:anywhere; }
+#mobileServerWarning:empty { display:none; }
+#mobilePairDetails:not([hidden])~.mobile-connect-safety span { display:none; }
+.mobile-connect-steps { margin:0; padding-inline-start:22px; line-height:1.9; }
+.mobile-connect-steps li::marker { color:var(--accent); font-weight:bold; }
+.mobile-connect-safety { margin:0; padding-top:12px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; }
+
+/* A narrow viewport changes navigation, not the user's desktop pane layout. */
+#mobileBottomNav, #mobileCompactBar, #mobileAiBackdrop, #mobileAiTools { display: none; }
+#stageInpaintCanvas, #characterCoordsStage { touch-action: none; }
+
+
+/* Reserve the pairing action even when a long account name and filter are both present. */
+@media (min-width:1025px) and (max-width:1400px) {
+  body.ui-polish .topbar #accountBtn { min-width:0; flex-shrink:1; }
+}
+@media (min-width:1025px) and (max-width:1079px) {
+  body.workspace26.workspace-v2.ui-polish .topbar .brand strong { display:none; }
+}
+
+@media (max-width:1024px) {
+  body.workspace26.workspace-v2.ui-polish {
+    --mobile-nav-height:0px;
+    display:flex; flex-direction:column; height:var(--mobile-height,100dvh);
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) var(--mobile-nav-height) env(safe-area-inset-left);
+  }
+  body.workspace26.workspace-v2.ui-polish .topbar { flex:none; height:50px; padding:0 10px; }
+  #mobileCompactBar { display:flex; align-items:center; gap:10px; min-width:0; width:100%; }
+  #mobileCompactBar strong { font-size:15px; }
+  #mobileCompactBar #saveStatus { display:block; opacity:1; flex:1; text-align:right; white-space:nowrap; max-width:none; }
+  #mobileMoreBtn { margin-left:auto; }
+  #mobileMoreMenu {
+    position:fixed; inset:calc(52px + env(safe-area-inset-top)) 6px auto auto;
+    width:min(440px,100vw - 12px); max-height:calc(var(--mobile-height,100dvh) - 78px);
+    margin:0; padding:12px; border:1px solid var(--line); border-radius:14px;
+    background:var(--overlay); color:var(--text); box-shadow:var(--shadow-2); overflow:auto;
+  }
+  #mobileMoreMenu .brand, #mobileMoreMenu #toggleAI { display:none; }
+  #mobileMoreMenu .topbar-left, #mobileMoreMenu .top-actions { flex-wrap:wrap; gap:8px; }
+  #mobileMoreMenu .top-actions { padding-top:10px; margin-top:10px; border-top:1px solid var(--line); }
+  #mobileMoreMenu .lineage-major-tabs { width:100%; }
+  #mobileMoreMenu :is(.lineage-major-tabs,.top-actions)>button { flex:1 1 auto; }
+  #mobileMoreMenu .advanced-prompts-toggle { min-height:40px; }
+  #v2WorkspaceBar { padding-inline:6px; }
+  body.workspace26.workspace-v2.ui-polish .workspace {
+    flex:1; min-height:0; padding:6px; gap:6px; grid-template-rows:minmax(0,1fr);
+  }
+  .workspace .workspace-divider, .workspace .workspace-pane-handle { display:none!important; }
+  .workspace>.editor { grid-column:1!important; }
+  .workspace>.viewer { grid-column:2!important; }
+  #mobileCompactBar button, #mobileMoreMenu button, .workspace .editor-actions button,
+  #chatPanel :is(#aiQuickSwitcherBtn,#chatSend,#chatNew), .workspace #generateBtn {
+    min-height:42px!important;
+  }
+  body.workspace26.workspace-v2.ui-polish .parameters .parameter-top {
+    grid-template-columns:minmax(0,1fr) 40px 40px;
+  }
+  .parameters .parameter-top>label:first-child { grid-column:1/-1; }
+  .parameters .parameter-top .icon-btn { width:40px; }
+  .lineage-browser-tools { flex-wrap:wrap; }
+  body.workspace26.workspace-v2.ui-polish #toast {
+    inset:calc(52px + env(safe-area-inset-top)) 8px auto auto;
+    max-width:min(460px,100% - 16px); white-space:normal; overflow-wrap:anywhere;
+  }
+}
+
+@media (min-width:769px) and (max-width:1024px) {
+  .workspace { grid-template-columns:minmax(0,1fr) minmax(0,1.08fr)!important; }
+  #leftSidebar { display:none!important; }
+  body.mobile-ai-open #leftSidebar {
+    display:flex!important; position:fixed; z-index:61;
+    inset:calc(54px + env(safe-area-inset-top)) auto env(safe-area-inset-bottom) 6px;
+    width:min(460px,56vw); box-shadow:var(--shadow-2);
+  }
+  body.mobile-ai-open #mobileAiBackdrop {
+    display:block; position:fixed; inset:calc(50px + env(safe-area-inset-top)) 0 0;
+    z-index:60; border:none; background:#0005; border-radius:0;
+  }
+  #mobileAiToggle[aria-expanded=true] { color:var(--gold); border-color:var(--gold); }
+}
+
+@container viewerpane (max-width:460px) {
+  html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish #viewerPreview .image-toolbar {
+    grid-template-columns:repeat(5,minmax(0,1fr)); gap:3px; padding-inline:4px;
+  }
+  html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish #viewerPreview .image-toolbar>button[id] {
+    white-space:normal; text-wrap:balance; line-height:1.2; padding-inline:2px; height:auto;
+    min-height:30px; overflow-wrap:anywhere;
+  }
+}
+
+@media (max-width:768px) {
+  body.workspace26.workspace-v2.ui-polish { --mobile-nav-height:calc(58px + env(safe-area-inset-bottom)); }
+  #mobileAiToggle { display:none; }
+  body.workspace26.workspace-v2.ui-polish #toast {
+    inset:calc(4px + env(safe-area-inset-top)) 80px auto 6px; padding:4px 8px;
+    max-height:42px; overflow-y:auto; font-size:12px; line-height:1.3;
+  }
+  #mobileBottomNav {
+    position:fixed; inset:auto 0 0; z-index:50; height:var(--mobile-nav-height);
+    display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px;
+    padding:5px max(6px,env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
+    border-top:1px solid var(--line); background:var(--panel);
+  }
+  #mobileBottomNav button {
+    padding:0 2px; border-radius:12px; background:transparent; color:var(--text); font-size:14px;
+    font-weight:600; touch-action:manipulation; border-color:transparent;
+  }
+  #mobileBottomNav button[aria-pressed=true] {
+    color:var(--gold); border-color:var(--gold-line); background:var(--accent-soft);
+  }
+  body.workspace26.workspace-v2.ui-polish.mobile-keyboard { --mobile-nav-height:0px; }
+  body.mobile-keyboard #mobileBottomNav { display:none; }
+  body.workspace26.workspace-v2.ui-polish .workspace { display:flex; padding:4px; }
+  body.ui-polish .workspace>.panel { flex:1; min-width:0; min-height:0; }
+  body:not([data-mobile-tab=viewer]) .workspace>.viewer,
+  body:not([data-mobile-tab=ai]) #leftSidebar,
+  body:is([data-mobile-tab=ai],[data-mobile-tab=viewer]) .workspace>.editor { display:none!important; }
+  body[data-mobile-tab=ai] #leftSidebar { display:flex!important; }
+  body.ui-polish .workspace .editor-quickbar { padding:6px; }
+  body.workspace26.workspace-v2.ui-polish .editor-scroll { padding-inline:8px; }
+  body.ui-polish #promptViewBar { height:44px; }
+  body.ui-polish #promptViewBar button, .workspace .prompt-tools button,
+  .workspace :is(.sidebar-tabs,.starter-empty-actions) button, .workspace #imageSearch { min-height:40px!important; }
+  body.workspace26.workspace-v2.ui-polish .editor-scroll .prompt-tools:has([data-prompt-clear]) {
+    display:contents;
+  }
+  .workspace .prompt-tools button { min-width:40px!important; width:40px!important; }
+  #viewerPreview .viewer-heading .inline-actions>button,
+  #gallerySection :is(#favoriteFilter,#batchSelectBtn,#galleryFilterReset) { min-width:40px; }
+  .workspace :is(.editor-actions,.image-toolbar,.viewer-heading,.gallery-heading,#galleryFastActions,.editor-heading,.section-heading,.character-name) {
+    height:auto!important; min-height:42px;
+  }
+  .workspace :is(.editor-quickbar,.section-heading,.editor-heading,.image-toolbar,.viewer-heading,.gallery-heading,#galleryFastActions,
+    #imageEditPanel,#preciseReferencePanel,#characterCoordsPanel,#stageInpaintBar,.character-name,.action-menu,.parameter-drawer) button:not([data-coord-pin]),
+  .workspace :is(.parameters,.editor-heading,.character-name) :is(input:not([type=checkbox]),select),
+  #chatPanel :is(#aiChatMode,#chatConversationActions,.chat-conversation-toolbar,.ai-composer-tools,.v2-ai-quick-actions) button,
+  #chatPanel :is(#aiProvider,#aiSettings,#chatModel,#apiModelPicker), dialog :is(button,select) {
+    min-height:40px!important;
+  }
+  body.ui-polish #chatPanel { scrollbar-gutter:auto; overflow-y:auto; }
+  #chatPanel #mobileAiTools { display:block; min-height:40px; flex:none; }
+  #chatPanel:has(#mobileAiTools[aria-expanded=false]) :is(.v2-ai-quick-actions,.continuous-launch-bar,#reversePromptPanel:not([open])),
+  body:not(.concise-mode-on) #chatPanel #aiConnectCard:has(#aiSettingsDetails:not([open])) :is(.ai-source-row,#apiModelControls,#chatModelControls) {
+    display:none!important;
+  }
+  body.mobile-keyboard #chatPanel:has(#chatInput:focus) :is(#aiConnectCard,.chat-conversations,#mobileAiTools,.v2-ai-quick-actions,.continuous-launch-bar,#reversePromptPanel) {
+    display:none!important;
+  }
+  #chatPanel .ai-prompt-tools button, #chatPanel .continuous-launch, #chatPanel .ai-composer-tools label { min-height:40px!important; }
+  body.ui-polish #chatPanel #chatInput { height:82px; min-height:82px; }
+  body.ui-polish #chatPanel .v2-ai-composer { flex-shrink:0; }
+  body.ui-polish #chatPanel :is(#chatSend,#chatNew) { font-size:13px; }
+  #leftSidebar #chatPanel #aiConnectCard { gap:4px; }
+  #characterCoordsStage { width:min(100%,calc(42dvh * var(--frame-ratio))); }
+  body.mobile-painting .viewer :is(#gallerySection,#galleryDivider,.viewer-meta) { display:none!important; }
+  #imageStage #stageInpaintBar { max-width:calc(100% - 8px); }
+  #imageStage #stageInpaintBar button { padding-inline:5px; }
+  .viewer #gallerySection { min-height:min(266px,36dvh); }
+  #lineageWorkspace { bottom:var(--mobile-nav-height); padding:10px; }
+  #lineageWorkspace :is(.lineage-browser-body,.lineage-hero) { grid-template-columns:minmax(0,1fr); }
+  #lineageWorkspace .lineage-browser-body:not(.at-home) { grid-template-rows:minmax(0,28%) minmax(0,1fr); }
+
+  /* Full-screen sheets retain each dialog's native focus management and scroll regions. */
+  body.ui-polish dialog[id][open] {
+    inset:0!important; margin:0!important; border:0!important; border-radius:0!important; min-width:0; min-height:0;
+    width:100vw!important; max-width:100vw!important;
+    height:var(--mobile-height,100dvh)!important; max-height:var(--mobile-height,100dvh)!important;
+    overflow:auto!important; overscroll-behavior:contain;
+    padding-block:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-bottom));
+  }
+  dialog .modal-content { min-width:0; max-width:100%; }
+  dialog :is(.modal-actions,.theater-actions,.preview-controls,.compare-info footer,.mobile-server-bar) { flex-wrap:wrap; }
+  #mobilePairDetails { grid-template-columns:minmax(0,1fr); }
+  #mobileQrCode { width:min(240px,100%); margin:auto; }
+  #mangaStudioDialog[open], #galleryTheaterDialog[open] { display:block; }
+  #mangaStudioDialog :is(header,footer) { flex-wrap:wrap; gap:6px; }
+  #mangaStudioDialog :is(aside,#mangaSlotList) { max-height:50dvh; }
+  #mangaViewport { flex:none; height:58dvh; padding:12px; }
+  #mangaStatus { flex-basis:100%; }
+  #galleryTheaterDialog .theater-side { max-height:23dvh; }
+  #galleryTheaterDialog .theater-content { display:block; }
+  #theaterQuickFilters>div { flex-wrap:wrap; }
+  #theaterGrid { min-height:45dvh; max-height:84dvh; }
+  #imageCompareDialog[open] { grid-template-rows:auto minmax(160px,1fr) auto; }
+  #imageCompareDialog .compare-info { padding:8px; }
+  #imageCompareDialog .compare-info footer { gap:4px; }
+  #imageCompareDialog .compare-info button { flex:1 1 100%; min-width:0; }
+  #sendFilterDialog :is(.send-filter-fields,.send-filter-controls,.send-filter-ai-hub) { grid-template-columns:minmax(0,1fr); }
+  #sendFilterDialog :is(.send-filter-preset-tools,.send-filter-dialog-header) { flex-wrap:wrap; }
+  #inpaintMaskDialog[open] { grid-template-rows:auto auto minmax(200px,1fr) auto; }
+}
+
+@media (min-width:1025px) and (max-height:760px) {
+  body.ui-polish .editor-scroll .parameter-drawer { padding-block:4px; }
+  body.ui-polish .editor-scroll .prompt textarea { min-height:0; }
+  body.ui-polish .topbar .top-actions { gap:4px; }
+}
+
+@media (min-width:1680px) {
+  body.workspace26.workspace-v2.ui-polish .workspace { padding:14px; }
+  body.workspace26.workspace-v2.ui-polish .editor-scroll { padding-inline:18px; gap:18px; }
+  body.ui-polish :is(.prompt textarea,#chatInput,.chat-message) { font-size:15px; }
+  body.ui-polish #gallery { gap:6px; }
+  body.ui-polish #mangaStudioDialog { width:min(1620px,94vw); }
+}
+@media (min-width:2200px) {
+  body.workspace26.workspace-v2.ui-polish .workspace { padding:20px; }
+  body.workspace26.workspace-v2.ui-polish .editor-scroll { padding-inline:24px; gap:22px; }
+  body.ui-polish :is(.prompt textarea,#chatInput,.chat-message) { font-size:16px; }
+  body.ui-polish :is(#galleryTheaterDialog,#imageCompareDialog,#imagePreviewDialog) { max-width:2160px; }
+  body.ui-polish #mangaStudioDialog { width:min(1800px,90vw); }
+}

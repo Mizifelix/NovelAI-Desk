@@ -228,19 +228,6 @@ function renderChunkResults(){
   $('chunkCategoryDelete').disabled=!category||category==='*';
 }
 function hideChunkSuggestions(){const p=$('chunkSuggest');if(p.matches(':popover-open'))p.hidePopover();chunkSuggestion=null;}
-function showChunkSuggestions(area){
-  if(area.readOnly||area.disabled){hideChunkSuggestions();return;}
-  const match=area.value.slice(0,area.selectionStart).match(/(?:^|[\s,，])@([^@\n,，]*)$/);
-  if(!match){hideChunkSuggestions();return;}
-  rememberChunkTarget(area);if(!chunkTarget)return;
-  const query=match[1].toLowerCase(),items=promptChunkLibrary.chunks.filter(c=>c.name.toLowerCase().includes(query)).slice(0,12);
-  const target={...chunkTarget,start:area.selectionStart-match[1].length-1,end:area.selectionStart};
-  chunkSuggestion={target,items,index:0};
-  const popup=$('chunkSuggest');popup.innerHTML=items.map((c,i)=>'<button type="button" role="option" aria-selected="'+(i===0)+'" data-suggest-chunk="'+c.id+'">'+escapeHTML(c.name)+'</button>').join('')||'<span>没有匹配的块</span>';
-  if(!popup.matches(':popover-open'))popup.showPopover();
-  const rect=area.getBoundingClientRect();popup.style.left=Math.max(8,Math.min(innerWidth-280,rect.left))+'px';popup.style.top=Math.max(8,Math.min(innerHeight-popup.offsetHeight-8,rect.bottom))+'px';
-}
-
 function bindPromptChunks(){
   chunksReady=true;
   for(const [id,title] of Object.entries(PROMPT_FIELDS)){

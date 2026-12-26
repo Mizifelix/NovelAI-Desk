@@ -87,7 +87,7 @@ function renderArtistStyles(){
 }
 function renderArtistResults(){
   const query=$('artistSearch').value.trim().toLowerCase();
-  const list=$('artistList');list.replaceChildren();
+  const list=$('artistList');
   const rolling=!$('artistRollPanel').hidden;
   if(rolling)syncArtistRollMarks();
 
@@ -96,6 +96,7 @@ function renderArtistResults(){
   const shown=artistStyles.filter(item=>(artistSection==='all'||item.category===artistSection)&&
     (!query||artistSearchText(item).includes(query)));
   if(!shown.length){list.innerHTML='<div class="artist-empty">'+(artistStyles.length?'没有匹配的画师串':'还没有画师串')+'</div>';return;}
+  const cards=document.createDocumentFragment();
   for(const item of shown){
     const zoomHint=item.has_example||item.thumb?'点击放大查看例图 · 拖到右侧图库导入或拖到 AI 助手引用':'无例图 · 点击查看详情或拖到 AI 助手引用';
     const card=document.createElement('article');card.className='artist-card artist-draggable';card.dataset.id=item.id;
@@ -104,12 +105,13 @@ function renderArtistResults(){
       '<button type="button" class="artist-thumb" data-artist-zoom title="'+zoomHint+'" aria-label="'+zoomHint+'">'+(item.thumb?'<img draggable="false" alt="" src="'+item.thumb+'">':'<span>无例图</span>')+'</button>'+
       '<button type="button" class="artist-body" data-artist-preview title="点击查看详情与完整提示词" aria-label="点击查看详情与完整提示词"><strong>'+escapeHTML(artistLabel(item))+'</strong>'+(item.name?'<code>'+escapeHTML(item.text)+'</code>':'')+'</button>'+
       '<span class="artist-section-label" title="'+escapeHTML(item.source_path||'')+'">'+(item.site_match==='ambiguous'?'来源待确认 · ':'')+escapeHTML(artistSectionLabel(item))+'</span>'+
-      '<div class="artist-actions"><button type="button" class="quiet" data-artist-copy>复制</button><button type="button" class="quiet" data-artist-insert title="完整收藏先预览确认；纯画师串插入上次编辑的位置">填入</button><button type="button" class="quiet" data-artist-ai title="引用全部已有正负面及角色词到 AI，模型支持看图时附上例图">AI</button>'+
+      '<div class="artist-actions"><button type="button" class="accent-btn" data-artist-ai title="直接引用全部正负面、角色词与可用例图给 AI 参考，不自动发送">AI 填入</button>'+
       (artistHasExample(item)?'<button type="button" class="quiet" data-artist-reference title="将例图设为精确参考图">参考</button>':'')+
       '<button type="button" class="text-btn" data-artist-edit title="编辑">✎</button><button type="button" class="text-btn artist-delete-x" data-artist-delete title="连续点击两下 × 直接删除" aria-label="删除画师串 '+escapeHTML(artistLabel(item))+'"'+(artistDeletingIds.has(item.id)?' disabled':'')+'>×</button></div>';
     if(rolling)addArtistRollControls(card,item);
-    list.append(card);
+    cards.append(card);
   }
+  list.replaceChildren(cards);
 }
 
 async function refreshArtistAfterGallerySave(){
@@ -475,11 +477,9 @@ function bindArtistStyles(){
         else void previewArtistStyle(id).catch(error=>toast(error.message,true));
         return;
       }
-      if(event.target.closest('[data-artist-insert]')){insertArtistItem(artistItem(id));return;}
       if(event.target.closest('[data-artist-reference]')){void addPreciseReferenceArtist(id).catch(error=>toast(error.message||String(error),true));return;}
       if(event.target.closest('[data-artist-edit]')){openArtistDialog(id);return;}
       if(event.target.closest('[data-artist-ai]')){void referArtistToAI(id).catch(error=>toast(error.message||String(error),true));return;}
-      if(event.target.closest('[data-artist-copy]')){copyText(artistCopyText(artistItem(id)));toast('已复制收藏：'+artistLabel(artistItem(id)));}
     }catch(error){toast(error.message||String(error),true);}
   };
   $('artistPreviewImage').onclick=()=>{
@@ -492,8 +492,6 @@ function bindArtistStyles(){
   for(const node of [$('artistList'),$('artistPreviewImage')])node.addEventListener('pointerdown',()=>{
     if(!artistGalleryDrag)artistIgnoreClickUntil=0;
   });
-  // 点击按钮前记住光标所在的提示词框，插入时不丢位置
-  $('artistList').addEventListener('pointerdown',event=>{if(event.target.closest('[data-artist-insert]'))event.preventDefault();});
   $('artistSave').onclick=()=>void saveArtistDialog();
   $('artistDelete').onclick=()=>void deleteArtistStyle().catch(error=>{$('artistStatus').textContent=error.message;});
   $('artistUseCurrent').onclick=()=>{

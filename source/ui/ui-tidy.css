@@ -129,7 +129,6 @@ body.workspace26.workspace-v2.concise-mode-on #chatPanel[data-chat-mode=pure_cha
 @container assistant (width < calc(230px - 22px)){
   #aiOptionControls{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-.chat-panel .chat-conversations{padding:7px 8px;flex-shrink:0}
 /* 反推 */
 .reverse-prompt-panel>summary{display:flex;align-items:center;gap:8px}
 .reverse-summary-badge{margin-left:auto;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:400;color:var(--muted)}
@@ -152,7 +151,7 @@ body.workspace26.workspace-v2.concise-mode-on #chatPanel[data-chat-mode=pure_cha
 .chat-panel .chat-conversations .chat-conversation-list{max-height:112px;overflow:auto}
 
 /* 紧凑对话入口：历史列表按需展开，模型/账号快捷预设保持独立。 */
-.chat-panel .chat-conversations{padding:0;border:0;background:none}
+.chat-panel .chat-conversations{flex-shrink:0;padding:0;border:0;background:none}
 .chat-conversation-toolbar{display:flex;align-items:center;gap:6px}
 .chat-conversation-toolbar .chat-conversation-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1;min-width:0;height:32px;text-align:left;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 10px;font-size:12px}
 #chatCurrentConversationLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

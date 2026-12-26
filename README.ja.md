@@ -6,7 +6,9 @@ Windows 10 / 11 x64　|　[MIT ライセンス](LICENSE.md)　|　[自動チェ�
 
 画像を見ながらプロンプトを調整し、絵コンテを組み、生成した画像を整理できる Windows アプリです。元のプロンプト、AI 編集版、会話は画像ごとに保存されます。別の画像を開いても、送信済みのタスクはそのまま進みます。
 
-**[Windows 版をダウンロード · 2.0.134-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1)** · [スタートガイド](docs/GETTING_STARTED.md#日本語) · [機能ガイド](docs/FEATURE_GUIDE.md#日本語) · [変更履歴](CHANGELOG.md) · [不具合の報告・機能の提案](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Windows 版をダウンロード · 2.0.135-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1)** · [スタートガイド](docs/GETTING_STARTED.md#日本語) · [機能ガイド](docs/FEATURE_GUIDE.md#日本語) · [変更履歴](CHANGELOG.md) · [不具合の報告・機能の提案](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+
+**今回の新機能**：プレビューに直接マスクを塗り、2 枚を並べて比較してから、選んだ画像で漫画のページを作れます。信頼できる LAN 内なら、スマートフォンから QR コードで PC に接続できます。[リリースノート](docs/RELEASE_NOTES.md#日本語)
 
 ## 表示言語を日本語にする
 
@@ -16,7 +18,7 @@ Windows 10 / 11 x64　|　[MIT ライセンス](LICENSE.md)　|　[自動チェ�
 
 ## 初めて使うときは
 
-1. [`NovelAI-Desk-2.0.134-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.134-public.1/NovelAI-Desk-2.0.134-public.1-win-x64.zip) を新しいフォルダーにすべて展開し、`NovelAI Desk.exe` を起動します。Microsoft Edge WebView2 ランタイムが必要です。更新する場合は、先に旧版を終了して `%LOCALAPPDATA%\NovelAI Desk Public` をバックアップしてください。
+1. [`NovelAI-Desk-2.0.135-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.135-public.1/NovelAI-Desk-2.0.135-public.1-win-x64.zip) を新しいフォルダーにすべて展開し、`NovelAI Desk.exe` を起動します。Microsoft Edge WebView2 ランタイムが必要です。更新する場合は、先に旧版を終了して `%LOCALAPPDATA%\NovelAI Desk Public` をバックアップしてください。
 2. 日本語に切り替えたら、**「？ガイド」→「はじめに」** を開きます。画像を生成せずに、プロンプトの作例を確認できます。手元の PNG や WebP を AI アシスタントにドロップすると、画像から読み取れるプロンプトや生成設定を確認できます。
 3. 画像を生成するときはご自身の NovelAI アカウントを接続します。AI にプロンプトの編集を頼む場合は、アシスタントの接続先も設定します。**画像生成と AI の利用料金は別です。** 自動生成を有効にする前に、送信内容と見積もりを確認してください。[データとプライバシー](docs/PRIVACY.md#日本語)
 
@@ -131,16 +133,23 @@ QuickTag やコミュニティの作例から、画面全体と全キャラク�
 
 ## 公開版の入手とデータの保存先
 
-[リリースページ](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1) の `NovelAI-Desk-2.0.134-public.1-win-x64.zip` には、アプリ、ソースコード、ドキュメント、ライセンスが含まれます。実行時のデータは `%LOCALAPPDATA%\NovelAI Desk Public` に保存されます。
+[リリースページ](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1) の `NovelAI-Desk-2.0.135-public.1-win-x64.zip` には、アプリ、ソースコード、ドキュメント、ライセンスが含まれます。実行時のデータは `%LOCALAPPDATA%\NovelAI Desk Public` に保存されます。
 
 画像認識には画像入力に対応したモデルが必要です。画像生成と AI へのリクエストには、接続先の利用枠がそれぞれ使われます。[データとプライバシー](docs/PRIVACY.md#日本語)もご確認ください。
 
 </details>
 
 <details>
-<summary><strong>2.0.134-public.1 と最近の変更点</strong></summary>
+<summary><strong>2.0.135-public.1 と最近の変更点</strong></summary>
 
-## 現在のバージョン：2.0.134-public.1
+## 現在のバージョン：2.0.135-public.1
+
+- **部分修正と費用**：`Alt+E` で「塗った部分を修正」を選びます。プレビューと全画面で同じマスクを編集でき、最大 40 回の取り消し・やり直しに対応します。画像から生成・部分修正では一時的に 1 MP・28 ステップ以内に抑えられます。ディレクターツールは 1 MP と 3 MP の見積もりを比較できます。背景除去は別料金で、初期設定では背景を透過した画像を 1 枚だけ保存します。
+- **作家タグとキャラの配置**：お気に入りのカードから、送信せずに資料を AI に追加できます。下書きと同じ縦横比のキャンバスにプレビューを重ねて、キャラの目印をドラッグします。`Shift` を押しながら微調整するか、7 種類の配置から選べます。
+- **画像選びと漫画**：大型ギャラリーでは日付や状態と画像の向きで絞り込み、日付別にまとめてキー操作で選別できます。A/B 比較では 2 枚を同時に拡大し、プロンプトの違いを確認できます。`Ctrl+K` から漫画の編集画面を開き、8 種類のテンプレートでコマの順序、構図、吹き出しを調整して PNG に書き出すか、ギャラリーに保存します。ページの作成に生成ポイントはかかりません。
+- **スマートフォンとタブレット**：PC 側で接続を有効にしてから、QR コードを読み取るか、表示されたアドレスを開いて 6 桁のコードを入力します。スマートフォンは下部の 4 タブ、タブレットは 2 ペイン表示です。HTTP は暗号化されず、接続した端末からギャラリーの変更や有料枠の利用ができます。信頼できる LAN 内だけで使い、使用後は接続を停止してください。PWA の単独インストールには HTTPS と対応ブラウザーが必要です。
+
+### 2.0.134
 
 - **プレビューから画像編集**：`Alt+E` で部分修正、全体の調整、ディレクターツール、AI への依頼を選べます。元画像が未指定ならプレビュー中の画像を使い、指定済みならそのまま保持して出所を表示します。ノイズやマスクの境界は「詳細設定」で調整します。
 - **参照画像とプロンプト**：正のプロンプトをその場で調整したり、マスクを残して下書きに戻ったりできます。`Alt+R` でプレビュー中のキャラや画風を参照でき、画像編集から元画像を参照に加えることもできます。AI には編集と参照の設定が伝わります。「元画像を AI に見せる」がオンならメタデータを除いたコピーが送られ、画像は会話履歴に残りません。送信前にオフにできます。

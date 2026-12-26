@@ -14,6 +14,14 @@ body.workspace26.workspace-v2.ui-polish .topbar #uiLanguage {
 html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish .topbar { gap: 6px; padding-inline: 10px; }
 html:not(:lang(zh)) .workspace26 :is(button,summary,label) { overflow-wrap: break-word; }
 html:lang(ja) body { font-family: "Yu Gothic UI", Meiryo, sans-serif; }
+@media (max-width: 420px) {
+  html:lang(ja) #mobileBottomNav button { font-size: 12px; letter-spacing: -.04em; }
+}
+html:not(:lang(zh)) #mangaTemplateGrid button {
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.25;
+}
 @media (max-width: 1490px) {
   body.workspace26.workspace-v2.ui-polish .top-actions .save-status { max-width: 95px; overflow: hidden; text-overflow: ellipsis; }
   html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish .top-actions .save-status { display: none; }

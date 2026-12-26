@@ -1,6 +1,8 @@
 // Offline interaction suite against the exact HTML and scripts rendered by app.main.
 const studioLocales={'zh-CN':0,ja:0,en:0};
-if(typeof window==='undefined'){
+if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
+  testRemoteScreens().catch(error=>{console.error(error);process.exitCode=1;});
+}else if(typeof window==='undefined'){
   // Run this suite under the same offline Chrome bridge as unittest.
   require('node:child_process').execFileSync('python',
     ['-B','test_gallery_ui.py','GalleryUITests.test_actual_rendering_and_offline_dom'],
@@ -828,7 +830,7 @@ if(typeof window==='undefined'){
     // 2.0.63: Drag saved artist style card/preview image directly to right viewer/gallery.
     const artistImports=[],artistThumb=allImages[0].thumb;
     api.artist_styles=async ()=>[
-      {id:'a1'.padEnd(24,'0'),name:'星夜收藏',text:'artist:star',category:'v5_artist',section_known:true,has_example:true,thumb:artistThumb,prompt_data:{positive:'artist:star',negative:'lowres',characters:[]}},
+      {id:'a1'.padEnd(24,'0'),name:'星夜收藏',text:'artist:star',category:'v5_artist',section_known:true,has_example:true,thumb:artistThumb,prompt_data:{positive:'artist:star',negative:'lowres',characters:[{name:'甲',positive:'scarf',negative:'gloves'}]}},
       {id:'a2'.padEnd(24,'0'),name:'无例图条目',text:'artist:none',category:'v5_artist',section_known:true,has_example:false,thumb:null,prompt_data:null},
     ];
     api.artist_categories=async ()=>[{id:'v5_artist',label:'V5 画师'}];
@@ -2976,8 +2978,64 @@ if(typeof window==='undefined'){
         }
         ok($('imageEditStrengthRange').valueAsNumber===.55&&key!==costKey(draft,editorAIWorkspace())&&$('freePreset').hidden,
           'strength affects quote identity and suppresses Opus preset');
-        const editing=$('inpaintBtn').onclick();
-        await waitFor(()=>maskDialog.open,'infill opens real mask canvas');
+        await $('inpaintBtn').onclick();
+        const layer=$('stageInpaintLayer'),bar=$('stageInpaintBar'),direct=$('stageInpaintCanvas');
+        const stageAlpha=(x=160,y=128)=>direct.getContext('2d').getImageData(x,y,1,1).data[3];
+        const draw=(type,x,y)=>{
+          const box=direct.getBoundingClientRect();
+          direct.dispatchEvent(new PointerEvent('pointer'+type,{button:0,pointerId:8,pointerType:'mouse',
+            clientX:box.left+x*box.width,clientY:box.top+y*box.height,bubbles:true}));
+        };
+        const base=$('stageInpaintBase'),box=base.getBoundingClientRect();
+        $('mainImage').click();
+        ok(shown(layer)&&shown(bar)&&shown(direct)&&clipFree(bar)&&!maskDialog.open&&!$('imagePreviewDialog').open&&
+          !$('mainImage').draggable&&base.src===imageEdit.source.src&&box.width>0&&box.height>0&&
+          equal(box.toJSON(),direct.getBoundingClientRect().toJSON())&&box.bottom<=bar.getBoundingClientRect().top&&
+          direct.width===320&&direct.height===256,'infill immediately aligns the stage, hides zoom and reserves toolbar space');
+        $('imageEditToPrompts').click();direct.focus();
+        const size=$('stageInpaintSize'),initialSize=size.valueAsNumber;
+        keyboard(direct,']');ok(size.valueAsNumber>initialSize,'stage brush grows');keyboard(direct,'[');
+        draw('down',.12,.12);draw('move',.22,.12);draw('up',.32,.12);
+        const stroke=imageEdit.paint;
+        await stroke.ready;
+        ok(editPanel.hidden&&shown(layer)&&stageAlpha(64,31)===255&&stageAlpha()===0&&stroke.coverage>0&&
+          stroke.mask.startsWith('iVBOR')&&atob(stroke.mask).charCodeAt(25)===0&&$('imageEditOverlay').src===stroke.overlay&&
+          [$('stageInpaintCoverage'),$('editorActiveFlowBar'),openMask].every(el=>el.textContent.includes((stroke.coverage*100).toFixed(1)+'%')),
+          'draw while editing prompts, publish grayscale mask, magenta overlay and flow coverage');
+        for(const field of [$('positive'),$('chatInput')]){
+          field.focus();
+          ok(keyboard(field,'z',{ctrlKey:true})&&keyboard(field,'h')&&keyboard(field,']')&&imageEdit.paint===stroke&&
+            size.valueAsNumber===initialSize,'prompt/AI keyboard input is never a paint command: '+field.id);
+        }
+        direct.focus();keyboard(direct,'h');ok(direct.style.opacity==='0','stage hide shortcut');keyboard(direct,'h');
+        $('stageInpaintRect').click();draw('down',.4,.4);draw('move',.9,.9);
+        ok(shown($('stageInpaintRectPreview'))&&!stageAlpha(),'stage rectangle is only a preview during drag');
+        draw('up',.9,.9);
+        const both=imageEdit.paint;
+        ok(!maskDialog.open&&stageAlpha()===255&&both.coverage===stroke.coverage+.25,'rectangle adds exactly one quarter');
+        keyboard(direct,'z',{ctrlKey:true});
+        ok(!stageAlpha()&&imageEdit.paint.coverage===stroke.coverage,'Ctrl+Z removes just the rectangle');
+        keyboard(direct,'y',{ctrlKey:true});
+        const restored=imageEdit.paint;
+        await Promise.all([both.ready,restored.ready]);
+        ok(stageAlpha()===255&&restored.mask===both.mask,'Ctrl+Y restores the exact mask');
+        await updateDisplayedCost(++costSerial);await generate(1);
+        const directFrame=calls.findLast(c=>c[0]==='ux-generate')[1];
+        ok(!maskDialog.open&&directFrame.image_edit.mask===restored.mask&&directFrame.image_edit.mode==='infill'&&
+          directFrame.image_edit.source_image_id==='a','stage submits the exact published PNG without using a dialog');
+        const expanded=$('stageInpaintExpand').onclick();
+        await waitFor(()=>maskDialog.open,'expand loads stage mask');
+        ok($('inpaintMaskCanvas').getContext('2d').getImageData(160,128,1,1).data[3]===255&&
+          $('inpaintMaskCoverage').textContent.includes((restored.coverage*100).toFixed(1)+'%'),'dialog loaded the current stage PNG');
+        $('inpaintInvert').click();$('inpaintDone').click();await expanded;
+        ok(!stageAlpha()&&stageAlpha(20,230)===255&&imageEdit.paint.coverage===1-restored.coverage,'modal commit replaces the stage pixels');
+        $('stageInpaintClear').click();
+        ok(!imageEdit.paint&&$('imageEditOverlay').hidden&&$('imageEditCoverage').textContent.includes('未涂抹'),'clear resets every paint consumer');
+        keyboard(direct,'z',{ctrlKey:true});keyboard(direct,'Z',{ctrlKey:true,shiftKey:true});
+        ok(!imageEdit.paint&&$('stageInpaintRedo').disabled,'Ctrl+Shift+Z redoes clear');
+        $('flowEdit').click();
+        const editing=openMask.onclick();
+        await waitFor(()=>maskDialog.open,'open mask button still opens the real canvas');
         ok(shown(maskDialog)&&clipFree(maskDialog)&&$('inpaintDone').disabled&&$('imageEditKeep').checked&&
           $('imageEditStrength').valueAsNumber===1,'blank mask blocked and infill defaults');
         ok(openMask.textContent==='涂抹蒙版','empty mask action');
@@ -3064,13 +3122,19 @@ if(typeof window==='undefined'){
         const frame=calls.findLast(c=>c[0]==='ux-generate')[1];
         ok(frame.image_edit.mask.startsWith('iVBOR')&&frame.image_edit.source_image_id==='a'&&frame.image_edit.mask_feather===10&&!draftWrites.at(-1).image_edit,
           'mask sent only to generation, never draft save');
-        const changeBase=openImageEdit('b','infill');
-        await waitFor(()=>maskDialog.open,'new base opens a clean mask canvas');
-        ok(!imageEdit.paint&&$('inpaintDone').disabled&&$('imageEditOverlay').hidden&&maskDialog.contains($('toast'))&&
+        await openImageEdit('b','infill');
+        ok(!maskDialog.open&&shown(layer)&&!imageEdit.paint&&!stageAlpha()&&$('stageInpaintUndo').disabled&&
+          $('stageInpaintRedo').disabled&&$('imageEditOverlay').hidden&&
           calls.findLast(c=>c[0]==='toast')[1]==='已更换底图，旧蒙版已清空，请重新涂抹新图区域','replacing base image drops the old mask and notifies');
-        $('inpaintCancel').click();await changeBase;
         await generate(1);
-        ok(countCalls('ux-generate')===jobCount+(compact?2:1),'blank mask cannot submit a request');
+        ok(countCalls('ux-generate')===jobCount+(compact?4:2),'blank mask cannot submit a request');
+        if(!compact){
+          for(let i=0;i<41;i++)$('stageInpaintInvert').click();
+          for(let i=0;i<40;i++)$('stageInpaintUndo').click();
+          ok($('stageInpaintUndo').disabled&&imageEdit.paint.coverage===1,'only the last forty changes can be undone');
+        }
+        modes[1].click();
+        ok(layer.hidden&&bar.hidden&&$('mainImage').draggable,'img2img restores preview and drag');
         $('imageEditExit').click();
         ok(editPanel.hidden&&quick.textContent==='改图'&&$('generateBtn').textContent.includes('生成图片')&&
           equal([draft.width,draft.height],oldSize)&&!costDraft(draft,editorAIWorkspace()).image_edit,'exit restores text mode');
@@ -3079,21 +3143,44 @@ if(typeof window==='undefined'){
       await $('galleryFolderMenu').querySelector('[data-image-tool="img2img"]').onclick();
       ok(sources.at(-1)==='b'&&selected.id==='a','context menu routes the hovered image, not selection');
       $('imageEditExit').click();
-      const toolQuotes=[],toolRuns=[];
+      const toolQuotes=[],toolRuns=[],budgetWrites=[];
       let toolBalance=1000;
-      api.quote_director_tool=async(id,type,refresh,data)=>{
-        toolQuotes.push([id,type,refresh,data]);
-        const total=type==='bg-removal'?65:0;
-        return {width:333,height:243,input_width:1198,input_height:874,known:true,total,affordable:toolBalance>=total,
+      const smallSource=api.image_edit_source;
+      api.image_edit_source=async id=>id==='a'?{src:thumb,width:1920,height:1088,output_width:1920,output_height:1088}:smallSource(id);
+      const originalSteps=draft.steps,savePoints=$('imageEditSavePoints');
+      for(const mode of ['img2img','infill']){
+        Object.assign(draft,{width:1920,height:1088,steps:50});$('steps').value=50;
+        await openImageEdit('a',mode);
+        ok(shown(savePoints)&&clipFree(editPanel),'large image offers save-points preset '+mode);
+        savePoints.click();
+        ok(savePoints.hidden&&draft.width*draft.height<=1048576&&draft.width%64===0&&draft.height%64===0&&
+          Math.abs(draft.width/draft.height-1920/1088)<.1&&draft.steps===28&&$('steps').value==='28','legal 1MP size and 28 steps '+mode);
+        $('imageEditExit').click();
+        ok(equal([draft.width,draft.height,draft.steps],[1920,1088,50])&&$('steps').value==='50'&&
+          $('stageInpaintLayer').hidden&&$('stageInpaintBar').hidden,'exit restores size and steps '+mode);
+      }
+      [draft.width,draft.height]=oldSize;$('steps').value=draft.steps=originalSteps;renderSize();
+      api.save_director_budget_mode=async mode=>{budgetWrites.push(mode);};
+      api.quote_director_tool=async(id,type,refresh,data,budget)=>{
+        toolQuotes.push([id,type,refresh,data,budget]);
+        const hd=id==='a'&&budget==='original',background=type==='bg-removal';
+        const saver_total=background?65:0,original_total=id==='a'?(background?125:40):saver_total;
+        const total=budget==='original'?original_total:saver_total;
+        const size=id==='a'?{width:1920,height:1088,input_width:hd?1920:1360,input_height:hd?1088:770}:
+          {width:333,height:243,input_width:1198,input_height:874};
+        return {...size,known:true,total,saver_total,original_total,affordable:toolBalance>=total,
           account:{...uxAccount,anlas:toolBalance},balance:toolBalance,reason:'官方导演工具预计点数（最终以 NovelAI 结算为准）'};
       };
       api.run_director_tool=async(...args)=>{
-        toolRuns.push(args.slice(0,8));
+        toolRuns.push([...args.slice(0,8),...args.slice(9)]);
         ok(args[8].startsWith('director:b:')&&[...generationJobs.values()].some(job=>job.pending.has(args[8])),'director uses cancellable shared queue');
         toolBalance-=args[5];
-        return {status:'generated',ids:['c','b'],account:{...uxAccount,anlas:toolBalance}};
+        return {status:'generated',ids:args[1]!=='bg-removal'?['c','b']:args[10]?['c','b','a']:['c'],account:{...uxAccount,anlas:toolBalance}};
       };
       const tool=type=>$('directorTools').querySelector('[data-director-tool="'+type+'"]');
+      const budgetButton=mode=>$('directorBudgetRow').querySelector('[data-director-budget="'+mode+'"]');
+      const badge=type=>tool(type).querySelector('.director-price-badge');
+      const keepAll=$('directorBgKeepAll');
       for(const compact of [false,true]){
         bindConciseMode(compact);renderWorkspaceLayout();
         quick.click();
@@ -3106,11 +3193,32 @@ if(typeof window==='undefined'){
           equal(oldSize,[draft.width,draft.height])&&$('generateBtn').textContent.includes('开始处理')&&
           !costDraft(draft,editorAIWorkspace()).image_edit&&!shown($('count')),'director menu keeps original dimensions separate from draft');
         ok(matchSize.hidden&&!shown(resetParams),'director does not change draft size or offer repaint parameters');
+        ok(shown($('directorBudgetRow'))&&clipFree($('directorBudgetRow'))&&budgetButton('saver').getAttribute('aria-pressed')==='true'&&
+          shown(keepAll)&&!keepAll.checked,'default saver tier, background removal saves the cutout alone');
+        await openImageEdit('a','director');
+        ok(badge('bg-removal').textContent==='65 点'&&$('directorBudgetHint').textContent.includes('立省 60 点')&&
+          $('directorTools').querySelectorAll('.director-price-badge.free').length===5,'1920 × 1088 saver shows Opus savings');
+        const beforeQuotes=toolQuotes.length,changeBudget=budgetButton('original').onclick();
+        ok(badge('bg-removal').textContent==='125 点'&&badge('emotion').textContent==='40 点'&&
+          !$('directorTools').querySelector('.director-price-badge.free'),'all six HD prices change before the bridge replies');
+        await changeBudget;
+        ok(toolQuotes.length===beforeQuotes+1&&equal(toolQuotes.at(-1),['a','bg-removal',false,null,'original'])&&
+          $('costTotal').textContent.includes('125 点')&&budgetWrites.at(-1)==='original','only selected tool requests a cached quote; HD preference saved');
+        await generate();
+        ok($('directorReason').textContent.includes('切省点档可省 60 点')&&!toolRuns.length,'confirmation compares both quoted tiers');
+        $('directorCancel').click();
+        await openImageEdit('b','director');
+        ok(budgetButton('original').getAttribute('aria-pressed')==='true'&&badge('emotion').textContent==='0 点免费'&&
+          badge('bg-removal').textContent==='65 点','switching source keeps HD preference and recalculates badges');
+        await budgetButton('saver').onclick();
+        ok(budgetWrites.at(-1)==='saver','saver preference saved');
         for(const type of ['lineart','sketch','declutter','colorize','emotion','bg-removal']){
           await tool(type).onclick();
           ok(tool(type).getAttribute('aria-pressed')==='true'&&clipFree(editPanel)&&clipFree($('directorTools'))&&
+            shown(keepAll)===(type==='bg-removal')&&shown(badge(type))&&clipFree(tool(type))&&
+            badge(type).textContent===(type==='bg-removal'?'65 点':'0 点免费')&&
             shown($('directorOptions'))===['colorize','emotion'].includes(type)&&shown($('directorEmotions'))===(type==='emotion')&&
-            equal(toolQuotes.at(-1),['b',type,false,null])&&$('costTotal').textContent.includes(type==='bg-removal'?'65 点':'0 点'),
+            equal(toolQuotes.at(-1),['b',type,false,null,'saver'])&&$('costTotal').textContent.includes(type==='bg-removal'?'65 点':'0 点'),
             'director options and quote: '+type+' · '+compact);
         }
         await tool('colorize').onclick();
@@ -3135,19 +3243,28 @@ if(typeof window==='undefined'){
         toolBalance=1;
         await tool('bg-removal').onclick();await generate();
         ok($('directorDialog').open&&$('directorConfirm').disabled&&$('directorBalance').textContent.includes('点数不足')&&
+          $('directorSummary').textContent.includes('省点档')&&$('directorSummary').textContent.includes('仅保存 1 张透明抠图成品')&&
           $('directorReason').textContent.includes('原图 333 × 243 → 送图 1198 × 874')&&
           $('directorBalance').textContent.includes('预计 65 点')&&!toolRuns.length,'fit and insufficient fresh balance block submission');
         $('directorCancel').click();toolBalance=1000;
         if(compact){
           await tool('emotion').onclick();await generate();
           ok($('directorDialog').open&&!$('directorConfirm').disabled&&$('directorTitle').textContent.includes('害羞')&&
-            equal(toolQuotes.at(-1),['b','emotion',true,null])&&!toolRuns.length,'director confirmation refreshes before submission');
+            equal(toolQuotes.at(-1),['b','emotion',true,null,'saver'])&&!toolRuns.length,'director confirmation refreshes before submission');
           await $('directorConfirm').onclick();
-          ok(equal(toolRuns,[['b','emotion','blush','shy',3,0,null,null]])&&selected.id==='c'&&!generationJobs.size,
+          ok(equal(toolRuns,[['b','emotion','blush','shy',3,0,null,null,'saver',true]])&&selected.id==='c'&&!generationJobs.size,
             'emotion tool sends approved parameters and reveals first result');
           await tool('bg-removal').onclick();await generate();await $('directorConfirm').onclick();
-          ok(equal(toolRuns[1],['b','bg-removal','','',0,65,null,null])&&accountInfo.anlas===935&&
+          ok(equal(toolRuns[1],['b','bg-removal','','',0,65,null,null,'saver',false])&&accountInfo.anlas===935&&
+            calls.findLast(c=>c[0]==='toast')[1].includes('1 张已入库（如需更高清可一键 2× 放大，仅 1 点）')&&
             $('costBalance').textContent.includes('935')&&!generationJobs.size,'paid tool uses exact cap, updates balance and excludes stale options');
+          keepAll.click();await budgetButton('original').onclick();await generate();
+          ok($('directorSummary').textContent.includes('原图高清档')&&$('directorSummary').textContent.includes('保留全部 3 层'),
+            'full-layer opt-in and original tier are explicit before charging');
+          await $('directorConfirm').onclick();
+          ok(equal(toolRuns[2],['b','bg-removal','','',0,65,null,null,'original',true])&&
+            calls.findLast(c=>c[0]==='toast')[1].endsWith('3 张已入库'),'explicit HD and all-layer choice reach the queued job');
+          await budgetButton('saver').onclick();
           await selectImage('a');setAccount(uxAccount);
         }
         editPanel.querySelector('[data-edit-mode=generate]').click();
@@ -3169,7 +3286,7 @@ if(typeof window==='undefined'){
       await generate();
       const pendingTool=$('directorConfirm').onclick();
       await waitFor(()=>!!cancelRequest,'local director enters queue');
-      ok(equal(toolQuotes.at(-1),[null,'colorize',true,thumb])&&equal(toolRuns.at(-1).slice(0,8),[null,'colorize','blue coat','',5,0,null,thumb])&&
+      ok(equal(toolQuotes.at(-1),[null,'colorize',true,thumb,'saver'])&&equal(toolRuns.at(-1).slice(0,8),[null,'colorize','blue coat','',5,0,null,thumb])&&
         !JSON.stringify(draft).includes(thumb)&&shown($('stopBtn')),'external pixels passed transiently to quote and colorize');
       await stopGenerationJobs(false);await pendingTool;
       ok(!generationJobs.size&&selected.id==='a'&&$('generationStatus').textContent.includes('已取消'),'cancelling director keeps the original preview');
@@ -3760,6 +3877,12 @@ if(typeof window==='undefined'){
             artistImports.length===imports&&$('artistGalleryDropHint').hidden&&!viewer.classList.contains('artist-drop-ready'),
             'artist card with or without example goes only to AI '+mode);
           unchanged();await clearCards();
+          node.querySelector('[data-artist-ai]').click();await settle();
+          ok(shown(host)&&cards().length===1&&equal(cards()[0].prompt,expected)&&
+            !!cards()[0].attachment===artist.has_example&&!!host.querySelector('summary img')===artist.has_example&&
+            equal(draft,before)&&input.value==='  保留现有输入  '&&!unexpected.length&&!$('promptPasteDialog').open,
+            'AI 填入 stages the complete artist reference without inserting or sending '+mode);
+          await clearCards();
         }
         closeArtistPanel();
         const os=new DataTransfer();os.items.add(new File(['local'],'note.txt',{type:'text/plain'}));
@@ -3891,7 +4014,13 @@ if(typeof window==='undefined'){
       $('artistSections').querySelector('[data-section="v5_artist"]').click();
       ok(artistSection==='v5_artist','artist category switches mode '+concise);
       draftImageId=null;chunkTarget=null;draft.positive='base prompt';renderDraft();
-      $('artistList').querySelector('[data-id="'+'a2'.padEnd(24,'0')+'"] [data-artist-insert]').click();
+      const detail=$('artistList').querySelector('[data-id="'+'a2'.padEnd(24,'0')+'"] [data-artist-preview]');
+      detail.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));detail.click();
+      const previewAI=$('artistPreviewAI');
+      ok(shown(previewAI)&&previewAI.parentElement.firstElementChild===previewAI&&previewAI.classList.contains('accent-btn')&&
+        previewAI.textContent==='AI 填入'&&shown($('artistPreviewCopy'))&&shown($('artistPreviewInsert')),
+        'artist details put AI first and retain copy and insert '+concise);
+      $('artistPreviewInsert').click();
       ok($('artistPanel').hidden&&$('positive').value.includes('artist:none'),'text-only artist fills positive and closes panel mode '+concise);
       document.dispatchEvent(new KeyboardEvent('keydown',{key:'a',altKey:true,bubbles:true,cancelable:true}));
       ok(shown($('artistPanel')),'Alt+A opens panel mode '+concise);
@@ -5198,7 +5327,10 @@ if(typeof window==='undefined'){
       closeArtistPreview();
       for(const card of $('artistList').querySelectorAll('.artist-card')){
         const actions=card.querySelector('.artist-actions'),example=card.dataset.id!=='zoom-none';
-        ok(actions.children.length===(example?6:5)&&!!actions.querySelector('[data-artist-reference]')===example,'artist actions include reference only for examples');within(actions,'zoom artist actions '+compact);
+        ok(actions.children.length===(example?4:3)&&!!actions.querySelector('[data-artist-reference]')===example&&
+          !card.querySelector('[data-artist-copy],[data-artist-insert]')&&actions.firstElementChild.matches('.accent-btn[data-artist-ai]')&&
+          actions.firstElementChild.textContent==='AI 填入'&&actions.querySelector('[data-artist-edit]')&&actions.querySelector('[data-artist-delete]'),
+          'artist actions prioritize AI, with reference only for examples');within(actions,'zoom artist actions '+compact);
         const boxes=[...actions.children].map(node=>node.getBoundingClientRect());
         ok(boxes.every(box=>box.width>0&&Math.abs((box.top+box.bottom)-(boxes[0].top+boxes[0].bottom))<2&&box.right<=actions.getBoundingClientRect().right+1),'artist actions remain visible on one row '+compact);
       }
@@ -6785,6 +6917,135 @@ if(typeof window==='undefined'){
 })();
 }
 
+async function testMangaStudio(ok,tick){
+  const before={api,workflow,images,selected,folders,batchSelecting,batchSelection,revealImage,
+    galleryCharacter,galleryLineage,favoriteOnly,query:$('imageSearch').value,star:$('favoriteFilter').textContent};
+  const dialog=$('mangaStudioDialog'),canvas=$('mangaCanvas'),list=$('mangaSlotList');
+  const set=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new Event('input',{bubbles:true}));};
+  const fit=node=>node.clientWidth>0&&node.scrollWidth<=node.clientWidth+1;
+  const checkOpen=(count,from)=>{
+    ok(dialog.matches(':modal')&&list.childElementCount===count&&!$('mangaSave').disabled,from+' loaded '+count+' frames: '+$('mangaStatus').textContent);
+    ok([dialog,list,$('mangaTemplateGrid'),$('mangaViewport'),dialog.querySelector('.manga-tools'),dialog.querySelector('footer')].every(fit)&&
+      document.documentElement.scrollWidth===innerWidth,from+' manga layout fits '+innerWidth);
+  };
+  const close=async()=>{$('mangaClose').click();await tick();};
+  const sample=document.createElement('canvas');
+  sample.width=sample.height=128;
+  const ctx=sample.getContext('2d',{willReadFrequently:true});
+  const pixels=source=>{
+    ctx.drawImage(source,0,0,128,128);
+    return ctx.getImageData(0,0,128,128).data;
+  };
+  const differs=(a,b)=>a.some((v,i)=>Math.abs(v-b[i])>50);
+  ctx.fillStyle='#136abc';ctx.fillRect(0,0,128,128);
+  ctx.fillStyle='#eb8038';ctx.fillRect(12,20,34,70);
+  const image=sample.toDataURL(),writes=[],reveals=[];
+  try{
+    images=Array.from({length:5},(_,i)=>({id:'comic-'+i,title:'镜头'+i,created:1e9-i,
+      character_names:[],lineage:{generation:0},folder:'',width:128,height:128}));
+    folders=[{name:'',count:5},{name:'漫画',count:0},{name:'漫画/终稿',count:0}];
+    api={...api,image:async id=>({id,image}),gallery_snapshot:async()=>({images,folders,characters:[]}),
+      save_composed_image:async(data,title,folder)=>{writes.push({data,title,folder});return {id:'finished',title,folder};}};
+    revealImage=async id=>reveals.push(id);
+    await openTheater();
+    await $('theaterMangaBtn').onclick();
+    checkOpen(4,'theater');
+    ok([...list.children].map(row=>row.title).join()===theater.visible.slice(0,4).map(row=>row.title).join(),'unselected theater takes four in filter order');
+    const templates=['strip4','grid2x2','cinema3','webtoon','manga_top','manga_side','grid2x3','grid3x3'];
+    const buttons=$('mangaTemplateGrid').querySelectorAll('[data-template]');
+    ok([...buttons].map(b=>b.dataset.template).join()===templates.join(),'eight manga templates');
+    await checkStudioLocales(ok,[dialog,list,$('mangaTemplateGrid'),dialog.querySelector('.manga-tools')],
+      [$('mangaHeading'),...buttons,$('mangaAddEllipse'),$('mangaAddRect'),$('mangaAddBurst'),
+       $('mangaExport'),$('mangaSave'),[list.querySelector('[data-focus]'),'title']]);
+    for(const b of buttons){
+      b.click();
+      ok(b.getAttribute('aria-pressed')==='true'&&canvas.width*canvas.height<=40000000&&
+        pixels(canvas).some((v,i,a)=>i%4===0&&v<50&&a[i+2]>140),'photo pixels on '+b.dataset.template);
+    }
+    const first=list.firstChild.title,second=list.children[1].title;
+    const moveFrame=(from,to,type)=>{
+      const handle=list.children[from].querySelector('[data-focus]');
+      list.children[to].scrollIntoView({block:'nearest'});
+      const box=list.children[to].getBoundingClientRect();
+      for(const step of ['pointerdown','pointermove',type])
+        handle.dispatchEvent(new PointerEvent(step,{pointerId:11,isPrimary:true,bubbles:true,
+          clientX:box.left+10,clientY:box.top+10}));
+    };
+    moveFrame(0,1,'pointercancel');
+    ok(list.firstChild.title===first&&!list.querySelector('.manga-drop'),'cancel drag keeps frame order');
+    moveFrame(0,2,'pointerup');
+    ok(list.children[2].title===first&&list.firstChild.title===second,'drag frame past two neighbors');
+    moveFrame(2,0,'pointerup');
+    ok(list.firstChild.title===first&&list.children[1].title===second,'drag back to the first slot');
+    list.querySelector('[data-down="0"]').click();
+    ok(list.firstChild.title===second&&list.children[1].title===first,'move one frame down');
+    list.querySelector('[data-up="1"]').click();
+    list.querySelector('[data-remove="1"]').click();
+    ok(list.firstChild.title===first&&list.childElementCount===3,'move back and remove');
+    $('mangaSource').value='comic-4';await $('mangaAppend').onclick();
+    ok(list.lastChild.title==='镜头4','append specific gallery photo');
+    await close();$('theaterBack').click();await tick();
+
+    workflow={scenes:[{image_id:null,status:'draft'},{image_id:'comic-1',title:'远眺',state:'起风',status:'ready'},
+      {image_id:'comic-2',title:'归途',status:'done'}]};
+    await $('workflowMangaBtn').onclick();checkOpen(2,'storyboard');
+    ok(/第 2 镜.*远眺.*已出图.*起风/.test(list.firstChild.title)&&list.lastChild.title.includes('已定稿'),'story keeps original scene numbers and state');
+    await close();workflow=before.workflow;
+    selected={id:'comic-2',continuous:{frame:2,total:3},continuous_series:{mode:'novel',count:3,
+      frames:images.slice(0,3).map((r,i)=>({id:r.id,frame:i+1,present:i!==1}))}};
+    renderContinuousViewerBar();await $('continuousMangaBtn').onclick();checkOpen(2,'novel series');
+    ok(list.lastChild.title.includes('第 3 张'),'series excludes missing frames');await close();
+
+    batchSelecting=true;batchSelection=new Set(['comic-3','comic-0']);syncGalleryChecks();
+    ok(quickCommandItems().some(item=>item.name==='打开漫画与分镜预览工坊'&&item.enabled()),'Ctrl+K manga command ready');
+    await $('batchMangaBtn').onclick();checkOpen(2,'dock selection');
+    ok(list.firstChild.title==='镜头3'&&list.lastChild.title==='镜头0','selected order, not full library');
+    $('mangaTemplateGrid').querySelector('[data-template="grid2x2"]').click();
+    set('mangaPaper','#f7f2e6');set('mangaMargin',60);set('mangaGap',24);set('mangaBorder',8);
+    ok([...canvas.getContext('2d').getImageData(0,0,1,1).data].join()==='247,242,230,255','paper color applied');
+    list.querySelector('[data-focus="0"]').click();
+    const box=$('mangaHighlight').getBoundingClientRect(),start=pixels(canvas);
+    const mouse={clientX:box.left+box.width/2,clientY:box.top+box.height/2,bubbles:true,cancelable:true};
+    canvas.dispatchEvent(new WheelEvent('wheel',{...mouse,deltaY:-120}));
+    const zoomed=pixels(canvas);
+    ok(differs(zoomed,start),'wheel zoom changes first frame');
+    const drag=node=>{
+      for(const type of ['pointerdown','pointermove','pointerup'])
+        node.dispatchEvent(new PointerEvent(type,{...mouse,pointerId:7,clientX:mouse.clientX+(type==='pointerdown'?0:22)}));
+    };
+    drag(canvas);ok(differs(zoomed,pixels(canvas)),'drag adjusts framing');
+    canvas.dispatchEvent(new MouseEvent('dblclick',mouse));
+    ok(!differs(start,pixels(canvas)),'double-click restores frame');
+    for(const kind of ['Ellipse','Rect','Burst'])$('mangaAdd'+kind).click();
+    ok(dialog.querySelectorAll('.manga-bubble').length===3,'dialogue, narration and shout');
+    $('mangaRemoveBubble').click();
+    const bubble=dialog.querySelector('.manga-bubble'),left=bubble.style.left;
+    drag(bubble);bubble.dispatchEvent(new MouseEvent('dblclick',mouse));
+    ok(bubble.style.left!==left&&document.activeElement===$('mangaBubbleText'),'move and edit bubble');
+    set('mangaBubbleText','你好！こんにちは Hello');set('mangaDirection','vertical');set('mangaFont',68);set('mangaTail','tr');
+    ok(bubble.getAttribute('aria-label')==='你好！こんにちは Hello'&&bubble.height>bubble.width,'multilingual vertical speech');
+    $('mangaFolder').value='漫画/终稿';
+    const size=[canvas.width,canvas.height];
+    await $('mangaSave').onclick();
+    ok(writes.length===1&&writes[0].title==='漫画拼页'&&writes[0].folder==='漫画/终稿'&&
+      writes[0].data.startsWith('data:image/png;base64,')&&!dialog.open&&reveals.join()==='finished','save one PNG and reveal');
+    // drawImage reads the actual pixels. Wait for load, not an asynchronous
+    // compositor decode that can outlive Chrome's headless virtual clock.
+    const png=new Image();
+    await new Promise((resolve,reject)=>{
+      png.onload=resolve;
+      png.onerror=()=>reject(Error('Could not load the composed PNG'));
+      png.src=writes[0].data;
+    });
+    ok([png.naturalWidth,png.naturalHeight].join()===size.join()&&differs(start,pixels(png)),'PNG includes the speech overlays at page resolution');
+  }finally{
+    if(dialog.open)dialog.close();
+    if($('galleryTheaterDialog').open)$('galleryTheaterDialog').close();
+    ({api,workflow,images,selected,folders,batchSelecting,batchSelection,revealImage,galleryCharacter,galleryLineage,favoriteOnly}=before);
+    $('imageSearch').value=before.query;$('favoriteFilter').textContent=before.star;syncGalleryChecks();renderContinuousViewerBar();
+  }
+}
+
 function promptTestKey(node,key,props={}){
   node.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...props}));
 }
@@ -7238,9 +7499,9 @@ async function testActiveFlow(ok,settle,thumb,shown,equal){
     ok(cards.children.length===4&&edit.dataset.mode==='generate'&&edit.dataset.hasSource!=='true'&&
       cards.children[0].offsetTop===cards.children[1].offsetTop&&cards.children[2].offsetTop>cards.children[0].offsetTop,
       'four starter actions in a 2×2 grid without preloading a source');
-    const action=starter(name).onclick();
-    if(name==='infill'){await waitMask('starter opens the mask immediately');$('inpaintCancel').click();}
-    await action;
+    await starter(name).onclick();
+    if(name==='infill')ok(!mask.open&&shown($('stageInpaintCanvas'))&&shown($('stageInpaintBar'))&&
+      $('imageEditTip').textContent.includes('直接在右侧大图上涂抹要改的区域，Ctrl+Z 可随时撤回'),'starter paints immediately without a dialog');
     ok(!shown(cards)&&imageEdit.source.id==='live'&&imageEdit.mode===(name==='ai_edit'?'img2img':name),
       'starter binds the selected preview '+name);
     if(name==='infill'){
@@ -7604,6 +7865,7 @@ async function testStage2(){
     draft=ensurePromptCores(clone(window.__newDraftCase.before));
     bindV2InputComposition();bind();bindArtistStyles();renderDraft();
     await testCharacterCoords(ok,saved);
+    await testCharacterCoordStage(ok,saved,thumb);
     await testPromptAutocomplete(ok,settle);
     const start=result.passed;
     await testPromptBlocks(ok,settle);
@@ -7616,11 +7878,220 @@ async function testStage2(){
     result.mixerChecks=result.passed-mixerStart;
     await testStudioReferences(ok,settle,thumb);
     await testPostGenReview(ok,settle);
+    bindTheater();
+    api.image_lineage_thumbnails=async()=>({});
+    api.gallery_previews=async()=>({});
+    const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+    const stageBStart=result.passed;
+    await testMangaStudio(ok,tick);
+    await testStageBGallery(ok,tick);
+    result.studioAndGalleryChecks=result.passed-stageBStart;
+    await testMobilePairing(ok,settle);
     await settle();
     result.overflow=Math.max(0,document.documentElement.scrollWidth-innerWidth);
   }catch(error){result.error=error.stack;}
   const output=document.createElement('pre');output.id='stage2-result';
   output.textContent=JSON.stringify(result);document.body.append(output);
+}
+
+// Real browser viewport overrides (Chrome otherwise clamps --window-size to 500px).
+// The Python fixture owns the loopback server, credentials and disposable Chrome profile.
+async function testRemoteScreens(){
+  const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+  const delay=require('node:timers/promises').setTimeout;
+  const [chrome,profile]=process.argv.slice(3);
+  const url=fs.readFileSync(0,'utf8').trim();
+  const child=require('node:child_process').spawn(chrome,['--headless=new','--disable-gpu','--no-sandbox',
+    '--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-extensions',
+    '--disable-component-update','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    '--user-data-dir='+profile,'--remote-debugging-port=0','about:blank'],{windowsHide:true,stdio:'ignore'});
+  const exited=new Promise(resolve=>child.once('exit',resolve));
+  try{
+    const file=path.join(profile,'DevToolsActivePort');
+    for(let i=0;i<200&&!fs.existsSync(file);i++)await delay(50);
+    const port=parseInt(fs.readFileSync(file,'utf8'),10);
+    const pages=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+    const socket=new WebSocket(pages.find(page=>page.type==='page').webSocketDebuggerUrl);
+    await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});
+    const pending=new Map(),errors=[],requests=new Set();
+    let seq=0;
+    socket.onmessage=event=>{
+      const {id,method,params,result,error}=JSON.parse(event.data);
+      if(id){
+        const {resolve,reject}=pending.get(id);
+        pending.delete(id);
+        if(error)reject(Error(error.message));else resolve(result);
+      }
+      if(method==='Runtime.exceptionThrown')errors.push(params.exceptionDetails.exception?.description||params.exceptionDetails.text);
+      if(method==='Runtime.consoleAPICalled'&&params.type==='error')errors.push(params.args.map(a=>a.description||a.value));
+      if(method==='Network.requestWillBeSent'&&params.request.url.includes('/api/'))requests.add(params.requestId);
+      if(method==='Network.loadingFinished'||method==='Network.loadingFailed')requests.delete(params.requestId);
+      if(method==='Network.responseReceived'&&params.response.status>=400)
+        errors.push([params.response.status,new URL(params.response.url).pathname]);
+    };
+    const send=(method,params={})=>new Promise((resolve,reject)=>{
+      pending.set(++seq,{resolve,reject});socket.send(JSON.stringify({id:seq,method,params}));
+    });
+    async function execute(expression){
+      const reply=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+      if(reply.exceptionDetails)throw Error(reply.exceptionDetails.exception.description);
+      return reply.result.value;
+    }
+    await send('Runtime.enable');await send('Network.enable');
+    for(const [width,height] of [[390,844],[360,720],[768,1024],[769,1024],[820,1180],[1024,768],
+        [1080,720],[1080,746],[1440,746],[1080,900],[1440,900],[1366,768],[2560,1440],[3840,2160]]){
+      await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<=1024});
+      await send('Emulation.setTouchEmulationEnabled',{enabled:width<=1024});
+      await send('Page.navigate',{url:width===390?url:new URL('/',url).href});
+      for(let i=0;i<150;i++){
+        await delay(60);
+        if(await execute("document.readyState==='complete'&&typeof draft==='object'&&!!draft&&!!document.querySelector('#model option')"))break;
+      }
+      const matrix=width===390||((width===1080||width===1440)&&height===900);
+      const reports=[];
+      for(const theme of matrix?['light','dark']:['light']){
+        if(theme==='dark'){
+          for(const file of ['theme-light.css','light-tune.css']){
+            const css=fs.readFileSync(path.join(__dirname,'ui',file),'utf8').replaceAll('\r\n','\n');
+            const size=await execute(`(()=>{
+              const sheet=document.querySelector('style'),before=sheet.textContent.length;
+              sheet.textContent=sheet.textContent.replace(${JSON.stringify(css)},'');
+              return before-sheet.textContent.length;
+            })()`);
+            assert.equal(size,css.length);
+          }
+        }
+        for(const language of matrix?['zh-CN','en','ja']:['zh-CN']){
+          const report=await execute('('+measureMobileScreen.toString()+')('+JSON.stringify(language)+')');
+          reports.push({...report,theme,language});
+        }
+      }
+      // Do not abort the previous page's asynchronous init RPCs by navigating too early.
+      for(let i=0,idle=0;i<150&&idle<5;i++){
+        await delay(80);idle=requests.size?0:idle+1;
+      }
+      assert.equal(requests.size,0);
+      for(const report of reports){
+        report.errors=errors.slice();
+        console.log(JSON.stringify(report));
+        assert.deepEqual(report.size,[width,height]);
+        assert.equal(report.overflow,0);
+        assert.deepEqual(report.errors,[]);
+      }
+    }
+    await send('Browser.close');
+    await exited;
+  }finally{
+    if(child.exitCode===null){child.kill();await exited;}
+  }
+}
+
+async function measureMobileScreen(language){
+  const ok=(pass,label)=>{if(!pass)throw Error(innerWidth+'px '+label);};
+  const visible=node=>node.getBoundingClientRect().width>0;
+  const nav=$('mobileBottomNav'), report={size:[innerWidth,innerHeight],overflow:0,tabs:[]};
+  const settle=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  function measure(){
+    for(const node of [document.body,document.documentElement,document.querySelector('.workspace'),nav,
+                       ...document.querySelectorAll('.workspace>.panel,.topbar,dialog[open]')]){
+      const overflow=node.scrollWidth-node.clientWidth;
+      if(overflow>report.overflow){
+        report.overflow=overflow;
+        report.widest=node.id||node.className||node.tagName;
+        report.children=[...node.querySelectorAll('*')].filter(child=>child.getBoundingClientRect().right>node.getBoundingClientRect().right+1)
+          .map(child=>[child.id||child.className||child.tagName,Math.ceil(child.getBoundingClientRect().right)]);
+      }
+    }
+  }
+  function checkButton(id){
+    const rect=$(id).getBoundingClientRect(),bottom=visible(nav)?nav.getBoundingClientRect().top:innerHeight;
+    ok(rect.width>0&&rect.left>=0&&rect.top>=0&&rect.right<=innerWidth+1&&rect.bottom<=bottom+1,id+' '+JSON.stringify(rect));
+  }
+  ok(document.body.classList.contains('remote-web-client')&&!visible($('mobileConnectBtn')),'remote bridge');
+  ok(location.search===''&&!document.cookie.includes('desk_session'),'pair redirect and HttpOnly');
+  ok(document.querySelector('link[rel=manifest]')&&document.querySelector('meta[name=viewport]').content.includes('viewport-fit=cover'),'PWA');
+  ok(!!draft&&!!api&&!!$('model').options.length,'real bootstrap');
+  const picker=$('uiLanguage');
+  if(picker.value!==language){
+    picker.value=language;await picker.onchange();
+  }
+  ok(document.documentElement.lang===language&&!picker.disabled,'language switch '+language);
+  await settle();measure();
+  const panes=()=>[...document.querySelectorAll('[data-workspace-pane]')].filter(visible).map(node=>node.dataset.workspacePane);
+  if(innerWidth<=768){
+    ok(visible(nav)&&nav.children.length===4,'navigation');
+    $('mobileMoreBtn').click();await settle();
+    const menu=$('mobileMoreMenu');
+    ok(visible(picker)&&menu.scrollWidth<=menu.clientWidth,'mobile settings and language');
+    menu.hidePopover();
+    for(const tab of ['editor','ai','viewer','edit']){
+      const button=nav.querySelector('[data-mobile-tab='+tab+']');
+      button.click();await settle();
+      ok(button.getAttribute('aria-pressed')==='true'&&button.offsetHeight>=40,tab+' selected');
+      ok(button.scrollWidth<=button.clientWidth&&button.scrollHeight<=button.clientHeight,tab+' label fits '+language);
+      ok(panes().join()===(tab==='edit'?'editor':tab),tab+' pane '+panes());
+      if(tab==='editor')checkButton('generateBtn');
+      if(tab==='ai')checkButton('chatSend');
+      if(tab==='edit')ok(visible($('imageEditPanel')),'editing tools open');
+      report.tabs.push(button.textContent);measure();
+    }
+    for(const id of ['stageInpaintCanvas','characterCoordsStage'])ok(getComputedStyle($(id)).touchAction==='none',id);
+    for(const id of ['aiQuickSwitcherPopover','galleryTheaterDialog','mangaStudioDialog','imageCompareDialog','sendFilterDialog']){
+      const dialog=$(id);
+      dialog.showModal();await settle();measure();
+      ok(dialog.offsetWidth===innerWidth&&dialog.offsetHeight===innerHeight,'full screen '+id);
+      dialog.close();
+    }
+  }else{
+    ok(!visible(nav),'navigation hidden');
+    checkButton('generateBtn');
+    if(innerWidth<=1024){
+      ok(panes().join()==='editor,viewer','two panes');
+      $('mobileAiToggle').click();await settle();
+      ok(visible($('leftSidebar')),'tablet AI drawer');
+      checkButton('chatSend');measure();
+      $('mobileAiBackdrop').click();await settle();ok(!visible($('leftSidebar')),'drawer closed');
+    }else{
+      ok(panes().length===3,'three panes');
+      checkButton('chatSend');
+    }
+  }
+  measure();return report;
+}
+
+async function testMobilePairing(ok,settle){
+  const original=api, button=$('mobileConnectBtn'), dialog=$('mobileConnectDialog');
+  const toggle=$('mobileServerToggle'), address=$('mobileServerAddress'), code=$('mobilePairCode');
+  const nav=$('mobileBottomNav'), qr=()=>$('mobileQrCode').querySelector('svg');
+  const urls=['http://192.168.1.3:45678/','http://10.0.0.1:45678/'];
+  const off={running:false,urls:[],primary_url:'',pair_code:'',qr_svg:'',qr_svgs:[],warning:'',client_count:0};
+  const online=pair_code=>{
+    const qr_svgs=urls.map((_,i)=>'<svg viewBox="0 0 29 29" data-test="'+pair_code+i+'"></svg>');
+    return {...off,running:true,urls,primary_url:urls[0],pair_code,qr_svgs,qr_svg:qr_svgs[0]};
+  };
+  let starts=0;
+  api={mobile_server_status:async()=>off,start_mobile_server:async()=>{starts++;return online('012345');},
+       reset_mobile_token:async()=>online('843215'),stop_mobile_server:async()=>off};
+  try{
+    ok(!window.pywebview?.api&&!document.body.classList.contains('remote-web-client'),'no proxy before native WebView2 injection');
+    ok(nav.children.length===4&&!nav.offsetWidth&&button.offsetWidth,'desktop hides four-tab mobile navigation');
+    button.click();await settle();
+    ok(dialog.open&&!starts&&!qr()&&toggle.getAttribute('aria-pressed')==='false','opening pairing dialog does not start service');
+    toggle.click();await settle();
+    ok(starts===1&&button.classList.contains('online')&&qr()&&/^\d{6}$/.test(code.textContent)&&code.textContent==='012345',
+       'desktop starts service with SVG and zero-padded unlock code');
+    await checkStudioLocales(ok,[dialog,$('mobilePairDetails')],[button,[button,'title'],toggle,
+      $('mobileConnectTitle'),$('mobileServerStatus'),$('mobileServerReset'),$('mobileCopyLink')]);
+    ok(address.value===urls[0]&&address.options.length===2&&qr().dataset.test==='0123450','first interface QR');
+    address.selectedIndex=1;address.dispatchEvent(new Event('change'));
+    ok(qr().dataset.test==='0123451','changing networks also changes the QR');
+    $('mobileServerReset').click();await settle();
+    ok(code.textContent==='843215'&&address.value===urls[1]&&qr().dataset.test==='8432151','rotate code and QR on current network');
+    toggle.click();await settle();
+    ok(!$('mobilePairDetails').offsetWidth&&!qr()&&!code.textContent&&!button.classList.contains('online'),'stop clears credentials');
+    $('mobileConnectClose').click();await settle();
+    ok(!dialog.open,'pairing closes');
+  }finally{dialog.close();api=original;}
 }
 
 async function testPostGenReview(ok,settle){
@@ -7729,6 +8200,61 @@ async function testPostGenReview(ok,settle){
   ok(action('忽略')&&!generationJobs.size,'cancelled retry keeps suggestion');
   action('忽略').click();await mini.onclick();
   ok(!stored.enabled&&card.hidden&&normal.nextElementSibling.hidden,'shared off, no leftover controls');
+}
+
+async function testCharacterCoordStage(ok,saved,thumb){
+  const before={draft,activeCharacter,selected},toggle=$('characterCoordsToggle'),panel=$('characterCoordsPanel');
+  const stage=$('characterCoordsStage'),show=$('characterCoordsShowPreview'),preview=$('characterCoordsPreview');
+  const pin=index=>stage.querySelector('[data-coord-pin="'+index+'"]');
+  const center=index=>draft.characters[index].centers[0];
+  const point=(i,x,y)=>center(i).x===x&&center(i).y===y;
+  const at=(target,type,x,y,shiftKey=false)=>{
+    const r=stage.getBoundingClientRect();
+    target.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:8,button:0,
+      clientX:r.left+x*r.width,clientY:r.top+y*r.height,shiftKey}));
+  };
+  try{
+    draft={...clone(draft),use_coords:false,characters:['银发少女','旅人'].map(newPromptCharacter)};
+    activeCharacter=0;renderDraft();
+    selected={image:thumb};
+    toggle.click();
+    ok(show.checked&&!preview.hidden&&preview.src===thumb,'coordinate stage uses current preview by default');
+    show.click();ok(preview.hidden,'hide preview without changing the draft');show.click();
+    for(const [w,h] of [[832,1216],[1216,832],[1024,1024]]){
+      draft.width=w;draft.height=h;renderSize();
+      const rect=stage.getBoundingClientRect();
+      ok(rect.width>0&&rect.height<=innerHeight*.25&&Math.abs(rect.width/rect.height-w/h)<.001&&
+        panel.scrollWidth<=panel.clientWidth+1,'stage follows generation aspect ratio '+w+'/'+h);
+    }
+    ok(stage.querySelectorAll('[data-coord-pin]').length===2&&pin(0).textContent==='1 · 银发少女'&&
+      getComputedStyle(pin(0)).backgroundColor!==getComputedStyle(pin(1)).backgroundColor,'separate colored and named role pins');
+    at(pin(1),'pointerdown',.5,.5);
+    at(stage,'pointermove',.73,.42);
+    ok(activeCharacter===1&&draft.use_coords&&point(1,.7,.5)&&point(0,.5,.5)&&
+      $('characterCoordsGrid').querySelector('[data-cell=D3] .current').textContent==='2','drag selects another role, snaps and updates live grid');
+    at(stage,'pointermove',.237,.671,true);
+    at(stage,'pointerup',.237,.671,true);
+    at(stage,'pointermove',.84,.99);
+    await flush();
+    ok(point(1,.24,.67)&&$('characterCoordsReadout').textContent.includes('(0.24, 0.67)')&&
+      saved.at(-1).use_coords&&saved.at(-1).characters[1].centers[0].x===.24,'Shift drag persists two decimals and stops on release');
+    panel.querySelector('[data-coords-mode=auto]').click();
+    at(stage,'click',.96,.09);
+    ok(draft.use_coords&&point(1,.9,.1)&&point(0,.5,.5),'empty canvas click moves active role and enables manual placement');
+    at(pin(0),'pointerdown',.5,.5);
+    at(stage,'pointermove',-.1,1.2,true);at(stage,'pointerup',-.1,1.2,true);
+    ok(point(0,.02,.98),'precision drag clamps at both canvas edges');
+    for(const [layout,x1,y1,x2,y2] of [['B4 D2',.3,.7,.7,.3],['B3 D4',.3,.5,.7,.7],['C2 C4',.5,.3,.5,.7],['B3 D3',.3,.5,.7,.5]]){
+      panel.querySelector('[data-layout="'+layout+'"]').click();
+      ok(point(0,x1,y1)&&point(1,x2,y2)&&toggle.textContent==='站位：2人 ('+layout.replace(' ',', ')+')','preset and two-person summary '+layout);
+    }
+    draft.characters.pop();renderCharacters();
+    ok(toggle.textContent==='站位：B3'&&!pin(1),'single role keeps original compact label, removed pin gone');
+    await flush();
+  }finally{
+    if(!panel.hidden)toggle.click();
+    ({draft,activeCharacter,selected}=before);renderDraft();
+  }
 }
 
 async function testCharacterCoords(ok,saved){
@@ -8903,5 +9429,137 @@ async function testArtistRoll(ok,settle,thumb){
     artistRollHistory.length=0;artistRollMarks.clear();artistRollIndex=-1;artistRollUndo=null;
     closeArtistPanel();bindArtistRoll();renderArtistStyles();bindConciseMode(before.conciseModeEnabled);
     renderAIReferenceCards();showLeftPanel(before.chatLeftTab);renderDraft();
+  }
+}
+
+async function testStageBGallery(ok,tick){
+  const before={api,images,folders,batchSelecting,batchSelection,galleryCharacters,galleryHasMore,galleryTotal,
+    galleryRangeAnchor,moveTargetIds,favoriteOnly,sort:$('theaterSort').value,direct:$('seamlessDirectDelete').checked};
+  const dialog=$('galleryTheaterDialog'),grid=$('theaterGrid'),compare=$('imageCompareDialog');
+  const button=(attr,key)=>$('theaterQuickFilters').querySelector('[data-'+attr+'="'+key+'"]');
+  const ids=()=>theater.visible.map(row=>row.id).join();
+  const tile=id=>grid.querySelector('[data-view-image="'+id+'"]');
+  const key=(k,target=dialog)=>target.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
+  const fit=node=>node.clientWidth>0&&node.scrollWidth<=node.clientWidth+1;
+  const date=new Date(),created=n=>new Date(date.getFullYear(),date.getMonth(),date.getDate()-n,12).getTime()/1000;
+  const sample=document.createElement('canvas');sample.width=sample.height=32;
+  sample.getContext('2d').fillRect(4,4,24,24);
+  const png=sample.toDataURL();
+  let reads=0,rows=[
+    ['review-a',0,640,896],['review-b',0,896,640],['review-c',1,512,512],
+    ['review-d',8],['review-e',9],['review-f',6]
+  ].map(([id,days,width,height])=>({
+    id,title:'审片 '+id,width,height,created:created(days),folder:id==='review-a'?'':'甲',
+    favorite:id==='review-c',character_names:[],lineage:{generation:0}
+  }));
+  const deleted=[],stars=[];
+  const remove=async ids=>{deleted.push(ids);rows=rows.filter(row=>!ids.includes(row.id));};
+  try{
+    folders=clone(folders);galleryHasMore=false;favoriteOnly=false;images=rows.slice();
+    api={...api,artist_styles:null,
+      gallery_snapshot:async()=>{reads++;return {images:clone(rows),folders,characters:[]};},
+      image:async id=>({...rows.find(row=>row.id===id),image:png,snapshot:{
+        composed_manga:id==='review-c',model:'test-model',steps:20,seed:0,
+        positive:'sky, '+(id==='review-a'?'blue':'red'),negative:'noise',characters:[]
+      }}),
+      image_lineages:async()=>null,
+      favorite:async(id,value)=>{stars.push([id,value]);rows.find(row=>row.id===id).favorite=value;},
+      delete_images:remove,delete_image:async id=>remove([id])
+    };
+    $('theaterSort').value='library';$('seamlessDirectDelete').checked=true;
+    await openTheater();
+    ok(fit(dialog)&&fit($('theaterQuickFilters'))&&[...dialog.querySelectorAll('.theater-actions:not([hidden])')].every(fit),'Stage B theater bars fit');
+    await checkStudioLocales(ok,[dialog,$('theaterQuickFilters')],[$('theaterGroupByDate'),$('theaterCullToggle'),
+      $('theaterMangaBtn'),$('theaterCompareBtn'),button('filter','week'),button('orientation','portrait')]);
+    for(const [filter,expected] of [['today','review-a,review-b'],['week','review-a,review-b,review-c,review-f'],
+      ['favorite','review-c'],['uncategorized','review-a']]){
+      button('filter',filter).click();ok(ids()===expected,'Stage B local filter '+filter);
+    }
+    button('orientation','landscape').click();
+    ok(!ids()&&$('theaterCompareBtn').disabled,'Stage B combine status and orientation');
+    button('filter','all').click();
+    for(const [shape,expected] of [['landscape','review-b'],['portrait','review-a'],['square','review-c']]){
+      button('orientation',shape).click();ok(ids()===expected,'Stage B orientation '+shape);
+    }
+    button('orientation','all').click();$('theaterGroupByDate').click();
+    const heads=[...grid.querySelectorAll('.theater-date-header')];
+    ok(heads[0].textContent.includes('今天 · 2 张')&&heads[1].textContent.includes('昨天')&&heads.at(-1).textContent.includes('更早')&&
+      grid.querySelectorAll('.theater-card').length===6&&reads===1,'Stage B date headers need no new snapshot; missing sizes included in all');
+    heads[0].querySelector('button').click();
+    ok([...theater.chosen].join()==='review-a,review-b'&&!$('theaterCompareBtn').disabled,'Stage B select one date group');
+    $('theaterSelect').click();$('theaterGroupByDate').click();$('theaterCullToggle').click();
+    ok(!$('theaterCullBar').hidden&&fit($('theaterCullBar'))&&tile('review-a').hasAttribute('aria-current'),'Stage B culling starts with focus');
+    $('theaterSearch').focus();
+    ok(key('x',$('theaterSearch'))&&key('ArrowRight',$('theaterSearch'))&&!theater.rejected.size&&theater.cursor===0,'Stage B native search keys');
+    tile('review-a').focus();
+    key('ArrowRight');key('f');await tick();
+    ok(stars.length===1&&stars[0].join()==='review-b,true'&&tile('review-b').nextElementSibling.textContent==='★','Stage B F toggles focused star');
+    key('m');
+    ok($('moveDialog').open&&moveTargetIds.join()==='review-b','Stage B M targets only focused card');
+    $('moveDialog').close();await tick();
+    key('ArrowLeft');key('x');
+    ok(tile('review-a').parentElement.querySelector('.theater-reject').offsetWidth>0&&$('theaterCullCount').textContent==='已标废 1 张','Stage B X shows reject badge');
+    key('x');
+    for(const id of ['review-d','review-e']){tile(id).click();key('x');}
+    const clean=$('theaterCullDelete');
+    ok(clean.textContent==='清理 2 张废片'&&!theater.rejected.has('review-a'),'Stage B undo mark and collect rejects');
+    button('filter','today').click();
+    ok(clean.disabled&&$('theaterCullCount').textContent.includes('筛选外另 2 张不清理'),'Stage B hidden marks protected');
+    button('filter','all').click();
+    const previousWidth=clean.offsetWidth;
+    clean.click();await tick();
+    ok(!deleted.length&&clean.classList.contains('is-armed')&&clean.offsetWidth===previousWidth,'Stage B cleanup ignores direct-delete preference and arms in place');
+    clean.click();await tick();
+    ok(deleted[0].join()==='review-d,review-e'&&clean.disabled&&theater.visible.length===4,'Stage B only confirmed rejects deleted');
+    await $('theaterCompareBtn').onclick();
+    ok(compare.open&&compare.querySelector('.compare-info strong').textContent.includes('review-a'),'Stage B current vs next');
+    $('compareClose').click();await tick();
+    $('theaterSelect').click();tile('review-a').click();
+    ok($('theaterCompareBtn').disabled,'Stage B comparison requires two explicit picks');
+    tile('review-b').click();await $('theaterCompareBtn').onclick();
+    const [left,right]=compare.querySelectorAll('.compare-info'),panes=[...compare.querySelectorAll('.compare-pane')];
+    ok(compare.open&&fit(compare)&&fit(left)&&fit(right)&&left.textContent.includes('640 × 896')&&
+      left.textContent.includes('test-model')&&left.textContent.includes('步数 20')&&left.textContent.includes('Seed 0')&&
+      left.querySelector('mark').textContent==='blue'&&right.querySelector('mark').textContent==='red'&&
+      left.querySelectorAll('mark').length===1,'Stage B A/B parameters and per-tag differences');
+    await checkStudioLocales(ok,[compare,left,right],[$('compareHeading'),$('compareStatus'),$('compareKeepLeft'),$('compareStarRight')]);
+    const transforms=()=>panes.map(node=>node.firstElementChild.style.transform);
+    const fitValue=transforms()[0];$('compareActual').click();
+    ok(transforms().every(value=>value.includes('scale(1)')),'Stage B native pixel reset');
+    $('compareFit').click();
+    const pane=panes[0],rect=pane.getBoundingClientRect(),center={clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2};
+    pane.dispatchEvent(new WheelEvent('wheel',{...center,deltaY:-100,cancelable:true}));
+    const afterZoom=transforms();
+    ok(afterZoom[0]!==fitValue&&afterZoom[0]===afterZoom[1],'Stage B synchronized wheel zoom');
+    pane.dispatchEvent(new PointerEvent('pointerdown',center));
+    pane.dispatchEvent(new PointerEvent('pointermove',{clientX:center.clientX+20,clientY:center.clientY+20}));
+    pane.dispatchEvent(new PointerEvent('pointerup'));
+    const afterPan=transforms();
+    ok(afterPan[0]!==afterZoom[0]&&afterPan[0]===afterPan[1],'Stage B synchronized drag pan');
+    await $('compareStarLeft').onclick();
+    ok(stars[1].join()==='review-a,true'&&$('compareStarLeft').disabled,'Stage B star left without toggling away a favorite');
+    $('compareKeepLeft').click();await tick();
+    ok(deleted.length===1&&compare.open&&$('compareKeepLeft').classList.contains('is-armed'),'Stage B keep-left requires explicit second press');
+    $('compareKeepLeft').click();await tick();
+    ok(!compare.open&&deleted[1].join()==='review-b'&&tile('review-a')&&!tile('review-b'),'Stage B exact opposite image deleted');
+    for(let n=0;n<96;n++)rows.push({...rows[0],id:'review-extra-'+n,created:created(12)});
+    await refreshTheater();$('theaterGroupByDate').click();grid.scrollTop=grid.scrollHeight;grid.onscroll();
+    ok(grid.querySelectorAll('.theater-card').length===99&&tile('review-extra-95'),'Stage B date headers never count toward 96-card paging');
+    $('theaterBack').click();await tick();
+    batchSelecting=true;batchSelection=new Set(['review-a']);syncGalleryControls();
+    ok($('batchCompareBtn').disabled,'Stage B one selection disables batch comparison');
+    batchSelection.add('review-c');syncGalleryControls();
+    ok(!$('batchCompareBtn').disabled&&fit($('batchBar')),'Stage B two selections enable batch comparison');
+    await $('batchCompareBtn').onclick();
+    ok(compare.open&&compare.textContent.includes('review-c'),'Stage B batch comparison route');
+    ok(right.querySelector('.compare-meta').textContent==='512 × 512 · 本地漫画拼页'&&
+      right.querySelector('.compare-prompts').textContent==='无提示词','Stage B no generated defaults on locally composed pages');
+  }finally{
+    compare.close();dialog.close();$('moveDialog').close();await tick();
+    invalidateGalleryImages(['review-a','review-b','review-c']);
+    ({api,images,folders,batchSelecting,batchSelection,galleryCharacters,galleryHasMore,galleryTotal,
+      galleryRangeAnchor,moveTargetIds,favoriteOnly}=before);
+    $('theaterSort').value=before.sort;$('seamlessDirectDelete').checked=before.direct;
+    renderFolders();syncGalleryChecks();syncGalleryControls();
   }
 }

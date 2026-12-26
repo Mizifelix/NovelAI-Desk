@@ -84,28 +84,35 @@ async function inpaintMaskPng(width,height,rows){
 }
 
 async function editInpaintMask(src,mask,width,height){
-  const dialog=$('inpaintMaskDialog'),source=$('inpaintMaskSource'),canvas=$('inpaintMaskCanvas');
-  const viewport=$('inpaintMaskViewport'),stage=$('inpaintMaskStage'),cursor=$('inpaintCursor');
-  const preview=$('inpaintRectPreview'),opacity=$('inpaintMaskOpacity'),toggle=$('inpaintToggleMask');
-  const size=$('inpaintBrushSize'),done=$('inpaintDone');
+  const source=$('inpaintMaskSource');
   source.src=src;
   await source.decode();
-  canvas.width=width;canvas.height=height;
-  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  let previous;
   if(mask){
-    const previous=new Image();
+    previous=new Image();
     previous.src='data:image/png;base64,'+mask;
     await previous.decode();
-    ctx.imageSmoothingEnabled=false;
-    ctx.drawImage(previous,0,0,width,height);
   }
+  return createInpaintEditor(width,height,previous);
+}
+
+// The preview and the full-size editor share the same pixel grid, stroke
+// handling, packed undo frames and PNG exporter. Only the dialog can pan.
+function createInpaintEditor(width,height,previous,onPaint){
+  const inline=!!onPaint,control=name=>$((inline?'stageInpaint':'inpaint')+name);
+  const dialog=$('inpaintMaskDialog'),canvas=control(inline?'Canvas':'MaskCanvas');
+  const viewport=control(inline?'Layer':'MaskViewport'),stage=$('inpaintMaskStage'),cursor=control('Cursor');
+  const preview=control('RectPreview'),opacity=$('inpaintMaskOpacity'),toggle=control(inline?'Toggle':'ToggleMask');
+  const size=control(inline?'Size':'BrushSize'),done=$('inpaintDone');
+  canvas.width=width;canvas.height=height;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
   const lifetime=new AbortController();
   const on=(element,type,fn)=>element.addEventListener(type,fn,{signal:lifetime.signal});
   const history=[],stride=Math.ceil(width/8)+1;
   let index=-1,tool='Brush',stroke=null,zoom=1,fitting=true,space=false,hidden=false;
 
-  function restore(){
-    const {rows,count}=history[index],image=ctx.createImageData(width,height);
+  function drawFrame(target,{rows,width,height}){
+    const image=target.createImageData(width,height),stride=Math.ceil(width/8)+1;
     for(let y=0,i=0;y<height;y++){
       const row=y*stride+1;
       for(let x=0;x<width;x++,i+=4){
@@ -113,14 +120,49 @@ async function editInpaintMask(src,mask,width,height){
         image.data[i]=255;image.data[i+1]=30;image.data[i+2]=140;image.data[i+3]=255;
       }
     }
-    ctx.putImageData(image,0,0);
-    $('inpaintUndo').disabled=index===0;
-    $('inpaintRedo').disabled=index===history.length-1;
-    $('inpaintClear').disabled=done.disabled=!count;
-    const percent=count*100/(width*height);
-    $('inpaintMaskCoverage').textContent=count?'已涂抹 '+(percent<.1?'< 0.1':percent.toFixed(1))+'%':'请先在画布上涂抹需要重绘的区域';
+    target.putImageData(image,0,0);
   }
-  function record(channel=3,invert=false){
+  function exportPaint(){
+    const frame=history[index];
+    if(!frame.count)return null;
+    const overlay=document.createElement('canvas');
+    overlay.width=width;overlay.height=height;
+    const layer=overlay.getContext('2d');
+    layer.globalAlpha=opacity.valueAsNumber/100;
+    layer.drawImage(canvas,0,0);
+    const paint={frame,coverage:frame.count/(width*height),overlay:overlay.toDataURL()};
+    // Each compression owns its snapshot: an older stroke can never overwrite a newer one.
+    paint.ready=inpaintMaskPng(width,height,frame.rows).then(mask=>{paint.mask=mask;delete paint.ready;});
+    return paint;
+  }
+  function restore(publish=false){
+    const {count}=history[index];
+    drawFrame(ctx,history[index]);
+    control('Undo').disabled=index===0;
+    control('Redo').disabled=index===history.length-1;
+    control('Clear').disabled=!count;
+    const percent=count*100/(width*height);
+    const label=(count&&percent<.1?'< 0.1':percent.toFixed(1))+'%';
+    if(inline){
+      control('Coverage').textContent='直接涂抹 · 已涂 '+label;
+      if(publish)onPaint(exportPaint());
+    }else{
+      done.disabled=!count;
+      $('inpaintMaskCoverage').textContent=count?'已涂抹 '+label:'请先在画布上涂抹需要重绘的区域';
+    }
+  }
+  function pushFrame(frame,publish){
+    // 40 reversible changes use ~20 MiB at 2048², rather than 640 MiB of RGBA.
+    const last=history[index];
+    const changed=!last||last.count!==frame.count||frame.rows.some((v,i)=>v!==last.rows[i]);
+    if(changed){
+      history.splice(index+1,Infinity,frame);
+      if(history.length>41)history.shift();
+      index=history.length-1;
+    }
+    restore(changed&&publish);
+  }
+  function record(channel=3,invert=false,publish=true){
     const {data}=ctx.getImageData(0,0,width,height),rows=new Uint8Array(stride*height);
     let count=0;
     for(let y=0,i=channel;y<height;y++){
@@ -131,25 +173,30 @@ async function editInpaintMask(src,mask,width,height){
         count++;
       }
     }
-    // 40 reversible changes use ~20 MiB at 2048², rather than 640 MiB of RGBA.
-    const last=history[index];
-    if(!last||last.count!==count||rows.some((v,i)=>v!==last.rows[i])){
-      history.splice(index+1,Infinity,{rows,count});
-      if(history.length>41)history.shift();
-      index=history.length-1;
-    }
-    restore();
+    pushFrame({width,height,rows,count},publish);
   }
-  record(mask?0:3);
-  on($('inpaintUndo'),'click',()=>{index--;restore();});
-  on($('inpaintRedo'),'click',()=>{index++;restore();});
-  on($('inpaintInvert'),'click',()=>record(3,true));
-  on($('inpaintClear'),'click',()=>{ctx.clearRect(0,0,width,height);record();});
+  if(!previous)record(3,false,false);
+  else if(inline&&previous.width===width&&previous.height===height)pushFrame(previous,false);
+  else{
+    let bitmap=previous;
+    if(inline){
+      bitmap=document.createElement('canvas');
+      bitmap.width=previous.width;bitmap.height=previous.height;
+      drawFrame(bitmap.getContext('2d'),previous);
+    }
+    ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(bitmap,0,0,width,height);
+    record(inline?3:0,false,false);
+  }
+  on(control('Undo'),'click',()=>{index--;restore(true);});
+  on(control('Redo'),'click',()=>{index++;restore(true);});
+  on(control('Invert'),'click',()=>record(3,true));
+  on(control('Clear'),'click',()=>{ctx.clearRect(0,0,width,height);record();});
 
   const tools=['Brush','Rect','Eraser'];
   function selectTool(name){
     tool=name;
-    for(const key of tools)$('inpaint'+key).setAttribute('aria-pressed',String(key===name));
+    for(const key of tools)control(key).setAttribute('aria-pressed',String(key===name));
     cursor.hidden=true;
     cursor.classList.toggle('eraser',name==='Eraser');
     size.disabled=name==='Rect';
@@ -157,26 +204,31 @@ async function editInpaintMask(src,mask,width,height){
   function showMask(visible){
     hidden=!visible;
     canvas.style.opacity=hidden?0:opacity.valueAsNumber/100;
-    $('inpaintOpacityValue').textContent=opacity.value+'%';
-    toggle.textContent=hidden?'显示蒙版':'隐藏蒙版';
+    if(!inline){
+      $('inpaintOpacityValue').textContent=opacity.value+'%';
+      toggle.textContent=hidden?'显示蒙版':'隐藏蒙版';
+    }
     toggle.setAttribute('aria-pressed',String(hidden));
     cursor.hidden=true;
   }
   function showSize(){
-    $('inpaintBrushValue').textContent=size.value+' px';
+    control(inline?'SizeValue':'BrushValue').textContent=size.value+' px';
+    if(inline)zoom=canvas.getBoundingClientRect().width/width;
     cursor.style.width=cursor.style.height=(size.valueAsNumber*zoom)+'px';
   }
   selectTool(tool);
-  for(const key of tools)on($('inpaint'+key),'click',()=>selectTool(key));
+  for(const key of tools)on(control(key),'click',()=>selectTool(key));
   showMask(true);
   on(toggle,'click',()=>showMask(hidden));
-  on(opacity,'input',()=>showMask(true));
+  if(!inline)on(opacity,'input',()=>showMask(true));
   on(size,'input',showSize);
-  on(dialog,'keydown',event=>{
-    event.stopPropagation();
+  on(inline?document:dialog,'keydown',event=>{
+    if(inline){
+      if(preciseReferenceInputBlocked(event)||!viewport.checkVisibility())return;
+    }else event.stopPropagation();
     if(event.isComposing||event.altKey)return;
     const key=event.key.toLowerCase();
-    if(key===' '||event.code==='Space'){
+    if(!inline&&(key===' '||event.code==='Space')){
       event.preventDefault();
       if(!stroke){
         space=true;
@@ -188,7 +240,7 @@ async function editInpaintMask(src,mask,width,height){
     if(stroke)return;
     if((event.ctrlKey||event.metaKey)&&['z','y'].includes(key)){
       event.preventDefault();
-      $(key==='y'||event.shiftKey?'inpaintRedo':'inpaintUndo').click();
+      control(key==='y'||event.shiftKey?'Redo':'Undo').click();
     }else if(!event.ctrlKey&&!event.metaKey&&key==='h'){
       event.preventDefault();
       if(!event.repeat)toggle.click();
@@ -206,8 +258,10 @@ async function editInpaintMask(src,mask,width,height){
       stroke=null;
     }
   }
-  on(dialog,'keyup',event=>{if(event.key===' '||event.code==='Space')releaseSpace();});
-  on(window,'blur',releaseSpace);
+  if(!inline){
+    on(dialog,'keyup',event=>{if(event.key===' '||event.code==='Space')releaseSpace();});
+    on(window,'blur',releaseSpace);
+  }
 
   function point(event,rect){
     return {x:(event.clientX-rect.left)*width/rect.width,y:(event.clientY-rect.top)*height/rect.height};
@@ -225,6 +279,7 @@ async function editInpaintMask(src,mask,width,height){
     }
     if(event.target!==canvas)return;
     const rect=canvas.getBoundingClientRect();
+    if(inline&&zoom!==rect.width/width)showSize();
     cursor.hidden=space||hidden||tool==='Rect';
     cursor.style.left=(event.clientX-rect.left)+'px';
     cursor.style.top=(event.clientY-rect.top)+'px';
@@ -249,9 +304,10 @@ async function editInpaintMask(src,mask,width,height){
   }
   on(viewport,'pointerdown',event=>{
     if(stroke)return;
-    const pan=event.button===1||(space&&event.button===0);
+    const pan=!inline&&(event.button===1||(space&&event.button===0));
     if(!pan&&(event.target!==canvas||event.button!==0))return;
     event.preventDefault();
+    if(inline)canvas.focus({preventScroll:true});
     if(event.isTrusted)event.target.setPointerCapture(event.pointerId);
     const id=event.pointerId;
     if(pan){
@@ -289,6 +345,18 @@ async function editInpaintMask(src,mask,width,height){
   for(const type of ['pointerup','pointercancel','lostpointercapture'])on(viewport,type,finish);
   on(canvas,'pointerleave',()=>{cursor.hidden=true;});
 
+  if(inline){
+    showSize();
+    return {
+      apply:frame=>{pushFrame(frame,false);showMask(true);},
+      exportPaint,
+      destroy(){
+        lifetime.abort();
+        preview.hidden=cursor.hidden=true;
+        canvas.width=canvas.height=0;
+      }
+    };
+  }
   function setZoom(next,event){
     fitting=next===null;
     const box=viewport.getBoundingClientRect();
@@ -316,7 +384,6 @@ async function editInpaintMask(src,mask,width,height){
   });
   const resize=new ResizeObserver(()=>{if(fitting)setZoom(null);});
   $('inpaintMaskDimensions').textContent=width+' × '+height;
-  // The native dialog covers body-level toasts, including the base-image change warning.
   const notice=$('toast');
   dialog.append(notice);
   dialog.showModal();
@@ -324,28 +391,48 @@ async function editInpaintMask(src,mask,width,height){
   resize.observe(viewport);
   // Commit on the button event. The native close event is deferred to a
   // rendering frame, which can be suspended when a window loses visibility.
-  const confirmed=await new Promise(resolve=>{
+  return new Promise(resolve=>{
     on($('inpaintCancel'),'click',()=>resolve(false));
     on(done,'click',()=>resolve(true));
     on(dialog,'cancel',()=>resolve(false));
     on(dialog,'close',()=>{if(!dialog.open)resolve(false);});
+  }).then(confirmed=>{
+    lifetime.abort();
+    resize.disconnect();
+    viewport.classList.remove('pan-ready','panning');
+    preview.hidden=true;
+    dialog.close();
+    document.body.append(notice);
+    $('inpaintMaskSource').removeAttribute('src');
+    const paint=confirmed?exportPaint():null;
+    canvas.width=canvas.height=0;
+    return paint;
   });
-  lifetime.abort();
-  resize.disconnect();
-  viewport.classList.remove('pan-ready','panning');
-  preview.hidden=true;
-  dialog.close();
-  document.body.append(notice);
-  source.removeAttribute('src');
-  let overlay;
-  if(confirmed){
-    ctx.globalCompositeOperation='source-in';
-    ctx.fillStyle='rgba(255,30,140,'+opacity.valueAsNumber/100+')';
-    ctx.fillRect(0,0,width,height);
-    overlay=canvas.toDataURL();
+}
+
+let stageInpaint;
+function syncStageInpaint(state){
+  const layer=$('stageInpaintLayer'),base=$('stageInpaintBase');
+  const source=state?.mode==='infill'&&state.source;
+  const {width,height}=draft;
+  if(source&&stageInpaint?.source===source&&stageInpaint.width===width&&stageInpaint.height===height)return;
+  if(stageInpaint){
+    stageInpaint.editor.destroy();
+    stageInpaint=null;
   }
-  canvas.width=canvas.height=0;
-  if(!confirmed)return null;
-  const {rows,count}=history[index];
-  return {mask:await inpaintMaskPng(width,height,rows),coverage:count/(width*height),overlay};
+  layer.hidden=$('stageInpaintBar').hidden=!source;
+  $('mainImage').draggable=!source&&!!selected&&!selected.missing;
+  if(!source){
+    base.removeAttribute('src');
+    return;
+  }
+  base.src=source.src;
+  layer.style.setProperty('--mask-aspect',width/height);
+  const frame=state.paint?.frame;
+  const editor=createInpaintEditor(width,height,frame,paint=>{
+    state.paint=paint;
+    syncImageEdit();
+  });
+  stageInpaint={source,width,height,editor};
+  if(frame&&(frame.width!==width||frame.height!==height))state.paint=editor.exportPaint();
 }

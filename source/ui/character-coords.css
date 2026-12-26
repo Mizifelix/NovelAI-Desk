@@ -1,6 +1,8 @@
 .character-name:has(#characterCoordsToggle){gap:5px}
 .character-name #characterName{flex:1 1 0;min-width:0}
 #characterCoordsToggle,.character-name #saveCharacter{flex:none;white-space:nowrap}
+#characterCoordsToggle{max-width:56%;overflow:hidden;text-overflow:ellipsis}
+#characterCoordsToggle[data-crowd]::after{content:" · " attr(data-crowd)}
 #characterCoordsToggle,#characterCoordsPanel button{
   min-width:0;min-height:23px;height:auto;padding:2px 6px;
   color:var(--muted);background:var(--field);border:1px solid var(--line);
@@ -11,7 +13,7 @@
 }
 #characterCoordsToggle:hover,#characterCoordsPanel button:hover{border-color:var(--gold);color:var(--gold)}
 #characterCoordsPanel:not([hidden]){
-  display:grid;gap:6px;min-width:0;flex:none;margin:0 0 10px;padding:8px;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0;flex:none;margin:0 0 10px;padding:8px;
   background:var(--panel-2);border:1px solid var(--line-soft);border-radius:var(--r-md)
 }
 #characterCoordsPanel .coords-modes,#characterCoordsPanel .coords-presets{
@@ -19,6 +21,49 @@
 }
 #characterCoordsPanel .coords-presets{grid-template-columns:repeat(auto-fit,minmax(65px,1fr))}
 #characterCoordsPanel .coords-presets button{padding-inline:2px}
+#characterCoordsPanel .coords-reference{
+  display:flex;align-items:center;justify-content:center;gap:5px;
+  font-size:11px;color:var(--muted);cursor:pointer
+}
+#characterCoordsShowPreview{margin:0;accent-color:var(--gold)}
+#characterCoordsStage{
+  position:relative;justify-self:center;align-self:center;isolation:isolate;container-type:size;
+  width:min(100%,calc(min(21vh,210px) * var(--frame-ratio)));
+  background:var(--field);border-radius:7px;outline:1px solid var(--line);
+  overflow:clip;user-select:none;touch-action:none;cursor:crosshair
+}
+#characterCoordsPreview,#characterCoordsStage::before{
+  position:absolute;inset:0;width:100%;height:100%;pointer-events:none
+}
+#characterCoordsPreview{opacity:.3;object-fit:fill;z-index:-1}
+#characterCoordsStage::before{
+  content:"";--third:color-mix(in srgb,var(--gold) 55%,transparent);
+  --fifth:color-mix(in srgb,var(--muted) 28%,transparent);
+  background:
+    linear-gradient(to right,var(--third) 1px,transparent 1px) 0 0/33.3333% 100%,
+    linear-gradient(to bottom,var(--third) 1px,transparent 1px) 0 0/100% 33.3333%,
+    linear-gradient(to right,var(--fifth) 1px,transparent 1px) 0 0/20% 100%,
+    linear-gradient(to bottom,var(--fifth) 1px,transparent 1px) 0 0/100% 20%
+}
+#characterCoordsStage button[data-coord-pin]{
+  position:absolute;transform:translate(-50%,-50%);min-height:0;width:16px;height:16px;
+  border:2px solid white;border-radius:50%;background:var(--pin-color);padding:0;
+  box-shadow:0 1px 5px #0006;cursor:grab;touch-action:none
+}
+#characterCoordsStage [data-coord-pin]:active{cursor:grabbing}
+#characterCoordsStage [data-coord-pin] span{
+  position:absolute;left:50%;top:calc(50% + var(--label-shift));transform:translate(-50%,-50%);
+  display:block;width:max-content;max-width:min(92px,40cqw);padding:1px 5px;border-radius:10px;
+  background:var(--pin-color);color:white;font-weight:600;box-shadow:0 1px 3px #0004;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+#characterCoordsStage .near-left span{transform:translateY(-50%)}
+#characterCoordsStage .near-right span{transform:translate(-100%,-50%)}
+#characterCoordsStage button[data-coord-pin][aria-pressed=true],
+#characterCoordsStage button[data-coord-pin]:focus-visible{
+  z-index:1;outline:2px solid var(--pin-color);outline-offset:2px
+}
+#characterCoordsStage [data-coord-pin]:hover{z-index:2}
 #characterCoordsGrid{
   display:grid;grid-template-columns:14px repeat(5,minmax(0,1fr));gap:3px;
   width:100%;max-width:365px;margin:auto;text-align:center;font-size:11px;color:var(--muted)

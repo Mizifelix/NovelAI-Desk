@@ -872,6 +872,7 @@ async function loadImageParameters(item,scope) {
   toast(`已载入原图参数，${sizeNote}提示词和张数未改动`);
 }
 function renderSize() {
+  syncCharacterCoordsStage();
   syncImageEdit();
   const size = `${draft.width},${draft.height}`;
   const options = [...$('size').options];
@@ -1237,6 +1238,8 @@ function syncGalleryControls(checksOnly=false) {
   $('batchSelectBtn').setAttribute('aria-pressed', String(batchSelecting));
   $('batchCount').textContent = `已选 ${batchSelection.size} / ${images.length}`+(knownMore?`（共 ${galleryTotal} 张）`:'');
   $('batchSelectBtn').disabled = deletingImage || movingImages;
+  $('batchCompareBtn').disabled = batchSelection.size!==2 || deletingImage || movingImages;
+  $('batchMangaBtn').disabled = !images.length || deletingImage || movingImages;
   $('moveBatchBtn').disabled = !batchSelection.size || deletingImage || movingImages;
   $('deleteBatchBtn').disabled = !batchSelection.size || deletingImage || movingImages;
   $('selectAllImages').disabled = !images.length || deletingImage || movingImages;
@@ -1374,6 +1377,7 @@ function clearImage() {
   syncImageEditSourceBadge();
   $('mainImage').draggable = false;
   $('mainImage').hidden = true; $('imageEmpty').hidden = false;
+  syncCharacterCoordsStage();
   $('imageEmpty').querySelector('h3').textContent = '把图片放进来';
   $('imageTitle').value = ''; $('imageTitle').title = '';
   syncImageTitleState();
@@ -1599,11 +1603,11 @@ function cancelSeamlessDelete() {
   $('seamlessDeleteBar').hidden=true;
   if($('deleteDialog').open&&!deletingImage)$('deleteDialog').close();
 }
-function requestPermanentDelete(kind, id, title, button, rows=images) {
+function requestPermanentDelete(kind, id, title, button, rows=images, requireConfirmation=false) {
   if (deletingImage) return;
   if (switchingImage) { toast('图片切换完成后再删除'); return; }
   $('seamlessDeleteBar').hidden=true;
-  const direct=(kind==='image'||kind==='batch')&&$('seamlessDirectDelete').checked;
+  const direct=!requireConfirmation&&(kind==='image'||kind==='batch')&&$('seamlessDirectDelete').checked;
   const key=JSON.stringify([kind,id]);
   const text=button.matches('[data-delete-image]')?null:kind==='batch'?`再点删除（${id.length}）`:kind==='all'?`再点清空（${$('trashList').querySelectorAll('[data-purge-image]').length}）`:'再点删除';
   if(!direct&&!armDeleteButton(button,'gallery',key,text,'再点一次永久删除')){syncArmedGalleryDelete();return;}
@@ -1698,6 +1702,7 @@ async function confirmPermanentDelete() {
     if (workflowActive) await refreshWorkflowPreviews();
     if($('galleryTheaterDialog').open)await refreshTheater();
     toast(action.kind === 'all' ? '旧回收站已永久清空' : '图片和配套参数已永久删除'+cleanupNotice);
+    return true;
   } catch(error) {
     // A failed filesystem/cleanup transaction may have changed disk state.
     if(action.kind==='image'||action.kind==='batch'){deletingImage=false;await refreshImages();}
@@ -1813,8 +1818,9 @@ async function selectImage(id,keepContinuousWindow=false,revision=++gallerySelec
   if(galleryFolder===null||galleryFolder===image.folder)galleryFolderSelections.set(galleryFolder,id);
   renderDraftContext();
   if (!selected.missing) $('mainImage').src = selected.image;
-  $('mainImage').draggable = !selected.missing;
+  $('mainImage').draggable = !selected.missing && $('stageInpaintLayer').hidden;
   $('mainImage').hidden = selected.missing; $('imageEmpty').hidden = !selected.missing;
+  syncCharacterCoordsStage();
   $('zoomImageBtn').disabled = $('imageEditTools').disabled = selected.missing;
   syncImageEditSourceBadge();
   $('imageEmpty').querySelector('h3').textContent = selected.missing ? '原图缺失 · 提示词与参数仍可载入' : '把图片放进来';
@@ -2150,19 +2156,19 @@ function deletePreviewImage() {
 }
 function bindImagePreview() {
   $('zoomImageBtn').onclick = openImagePreview;
-  $('mainImage').onclick = openImagePreview;
+  $('mainImage').onclick = () => { if($('stageInpaintLayer').hidden)openImagePreview(); };
   $('mainImage').tabIndex = 0;
   $('mainImage').setAttribute('role', 'button');
   $('mainImage').title = '点击放大预览 · 可拖到桌面、AI 助手、「参考图」或「改图」';
-  $('mainImage').draggable = !!selected&&!selected.missing;
+  $('mainImage').draggable = !!selected&&!selected.missing&&$('stageInpaintLayer').hidden;
   $('mainImage').ondragstart = e => {
-    if(!selected||selected.missing||switchingImage){e.preventDefault();return;}
+    if(!selected||selected.missing||switchingImage||!$('stageInpaintLayer').hidden){e.preventDefault();return;}
     // Strip the browser's data URL; internal tools still consume only the saved ID.
     e.dataTransfer.clearData();
     e.dataTransfer.setData(GALLERY_DRAG_MIME,selected.id);
     attachExternalImageDrag(e.dataTransfer,selected.id,selected.title);
   };
-  $('mainImage').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') {e.preventDefault();openImagePreview();} };
+  $('mainImage').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') {e.preventDefault();$('mainImage').click();} };
   bindPreviewImage($('previewImage'));
   $('previewFit').title='适应窗口并居中 · 0';
   $('previewActual').title='原始比例 · 1';
@@ -2406,6 +2412,9 @@ async function importImages() {
   let ids;
   try { ids=await api.import_images(); }
   catch(error) { return showImageImportFailure(error.message); }
+  return finishImageImport(ids);
+}
+async function finishImageImport(ids) {
   if (!ids.length) return;
   await queueV2WorkspaceNavigation(async()=>{
     switchingImage=true;
@@ -2682,6 +2691,11 @@ async function generate(customCount = null) {
   if(imagePromptVersionBusy||switchingImage){toast('提示词切换完成后再生成');return;}
   if (!$('accountBtn').classList.contains('connected')) { $('accountDialog').showModal(); return; }
   if(imageEdit?.mode==='director')return confirmDirectorTool();
+  if(imageEdit?.mode==='infill'&&imageEdit.paint?.ready){
+    const paint=imageEdit.paint;
+    await paint.ready;
+    if(imageEdit?.mode!=='infill'||imageEdit.paint!==paint)return;
+  }
   const count = Number(customCount === null ? draft.count : customCount);
   if (!Number.isInteger(count) || count < 1 || count > 50) { toast('张数范围 1–50'); return; }
   if (workflowActive) syncWorkflowDraft();
@@ -3064,7 +3078,12 @@ function bind() {
     if(!workflowActive&&acceptPromptInput(promptEntries().find(e=>e.field===id),$(id)))persist();
   });
   $('seed').addEventListener('input',()=>{draft.seed=$('seed').value;persist(false);});
-  for (const id of ['steps','scale','count']) $(id).addEventListener('input',()=>{draft[id]=Number($(id).value);persist(false);if(id!=='scale')scheduleCost();if(id==='count')syncV2AIComposer();});
+  for (const id of ['steps','scale','count']) $(id).addEventListener('input',()=>{
+    draft[id]=Number($(id).value);persist(false);
+    if(id==='steps')syncEditSavePoints();
+    if(id!=='scale')scheduleCost();
+    if(id==='count')syncV2AIComposer();
+  });
   for (const id of ['sampler','noise_schedule']) $(id).addEventListener('change',()=>{draft[id]=$(id).value;persist(false);});
   $('draftTitle').addEventListener('input',()=>{draft.title=$('draftTitle').value;persist(false);});
   $('newDraftBtn').onclick=()=>newDraft('blank');
@@ -3141,6 +3160,8 @@ function bind() {
   $('selectAllImages').onclick=()=>{batchSelection=new Set(images.map(im=>im.id));syncGalleryChecks();};
   $('clearImageSelection').onclick=()=>{batchSelection.clear();galleryRangeAnchor=null;syncGalleryChecks();};
   $('deleteBatchBtn').onclick=deleteSelectedImages;
+  $('batchCompareBtn').onclick=()=>openImageCompare(selectedGalleryRows(galleryDisplayImages(),batchSelection));
+  $('batchMangaBtn').onclick=()=>openMangaStudio(galleryMangaItems());
   $('gallery').addEventListener('keydown',e=>{
     if(e.key==='Escape'&&batchSelecting){e.preventDefault();cancelGallerySelection();$('batchSelectBtn').focus();}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();batchSelecting=true;batchSelection=new Set(images.map(im=>im.id));syncGalleryChecks();$('selectAllImages').focus();}
@@ -3244,6 +3265,7 @@ function bind() {
   bindPromptEditor();
   bindPromptCores();
   bindPromptChunks();
+  bindMobileControls();
 }
 
 const PROMPT_FIELDS = {
@@ -3673,6 +3695,7 @@ window.addEventListener('pywebviewready',async()=>{
   bindV2InputComposition();
   bindChatDraftInput();
   const initial=await api.bootstrap();
+  directorBudgetMode=initial.director_budget_mode;
   dragExportBase=initial.drag_export_base;
   DeskI18n.init(initial.ui_language,api);
   artistAiImageEnabled=initial.artist_ai_image;
@@ -3760,6 +3783,15 @@ window.addEventListener('pywebviewready',async()=>{
       return;
     }
     await bindChatGPT();
+    if(document.body.classList.contains('remote-web-client')){
+      const files=$('mobileAttachmentPicker');
+      $('aiAttach').onclick=$('conciseAttach').onclick=()=>files.click();
+      files.onchange=()=>{
+        const picked=[...files.files];
+        files.value='';
+        return addAIFiles(picked).catch(error=>chatStatus(error.message,true));
+      };
+    }
     void safeInit('AI 命名与整理',bindImageNaming);
     const id=currentAIWorkspace(),revision=aiWorkspaceRevision;
     try{await restoreAIWorkspace();}

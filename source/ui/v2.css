@@ -25,7 +25,7 @@
 body.workspace26.workspace-v2{--bg:#161514;--panel:#1d1c1a;--field:#181715;--line:#3b3833;--border:#3b3833;--muted:#aaa69e;--text:#e9e6df;--accent:#ded8cb;--green:#80bca5;background:var(--bg);color:var(--text);color-scheme:dark}
 body.workspace26.workspace-v2.concise-mode-on{--concise-surface:#181715}
 .workspace26.workspace-v2::before{display:none}
-.workspace26.workspace-v2 .topbar{height:54px;padding:0 16px;background:var(--bg);border-color:var(--line);box-shadow:none}
+.workspace26.workspace-v2 .topbar{background:var(--bg);border-color:var(--line);box-shadow:none}
 .workspace26.workspace-v2 .topbar-left{gap:18px}
 .workspace26.workspace-v2 .brand{gap:9px}
 .workspace26.workspace-v2 .brand strong{font-size:16px;letter-spacing:-.3px}
@@ -203,8 +203,8 @@ body.workspace26.workspace-v2.concise-mode-on{--concise-surface:#181715}
 .workspace26.workspace-v2 #toast{background:#3b3223;border-color:#87714a;color:#f4e3c4}
 .workspace26.workspace-v2 #toast.error{background:#4c2a23;border-color:#9e5e48}
 .workspace26.workspace-v2 ::-webkit-scrollbar-thumb{background:#5d574d}
-@media(max-width:1200px){.workspace26.workspace-v2 .topbar{padding:0 10px;gap:8px}.workspace26.workspace-v2 .topbar-left{gap:10px}.workspace26.workspace-v2 .top-actions{gap:4px}.workspace26.workspace-v2 .top-actions>button{padding:5px 6px}.workspace26.workspace-v2 .editor-scroll{padding:10px;gap:14px}.workspace26.workspace-v2 .editor-quickbar{padding:7px}.workspace26.workspace-v2 .editor-quickbar button{padding:4px 6px;font-size:10px}}
-@media(max-height:790px){.workspace26.workspace-v2 .topbar{height:48px}.workspace26.workspace-v2 .v2-workspace-bar{min-height:37px}.workspace26.workspace-v2 .left-sidebar{padding:8px;gap:7px}.workspace26.workspace-v2 #chatInput{height:80px;min-height:68px}.workspace26.workspace-v2 .editor-footer{padding:8px 10px;gap:6px}.workspace26.workspace-v2 .gallery{height:140px;grid-auto-rows:65px}}
+@media(max-width:1200px){.workspace26.workspace-v2 .top-actions{gap:4px}.workspace26.workspace-v2 .top-actions>button{padding:5px 6px}.workspace26.workspace-v2 .editor-scroll{padding:10px;gap:14px}.workspace26.workspace-v2 .editor-quickbar{padding:7px}.workspace26.workspace-v2 .editor-quickbar button{padding:4px 6px;font-size:10px}}
+@media(max-height:790px){.workspace26.workspace-v2 .v2-workspace-bar{min-height:37px}.workspace26.workspace-v2 .left-sidebar{padding:8px;gap:7px}.workspace26.workspace-v2 #chatInput{height:80px;min-height:68px}.workspace26.workspace-v2 .editor-footer{padding:8px 10px;gap:6px}.workspace26.workspace-v2 .gallery{height:140px;grid-auto-rows:65px}}
 @media(prefers-reduced-motion:reduce){.workspace26.workspace-v2 *{scroll-behavior:auto;transition:none}}
 
 

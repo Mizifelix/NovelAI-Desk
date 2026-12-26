@@ -114,10 +114,6 @@ function stashSequenceView(mode='continuous'){
   view.config=sequenceReadConfig(mode);
   view.follow=$(meta.followId).checked;
 }
-function stashContinuousView(){
-  stashSequenceView('continuous');
-  stashSequenceView('novel');
-}
 function sequencePanelVisible(view){
   if(view===sequenceActiveView(view.mode)&&view.open&&!$(sequenceMeta(view.mode).panelId).hidden&&
     !document.body.classList.contains('ai-hidden')&&($('leftSidebar').dataset.tab==='chat'||conciseModeEnabled&&!workflowActive))return true;
@@ -164,7 +160,6 @@ function renderSequenceView(view){
   sequenceStatus(view.message,view.error,view);
   sequenceControls(view);
 }
-function renderContinuousView(view){renderSequenceView(view);}
 
 function loadSequenceView(view){
   if(view.loaded)return view.loaded;
@@ -423,7 +418,6 @@ function syncSequenceStepCardStates(view=continuousView){
     }
   });
 }
-function continuousControls(view=continuousView){sequenceControls(view);}
 
 function setContinuousPanelVisible(visible,mode=null){
   if(mode===null){
@@ -465,7 +459,6 @@ function sequenceRenderSteps(steps,view=continuousView){
     head.append(caption,state);label.append(head,input);host.append(label);
   });
 }
-function continuousRenderSteps(steps,view=continuousView){sequenceRenderSteps(steps,view);}
 
 function sequenceResults(state,view=continuousView){
   if(!view)return;
@@ -651,7 +644,6 @@ async function planSequenceGeneration(mode='continuous'){
     if(!sequencePanelVisible(view))toast(`${sequenceMeta(mode).label}规划失败：${error.message||error}`,true);
   }
 }
-async function planContinuousGeneration(){return planSequenceGeneration('continuous');}
 
 async function syncAfterSequenceRun(run){
   if(!run)return;
@@ -811,7 +803,6 @@ async function startSequenceGeneration(mode='continuous', options={}){
     sequenceStatus(`${started?'生成异常':'未开始生图，分镜已保留'} · 已保存 ${run.completed.length}/${run.config.count} 张 · ${detail}`,true,view);
   }finally{view.pendingRun=null;view.busy=false;sequenceControls(view);}
 }
-async function startContinuousGeneration(){return startSequenceGeneration('continuous');}
 
 async function rerunSequenceGeneration(mode='continuous',source=null){
   const view=sequenceActiveView(mode);
@@ -938,16 +929,27 @@ function renderContinuousViewerBar(){
       originBtn.onclick=()=>activateGalleryImage(series.initial_source_id,false).catch(err=>toast(err.message||String(err),true));
       strip.append(originBtn);
     }
+    const finished=[];
     for(const item of series.frames||[]){
       const chip=document.createElement('button');chip.type='button';
       chip.className='quiet continuous-seq-chip'+(selected.id===item.id?' is-active':'');
       chip.textContent=String(item.frame);
       chip.disabled=!item.present||!item.id;
+      if(!chip.disabled)finished.push(item);
       chip.title=item.present?`第 ${item.frame}/${series.count} 张${item.instruction?' · '+item.instruction:''}`:`第 ${item.frame} 张已删除`;
       chip.onclick=()=>activateGalleryImage(item.id,false).catch(err=>toast(err.message||String(err),true));
       strip.append(chip);
     }
     bar.append(strip);
+    if(finished.length){
+      const manga=document.createElement('button');
+      manga.type='button';manga.id='continuousMangaBtn';manga.className='quiet';
+      manga.textContent='📖 拼成漫画';manga.title=`用本系列 ${finished.length} 张成品拼页，不含起点参考图`;
+      manga.onclick=()=>openMangaStudio(finished.map(item=>({
+        id:item.id,title:[`第 ${item.frame} 张`,item.instruction].filter(Boolean).join(' · ')
+      })));
+      bar.append(manga);
+    }
 
     const partial=['stopped','error'].includes(series.status)&&series.completed_count>0&&series.completed_count<series.count;
     if(isRootOrFirst||partial){

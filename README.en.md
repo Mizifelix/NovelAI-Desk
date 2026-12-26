@@ -6,7 +6,9 @@ Windows 10 / 11 x64　|　[MIT License](LICENSE.md)　|　[Checks](https://githu
 
 Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
 
-**[Download for Windows · 2.0.134-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Download for Windows · 2.0.135-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+
+**New in this release:** Paint a mask on the preview, compare two images side by side and turn your picks into a comic page. You can also pair a phone with the desktop app over a trusted local network. [Release notes](docs/RELEASE_NOTES.md#english)
 
 ## Interface language
 
@@ -14,7 +16,7 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 ## First session
 
-1. Extract [`NovelAI-Desk-2.0.134-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.134-public.1/NovelAI-Desk-2.0.134-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
+1. Extract [`NovelAI-Desk-2.0.135-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.135-public.1/NovelAI-Desk-2.0.135-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
 2. Choose **English** from the **简体中文** menu beside the account button. Open **? Tour → First steps** to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
 3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md#english)
 
@@ -116,7 +118,7 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract [`NovelAI-Desk-2.0.134-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1).
+2. Download and extract [`NovelAI-Desk-2.0.135-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1).
 3. Run `NovelAI Desk.exe` and configure your own service connections.
 
 Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
@@ -124,9 +126,16 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 </details>
 
 <details>
-<summary><strong>2.0.134-public.1 and recent changes</strong></summary>
+<summary><strong>2.0.135-public.1 and recent changes</strong></summary>
 
-## Current release: 2.0.134-public.1
+## Current release: 2.0.135-public.1
+
+- **Masks and costs.** Press `Alt+E` and choose **Edit a region**. The preview and full-screen editor share a mask, with up to 40 steps of undo and redo. Temporarily cap Img2Img or Inpaint at 1 MP and 28 steps. Director Tools show estimates for the 1 MP and 3 MP options. Background removal costs extra and saves one transparent cutout by default.
+- **Styles and placement.** Add an artist card to the assistant without sending a message. Overlay the preview on a canvas that matches the draft’s aspect ratio. Drag character markers, hold `Shift` for finer control or choose one of seven layouts.
+- **Review and layout.** In the large gallery, filter by date or status and orientation, group by date and review with the keyboard. Compare two images with synchronized zoom and highlighted prompt differences. Press `Ctrl+K` to open the comic editor. Choose from eight templates, reorder panels, adjust framing and add bubbles. Export a PNG or save to the gallery. Composing a page uses no generation credits.
+- **Phones and tablets.** Start access on the PC, then scan the QR code or open the address and enter the six-digit code. Phones get four bottom tabs; tablets use two panes. Use only on a trusted LAN: HTTP is unencrypted, and paired devices can change the gallery and spend credits. Stop access when done. Standalone PWA installation requires HTTPS and browser support.
+
+### 2.0.134
 
 - **Edit from the preview.** Press `Alt+E` to edit a region, refine the whole image, use Director Tools or ask AI to help. Desk uses the preview unless you’ve selected another source. Check the source label and expand **Advanced settings** for noise and mask edges.
 - **Use references with draft prompts.** Edit the positive prompt in place or return to the full draft without losing the mask. Use `Alt+R` to reference the character or style in the preview, or add the edit source as a reference. The assistant receives the active edit and reference settings. Uncheck **Show source to AI** to omit the source. Otherwise, Desk sends a copy without metadata and keeps the image out of chat history.

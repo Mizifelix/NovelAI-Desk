@@ -52,6 +52,8 @@ function quickCommandItems(){
   return [
     view('切换简洁模式','普通 精简 concise compact','conciseModeToggle'),
     view('打开功能速览','帮助 指南 新手 guide help','appGuideBtn'),
+    ...(!document.body.classList.contains('remote-web-client')?
+      [view('开启/管理手机与安卓端扫码直连','手机 平板 配对 二维码 安卓 Android PWA','mobileConnectBtn')]:[]),
     view('收起或展开图库','折叠 gallery collapse','galleryCollapseBtn'),
     view('切换编辑工作台与图谱系','谱系 lineage workspace',()=>$(lineageBrowserOpen?'lineageEditorTab':'lineageBrowseTab')),
     view('显示或隐藏 AI 助手','侧栏 assistant sidebar','toggleAI'),
@@ -111,6 +113,7 @@ function quickCommandItems(){
     gallery('载入当前图到编辑器','加载 原词 reuse load','reuseBtn','',()=>!selected?'请先选图':generationReason()),
     gallery('再来一张','重新生成 regen retry','quickRegenBtn','',generationReason),
     gallery('大画廊','浏览 theater gallery','galleryTheaterBtn'),
+    gallery('打开漫画与分镜预览工坊','漫画 拼图 拼页 分镜 manga comic storyboard','batchMangaBtn'),
     gallery('撤回上次文件夹排序','撤销 拖动排序 folder undo','folderOrderUndoBtn','',
       ()=>folderOrderReason()||(galleryFolderOrderHistory.length?'':'本次没有可撤回的排序')),
     gallery('恢复文件夹初始排序','重置 默认排序 folder reset','folderOrderResetBtn','',

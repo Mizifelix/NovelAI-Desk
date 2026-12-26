@@ -197,8 +197,7 @@ body.workspace26.workspace-v2.ui-polish{
 /* ---------- 右栏：图片与图库 ---------- */
 .workspace26.workspace-v2.ui-polish .viewer-heading{min-height:46px;padding:8px 12px 6px}
 .workspace26.workspace-v2.ui-polish .viewer-heading h2{font-size:14px;font-weight:650;letter-spacing:.3px}
-.workspace26.workspace-v2.ui-polish .viewer-heading .inline-actions{gap:6px}
-.workspace26.workspace-v2.ui-polish .viewer-heading .inline-actions>button{height:28px;padding:0 10px;font-size:12px}
+.workspace26.workspace-v2.ui-polish .viewer-heading .inline-actions>button{height:28px;font-size:12px}
 .workspace26.workspace-v2.ui-polish #favoriteBtn{width:28px;border:1px solid var(--line);border-radius:6px;font-size:15px;justify-content:center}
 .workspace26.workspace-v2.ui-polish #favoriteBtn:not(:disabled):hover{color:var(--gold);border-color:var(--gold-line)}
 .workspace26.workspace-v2.ui-polish .image-filebar{padding:0 12px 8px;gap:6px}
@@ -308,11 +307,10 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .concise-mode-toggle{padding:0 6px}
 @media(max-width:1200px){
   .workspace26.workspace-v2.ui-polish .topbar{padding:0 10px;gap:6px}
-  .workspace26.workspace-v2.ui-polish .topbar-left{gap:5px}
   .workspace26.workspace-v2.ui-polish .advanced-prompts-toggle{padding:0 3px;gap:5px;font-size:11px}
   .workspace26.workspace-v2.ui-polish .lineage-major-tabs button{padding:5px 7px;font-size:11px}
   .workspace26.workspace-v2.ui-polish .top-actions{gap:4px;min-width:0}
-  .workspace26.workspace-v2.ui-polish .top-actions>button{padding:0 6px;font-size:11px;flex-shrink:0}
+  .workspace26.workspace-v2.ui-polish .top-actions>button{font-size:11px;flex-shrink:0}
   .workspace26.workspace-v2.ui-polish .top-actions .save-status{min-width:0;max-width:70px;padding:0 4px;margin:0;overflow:hidden;text-overflow:ellipsis}
 }
 body.concise-mode-on:not(.workflow-on) :is(
@@ -337,19 +335,19 @@ body.workspace26.workspace-v2.concise-mode-on .ai-connect-card{
 }
 body.workspace26.workspace-v2.concise-mode-on :is(#apiModelControls,#chatModelControls):not([hidden]){display:block;width:100%}
 body.workspace26.workspace-v2.concise-mode-on .v2-ai-composer{
-  position:static;flex:0 0 auto;min-width:0;min-height:0;gap:6px;margin:0;padding:6px 0 0;border:0;border-top:1px solid var(--line);background:transparent;box-shadow:none;
+  position:static;flex:0 0 auto;min-width:0;min-height:0;margin:0;padding:6px 0 0;border:0;border-top:1px solid var(--line);background:transparent;box-shadow:none;
 }
 body.workspace26.workspace-v2.concise-mode-on #chatInput{
-  flex:0 0 auto;height:clamp(112px,16vh,150px);min-height:112px;max-height:28vh;resize:vertical;background:var(--concise-surface);border:1px solid var(--line);border-radius:10px;
+  flex:0 0 auto;max-height:28vh;resize:vertical;background:var(--concise-surface);border:1px solid var(--line);border-radius:10px;
 }
 .concise-prompt-feed{display:none}
 .concise-chat-bar{display:none}
-body.workspace26.workspace-v2.concise-mode-on .concise-chat-bar{display:flex;align-items:center;flex-shrink:0;gap:4px;min-width:0;padding:0 2px}
+body.workspace26.workspace-v2.concise-mode-on .concise-chat-bar{display:flex;align-items:center;flex-shrink:0;min-width:0}
 body.workspace26.workspace-v2.concise-mode-on #conciseChatPicker{flex:1 1 0;min-width:0;height:26px;padding:0 3px;font-size:11px;color:var(--muted);background:transparent;border:1px solid var(--line)}
-body.workspace26.workspace-v2.concise-mode-on :is(#conciseChatNew,#conciseChatDelete){flex:0 0 auto;height:26px;padding:0 7px;font-size:11px;white-space:nowrap;color:var(--muted);background:transparent}
+body.workspace26.workspace-v2.concise-mode-on :is(#conciseChatNew,#conciseChatDelete){flex:0 0 auto;height:26px;font-size:11px;white-space:nowrap;color:var(--muted);background:transparent}
 body.workspace26.workspace-v2.concise-mode-on #conciseChatDelete:not(:disabled):hover{border-color:#93676b;color:#d9a9ad;background:#93676b12}
 body.workspace26.workspace-v2.concise-mode-on .concise-prompt-feed{
-  display:flex;flex-direction:column;flex:1 1 0;min-height:96px;min-width:0;overflow:hidden;
+  display:flex;flex-direction:column;flex:1 1 0;min-width:0;overflow:hidden;
   border:1px solid var(--line);border-radius:10px;background:var(--concise-surface);color:var(--text);
 }
 .concise-prompt-feed>header{display:flex;flex-direction:column;gap:3px;flex-shrink:0;min-width:0;padding:9px 10px;border-bottom:1px solid var(--line);font-size:12px}
@@ -399,7 +397,7 @@ body.workspace26.workspace-v2.concise-mode-on :is(.ai-connect-card,.ai-source-ro
 body.workspace26.workspace-v2.concise-mode-on :is(.concise-audit-toggle,.concise-mini-toggle){white-space:normal;line-height:1.35;overflow-wrap:anywhere}
 body.workspace26.workspace-v2.concise-mode-on .prompt-parts>.prompt:not(.core-inline){border:1px solid var(--line);border-radius:10px;overflow:hidden}
 body.workspace26.workspace-v2.concise-mode-on .image-toolbar{flex-wrap:nowrap;gap:4px}
-body.workspace26.workspace-v2.concise-mode-on #imageSummary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.workspace26.workspace-v2.concise-mode-on #imageSummary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Slot geometry is identical in full and concise modes, with no viewport caps. */
 .workspace26.workspace-v2.ui-polish .workspace-pane-handle{
@@ -432,7 +430,7 @@ body.workspace26.workspace-v2.concise-mode-on #imageSummary{flex:1 1 0}
 
 /* Top-level outbound filter: independent of advanced/concise editor visibility. */
 .top-send-filter-group{display:flex;align-items:center;gap:3px;flex-shrink:0}
-.workspace26.workspace-v2.ui-polish .top-send-filter-group:has(input:checked){border-radius:999px;background:var(--gold-soft)}
+.workspace26.workspace-v2.ui-polish .top-send-filter-group:has(input:checked){background:var(--gold-soft)}
 #topSendFilterSettingsBtn{font-size:11px;padding:3px 8px;border-radius:999px;color:var(--text);border:1px solid var(--gold-line);background:var(--panel)}
 #topSendFilterSettingsBtn[hidden]{display:none}
 #sendFilterDialog{box-sizing:border-box;width:min(880px,calc(100vw - 40px));max-width:calc(100vw - 40px);max-height:calc(100dvh - 48px);padding:18px;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px}
@@ -517,7 +515,6 @@ body.workspace26.workspace-v2 #chatPanel:has(.ai-image-card):has(#aiAttachments:
 
 /* 顶栏固定动作位置，把工作台切换、导入放在一起；账号文本弹性收缩。 */
 body.workspace26.workspace-v2.ui-polish .top-actions{align-items:center;gap:5px}
-body.workspace26.workspace-v2.ui-polish .top-actions>button{height:32px;padding-inline:9px}
 body.workspace26.workspace-v2.ui-polish .topbar .account{max-width:178px}
 .ui-polish .topbar .account span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace26.workspace-v2.ui-polish .topbar-left .advanced-prompts-toggle{border-radius:8px;min-height:32px}
@@ -528,8 +525,6 @@ body.workspace26.workspace-v2.ui-polish .topbar .account{max-width:178px}
 @media(max-width:1360px){
   body.workspace26.workspace-v2.ui-polish .topbar .account{max-width:110px}
   body.workspace26.workspace-v2.ui-polish .top-actions>button{padding-inline:6px;font-size:12px}
-  body.workspace26.workspace-v2.ui-polish .topbar-left{gap:4px}
-  body.workspace26.workspace-v2.ui-polish .top-actions .save-status{max-width:84px;overflow:hidden;text-overflow:ellipsis}
 }
 
 /* 不按整窗猜测栏宽；同组按钮在拖动分栏后仍共同换行。 */

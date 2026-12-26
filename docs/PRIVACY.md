@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [操作说明](GETTING_STARTED.md)
 
-**2.0.129-public.1** · [简体中文](#网络请求) · [日本語](#日本語) · [English](#english)
+**2.0.135-public.1** · [简体中文](#网络请求) · [日本語](#日本語) · [English](#english)
 
 **提交前先分清接收方。** 使用改图、导演工具、放大或精确参考时，所选图片会发给 NovelAI。AI 读图写词、成品审核和图片归档使用各自选择的模型服务。只想本地整理时，请检查自动生成、审核、命名及归档开关。
 
@@ -15,6 +15,8 @@
 ## 本机界面如何加载
 
 为避免页面过大导致 WebView2 白屏，程序启动时在 `127.0.0.1` 上临时分配端口，通过 HTTP 加载内置界面。它不监听局域网地址，不提供图库或数据目录浏览，退出时关闭。打包版不再从程序旁的源码目录替换界面。
+
+**可选的手机局域网访问**是另一项服务，默认关闭，需在电脑上手动开启。HTTP 不加密，配对后的浏览器用会话 Cookie 访问工作台，可查看、修改或删除图库图片，也可使用付费额度。仅在可信局域网使用，不要分享二维码或 6 位配对码。账号和密钥在电脑上管理。重置配对码会撤销全部配对；停止服务或退出桌面程序会关闭访问。
 
 ## 本机保存
 
@@ -119,6 +121,7 @@
 
 ## 日本語
 
+- **スマートフォンからの接続**：通常の画面は PC 内の `127.0.0.1` から読み込みます。別の LAN 接続サービスは PC で手動で有効にするまで停止しています。HTTP 通信は暗号化されません。ペアリング後のブラウザーはセッション Cookie を使い、ギャラリーの閲覧・変更・削除や有料枠の利用ができます。信頼できる LAN 内だけで使い、QR コードや 6 桁のコードを共有しないでください。アカウントとキーは PC で管理します。コードのリセットで全端末のペアリングが解除されます。使用後はサービスを停止するかアプリを終了してください。
 - **Studio の表示設定**：テキスト／ブロック、横並び／全幅、高さの設定、各組の高さと幅の比率、拡大中の欄を端末のデータベース（`prompt_preferences`）と WebView の `localStorage` に保存し、次回起動時に復元します。この設定にはプロンプト本文や選択範囲は含まれません。表示や配置を変えてもモデルには送信されません。タグや重みの編集は下書きに反映されるため、送信前に内容を確認してください。
 - **ローカルの記録**：参照画像の取り込み、タグ候補、重みの調整、ランダムミックスは端末内で処理します。画像に星を付けると、作例とプロンプトが作家タグにも保存されます。星を外しても作家タグの記録は残ります。PNG の共有前に画像と埋め込み情報を確認してください。
 - **NovelAI に送るもの**：生成用プロンプト、設定、指定したキャラクター座標、有効な参照画像です。画像からの生成と部分修正では元画像全体も送信し、部分修正ではマスクも送ります。マスクは個人情報を隠しません。ディレクターツールは画像のコピー、サイズと操作、着色・表情変更時は強さや補足語、表情変更時は選んだ表情も送信します。2× 拡大は画像のコピーと処理設定を送信します。どちらも下書きの参照画像は使いません。
@@ -126,6 +129,7 @@
 
 ## English
 
+- **Mobile access.** The desktop interface loads from `127.0.0.1`. A separate LAN service stays off until you start it on the PC. HTTP is unencrypted. Paired browsers use a session cookie and can view, change or delete gallery images and spend credits. Use only on a trusted LAN. Keep the QR code and six-digit code private. Manage accounts and keys on the PC. Resetting the code revokes all pairings. Stop the service or quit Desk to close access.
 - **Studio preferences.** The local database (`prompt_preferences`) and WebView `localStorage` store the text or block view, side-by-side or wide layout, height preset, custom heights, split ratios and expanded field. Desk restores these on restart. This preference record excludes prompt text and selections. Changing the view or layout does not call a model. Editing tags or weights changes the draft, so review the prompt before sending it.
 - **Local records.** Importing reference images, suggesting tags, adjusting weights and mixing styles happen locally. Starring an image also saves its example and prompts under Artist mix. Removing the star does not erase that entry. Check visible content and embedded metadata before sharing a PNG.
 - **Sent to NovelAI.** Generation can include prompts, settings, manually assigned character coordinates and active references. Img2Img and Inpaint also send the entire base image. Inpaint adds the mask; it does not hide sensitive areas. Director Tools send an image copy, dimensions and the requested operation. Colorization and expression changes also send the slider value and extra prompt, plus the chosen expression when applicable. Standalone 2× upscaling sends a copy and processing parameters. Neither Director Tools nor upscaling uses draft references.

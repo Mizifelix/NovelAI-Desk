@@ -183,7 +183,7 @@ class DirectorApiTests(OfflinePromptTests):
             archive.writestr('out/mask.webp', encode(Image.new('RGB', (79, 42), 'white'), 'WEBP'))
             archive.writestr('mixed.png', first)
         self.http.side_effect = [io.BytesIO(raw.getvalue())]
-        result = self.api.run_director_tool(self.iid, 'bg-removal', max_cost=65)
+        result = self.api.run_director_tool(self.iid, 'bg-removal', max_cost=65, keep_all_outputs=True)
         self.assertEqual((result['status'], result['folder'], result['account']), ('generated', '素材', ACCOUNT))
         self.assertEqual(self.account.call_count, 2)
         self.http.assert_called_once()

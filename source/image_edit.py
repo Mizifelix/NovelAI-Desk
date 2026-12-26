@@ -3,7 +3,7 @@ import base64
 import io
 import math
 
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 
 
 UPSCALE_URL = 'https://image.novelai.net/ai/upscale'
@@ -24,6 +24,8 @@ UPSCALE_LIMIT = 1024 * 1024
 # Match the Director Tools upload window, including the site's 2,000-pixel margin.
 DIRECTOR_MIN_PIXELS = 832 * 1216
 DIRECTOR_MAX_PIXELS = 3 * 1024 * 1024 - 2000
+DIRECTOR_BUDGET_MODES = ('original', 'saver')
+DIRECTOR_SAVER_PIXELS = 1024 * 1024
 EMPTY_MASK = '请先在画布上涂抹需要重绘的区域'
 
 
@@ -171,24 +173,27 @@ def strip_input_pixels(snapshot):
             fields.pop(key, None)
 
 
-def _director_size(width, height, req_type):
+def _director_size(width, height, req_type, budget_mode='original'):
     if not isinstance(req_type, str) or req_type not in DIRECTOR_TOOLS:
         raise ValueError('请选择有效的导演工具')
+    if budget_mode not in DIRECTOR_BUDGET_MODES:
+        raise ValueError('请选择有效的导演工具档位')
     pixels = width * height
-    if DIRECTOR_MIN_PIXELS <= pixels <= DIRECTOR_MAX_PIXELS:
+    limit = DIRECTOR_SAVER_PIXELS if budget_mode == 'saver' else DIRECTOR_MAX_PIXELS
+    if DIRECTOR_MIN_PIXELS <= pixels <= limit:
         return width, height
-    target = 1024 * 1024 if pixels < DIRECTOR_MIN_PIXELS else DIRECTOR_MAX_PIXELS
+    target = DIRECTOR_SAVER_PIXELS if pixels < DIRECTOR_MIN_PIXELS else limit
     ratio = math.sqrt(target / pixels)
     w, h = int(width * ratio), int(height * ratio)
     if not w or not h:
         raise ValueError('底图过于狭长，请裁剪后再使用导演工具')
-    return w, h
+    return w, min(h, target // w)
 
 
-def director_payload(image_bytes, req_type, *, prompt='', emotion='', defry=0):
+def director_payload(image_bytes, req_type, *, prompt='', emotion='', defry=0, budget_mode='original'):
     with Image.open(io.BytesIO(image_bytes)) as original:
         ImageOps.exif_transpose(original, in_place=True)
-        width, height = _director_size(*original.size, req_type)
+        width, height = _director_size(*original.size, req_type, budget_mode)
         encoded = _resized_png(original, (width, height))
     payload = dict(req_type=req_type, width=width, height=height, image=encoded)
     if req_type in ('colorize', 'emotion'):
@@ -205,21 +210,44 @@ def director_payload(image_bytes, req_type, *, prompt='', emotion='', defry=0):
     return payload
 
 
-def director_quote(width, height, req_type, account):
-    w, h = _director_size(width, height, req_type)
-    pixels = w * h
-    base = math.ceil(2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * 28)
-    if req_type == 'bg-removal':
-        price = 3 * max(base, 2) + 5
-    elif account and account['active'] and account['tier'] >= 3 and pixels <= 1048576:
-        price = 0
-    else:
-        price = max(base, 2)
+def director_quote(width, height, req_type, account, budget_mode='original'):
+    def estimate(mode):
+        w, h = _director_size(width, height, req_type, mode)
+        pixels = w * h
+        base = max(2, math.ceil(2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * 28))
+        if req_type == 'bg-removal':
+            price = 3 * base + 5
+        elif account and account['active'] and account['tier'] >= 3 and pixels <= DIRECTOR_SAVER_PIXELS:
+            price = 0
+        else:
+            price = base
+        return w, h, price
+
+    w, h, price = estimate(budget_mode)
+    original_total = price if budget_mode == 'original' else estimate('original')[2]
+    saver_total = price if budget_mode == 'saver' else estimate('saver')[2]
     balance = account['anlas'] if account else None
     return dict(known=account is not None, account=account, balance=balance,
                 affordable=balance is not None and balance >= price, per_image=price, total=price,
                 req_type=req_type, width=width, height=height, input_width=w, input_height=h,
+                budget_mode=budget_mode, original_total=original_total, saver_total=saver_total,
                 reason='官方导演工具预计点数（最终以 NovelAI 结算为准）')
+
+
+def pick_bg_removal_primary(entries):
+    first_alpha = None
+    for entry in entries:
+        with Image.open(io.BytesIO(entry[1])) as image:
+            if not image.has_transparency_data:
+                continue
+            if first_alpha is None:
+                first_alpha = entry
+            red, green, blue, alpha = image.convert('RGBA').split()
+            low, high = alpha.getextrema()
+            if low < 250 and high > 200 and (ImageChops.difference(red, green).getbbox()
+                                            or ImageChops.difference(green, blue).getbbox()):
+                return entry
+    return first_alpha or entries[0]
 
 
 def upscale_quote(width, height, scale, account):

@@ -44,10 +44,6 @@ function ordinaryPromptText(variableOwner,coreOwner,side,enabled=advancedPrompts
   const core=coreOwner.core?coreOwner.core[side]:'',variable=exactCoreVariable(variableOwner[side],core);
   return enabled?variable:[core.trim(),variable.trim()].filter(Boolean).join(',\n');
 }
-function ordinaryPromptPrefix(coreOwner,side,enabled=advancedPromptsActive()) {
-  const core=coreOwner.core?coreOwner.core[side].trim():'';
-  return !enabled&&core?core.length+2:0;
-}
 function setOrdinaryPromptText(variableOwner,coreOwner,side,value,enabled=advancedPromptsActive()) {
   if(value===ordinaryPromptText(variableOwner,coreOwner,side,enabled))return;
   if(enabled){variableOwner[side]=value;return;}
@@ -168,10 +164,6 @@ function variableDraftForCopy() {
   return result;
 }
 function currentCoreReviewDraft() {return workflowActive?composeWorkflowDraft():draft;}
-function assertPromptCoreConsistency(d) {
-  const errors=[d,...d.characters].flatMap((o,i)=>coreOwnerConflicts(o).map(t=>(i?o.name:'画风')+' · '+t));
-  if(errors.length)throw new Error(errors.join('\n'));
-}
 async function openFullPromptExport() {
   const full=composePromptCores(currentCoreReviewDraft());delete full.workflow;
   $('coreExportContent').innerHTML=[{name:'画面',...full},...full.characters].map((o,i)=>'<section><h3>'+escapeHTML(i?o.name:'画面')+'</h3>'+['positive','negative'].map(side=>'<label class="export-prompt"><span>'+(side==='positive'?'正面':'负面')+'<button type="button" class="quiet" data-export-copy="'+i+':'+side+'">复制</button></span><textarea readonly spellcheck="false">'+escapeHTML(o[side])+'</textarea></label>').join('')+'</section>').join('');

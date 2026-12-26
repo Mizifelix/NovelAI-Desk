@@ -377,6 +377,104 @@ class AppTests(OfflinePromptTests):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_mobile_access_is_opt_in_and_ends_before_store_close(self):
+        with patch('mobile_server.ThreadingHTTPServer') as server:
+            self.assertFalse(self.api.mobile_server_status()['running'])
+            self.assertFalse(self.api.stop_mobile_server()['running'])
+            with self.assertRaises(ValueError):
+                self.api.reset_mobile_token()
+            with self.assertRaises(ValueError):
+                self.api.start_mobile_server(-1)
+            self.api.bootstrap()
+            server.assert_not_called()
+        with patch.object(self.api, 'stop_mobile_server') as stop:
+            self.api.close()
+            stop.assert_called_once_with()
+
+    def test_ui_server_negotiates_one_cached_gzip_payload(self):
+        from app import _start_ui_server, render_ui_html
+        from urllib.request import Request, urlopen
+        payload = render_ui_html().encode('utf-8')
+        with patch('app.gzip.compress', wraps=gzip.compress) as compress:
+            server, url = _start_ui_server(payload)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            for encoding, zipped in [('', False), ('br, gzip, deflate', True), ('GZIP;q=0.5', True),
+                                     ('gzip;q=0, br', False), ('notgzip', False)]:
+                headers = {'Accept-Encoding': encoding} if encoding else {}
+                with self.subTest(encoding=encoding), urlopen(Request(url, headers=headers), timeout=5) as response:
+                    body = response.read()
+                    self.assertEqual(response.headers['Vary'], 'Accept-Encoding')
+                    self.assertEqual(response.headers['Content-Encoding'], 'gzip' if zipped else None)
+                    self.assertEqual(int(response.headers['Content-Length']), len(body))
+                    self.assertEqual(gzip.decompress(body) if zipped else body, payload)
+                    if zipped:
+                        self.assertLess(len(body), len(payload))
+                        compressed_length = len(body)
+            with urlopen(Request(url+'index.html', headers={'Accept-Encoding': 'gzip'}, method='HEAD'), timeout=5) as response:
+                self.assertEqual(int(response.headers['Content-Length']), compressed_length)
+                self.assertEqual(response.headers['Content-Encoding'], 'gzip')
+                self.assertEqual(response.read(), b'')
+            compress.assert_called_once_with(payload, compresslevel=6)
+
+    def test_save_composed_image_single_lossless_png_and_gallery_dimensions(self):
+        from app import data_url
+        for index, fmt in enumerate(('PNG', 'JPEG', 'WEBP')):
+            with self.subTest(fmt=fmt):
+                size = (129+index, 311)
+                source = io.BytesIO()
+                Image.new('RGBA', size, (20, 40, 110, 128)).convert('RGB' if fmt == 'JPEG' else 'RGBA').save(source, fmt)
+                with Image.open(source) as decoded:
+                    expected = decoded.convert('RGBA').tobytes()
+                folder = '分镜/成品' if index else ''
+                title = '试排 '+fmt if index else '漫画拼页'
+                if index:
+                    result = self.api.save_composed_image(base64.b64encode(source.getvalue()).decode(), title, folder)
+                else:
+                    result = self.api.save_composed_image(data_url(source.getvalue()))
+                iid = result['id']
+                self.assertEqual(result, {'id': iid, 'title': title, 'folder': folder})
+                item = self.api.image(iid)
+                self.assertEqual((item['title'], item['folder']), (title, folder))
+                path = Path(item['path'])
+                self.assertEqual(path.parent, self.root/'images'/folder)
+                with Image.open(path) as saved:
+                    self.assertEqual((saved.format, saved.size), ('PNG', size))
+                    self.assertEqual(saved.convert('RGBA').tobytes(), expected)
+                    desk = json.loads(saved.info['NovelAI Desk'])
+                for fields in (desk['metadata'], desk['snapshot'], item['snapshot'], item['metadata']):
+                    self.assertTrue(fields['composed_manga'])
+                    self.assertEqual((fields['width'], fields['height']), size)
+                    self.assertEqual(fields['title'], title)
+                card = self.api.gallery_snapshot('', False, full=True)['images'][0]
+                self.assertEqual((card['id'], card['width'], card['height']), (iid, *size))
+                self.assertEqual(len(list((self.root/'images').rglob('*.png'))), index+1)
+                self.assertFalse(list((self.root/'images').rglob('*.json')))
+                self.assertNotIn('composed_manga', self.api.activate_image_draft(iid))
+
+    def test_save_composed_image_rejects_bad_inputs_before_archiving(self):
+        import struct
+        import zlib
+        from app import data_url
+        gif = io.BytesIO()
+        Image.new('RGB', (10, 10)).save(gif, 'GIF')
+        for invalid in (None, '', '!!!', data_url(b'not a picture'), data_url(self.data, 'image/webp'),
+                        data_url(gif.getvalue()), data_url(self.data, 'text/plain'), data_url(self.data[:60])):
+            with self.subTest(prefix=str(invalid)[:28]), self.assertRaises(ValueError):
+                self.api.save_composed_image(invalid)
+        for folder in ('../outside', 'a/b/c', 'NUL', None):
+            with self.subTest(folder=folder), self.assertRaises(ValueError):
+                self.api.save_composed_image(data_url(self.data), folder=folder)
+        # Oversized IHDR with valid CRC: must be refused before inflating any pixels.
+        huge = bytearray(self.data)
+        struct.pack_into('>II', huge, 16, 8000, 5001)
+        struct.pack_into('>I', huge, 29, zlib.crc32(huge[12:29]))
+        with patch('PIL.PngImagePlugin.PngImageFile.load', side_effect=AssertionError('decoded oversized bitmap')):
+            with self.assertRaisesRegex(ValueError, '4000 万像素'):
+                self.api.save_composed_image(data_url(huge))
+        self.assertEqual(self.api.images('', False), [])
+        self.assertFalse(list((self.root/'images').iterdir()))
+
     def test_interface_language_survives_reopen_without_changing_the_draft(self):
         initial = self.api.bootstrap()
         self.assertEqual(initial['ui_language'], 'zh-CN')
@@ -2531,8 +2629,18 @@ class AppTests(OfflinePromptTests):
                 self.assertIs(restarted.bootstrap()['ai_replace_clean'], enabled)
             self.assertEqual(restarted.bootstrap()['draft'], original)
 
+    def test_director_budget_survives_new_webview_origin(self):
+        self.assertEqual(VERSION, '2.0.135-public.1')
+        self.assertEqual(self.api.bootstrap()['director_budget_mode'], 'saver')
+        self.assertEqual(self.api.save_director_budget_mode('original'), 'original')
+        with self.assertRaisesRegex(ValueError, '档位'):
+            self.api.save_director_budget_mode('unknown')
+        restarted = Api(self.root)
+        self.assertEqual(restarted.bootstrap()['director_budget_mode'], 'original')
+        restarted.save_director_budget_mode('saver')
+        self.assertEqual(Api(self.root).bootstrap()['director_budget_mode'], 'saver')
+
     def test_prompt_preferences_survive_new_webview_origin(self):
-        self.assertEqual(VERSION, '2.0.134-public.1')
         initial = self.api.bootstrap()
         self.assertIsNone(initial['prompt_preferences'])
         layout = dict(mode='stack', size='large', zoom='sceneNegative',

@@ -14,7 +14,7 @@ from PIL import Image, PngImagePlugin
 
 from app import Api, DEFAULT, VERSION, build_request, estimate_cost, read_metadata
 from generation_queue import GenerationLocked
-from image_edit import align_size
+from image_edit import align_size, director_quote, pick_bg_removal_primary
 from send_filter_settings import load_workspace_send_filters, validate_workspace_send_filter
 from test_app import OfflinePromptTests, fixture
 from test_cost import ACCOUNT
@@ -348,6 +348,70 @@ class ImageEditTests(OfflinePromptTests):
                 self.assertIn(hint, str(raised.exception))
                 self.assertNotIn('offline', str(raised.exception))
                 self.http.assert_called_once()
+
+    def test_director_budget_modes_opus_prices_and_pixel_cap(self):
+        for tool in ('lineart', 'sketch', 'colorize', 'emotion', 'declutter', 'bg-removal'):
+            with self.subTest(tool=tool):
+                original = director_quote(1920, 1088, tool, ACCOUNT)
+                saver = director_quote(1920, 1088, tool, ACCOUNT, budget_mode='saver')
+                prices = (125, 65) if tool == 'bg-removal' else (40, 0)
+                self.assertEqual((original['budget_mode'], saver['budget_mode']), ('original', 'saver'))
+                self.assertEqual((original['input_width'], original['input_height']), (1920, 1088))
+                self.assertEqual((saver['input_width'], saver['input_height']), (1360, 770))
+                self.assertEqual((original['total'], saver['total']), prices)
+                for quote in (original, saver):
+                    self.assertEqual((quote['original_total'], quote['saver_total']), prices)
+        for size in ((1024, 1024), (1025, 1024), (1088, 1920), (2048, 4096), (333, 243)):
+            quote = director_quote(*size, 'sketch', ACCOUNT, budget_mode='saver')
+            self.assertLessEqual(quote['input_width'] * quote['input_height'], 1_048_576)
+            self.assertEqual(quote['total'], 0)
+        for account in (dict(ACCOUNT, tier=2), dict(ACCOUNT, active=False), None):
+            self.assertEqual(director_quote(1920, 1088, 'emotion', account, 'saver')['total'], 20)
+        with self.assertRaisesRegex(ValueError, '档位'):
+            director_quote(1920, 1088, 'emotion', ACCOUNT, 'other')
+
+    def test_bg_removal_selects_color_cutout_then_alpha_then_first(self):
+        original = ('source.png', encode(Image.new('RGB', (2, 1), 'orange')))
+        mask = Image.new('RGBA', (2, 1), 'white')
+        mask.putpixel((0, 0), (0, 0, 0, 0))
+        gray = ('mask.png', encode(mask))
+        mask.putpixel((1, 0), (20, 90, 90, 255))
+        cutout = ('result.png', encode(mask))
+        opaque = ('opaque.png', encode(Image.new('RGBA', (2, 1), 'orange')))
+        self.assertEqual(pick_bg_removal_primary([gray, original, cutout]), cutout)
+        self.assertEqual(pick_bg_removal_primary([opaque, gray, cutout]), cutout)
+        self.assertEqual(pick_bg_removal_primary([original, gray, opaque]), gray)
+        self.assertEqual(pick_bg_removal_primary([original, ('other.png', original[1])]), original)
+
+    def test_director_saver_sends_fitted_png_and_archives_selected_layers(self):
+        iid = self.gallery_source((1920, 1088))
+        quote = self.api.quote_director_tool(iid, 'bg-removal', True, budget_mode='saver')
+        self.assertEqual((quote['total'], quote['original_total']), (65, 125))
+        self.assertEqual(self.api.run_director_tool(iid, 'bg-removal', max_cost=65)['status'], 'approval_required')
+        self.http.assert_not_called()
+        out = io.BytesIO()
+        size = quote['input_width'], quote['input_height']
+        foreground = Image.new('RGBA', size, 'teal')
+        foreground.putpixel((0, 0), (0, 0, 0, 0))
+        with zipfile.ZipFile(out, 'w') as archive:
+            archive.writestr('original.png', encode(foreground.convert('RGB')))
+            archive.writestr('layer.png', encode(foreground))
+            archive.writestr('mask.png', encode(foreground.getchannel('A')))
+        self.http.side_effect = [io.BytesIO(out.getvalue()) for _ in range(3)]
+        result = self.api.run_director_tool(iid, 'bg-removal', max_cost=65, budget_mode='saver')
+        sent = json.loads(self.http.call_args.args[0].data)
+        self.assertEqual((sent['width'], sent['height']), size)
+        self.png(sent['image'], size)
+        record = self.archived(result, iid)
+        self.assertEqual(record['title'], '原图 · 一键去背景')
+        with Image.open(record['path']) as saved:
+            self.assertEqual(saved.getpixel((0, 0)), (0, 0, 0, 0))
+            self.assertEqual(saved.getpixel((1, 0)), (0, 128, 128, 255))
+        for tool, keep in (('bg-removal', True), ('lineart', False)):
+            result = self.api.run_director_tool(iid, tool, max_cost=65, budget_mode='saver', keep_all_outputs=keep)
+            self.assertEqual(len(set(result['ids'])), 3)
+            for index, image_id in enumerate(result['ids'], 1):
+                self.assertTrue(self.api.image(image_id)['title'].endswith(f' {index}/3'))
 
     def test_upscale_prices_and_standard_inputs(self):
         for size in [(640, 640), (641, 640), (1024, 640), (1024, 641), (1024, 768),

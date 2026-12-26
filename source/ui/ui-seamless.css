@@ -163,6 +163,11 @@ body.workspace26.workspace-v2.ui-polish :is(.thumb-delete,.workspace-pane-handle
 body.ui-polish .prompt .core-lock[aria-pressed=true]{
   opacity:1;color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
 }
+#batchBar :is(#batchCompareBtn,#batchMangaBtn){grid-column:span 12}
+body.workspace26 :is(#theaterCullDelete,#theaterDelete,#compareKeepLeft,#compareKeepRight).is-armed{
+  color:#fff!important;background:#9b1728!important;border-color:#ffd65a!important;
+  outline:2px solid #ffd65a;outline-offset:-2px;transition:none!important;transform:none!important
+}
 /* 沿用原有 .is-armed 红底金框，不让任何按压位移或淡入影响删除确认。 */
 body.workspace26.workspace-v2.ui-polish :is(#deleteImageBtn,#deleteBatchBtn,.thumb-delete){transform:none}
 body.workspace26.workspace-v2.ui-polish .thumb-item .thumb-delete:is(:focus-visible,.is-armed,.is-armed-mirror),
@@ -217,7 +222,7 @@ body.workspace26.workspace-v2.ui-polish :is(
                  .concise-chat-bar button,.concise-mini-toggle,.concise-audit-row button,
                  .post-review-controls button,.ai-auto-generation,.ai-composer-tools :is(button,label)),
   .editor-actions>button,.parameters button,#characterCoordsToggle,
-  #artistPanel :is(.panel-heading,.artist-search-row,.artist-actions,.artist-preview-actions) button,
+  #artistPanel :is(.panel-heading,.artist-search-row,.artist-actions,.artist-preview-actions) button:where(:not([data-artist-ai],#artistPreviewAI)),
   #preciseReferencePanel :is(#preciseReferenceTabs,.reference-tile-actions,.precise-reference-toolbar,
                              .reference-presets,.reference-type-choices,.reference-favorite-tools) button,
   #preciseReferenceHeaderToggle,#preciseReferencePanel [data-reference-step],#imageEditMatchSize,#imageEditResetParams,

@@ -2,15 +2,17 @@
 
 [首页](../README.md) · [完整功能指南](FEATURE_GUIDE.md) · [更新记录](../CHANGELOG.md)
 
-## 当前版本：2.0.134-public.1
+## 当前版本：2.0.135-public.1
 
 ### 先试一张图
 
-1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
 2. 在「？速览 → 从零开始」预览水彩橘猫的示例词，不必先调用模型。按 `Ctrl+K` 搜索命令，↑/↓ 选择，回车执行，`Esc` 返回原来的输入框。只想看说明时不要执行生成命令。
 3. [选参考图或改图](#使用精确参考)、[调整角色与画风](#设置角色位置和画风) 或 [规划分镜](#让-ai-决定分镜张数)。普通和简洁模式都能用。首次提交前核对[发送内容](PRIVACY.md)、点数及是否开启自动重画。
 
-**只修一只手。** 先关闭「AI 填入后生图」，选择要改的图，按 `Alt+E` →「涂哪改哪」。涂出手部，点「完成蒙版」→「AI 写局部重绘词」。确认「AI 看改图底图」是否勾选，补一句「只修左手，姿势不变」再发送。看完回填的提示词，核对蒙版和点数，再决定是否生成。[其他三种改图入口](#改图与放大)
+**只修一只手。** 先关闭「AI 填入后生图」，选择要改的图，按 `Alt+E` →「涂哪改哪」。直接在主图涂出手部，点「AI 写局部重绘词」。确认「AI 看改图底图」是否勾选，补一句「只修左手，姿势不变」再发送。看完回填的提示词，核对蒙版和点数，再决定是否生成。[其他三种改图入口](#改图与放大)
+
+**想先用已有的图？** 在[大画廊挑图并做 A/B 对比](#在大画廊挑图和对比)，再[拼成漫画页](#把选图拼成漫画页)。这两步不必生成新图。也可以[用手机或平板访问](#用手机或平板访问)电脑上的图库。
 
 **只改外套颜色。** 先关闭「AI 填入后生图」，在助手顶部或 `Ctrl+K` 选「专注执行」，输入「只把外套改成蓝色，其他词不变」。发送前检查附件和[引用过滤](#核心锁定与独立发送过滤)，收到回复后对照原稿。让 AI 同时检查构图与冲突时，切回「提示词」。
 
@@ -31,7 +33,15 @@
 3. `Tab` でタグ候補を確定し、`Ctrl+↑/↓` で重みを調整します。V4.5 / V5 では 5×5 のマスで位置を指定できます。`Alt+E` を押し、画像から生成するか、部分修正でマスクを塗るか、6 種類のディレクターツールから選びます。プレビュー下の「編集・拡大」から 2× 拡大も選べます。
 4. 生成には NovelAI アカウント、AI による編集やレビューには別の接続設定が必要です。「連続生成」「小説挿絵」では「参照付き生成」と「AIレビュー」を個別に設定できます。見積もりと[送信内容](PRIVACY.md#日本語)を確認してください。「タスクを停止」でも送信済みの処理は課金される場合があります。
 
-**画像を直す。** 「AI入力後に生成」をオフにして画像を選び、`Alt+E` を押します。元画像を指定していなければプレビュー中の画像が使われ、画像がなければファイルを選べます。「塗った部分を修正」で手を塗ってマスクを確定します。全体を描き直すなら「全体を調整・画風変更」、背景を消すなら「切り抜き・表情変更」、言葉で伝えるなら「AI に編集を依頼」を選びます。「詳細設定」でノイズなどを調整できます。
+**画像を直す。** 「AI入力後に生成」をオフにして画像を選び、`Alt+E` を押します。元画像を指定していなければプレビュー中の画像が使われ、画像がなければファイルを選べます。「塗った部分を修正」でプレビューの手を直接塗ります。全画面でも同じマスクを編集でき、最大 40 回の取り消し・やり直しができます。全体を描き直すなら「全体を調整・画風変更」、背景を消すなら「切り抜き・表情変更」、言葉で伝えるなら「AI に編集を依頼」を選びます。「詳細設定」でノイズなどを調整できます。
+
+**費用を確認する。** 画像から生成・部分修正では一時的に 1 MP・28 ステップ以内に抑えられます。ディレクターツールは上限 1 MP と 3 MP の見積もりを比べてください。背景除去は別料金で、通常は背景を透過した画像を 1 枚だけ保存します。マスクと補助レイヤーが必要なときだけ追加します。
+
+**キャラの位置と画風を選ぶ。** 下書きと同じ縦横比のキャンバスにプレビューを重ね、キャラの目印をドラッグします。`Shift` を押すとマスの中心に吸着せず微調整できます。配置は 7 種類からも選べます。作家タグのカードから AI に資料を追加し、内容を確認してから送信します。
+
+**画像を選んで漫画にする。** 大型ギャラリーで直近 7 日の縦長画像に絞り、日付別に表示します。選別モードでは `←` / `→` で移動、`F` でお気に入り、`M` でフォルダー移動、`X` で削除候補の指定・解除ができます。2 枚を A/B 比較して同時に拡大し、プロンプトの違いを確認します。選んだ画像や絵コンテから漫画の編集画面を開き、8 種類のテンプレートから 1 つ選びます。コマの順序や構図を調整して吹き出しを加え、PNG に書き出すかギャラリーに保存します。
+
+**スマートフォンで開く。** 信頼できる同じ Wi-Fi に接続し、PC の上部バーから LAN 接続を有効にします。アプリを起動したまま QR コードを読み取るか、表示されたアドレスを開いて 6 桁のコードを入力します。スマートフォンでは下部の 4 タブ、タブレットでは 2 ペインで操作できます。HTTP は暗号化されず、接続した端末はギャラリーの変更や有料枠の利用ができます。コードは共有せず、使用後は PC で停止してください。PWA の単独インストールには HTTPS と対応ブラウザーが必要です。
 
 **AI と下書きを調整する。** 画像編集では「＋ 参照にも使う」で元画像を参照にできます。別のプレビュー画像なら `Alt+R` でキャラや画風を選びます。正のプロンプトをその場で調整するか、マスクを残して下書きに戻れます。部分修正用のプロンプトを AI に頼み、「左手だけ直して」と書き足します。送信前に「元画像を AI に見せる」を確認してください。オンなら編集元の画像がメタデータを除いて送られ、画像は会話履歴に残りません。返信が下書きに反映されたら、生成前にプロンプトと費用を確認します。
 
@@ -66,7 +76,15 @@
 3. Press `Tab` to accept a tag, `Ctrl+↑/↓` to adjust its weight, and use the 5×5 character grid with V4.5 or V5. Press `Alt+E` for Img2Img, Inpaint with a mask, or one of six Director Tools. For 2× upscaling, open **Edit/Upscale** below the preview.
 4. Connect NovelAI for generation and a separate model for AI edits or review. **Sequence** and **Novel** let you turn on **Use references** and **AI review** independently. Check the estimate and [outgoing data](PRIVACY.md#english) before confirming. **Stop task** cannot cancel charges for requests already submitted.
 
-**Fix a hand.** Turn off **Generate after AI fills prompts**, select an image and press `Alt+E`. Desk uses the preview unless you’ve already chosen a source. If there is no preview, pick a local file. Choose **Edit a region**, paint the hand and finish the mask. For other edits, choose **Refine or restyle**, **Cutout or expression** or **Ask AI to edit**. Expand **Advanced settings** for noise and mask edges.
+**Fix a hand.** Turn off **Generate after AI fills prompts**, select an image and press `Alt+E`. Desk uses the preview unless you’ve already chosen a source. If there is no preview, pick a local file. Choose **Edit a region** and paint the hand directly on the preview. Refine the same mask full-screen and undo or redo up to 40 edits. For other edits, choose **Refine or restyle**, **Cutout or expression** or **Ask AI to edit**. Expand **Advanced settings** for noise and mask edges.
+
+**Check the estimate.** For Img2Img and Inpaint you can temporarily cap output at 1 MP and 28 steps. In Director Tools, compare the 1 MP and 3 MP estimates. Background removal costs extra and saves one transparent cutout by default. Opt in to keep the mask and auxiliary layer as well.
+
+**Place characters and add a style.** Overlay the preview on the canvas matching your draft’s aspect ratio. Drag a character marker and hold `Shift` to move it off the grid. You can also choose from seven layouts. Add an artist card to the assistant and review the attached references before sending.
+
+**Pick images and make a comic.** In the large gallery, filter for portraits from the last seven days and group by date. In review mode, use `←` / `→` to browse, `F` to star, `M` to move and `X` to mark or unmark a reject. Compare two images side by side, zoom in on both and check prompt differences. Open the comic editor from your selection or storyboard. Choose from eight templates, arrange and frame the panels, add speech bubbles, then export a PNG or save it to the gallery.
+
+**Open Desk on your phone.** Connect both devices to the same trusted Wi-Fi. Enable LAN access in the PC’s top bar and leave Desk running. Scan the QR code or open the displayed address and enter the six-digit code. Phones have four bottom tabs and tablets use two panes. HTTP is unencrypted. Paired devices can change your gallery and spend credits. Keep both codes private and stop access on the PC when done. Standalone PWA installation requires HTTPS and a compatible browser.
 
 **Edit prompts with AI.** Use **＋ Use as reference** for the source or `Alt+R` to reference the character or style in the preview. Edit the positive prompt in place or return to the draft without losing the mask. Select **AI prompts for Inpaint**, then add “Fix only the left hand.” Before sending, check **Show source to AI**. When enabled, it sends the actual source without metadata. The image is not saved in chat history. Review the updated draft and cost before generating.
 
@@ -319,7 +337,7 @@
 
 | 想做什么 | 选哪一张 | 下一步 |
 | --- | --- | --- |
-| 只修手、脸或衣服 | 涂哪改哪 | 在打开的蒙版画布上涂要改的部分。 |
+| 只修手、脸或衣服 | 涂哪改哪 | 直接在主图涂要改的部分，细节可用「大画布」。 |
 | 保留构图换风格 | 整图微调 / 换风格 | 先选图生图预设，再调强度。 |
 | 去背景或调整表情 | 一键抠图 / 换表情 | 在导演工具里选操作，确认后再处理。 |
 | 用自己的话描述修改 | 让 AI 帮我改这张图 | 进入图生图，在左侧补充要求，再发送。 |
@@ -332,23 +350,29 @@
 
 也可从预览下方点「改图/放大」。以下图像处理由 NovelAI 提供，提交前请核对费用。
 
-图生图和局部重绘时，若输出尺寸与底图推荐尺寸不同，点「对齐底图」采用推荐宽高。「复位参数」恢复当前模式的重绘强度、噪声和适用的蒙版选项，不会擦掉已画的蒙版。
+图生图和局部重绘时，若输出尺寸与底图推荐尺寸不同，点「对齐底图」采用推荐宽高。「复位参数」恢复当前模式的重绘强度、噪声和适用的蒙版选项，不会擦掉已画的蒙版。 超过 1 MP 或 28 步时可点「⚡ 省点」，将输出限制到这两个上限以内。退出改图后恢复原设置。省点不代表免费，仍请核对报价。
 
 - **图生图**：选择底图和场景预设，调重绘强度。想保留原构图，先试较低强度。检查提示词、尺寸和费用后再生成。
-- **局部重绘**：例如只想在湖面添一条小船，点底图缩略图或「涂抹蒙版」，用画笔或矩形标出湖面的一小块，洋红色表示重画范围。橡皮擦可修边，按住空格拖动，滚轮缩放，`H` 查看原图。点「完成蒙版」，在「编辑蒙版」按钮上核对已涂面积百分比，调整边缘柔化和强度，填写提示词再生成。换底图须重新画蒙版。
-- **导演工具**：选去背景、换表情、智能上色、提取线稿、转草图或去文字与杂物。换表情可从 23 种里筛选；上色与换表情都可填补充词。点「开始处理」前核对实际送图尺寸。
+- **局部重绘**：例如只想在湖面添一条小船，直接在主图用画笔或矩形标出一小块湖面。洋红色表示重画范围，橡皮可修边，`H` 切换显隐，`Ctrl+Z` 撤回、`Ctrl+Y` 重做，最多 40 步。需要放大时点「大画布」，按住空格拖动、滚轮缩放，点「完成蒙版」回到主图。两边共用同一张蒙版。核对覆盖率、边缘柔化、强度和提示词再生成；换底图需重画。
+- **导演工具**：选去背景、换表情、智能上色、提取线稿、转草图或去文字与杂物。换表情可从 23 种里筛选；上色与换表情都可填补充词。默认使用省点档（≤1 MP），可切换原图高清档（≤3 MP）比较卡片上的预计点数。去背景另计点数，默认只存一张透明前景；需要其他层时勾选「同时保存遮罩与辅助层」。点「开始处理」前核对实际送图尺寸和报价。
 - **一键放大（2×）**：独立放大只支持 2×。超过尺寸上限时，先确认是否缩小送图副本。输出是送图宽高的两倍，不一定是原图的两倍。原图会保留。
 
 图生图和局部重绘可与精确参考同时生效。看到提示后，可点「暂停参考」避免额外参考费用；导演工具不会使用精确参考。「返回编辑」只是收起面板，如要恢复普通生成，请点「关闭（文生图）」。
 
 ## 设置角色位置和画风
 
-1. 用 V4.5 / V5 时，选择角色，点「站位」→「手动 5×5 站位」，点选格子。两位角色可选「双人左右」，看编号是否分别落在 B3 和 D3。改回「AI 自动站位」就不指定位置。
+1. 用 V4.5 / V5 时，点角色名旁的「站位」。画布跟随画稿宽高比；可勾选「叠加当前预览图作参考」。拖动带名字的彩点，或点空白处移动当前角色。默认吸附到 5×5 格心，按住 `Shift` 拖动可精调小数坐标。也能点下方格子或从 7 套预设中选一套，例如「双人左右」将前两位角色放在 B3 和 D3。选回「AI 自动站位」就不指定位置。
 2. 提示词框里输入 `water`，用方向键选 Tag 联想，`Tab` 接受，`Esc` 收起。把光标放在 `watercolor` 上按 `Ctrl+↑` 得到 `1.1::watercolor::`，按 `Ctrl+↓` 回到普通权重。中栏「⋯ 更多」里可整段粘贴；附加标签默认留空。
-3. 在主预览或大画廊为图片点星，会把可用例图和归档提示词存进「画师串 → 我的收藏」。也可选中一张或多张图片，右键「存入画师串（完整信息）」。取消星标不会删除已存的画师串。
+3. 在主预览或大画廊为图片点星，会把可用例图和归档提示词存进「画师串 → 我的收藏」。也可选中一张或多张图片，右键「存入画师串（完整信息）」。取消星标不会删除已存的画师串。 在收藏卡点「AI 填入」把画面和角色正负面及按设置附带的例图放入助手，不会自动发送。要手动复制或填入画稿，请点卡片文字进详情。
 4. 在「画师串 → 随机混搭」用收藏、当前图、图库或本地图片抽取 1–5 组。图片默认只取画师和画风，也可选「整段正面词」。标为「必出」的素材另加，「排除」只对下一抽有效。
 5. 用 Studio 混搭调音台锁定满意的槽位，拖动槽位顶栏，根据落点提示排序，点数字精确调权，双击恢复初始权重。按 `Ctrl+K` 搜「只洗权重」可保留素材重新分配权重；「追加一槽」从剩余素材中再取一组。
 6. 最近 30 组只在本次会话内保留。想下次继续用，先选分区和封面，填好名称，点「⭐ 存为新画师串」。
+
+## 在大画廊挑图和对比
+
+1. 先选「近7天」和「竖图」，再点「按日期分组」。想把同一组移到文件夹，可点组标题旁的「全选本组」。也可用「未分类」或「仅收藏」代替时间筛选。
+2. 开启「极速挑图」，按 `←` / `→` 翻图、`F` 标星或取消、`M` 移入文件夹。`X` 只标「待清」，再按一次取消。清理只针对当前筛选内的标记；核对底栏数量，确定不要后才连点两下清理按钮。关闭大画廊会清空待清标记。
+3. 多选两张点「并排对比」，或在大画廊未开多选时比较当前图和下一张。滚轮同步缩放，两侧随拖动一起平移。用「1:1」看细节，「适应」看全图。下方高亮不同的提示词，并列出尺寸、模型、步数和 Seed。只想记下偏好就点星标；「留左删右」「留右删左」会在第二次确认后删除另一张。
 
 ## 命名、整理与角色归档
 
@@ -405,6 +429,22 @@
 ## 分镜
 
 新建故事，设置画风和角色基础，再逐镜填写场景与动作。将图片关联到本镜后，可让 AI 识别核心、手工修改，或换模型重识别。定稿后进入下一镜，沿用故事基础与上一镜结束状态。
+
+## 把选图拼成漫画页
+
+1. 图库多选后点「拼漫画」，或从大画廊点「制作漫画」。大画廊没选图时取当前筛选的前四张。也可从「漫画/分镜预览」、连续出图或小说生图的系列条进入，或按 `Ctrl+K` 搜「漫画」。还没有成图的分镜可从当前图库加图。
+2. 选「四格竖漫」「四格方页」等 8 套模板之一。拖动左侧列表中的条目或点 ↑ / ↓ 调序；拖动画格里的图调整构图，滚轮缩放，双击复位。按需要改纸色、页边距、格间距和黑框。
+3. 添加椭圆对白、方形旁白或尖刺喊话，拖到合适位置。双击气泡后编辑文字，选横排或竖排，调整字号和尖角。
+4. 点「导出高清 PNG」，或选择「存入」文件夹后点「一键存入图库」。排版与拼页在本地完成，不调用生图服务，不扣生图点数。
+
+## 用手机或平板访问
+
+1. 电脑和手机连接同一可信 Wi-Fi。电脑保持工作台运行，点顶栏「手机端」→「开启手机局域网访问」，也可以按 `Ctrl+K` 搜「扫码」。有多个地址时，选与手机同网段的地址。
+2. 用相机扫电脑显示的二维码。不能扫码时，用手机浏览器打开电脑显示的局域网地址并输入 6 位配对码。「复制链接」只复制地址，不含配对码。
+3. 手机（如 360 / 390 px 宽）在底部切换「写词、AI、图库、改图」，可从相册导入图片。局部重绘时单指涂抹，再点「改图」调参数。平板（如 820 px 宽）使用双栏，点顶部 AI 展开助手；2K / 4K 桌面按可用空间调整字号、间距和窗口尺寸。
+4. 用完回到电脑点「停止手机局域网访问」，或退出桌面程序。想让现有设备全部重新验证，点「重置配对码」。关闭配对弹窗本身不会停止服务。
+
+**仅在可信网络使用。** 局域网 HTTP 不加密。配对设备可查看、修改图库并使用付费额度。不要分享二维码或配对码；账号和密钥在电脑上管理。浏览器的「添加到主屏幕」在 HTTP 下可能只创建快捷方式；标准 PWA 独立安装需要 HTTPS 和浏览器支持，安装后仍需要电脑运行工作台。
 
 ## 数据与备份
 

@@ -1,0 +1,84 @@
+#workflowMangaBtn{flex:none}
+#continuousMangaBtn{height:26px;padding:0 8px}
+#mangaStudioDialog{
+  width:min(1440px,96vw);height:94vh;max-width:96vw;max-height:94vh;overflow:hidden;
+  grid-template-columns:clamp(270px,26vw,320px) minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr) auto;font-size:12px;
+}
+#mangaStudioDialog[open]{display:grid}
+#mangaStudioDialog :is(header,footer){
+  display:flex;grid-column:1/-1;align-items:center;gap:12px;padding:10px 16px;min-width:0
+}
+#mangaStudioDialog header{border-bottom:1px solid var(--line)}
+#mangaStudioDialog header span,#mangaCount{color:var(--gold);font-size:11px;font-weight:500}
+#mangaClose{margin-left:auto}
+#mangaStudioDialog button{font-size:12px;padding:5px 8px;min-height:30px}
+#mangaStudioDialog select{padding:4px 6px;font-size:12px;max-width:100%;height:30px;text-overflow:ellipsis}
+#mangaStudioDialog label{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--muted)}
+#mangaStudioDialog input[type=range]{padding:0;margin:0;accent-color:var(--gold);min-width:0;width:100%}
+#mangaStudioDialog aside{
+  display:flex;flex-direction:column;gap:9px;min-height:0;overflow-y:auto;
+  background:var(--panel-2);padding:14px;border-right:1px solid var(--line)
+}
+#mangaStudioDialog h3{font-size:12px;display:flex;align-items:center;justify-content:space-between}
+#mangaTemplateGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+#mangaTemplateGrid button{
+  display:grid;gap:5px;justify-items:center;font-size:11px;padding:7px 0;
+  color:var(--muted);background:var(--field);border:1px solid var(--line)
+}
+#mangaTemplateGrid button span{display:grid;width:23px;height:27px;gap:2px}
+#mangaTemplateGrid span i{background:currentColor;opacity:.85;border-radius:1px}
+#mangaTemplateGrid [data-template=manga_top] i:first-child{grid-column:span 2}
+#mangaTemplateGrid [data-template=manga_side] i:first-child{grid-row:span 2}
+#mangaTemplateGrid [data-template=webtoon] span{width:12px}
+#mangaTemplateGrid [data-template=cinema3] span{height:22px;margin-block:2.5px}
+#mangaTemplateGrid button:is(:hover,[aria-pressed=true]),#mangaSlotList [data-active]{
+  color:var(--gold);border-color:var(--gold-line);background:var(--accent-soft)
+}
+.manga-paper{
+  display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;
+  padding-block:5px 14px;border-bottom:1px solid var(--line)
+}
+.manga-paper label{min-width:0;font-size:11px}
+.manga-paper select{flex:1}
+.manga-append{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px}
+#mangaSlotList{min-height:125px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:4px;padding:2px}
+#mangaSlotList [data-slot]{
+  display:flex;align-items:center;gap:1px;min-width:0;padding:4px;border:1px solid transparent;
+  background:var(--field);border-radius:8px
+}
+#mangaSlotList button{padding:0 4px;min-height:26px;color:inherit}
+#mangaSlotList button[data-focus]{display:flex;align-items:center;text-align:left;gap:6px;padding:0;flex:1;min-width:0;touch-action:none;cursor:grab}
+#mangaSlotList .manga-drop{outline:2px solid var(--gold);outline-offset:-2px}
+#mangaSlotList img{flex:none;width:40px;height:42px;border-radius:5px;object-fit:cover;background:var(--panel)}
+#mangaSlotList span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;overflow-wrap:anywhere;line-height:1.5}
+#mangaSlotList button[data-remove]:hover{color:var(--danger)}
+.manga-preview{display:flex;flex-direction:column;min-height:0;min-width:0}
+.manga-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 14px}
+#mangaStudioDialog #mangaFont{width:70px}
+#mangaBubbleText{flex-basis:100%;height:36px;line-height:1.5;border:1px solid var(--line);border-radius:7px;padding:7px 10px}
+#mangaViewport{
+  flex:1;overflow-y:auto;min-height:0;padding:18px clamp(32px,6vw,100px);
+  background-color:var(--bg);background-image:radial-gradient(var(--line) 1px,transparent 1.2px);background-size:16px 16px
+}
+#mangaPage{
+  position:relative;width:min(100%,760px);margin:auto;box-shadow:0 3px 20px #0003;
+  touch-action:none;user-select:none
+}
+#mangaCanvas{display:block;width:100%;height:auto;cursor:grab}
+#mangaHighlight,.manga-bubble{position:absolute}
+#mangaHighlight{box-shadow:inset 0 0 0 2px #d99736;pointer-events:none}
+.manga-bubble{cursor:move}
+.manga-bubble.manga-selected{outline:1px dashed #d99736;outline-offset:2px}
+#mangaCanvas:active,.manga-bubble:active{cursor:grabbing}
+.manga-preview p{padding:7px;text-align:center;font-size:11px;color:var(--muted)}
+#mangaEmpty{margin-top:20vh}
+#mangaStudioDialog footer{border-top:1px solid var(--line)}
+#mangaStatus{color:var(--muted);min-width:0;flex:1;overflow-wrap:anywhere;max-height:54px;overflow-y:auto}
+#mangaFolder{width:min(17vw,210px)}
+#mangaStudioDialog #mangaSave{padding-inline:15px}
+@media(max-height:760px){
+  #mangaStudioDialog aside{padding:10px;gap:6px}
+  #mangaStudioDialog :is(header,footer,.manga-tools){padding-block:6px}
+  .manga-paper{padding-block:0 6px}
+}

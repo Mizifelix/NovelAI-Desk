@@ -2,14 +2,15 @@
 const DeskI18n = (() => {
   'use strict';
   const messages = new Map(), patterns = new Map(), variableFirst = [];
-  const attrs = ['title', 'aria-label', 'placeholder', 'alt', 'label', 'aria-description', 'data-points'];
+  const attrs = ['title', 'aria-label', 'placeholder', 'alt', 'label', 'aria-description', 'data-points', 'data-crowd'];
   const sources = new WeakMap();
   const skip = [
     'script', 'style', 'pre', 'code', '[contenteditable]', '[translate=no]', '#uiLanguage option',
     '.chat-message.user', '.pure-chat-text', '.concise-prompt-snippet', '.chat-file', '.chat-request-settings',
     '#promptAutocomplete [data-match]', '#directorSummary', '.precise-reference-enabled span',
     '.reference-tile-name', '#preciseReferencePanel img', '#imageEditFavPicker button[title]',
-    '#characterCoordsGrid [data-cell]', '#artistRollText', '.roll-source > span', '[data-roll-image] > span',
+    '#characterCoordsGrid [data-cell]', '[data-coord-pin]', '#artistRollText', '.roll-source > span', '[data-roll-image] > span',
+    '#mangaFolder option:not([value=""])', '#mangaSource option', '.compare-info > :first-child', '.compare-prompts mark',
     '#postGenReviewCard > p:not(.review-warning)', '#postGenReviewCard > ul',
     '.prompt-tag-label', '.prompt-tag-body', '.prompt-tag-zh', '.prompt-tags-inline-input',
     '.prompt-tags-raw', '.prompt-chunk-text',
@@ -54,6 +55,7 @@ const DeskI18n = (() => {
       if (key.includes(' · ') && !item.key.includes(' · ')) continue;
       const {parts} = item;
       if (!key.startsWith(parts[0]) || !key.endsWith(parts.at(-1))) continue;
+      if ((item.key === '{0}人' || item.key === '{0} 点') && !/^\d+/.test(key)) continue;
       let pos = parts[0].length;
       const args = [];
       for (let i = 1; i < parts.length; i++) {
@@ -116,12 +118,14 @@ const DeskI18n = (() => {
     if (attr === 'data') {
       const el = node.parentElement;
       if (el.matches('.review-source') && raw !== '查看成品') return;
+      if (el.matches('.compare-prompts > div')) return;
       if (el.matches('[data-own-id] > span') && !raw.startsWith('仅整段 · ')) return;
       if (el.matches('.ai-skill-title-btn')) return;
       if (el.matches('[data-char]') && !/^角色 [0-9]+$/.test(raw)) return;
       if (el.matches('.chat-conversation-name') && raw !== '新对话') return;
       if (el.id === 'chunkEditTitle' && raw !== '提示词块') return;
     }
+    if (attr === 'aria-label' && node.matches('.manga-bubble') && raw !== '空白气泡') return;
     if (attr === 'title' && (node.matches('[data-slot],.prompt-tag') ||
         (node.matches('[data-own-id],[data-roll-image]') && !/(^|\n)无独立画风词/.test(raw)))) return;
     let shown;

@@ -119,7 +119,14 @@
 #imageEditControls{display:grid;gap:10px;margin-top:12px;grid-template-columns:minmax(0,1fr)}
 #imageEditPanel[data-has-source=true] #imageEditControls{gap:7px;margin-top:8px}
 #imageEditControls .edit-actions{display:grid;grid-template-columns:1fr 2fr;gap:6px}
-#imageEditPanel #imageEditOpenMask{width:100%;min-height:40px;font-size:13px}
+#imageEditPanel[data-mode=infill][data-has-source=true] #imageEditTip{
+  border-left:3px solid var(--rose);background:var(--accent-soft);color:var(--text);padding:6px 9px
+}
+#imageEditPanel #imageEditSavePoints{
+  background:var(--success-bg);color:var(--green);border-color:currentColor;font-size:11px;white-space:normal
+}
+#imageEditMaskTools small{display:block;color:var(--muted);font-size:11px;margin-bottom:4px}
+#imageEditPanel #imageEditOpenMask{width:100%;border-color:var(--gold-line);color:var(--gold)}
 #imageEditCoverage{color:var(--green);font-size:11px}
 #imageEditCoverage.empty{color:var(--muted)}
 #imageEditPanel .edit-slider{
@@ -159,21 +166,47 @@
 #imageEditStrengthTip{margin:-6px 0 0}
 #imageEditPanel[data-mode=director]~.editor-footer :is(.batch,.cost-actions,#generateDestHint){display:none!important}
 #imageEditPanel[data-mode=director]~.editor-footer #generateBtn{justify-content:center;gap:9px}
-#directorTools{
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:10px
+#directorBudgetRow{
+  display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:3px;
+  margin-top:9px;padding:3px;border-radius:10px;background:var(--panel-2);border:1px solid var(--line)
 }
+#imageEditPanel #directorBudgetRow button{padding:4px 2px;white-space:normal;text-wrap:balance;line-height:1.35}
+#directorBudgetRow button:hover{border-color:var(--gold-line)}
+#directorBudgetRow button[aria-pressed=true]{
+  font-weight:600;background:var(--accent-soft);color:var(--gold);border-color:var(--gold)
+}
+#directorBudgetRow [data-director-budget=saver][aria-pressed=true]{
+  background:var(--success-bg);color:var(--green);border-color:var(--green)
+}
+#directorBudgetHint{margin:4px 0 7px;text-align:center;font-size:11px;color:var(--green);text-wrap:balance}
+#directorTools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 #imageEditPanel #directorTools button{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:3px;
   padding:8px;white-space:normal;text-align:left;background:var(--field);border-color:var(--line);color:var(--text)
 }
 #imageEditPanel #directorTools button:hover,#imageEditPanel #directorEmotions button:hover{border-color:var(--gold)}
-#directorTools strong{display:flex;gap:4px;align-items:center;font-weight:600}
+#directorTools strong{display:flex;gap:4px;align-items:center;font-weight:600;text-wrap:balance}
 #directorTools strong span{
   display:grid;place-items:center;flex:none;width:24px;height:24px;
   border-radius:7px;color:var(--gold);background:var(--accent-soft);font-size:16px;line-height:1
 }
 #imageEditPanel #directorTools button{border-radius:10px;box-shadow:var(--shadow-1)}
 #imageEditPanel #directorTools button[aria-pressed=true]{border-color:var(--gold);background:var(--accent-soft);color:var(--gold)}
-#imageEditPanel #directorTools button[aria-pressed=true] span{color:var(--primary-fg);background:var(--primary-bg)}
+#imageEditPanel #directorTools button[aria-pressed=true] strong span{color:var(--primary-fg);background:var(--primary-bg)}
+#directorTools small{grid-column:1/-1}
+.director-price-badge{
+  color:var(--gold);background:var(--accent-soft);border-radius:12px;font-size:11px;
+  padding:1px 5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums
+}
+.director-price-badge.free{background:var(--success-bg);color:var(--green)}
+#directorBgOptions label{
+  margin-top:7px;display:flex;align-items:flex-start;gap:5px;font-size:11px;color:var(--text);cursor:pointer
+}
+#directorBgKeepAll{margin:2px 0;accent-color:var(--green);flex:none}
+@container editorpane (max-width:385px){
+  #directorTools strong span{display:none}
+  #imageEditPanel #directorBudgetRow button{font-size:11px}
+}
 #directorEmotionSearch{width:100%;margin-bottom:6px;font-size:12px;border-radius:14px;padding:5px 12px}
 #directorEmotions.no-matches::after{content:"没找到表情，换个关键词试试";color:var(--muted)}
 #directorTools small,#directorRangeHints{display:block;margin-top:3px;font-size:11px;color:var(--muted)}

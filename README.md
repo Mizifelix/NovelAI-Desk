@@ -6,7 +6,9 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 在同一个窗口里查看图片、改提示词、排分镜和整理图库。每张图保留自己的原稿、AI 编辑版和对话，切换图片不打断已提交的任务。
 
-**[下载 Windows 版 · 2.0.134-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[下载 Windows 版 · 2.0.135-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+
+**本版新增**：在主图上涂蒙版，选两张图并排比较，再把选中的图片排成漫画页。还可在可信局域网内用手机扫码访问电脑上的工作台。[本版说明](docs/RELEASE_NOTES.md#简体中文)
 
 ## 界面语言
 
@@ -14,7 +16,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 ## 第一次打开
 
-1. 下载 [`NovelAI-Desk-2.0.134-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.134-public.1/NovelAI-Desk-2.0.134-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 下载 [`NovelAI-Desk-2.0.135-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.135-public.1/NovelAI-Desk-2.0.135-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
 2. 想先看看怎么用？点 **速览 → 从零开始**。预览示例词不需要生成图片。已有作品可以直接拖入 PNG 或 WebP，查看能读取到的画面、角色与参数。
 3. 要出图时连接自己的 NovelAI 账号。需要 AI 改词再配置助手。两者分别计费，开启自动生成前先核对点数和发送内容。[数据与隐私](docs/PRIVACY.md)
 
@@ -177,7 +179,7 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 
 ## 开始使用
 
-1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.134-public.1) 下载 `NovelAI-Desk-2.0.134-public.1-win-x64.zip`。
+1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1) 下载 `NovelAI-Desk-2.0.135-public.1-win-x64.zip`。
 2. 解压并运行 `NovelAI Desk.exe`；系统需安装 Microsoft Edge WebView2 运行时。
 3. 连接自己的 NovelAI 账号，导入图片或输入提示词。
 4. 配置 AI 接口与模型，保存常用快捷预设。
@@ -191,11 +193,18 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 </details>
 
 <details>
-<summary><strong>2.0.134-public.1 与近期更新</strong></summary>
+<summary><strong>2.0.135-public.1 与近期更新</strong></summary>
 
 此前 2.0.50～2.0.70 的更新包括：AI 自定义技能、零额度全角色识别与三按钮整理、？速览与图库联动缩放、小说生图、全链路过滤，以及任意第三方中转站自动识别模型与协议。详见更新记录。
 
-## 当前版本：2.0.134-public.1
+## 当前版本：2.0.135-public.1
+
+- **主图涂改与点数**：按 `Alt+E` 选「涂哪改哪」，在主图或全屏画布涂同一张蒙版，支持 40 步撤回与重做。图生图和局部重绘可临时限制到 1 MP、28 步。导演工具可比较省点档和原图高清档的报价；去背景另计点数，默认只存一张透明前景。
+- **画师与人物站位**：画师卡上的「AI 填入」只添加参考资料，不会自动发送。展开角色站位，在与画稿比例一致的画布上叠加预览图、拖动彩点；按住 `Shift` 精调，或从 7 种预设开始。
+- **选图与漫画**：大画廊按日期或状态和画幅筛选，按日期分组，用键盘挑图。A/B 并排同步缩放，高亮两图不同的提示词。用 `Ctrl+K` 打开漫画工坊，从 8 套模板中选一套，调格序、构图和气泡，导出 PNG 或存入图库。拼页本身不扣生图点数。
+- **手机和平板**：电脑端「手机端」开启服务后扫码，或在浏览器打开地址并输入 6 位配对码。手机用底部四个入口切换，平板用双栏。仅限可信局域网：HTTP 不加密，配对设备可修改图库和使用付费额度。用完请停止访问。标准 PWA 独立安装需 HTTPS 和浏览器支持。
+
+### 2.0.134
 
 - **从预览图开始改图**：`Alt+E` 提供局部重绘、整图微调、导演工具和 AI 协助四个入口。未选底图时使用当前预览，已有底图则保留并标明来源。需要调噪声或蒙版边缘时再展开「进阶细调」。
 - **改图、参考图和提示词**：可原地微调正面词，返回完整画稿时保留底图和蒙版。`Alt+R` 可按角色或画风挂接预览图，也能在改图栏把底图同步为参考图。助手会结合当前改图和参考设置改词。发送前可取消「AI 看改图底图」；勾选时发送去元数据副本，图片不写入对话历史。

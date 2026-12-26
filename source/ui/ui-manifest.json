@@ -32,9 +32,15 @@
     "artist-roll.css",
     "ui-seamless.css",
     "prompt-layout.css",
+    "manga-studio.css",
+    "mobile-responsive.css",
     "locale.css"
   ],
   "scripts": [
+    [
+      "MOBILE_BRIDGE_JS",
+      "mobile-bridge.js"
+    ],
     [
       "LOCALE_JS",
       "locale.js"
@@ -234,6 +240,10 @@
     [
       "ARTIST_ROLL_JS",
       "artist-roll.js"
+    ],
+    [
+      "MANGA_STUDIO_JS",
+      "manga-studio.js"
     ],
     [
       "UI_SEAMLESS_JS",

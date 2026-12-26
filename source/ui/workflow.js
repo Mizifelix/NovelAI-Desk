@@ -324,6 +324,8 @@ async function bindWorkflow(initial) {
   $('nextScene').onclick=nextWorkflowScene;
   $('finishScene').onclick=()=>commitWorkflowOutput(true);
   $('workflowFolder').onclick=()=>api.open_folder(workflow.folder);
+  $('workflowMangaBtn').onclick=()=>openMangaStudio(workflow.scenes.flatMap((scene,i)=>
+    scene.image_id?[{id:scene.image_id,title:[`第 ${i+1} 镜`,scene.title,sceneStatusLabel(scene),scene.state].filter(Boolean).join(' · ')}]:[]));
   $('previousImageBtn').onclick=async()=>{const i=workflow.scenes.findIndex(s=>s.id===workflow.active);await selectImage(workflow.scenes[i-1].image_id);toast('正在查看上一镜 · 当前编辑分镜不变');};
   for (const [id,key] of [['sceneTitle','title'],['scenePositive','positive'],['sceneNegative','negative'],['sceneState','state']]) {
     $(id).oninput=()=>{

@@ -34,6 +34,7 @@ import zipfile
 from PIL import Image, ExifTags
 import gallery_png
 import image_edit
+from mobile_server import MobileServer
 from send_filter import filter_prompt_tags
 from network_transport import open_response
 from gallery_folders import FOLDER_SQL
@@ -44,7 +45,7 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.134-public.1'
+VERSION = '2.0.135-public.1'
 AI_PINNED_MODELS_KEY = 'ai_pinned_models_v1'
 AI_CHAT_MODES = ('prompt', 'strict', 'pure_chat')
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
@@ -182,7 +183,7 @@ def _restore_image_draft(key, value):
     if key.startswith('image_draft:') and value is not None:
         draft = normalize_generation_size(value)
         # Archived edit settings describe the last job, not an active input.
-        for name in ('image_edit', 'upscaled_from', 'upscale_scale', 'director_tool'):
+        for name in ('image_edit', 'upscaled_from', 'upscale_scale', 'director_tool', 'composed_manga'):
             draft.pop(name, None)
         return draft
     return value
@@ -1338,7 +1339,7 @@ class Store:
                     else:
                         gallery_png.merge_parameters(meta, extra)
             existing = self.run('SELECT * FROM images WHERE id=?', (digest,))
-            edit_keys = ('image_edit', 'upscaled_from', 'director_tool')
+            edit_keys = ('image_edit', 'upscaled_from', 'director_tool', 'composed_manga')
             if existing and snapshot is not None and any(key in snapshot for key in edit_keys):
                 # Identical pixels can be returned for multiple edits. Never move the
                 # old gallery item or lose this paid result's snapshot and parent.
@@ -1366,8 +1367,10 @@ class Store:
                 meta = meta['Desk']['metadata']
             snapshot = (draft_from_metadata(meta, size) if snapshot is None
                         else normalize_generation_size(copy.deepcopy(snapshot)))
-            if 'upscaled_from' in snapshot or 'director_tool' in snapshot:
+            if 'upscaled_from' in snapshot or 'director_tool' in snapshot or snapshot.get('composed_manga'):
                 snapshot['width'], snapshot['height'] = size
+            if snapshot.get('composed_manga'):
+                meta.update(title=title, composed_manga=True, width=size[0], height=size[1])
             if (snapshot.get('precise_references') or any(key in snapshot for key in edit_keys)) and isinstance(meta.get('Comment'), dict):
                 for key in ('image', 'mask', 'director_reference_images'):
                     meta['Comment'].pop(key, None)
@@ -1747,8 +1750,22 @@ class Api:
         self._research_jobs = {}
         self._research_closing = False
         self._agy_requests = {}
+        self._mobile_server = MobileServer(self, render_ui_html, _mobile_icons)
+
+    def mobile_server_status(self):
+        return self._mobile_server.status()
+
+    def start_mobile_server(self, port=0):
+        return self._mobile_server.start(port)
+
+    def stop_mobile_server(self):
+        return self._mobile_server.stop()
+
+    def reset_mobile_token(self):
+        return self._mobile_server.reset()
 
     def close(self):
+        self.stop_mobile_server()
         self._store.close()
 
     def bootstrap(self):
@@ -1776,6 +1793,7 @@ class Api:
                 'drag_export_base': self._drag_export_base,
                 'prompt_autocomplete': self._store.get('prompt_autocomplete', True),
                 'prompt_preferences': self._store.get('prompt_preferences', None),
+                'director_budget_mode': self._store.get('director_budget_mode', 'saver'),
                 'advanced_prompts_enabled': self._store.get('advanced_prompts_enabled', False),
                 'concise_mode': bool(self._store.get('concise_mode_enabled', False)),
                 'concise_workspace_ui': self._store.get('concise_workspace_ui', {'left': 0.19, 'right': 0.54}),
@@ -3954,10 +3972,13 @@ class Api:
         if not isinstance(source_runs, dict):
             source_runs = {}
         rows = self._store.run(f"""SELECT id,favorite,{FOLDER_SQL} AS folder,
+                                   json_extract(snapshot,'$.width') AS width,
+                                   json_extract(snapshot,'$.height') AS height,
                                    json_quote(json_extract(snapshot,'$.continuous_generation')) AS series
                                    FROM images WHERE id IN (SELECT value FROM json_each(?))""", (dumps(ids),))
         by_id = {row['id']: row for row in rows}
         return [{'id': iid, 'title': tree[iid]['title'], 'created': tree[iid]['created'], 'lineage': tree[iid],
+                 'width': by_id[iid]['width'], 'height': by_id[iid]['height'],
                  'folder': by_id[iid]['folder'], 'favorite': by_id[iid]['favorite'],
                  'character_sort': statuses.get(iid), 'character_names': characters.get(iid, []),
                  'continuous': snapshot_continuous_meta({'continuous_generation': json.loads(by_id[iid]['series'])}),
@@ -4054,7 +4075,7 @@ class Api:
             path = self._store.root / 'images' / row['filename']
             missing = not path.is_file()
             snapshot = json.loads(row['snapshot'])
-            if 'upscaled_from' not in snapshot and 'director_tool' not in snapshot:
+            if 'upscaled_from' not in snapshot and 'director_tool' not in snapshot and not snapshot.get('composed_manga'):
                 snapshot = normalize_generation_size(snapshot)
             versions = self._store.gallery_versions()
             characters = self._gallery_names([iid], versions['characters'])
@@ -4636,6 +4657,41 @@ class Api:
         sidecar = base64.b64decode(sidecar_encoded, validate=True) if sidecar_encoded is not None else None
         return self._store.archive(data, Path(filename).stem, folder=self._store.get('archive_folder', None), sidecar=sidecar)
 
+    def save_composed_image(self, image_data, title='漫画拼页', folder=''):
+        from gallery_folders import archive_destination
+        from PIL import ImageOps
+        if not isinstance(title, str) or not title.strip() or len(title) > 160:
+            raise ValueError('拼页标题须为 1–160 个字符')
+        self._store.folder_path(folder)
+        if not isinstance(image_data, str) or not image_data or len(image_data) > 220_000_000:
+            raise ValueError('拼页图片数据无效或过大')
+        formats = ('PNG', 'JPEG', 'WEBP')
+        if image_data.startswith('data:'):
+            header, _, image_data = image_data.partition(',')
+            match = re.fullmatch(r'data:image/(png|jpeg|webp);base64', header, re.I)
+            if not match:
+                raise ValueError('拼页仅支持 PNG、JPEG 或 WebP')
+            formats = (match[1].upper(),)
+        raw = base64.b64decode(image_data, validate=True)
+        png = io.BytesIO()
+        try:
+            with Image.open(io.BytesIO(raw), formats=formats) as source:
+                if source.width * source.height > 40_000_000:
+                    raise ValueError('漫画拼页不能超过 4000 万像素')
+                ImageOps.exif_transpose(source, in_place=True)
+                width, height = source.size
+                if source.mode not in ('RGB', 'RGBA') or 'transparency' in source.info:
+                    source = source.convert('RGBA')
+                source.info.clear()
+                source.save(png, format='PNG')
+        except (OSError, Image.DecompressionBombError) as error:
+            raise ValueError('拼页图片损坏或尺寸过大') from error
+        snapshot = dict(DEFAULT, title=title, composed_manga=True, width=width, height=height)
+        with self._store.lock:
+            folder = archive_destination(self._store, folder)
+            image_id = self._store.archive(png.getvalue(), title, snapshot, folder=folder)
+        return {'id': image_id, 'title': title, 'folder': folder}
+
     def export_image(self, iid):
         import webview
         from image_naming import naming_rows
@@ -4778,19 +4834,27 @@ class Api:
         with self._store.lock, Image.open(self._gallery_image_path(image_id)) as source:
             return _oriented_size(source)
 
-    def quote_director_tool(self, image_id, req_type, refresh=False, image_data=None):
+    def save_director_budget_mode(self, budget_mode):
+        if budget_mode not in image_edit.DIRECTOR_BUDGET_MODES:
+            raise ValueError('请选择有效的导演工具档位')
+        self._store.put('director_budget_mode', budget_mode)
+        return budget_mode
+
+    def quote_director_tool(self, image_id, req_type, refresh=False, image_data=None, budget_mode='original'):
         if image_id:
             size = self._gallery_tool_size(image_id)
         else:
             with Image.open(io.BytesIO(self._director_source(image_id, image_data))) as source:
                 size = _oriented_size(source)
         account = self.account() if refresh else self._account
-        return image_edit.director_quote(*size, req_type, account)
+        return image_edit.director_quote(*size, req_type, account, budget_mode)
 
     def run_director_tool(self, image_id, req_type, prompt='', emotion='', defry=0, max_cost=0,
-                          folder=None, image_data=None, request_id=None):
+                          folder=None, image_data=None, request_id=None, budget_mode='original', keep_all_outputs=False):
         if type(max_cost) not in (int, float) or not 0 <= max_cost < math.inf:
             raise ValueError('确认点数须为非负数')
+        if type(keep_all_outputs) is not bool:
+            raise ValueError('请确认是否同时保存遮罩与辅助层')
         if folder is not None:
             self._store.folder_path(folder)
         token = self._token()
@@ -4813,7 +4877,7 @@ class Api:
             image_edit.strip_input_pixels(snapshot)
             with Image.open(io.BytesIO(data)) as source:
                 size = _oriented_size(source)
-            quote = image_edit.director_quote(*size, req_type, self.account(token))
+            quote = image_edit.director_quote(*size, req_type, self.account(token), budget_mode)
             if not quote['affordable']:
                 return {'status': 'insufficient', 'quote': quote}
             if quote['total'] > max_cost:
@@ -4821,23 +4885,30 @@ class Api:
             if self._generation_queue.cancel_requested(request_id):
                 return {'status': 'cancelled'}
             # Only encode a fitted PNG after rechecking the approved cost.
-            payload = image_edit.director_payload(data, req_type, prompt=prompt, emotion=emotion, defry=defry)
+            payload = image_edit.director_payload(data, req_type, prompt=prompt, emotion=emotion, defry=defry,
+                                                  budget_mode=budget_mode)
             if self._generation_queue.cancel_requested(request_id):
                 return {'status': 'cancelled'}
             raw = self._request(image_edit.DIRECTOR_URL, payload, token)
             ids = []
-            with zipfile.ZipFile(io.BytesIO(raw)) as archive, self._store.lock:
-                images = [member for member in archive.infolist()
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                images = [(member.filename, archive.read(member)) for member in archive.infolist()
                           if not member.is_dir() and Path(member.filename).suffix.lower() in ('.png', '.webp')]
-                if not images:
-                    raise ValueError('导演工具结果中没有图片')
-                for index, member in enumerate(images, 1):
-                    suffix = ' · ' + image_edit.DIRECTOR_TOOLS[req_type]
+            if not images:
+                raise ValueError('导演工具结果中没有图片')
+            label = image_edit.DIRECTOR_TOOLS[req_type]
+            if req_type == 'bg-removal' and not keep_all_outputs:
+                label = '一键去背景'
+                if len(images) > 1:
+                    images = [image_edit.pick_bg_removal_primary(images)]
+            with self._store.lock:
+                for index, (_, pixels) in enumerate(images, 1):
+                    suffix = ' · ' + label
                     if len(images) > 1:
                         suffix += f' {index}/{len(images)}'
                     name = title[:120 - len(suffix)].rstrip() + suffix
                     result = dict(snapshot, title=name, director_tool=req_type)
-                    ids.append(self._store.archive(archive.read(member), name, result,
+                    ids.append(self._store.archive(pixels, name, result,
                                                    folder=destination, parent_id=image_id or None))
                 if image_id:
                     inherit_workspace_send_filters(self._store, 'image:' + image_id, ids)
@@ -5159,17 +5230,41 @@ def render_ui_html(ui: Path | None = None) -> str:
     return html
 
 
+def _mobile_icons():
+    """Render a desk-and-picture glyph without bundling a desktop icon or local artwork."""
+    from PIL import ImageDraw
+
+    icon = Image.new('RGBA', (512, 512))
+    draw = ImageDraw.Draw(icon)
+    draw.rounded_rectangle((0, 0, 511, 511), radius=112, fill='#24201b')
+    draw.rounded_rectangle((78, 98, 434, 360), radius=36, outline='#edca91', width=22)
+    draw.ellipse((288, 156, 350, 218), fill='#edca91')
+    draw.polygon([(132, 304), (213, 188), (286, 272), (330, 245), (380, 304)], fill='#edca91')
+    draw.rounded_rectangle((150, 390, 362, 414), radius=12, fill='#edca91')
+    icons = {}
+    for size in (192, 512):
+        output = io.BytesIO()
+        icon.resize((size, size), Image.Resampling.LANCZOS).save(output, 'PNG')
+        icons[size] = output.getvalue()
+    return icons
+
+
 def _start_ui_server(payload: bytes, api=None):
     """通过本机回环 HTTP 提供组装后的 UI，规避 WebView2 NavigateToString 体积上限导致白屏卡死。"""
     drag_token = secrets.token_urlsafe(16)
+    gzip_payload = gzip.compress(payload, compresslevel=6)
 
     class UiHandler(BaseHTTPRequestHandler):
-        def _send_meta(self, status: int, content_type: str = '', length: int = 0, filename=''):
+        def _send_meta(self, status: int, content_type: str = '', length: int = 0, filename='', *, compressed=None):
             self.send_response(status)
             if content_type:
                 self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(length))
             self.send_header('Cache-Control', 'no-store')
+            if compressed is not None:
+                self.send_header('Vary', 'Accept-Encoding')
+                if compressed:
+                    self.send_header('Content-Encoding', 'gzip')
             if filename:
                 fallback = filename if filename.isascii() else 'image.png'
                 self.send_header('Content-Disposition',
@@ -5199,9 +5294,13 @@ def _start_ui_server(payload: bytes, api=None):
         def _dispatch(self, send_body: bool):
             path = self.path.split('?', 1)[0]
             if path in ('/', '/index.html'):
-                self._send_meta(200, 'text/html; charset=utf-8', len(payload))
+                accepted = self.headers.get('Accept-Encoding', '')
+                compressed = any(re.fullmatch(r'gzip(?:\s*;\s*q\s*=\s*(?:1(?:\.0*)?|0\.\d*[1-9]\d*))?',
+                                              item.strip(), re.I) for item in accepted.split(','))
+                body = gzip_payload if compressed else payload
+                self._send_meta(200, 'text/html; charset=utf-8', len(body), compressed=compressed)
                 if send_body:
-                    self.wfile.write(payload)
+                    self.wfile.write(body)
             elif send_body and api is not None and path.startswith('/export-drag/'):
                 self._export_drag(path)
             else:
@@ -5256,6 +5355,7 @@ def main():
         if saved is False:
             api._research_closing = closing = False
             return
+        api.stop_mobile_server()
         for job in tuple(api._research_jobs.values()):
             job.stopped = True
         api._generation_queue.close()

@@ -6,7 +6,7 @@ let editWorkspace,editDraftRevision;
 const imageEditTips={
   generate:'当前是普通文生图模式。选一招直接改右侧预览图，没有图就从本地选。',
   img2img:'照着这张底图重新画：强度越低越像原图（适合精修），越高改动越大（适合换风格或大改细节）。点下方「图生图生成」才会扣点出图。',
-  infill:'只想改画面里的某一块（比如修崩了的手、换表情、换衣服）：先点「涂抹蒙版」把要改的地方涂成洋红色，没涂的地方会尽量保持原样。',
+  infill:'直接在右侧大图上涂抹要改的区域，Ctrl+Z 可随时撤回。洋红色区域将被重绘，没涂的地方尽量保持原样。',
   director:'不用写复杂提示词，一键让官方工具帮你抠图去背景、改表情、给线稿上色、提线稿、转草图，或者抹掉画面里的多余文字和杂物。'
 };
 const imageEditDefaultStrength={img2img:.7,infill:1};
@@ -14,6 +14,7 @@ const imageEditPresets={
   img2img:[['轻度精修',.35,0],['保构图换细节',.6,0],['参考构图大改',.8,.1]],
   infill:[['修手/修脸微调',.65,0],['换表情/换发型',.85,0],['彻底重画涂抹区',1,0]]
 };
+let directorBudgetMode='saver';
 const directorTools={
   'bg-removal':['✂','一键去背景','抠出主体，留下透明背景。'],
   emotion:['☺','一键换表情','选一种心情，换个神态。'],
@@ -159,6 +160,7 @@ function syncImageEdit(){
   const state=imageEditSessions.get(workspace)||null;
   if(state===imageEdit&&!state&&$('imageEditPanel').hidden)return;
   imageEdit=state;
+  syncStageInpaint(state);
   syncSlotConflictNotices();
   const mode=state?.mode||'generate',infill=mode==='infill',director=mode==='director',source=state?.source;
   const quick=$('imageEditQuickBtn');
@@ -183,6 +185,7 @@ function syncImageEdit(){
   $('directorPanel').hidden=!director;
   $('imageEditOutput').hidden=$('imageEditArrow').hidden=director;
   $('imageEditMatchSize').hidden=!source||director||(draft.width===source.output_width&&draft.height===source.output_height);
+  syncEditSavePoints();
   $('imageEditMaskTools').hidden=!infill;
   $('imageEditFeatherRow').hidden=!infill;
   $('imageEditKeepRow').hidden=!infill;
@@ -259,12 +262,42 @@ function setImageEditOpen(open){
   $('imageEditQuickBtn').setAttribute('aria-expanded',String(open));
   if(open)syncImageEdit();
 }
+function syncEditSavePoints(){
+  $('imageEditSavePoints').hidden=!imageEdit?.source||imageEdit.mode==='director'||
+    !(draft.width*draft.height>1024*1024||draft.steps>28);
+}
+function saveImageEditPoints(){
+  const {width,height}=imageEdit.source;
+  imageEdit.originalSteps??=draft.steps;
+  if(draft.width*draft.height>1024*1024){
+    const ratio=Math.min(1,Math.sqrt(1024*1024/(width*height)),2048/width,2048/height);
+    const size={width:width*ratio,height:height*ratio};
+    alignGenerationSize(size);
+    while(size.width*size.height>1024*1024){
+      // Prefer the nearest legal 64px grid point without exceeding the cap.
+      if(size.width-width*ratio>size.height-height*ratio)size.width-=64;
+      else size.height-=64;
+    }
+    Object.assign(draft,size);
+  }
+  draft.steps=Math.min(28,draft.steps);
+  renderSize();$('steps').value=draft.steps;persist(false);syncImageEdit();scheduleCost();
+  toast('已切换省点尺寸与 '+draft.steps+' 步，退出改图后自动还原原设置');
+}
+function restoreImageEditSettings(state){
+  Object.assign(draft,state.originalSize);
+  delete state.originalSize;
+  if(state.originalSteps!==undefined){
+    $('steps').value=draft.steps=state.originalSteps;
+    delete state.originalSteps;
+  }
+  renderSize();persist(false);
+}
 function setImageEditMode(mode,source){
   editLoading=null;
   if(mode==='generate'){
-    const restore=imageEdit?.originalSize;
     imageEditSessions.delete(editWorkspace);
-    if(restore){Object.assign(draft,restore);renderSize();persist(false);}
+    if(imageEdit?.originalSize)restoreImageEditSettings(imageEdit);
     else syncImageEdit();
     setImageEditOpen(false);
     $('imageEditQuickBtn').focus();
@@ -275,14 +308,12 @@ function setImageEditMode(mode,source){
       state.source=source;
       state.paint=null;
     }
-    if(mode==='director')state.director??={tool:'bg-removal',emotion:'happy',
+    if(mode==='director')state.director??={tool:'bg-removal',emotion:'happy',keepAll:false,
       options:{emotion:{prompt:'',defry:0},colorize:{prompt:'',defry:0}}};
     state.mode=mode;
     imageEditSessions.set(editWorkspace,state);
-    if(mode==='director'&&source&&state.originalSize){
-      Object.assign(draft,state.originalSize);
-      delete state.originalSize;
-      renderSize();persist(false);
+    if(mode==='director'&&state.originalSize){
+      restoreImageEditSettings(state);
     }else if(mode!=='director'&&state.source&&(source||!state.originalSize)){
       state.originalSize??={width:draft.width,height:draft.height};
       draft.width=state.source.output_width;draft.height=state.source.output_height;
@@ -300,7 +331,7 @@ async function loadImageEditFile(file){
   alignGenerationSize(size);
   return {src:img.src,name:file.name,width,height,output_width:size.width,output_height:size.height};
 }
-async function openImageEdit(imageId,mode,file=null,options={}){
+async function openImageEdit(imageId,mode,file=null){
   if(switchingImage||draftCreation)return toast('画稿切换完成后再改图');
   setImageEditOpen(true);
   const ticket=editLoading={};
@@ -315,18 +346,21 @@ async function openImageEdit(imageId,mode,file=null,options={}){
   const sameFile=file&&!imageEdit?.source?.id&&imageEdit?.source?.src===source.src;
   setImageEditMode(mode,reuse||sameFile?null:{...source,id:imageId});
   $('imageEditPanel').scrollTop=0;
-  if(mode==='infill'&&options.autoOpenMask!==false)await openImageEditMask();
   return true;
 }
 async function openImageEditMask(){
   if(editLoading)return;
-  const state=imageEdit,source=state.source;
+  const state=imageEdit,source=state.source,stage=stageInpaint;
   const ticket=editLoading={};
   try{
+    if(state.paint?.ready)await state.paint.ready;
+    if(editLoading!==ticket||stage!==stageInpaint)return;
     const paint=await editInpaintMask(source.src,state.paint?.mask??null,draft.width,draft.height);
-    if(!paint||editLoading!==ticket||imageEdit!==state||source!==state.source)return;
+    if(!paint||editLoading!==ticket||stage!==stageInpaint)return;
     state.paint=paint;
+    stage.editor.apply(paint.frame);
     syncImageEdit();
+    await paint.ready;
   }finally{
     if(editLoading===ticket)editLoading=null;
   }
@@ -387,7 +421,7 @@ function bindImageEditInputs(){
 }
 async function startImageEdit(starter,id,file=null){
   const mode=starter==='ai_edit'?'img2img':starter;
-  const opened=await openImageEdit(id,mode,file,{autoOpenMask:true});
+  const opened=await openImageEdit(id,mode,file);
   if(opened&&starter==='ai_edit')stageActiveFlowAIInstruction('img2img');
 }
 function bindImageEditDrops(){
@@ -447,10 +481,43 @@ function bindImageEditDrops(){
     if(file)return starter?startImageEdit(starter,null,file):importFile(file);
   };
 }
+// Match image_edit._director_size and director_quote locally for the six badges.
+// Only the selected tool needs a bridge quote; confirmation rechecks the account.
+function directorPrices({width,height},mode){
+  const pixels=width*height,freeLimit=1024*1024,limit=mode==='saver'?freeLimit:3*freeLimit-2000;
+  const target=pixels<832*1216?freeLimit:Math.min(pixels,limit);
+  const ratio=Math.sqrt(target/pixels);
+  const w=Math.floor(width*ratio),h=Math.min(Math.floor(height*ratio),Math.floor(target/w));
+  const size=w*h;
+  const base=Math.max(2,Math.ceil(2.951823174884865e-6*size+5.753298233447344e-7*size*28));
+  const free=accountInfo?.active&&accountInfo.tier>=3&&size<=freeLimit;
+  return {standard:free?0:base,background:3*base+5};
+}
+function syncDirectorPrices(){
+  const {source}=imageEdit,saver=directorBudgetMode==='saver';
+  for(const button of $('directorBudgetRow').children)
+    button.setAttribute('aria-pressed',String(button.dataset.directorBudget===directorBudgetMode));
+  const low=source&&directorPrices(source,'saver'),high=source&&directorPrices(source,'original');
+  const prices=saver?low:high;
+  const saved=source?high.background-low.background:0;
+  $('directorBudgetHint').textContent=(saver?'省点档':'切省点档')+'：Opus 5 项工具 0 点免费'+
+    (saved?' · 去背景立省 '+saved+' 点':' · 去背景另计点数');
+  for(const button of $('directorTools').children){
+    const badge=button.querySelector('.director-price-badge');
+    badge.hidden=!source;
+    if(!source)continue;
+    const price=button.dataset.directorTool==='bg-removal'?prices.background:prices.standard;
+    badge.textContent=price===0?'0 点免费':price+' 点';
+    badge.classList.toggle('free',price===0);
+  }
+}
 function syncDirectorControls(){
-  const {tool,emotion,options}=imageEdit.director;
+  const {tool,emotion,options,keepAll}=imageEdit.director;
+  syncDirectorPrices();
   for(const button of $('directorTools').children)
     button.setAttribute('aria-pressed',String(button.dataset.directorTool===tool));
+  $('directorBgOptions').hidden=tool!=='bg-removal';
+  $('directorBgKeepAll').checked=keepAll;
   $('directorOptions').hidden=!options[tool];
   if(!options[tool])return;
   const face=tool==='emotion';
@@ -466,6 +533,19 @@ function syncDirectorControls(){
   $('directorRangeHints').textContent=face?'0 最强烈 → 5 最柔和':'0 最贴合线稿 → 5 发挥更大';
 }
 function bindDirectorTools(){
+  const budgets=$('directorBudgetRow').children;
+  for(const button of budgets)button.onclick=async()=>{
+    if(directorBudgetMode===button.dataset.directorBudget)return;
+    directorBudgetMode=button.dataset.directorBudget;
+    syncDirectorPrices();
+    for(const item of budgets)item.disabled=true;
+    try{
+      await Promise.all([api.save_director_budget_mode(directorBudgetMode),scheduleCost()]);
+    }finally{
+      for(const item of budgets)item.disabled=false;
+    }
+  };
+  $('directorBgKeepAll').onchange=event=>{imageEdit.director.keepAll=event.target.checked;};
   $('directorEmotionSearch').oninput=event=>{
     const query=event.target.value.trim().toLowerCase();
     for(const chip of $('directorEmotions').children)
@@ -511,14 +591,17 @@ async function updateDirectorCost(serial,refresh=false){
   if(!source)return;
   let quote;
   try{
-    quote=await api.quote_director_tool(source.id,tool,refresh,source.id?null:source.src);
+    quote=await api.quote_director_tool(source.id,tool,refresh,source.id?null:source.src,directorBudgetMode);
   }catch(error){
     if(serial===costSerial)$('costTotal').textContent=error.message;
     if(refresh)throw error;
     return;
   }
   if(serial!==costSerial)return;
-  if(quote.account)setAccount(quote.account);
+  if(quote.account){
+    setAccount(quote.account);
+    syncDirectorPrices();
+  }
   $('costPanel').classList.toggle('paid',quote.known&&quote.total>0);
   $('costTotal').textContent=quote.known?'预计 '+quote.total+' 点':'连接后显示预计点数';
   $('costDetail').textContent=label+' · 送图 '+quote.input_width+' × '+quote.input_height;
@@ -528,14 +611,17 @@ async function updateDirectorCost(serial,refresh=false){
 async function confirmDirectorTool(){
   const dialog=$('directorDialog'),confirm=$('directorConfirm');
   if(dialog.open||!imageEditReady())return;
-  const {source,director:{tool,emotion,options}}=imageEdit;
+  const {source,director:{tool,emotion,options,keepAll}}=imageEdit;
+  const budget=directorBudgetMode,keepOutputs=tool!=='bg-removal'||keepAll;
+  const mode=budget==='saver'?'省点档（≤1MP）':'原图高清档（≤3MP）';
+  const outputs=tool!=='bg-removal'?'':keepOutputs?' · 保留全部 3 层':' · 仅保存 1 张透明抠图成品';
   const toolKey='director:'+(source.id||'external');
   if([...generationJobs.values()].some(job=>job.directorRequest===toolKey))return toast('这张底图正在处理中');
   const name=directorTools[tool][1],face=tool==='emotion'?emotion:'';
   const prompt=options[tool]?.prompt.trim()||'',defry=options[tool]?.defry??0;
   $('directorTitle').textContent='确认'+name+(face?' · '+directorEmotions[face]:'');
   $('directorPreview').src=source.src;
-  $('directorSummary').textContent=prompt;
+  $('directorSummary').textContent=DeskI18n.translate(mode+outputs)+(prompt?' · '+prompt:'');
   $('directorReason').textContent='会另存到图库，不覆盖底图。';
   $('directorBalance').textContent='正在复查尺寸和余额…';
   confirm.disabled=true;
@@ -547,16 +633,18 @@ async function confirmDirectorTool(){
   if(!quote){$('directorBalance').textContent='报价已更新，请取消后重新确认';return;}
   const original=quote.width+' × '+quote.height,upload=quote.input_width+' × '+quote.input_height;
   const sizes=original===upload?'送图 '+upload:'原图 '+original+' → 送图 '+upload;
-  $('directorReason').textContent=sizes+'。结果另存，不覆盖底图。'+quote.reason;
+  const savings=quote.original_total-quote.saver_total;
+  const hint=savings>0?(budget==='saver'?'，比原图档省 ':'，切省点档可省 ')+savings+' 点':'';
+  $('directorReason').textContent=sizes+hint+'。结果另存，不覆盖底图。'+quote.reason;
   $('directorBalance').textContent='预计 '+quote.total+' 点 · 余额 '+quote.balance+' 点'+(quote.affordable?'':' · 点数不足');
   confirm.disabled=!quote.affordable;
   confirm.onclick=()=>{
     confirm.disabled=true;
     dialog.close();
-    return runDirectorTool(toolKey,source,tool,prompt,face,defry,quote.total);
+    return runDirectorTool(toolKey,source,tool,prompt,face,defry,quote.total,budget,keepOutputs);
   };
 }
-async function runDirectorTool(toolKey,source,tool,prompt,emotion,defry,ceiling){
+async function runDirectorTool(toolKey,source,tool,prompt,emotion,defry,ceiling,budget,keepOutputs){
   const imageId=source.id,requestId=toolKey+':'+newPromptCoreId();
   const task={id:++generationJobSerial,imageId,job:{},count:1,started:0,completed:0,
     directorRequest:toolKey,pending:new Set(),states:{},cancelled:false};
@@ -570,13 +658,14 @@ async function runDirectorTool(toolKey,source,tool,prompt,emotion,defry,ceiling)
     task.started=1;
     task.pending.add(requestId);
     renderGenerationJobs();watchGenerationStatus();
-    const result=await api.run_director_tool(imageId,tool,prompt,emotion,defry,ceiling,null,imageId?null:source.src,requestId);
+    const result=await api.run_director_tool(imageId,tool,prompt,emotion,defry,ceiling,null,imageId?null:source.src,requestId,budget,keepOutputs);
     task.pending.delete(requestId);
     if(result.status==='generated'){
       task.completed=task.count=result.ids.length;
       if(imageId)inheritWorkspaceSendFilter(task.sourceLocalFilter,result.ids);
       if(result.account)setAccount(result.account);
-      message=directorTools[tool][1]+' · 已入库 '+result.ids.length+' 张';
+      message=directorTools[tool][1]+' · '+result.ids.length+' 张已入库';
+      if(budget==='saver')message+='（如需更高清可一键 2× 放大，仅 1 点）';
       if(result.balance_error)message+=' · 刷新余额失败：'+result.balance_error;
       await revealImage(result.ids[0]);
     }else if(result.status==='cancelled')message='已取消等待处理';
@@ -666,6 +755,7 @@ function bindImageEdit(){
           <div class="edit-sizes">
             <span id="imageEditOriginal"></span><span id="imageEditArrow">→</span><button id="imageEditOutput" title="调整输出宽高"></button>
             <button type="button" id="imageEditMatchSize" class="quiet" hidden title="将画稿输出宽高对齐到当前底图的推荐比例尺寸">对齐底图</button>
+            <button type="button" id="imageEditSavePoints" hidden>⚡ 省点（≤1MP·28步）</button>
           </div>
           <div class="edit-source-actions">
             <span id="imageEditSourceBadge"></span>
@@ -682,9 +772,17 @@ function bindImageEdit(){
         <small>拖入主图、图库图或本地图片 · Ctrl+V 粘贴</small>
       </div>
       <section id="directorPanel" hidden aria-label="导演工具">
+        <div id="directorBudgetRow" role="group" aria-label="导演工具送图档位">
+          <button type="button" data-director-budget="saver">省点 / Opus 免费（≤1MP）</button>
+          <button type="button" data-director-budget="original">原图高清（≤3MP）</button>
+        </div>
+        <p id="directorBudgetHint" aria-live="polite"></p>
         <div role="group" aria-label="选择工具" id="directorTools">
           ${Object.entries(directorTools).map(([type,[icon,label,tip]])=>
-            `<button type="button" data-director-tool="${type}"><strong><span aria-hidden="true">${icon}</span>${label}</strong><small>${tip}</small></button>`).join('')}
+            `<button type="button" data-director-tool="${type}"><strong><span aria-hidden="true">${icon}</span>${label}</strong><span class="director-price-badge" title="预计点数" hidden></span><small>${tip}</small></button>`).join('')}
+        </div>
+        <div id="directorBgOptions" hidden>
+          <label><input type="checkbox" id="directorBgKeepAll">同时保存遮罩与辅助层（默认只存 1 张透明抠图成品）</label>
         </div>
         <div id="directorOptions" hidden>
           <input type="search" id="directorEmotionSearch" placeholder="搜索表情，如 害羞 / shy" aria-label="搜索表情" aria-controls="directorEmotions">
@@ -701,7 +799,8 @@ function bindImageEdit(){
       </section>
       <div id="imageEditControls" hidden>
         <div id="imageEditMaskTools" hidden>
-          <button id="imageEditOpenMask" class="primary">涂抹蒙版</button>
+          <small>可直接在右侧大图涂抹并 Ctrl+Z 撤回，或点此开大画布精涂</small>
+          <button id="imageEditOpenMask" class="quiet">涂抹蒙版</button>
           <div><span id="imageEditCoverage" aria-live="polite"></span><button id="imageEditClearMask" class="text-btn">清除蒙版</button></div>
         </div>
         <div id="imageEditPresets" role="group" aria-label="场景预设"></div>
@@ -749,7 +848,7 @@ function bindImageEdit(){
   for(const button of panel.querySelectorAll('[data-edit-mode]'))button.onclick=()=>{
     const mode=button.dataset.editMode;
     if(mode!=='generate'&&!imageEdit?.source&&selected&&!selected.missing)
-      return openImageEdit(selected.id,mode,null,{autoOpenMask:false});
+      return openImageEdit(selected.id,mode);
     setImageEditMode(mode);
   };
   $('imageEditAddReference').onclick=()=>{
@@ -778,14 +877,15 @@ function bindImageEdit(){
   $('imageEditUpscale').onclick=()=>openImageTool(imageEdit?.source?.id||selected.id,'upscale');
   $('imageEditLoadPrompt').onclick=loadImageEditPrompt;
   $('imageEditOutput').onclick=openAdvanced;
+  $('imageEditSavePoints').onclick=saveImageEditPoints;
   $('imageEditMatchSize').onclick=()=>{
     const {source}=imageEdit;
     draft.width=source.output_width;draft.height=source.output_height;
     renderSize();persist(false);syncImageEdit();scheduleCost();
     toast(`已对齐底图比例 ${source.output_width} × ${source.output_height}`);
   };
-  $('imageEditOpenMask').onclick=openImageEditMask;
-  $('imageEditClearMask').onclick=()=>{imageEdit.paint=null;syncImageEdit();};
+  $('stageInpaintExpand').onclick=$('imageEditOpenMask').onclick=openImageEditMask;
+  $('imageEditClearMask').onclick=()=>$('stageInpaintClear').click();
   document.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.repeat||event.isComposing)return;
     if(event.altKey&&!event.ctrlKey&&!event.shiftKey&&!event.metaKey&&event.key.toLowerCase()==='e'){

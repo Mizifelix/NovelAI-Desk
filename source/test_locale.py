@@ -70,3 +70,38 @@ class LocaleTests(unittest.TestCase):
                 self.assertNotEqual(ja, key)
         self.assertEqual(self.messages['推理档位 高'], ['High', '高'])
         self.assertEqual(self.messages['推理档位 关闭'], ['Off', 'オフ'])
+
+    def test_review_manga_and_mobile_catalogue(self):
+        for key in (
+            'AI 填入', '直接引用全部正负面、角色词与可用例图给 AI 参考，不自动发送',
+            '直接涂抹', '↩ 撤回', '↪ 重做', '👁 显隐', '⤢ 大画布', '重做 · Ctrl+Y / Ctrl+Shift+Z',
+            '⚡ 省点（≤1MP·28步）', '省点档：Opus 5 项工具 0 点免费', '去背景立省 {0} 点',
+            '仅保存 1 张透明抠图成品', '保留全部 3 层', '原图高清档（≤3MP）', '0 点免费',
+            '站位：{0}人 ({1})', '叠加当前预览图作参考', '拖动角色锚点调整站位，按住 Shift 精调',
+            '前景+远景', '左主右辅', '上下对峙', '按日期分组', '全选本组', '⚡ 极速挑图',
+            '清理 {0} 张废片', '筛选外另 {0} 张不清理', '⚖ 并排对比', '留左删右', '留右删左',
+            '滚轮同步缩放 · 拖动同步平移 · 高亮仅此图含有的提示词', '原图缺失，无法对比',
+            '打开漫画与分镜预览工坊', '📖 拼成漫画', '拖动调整分镜顺序', '＋ 椭圆对白',
+            '＋ 方形旁白', '＋ 尖刺喊话', '你好！', '这一天……', '等等！', '💾 导出高清 PNG',
+            '📥 一键存入图库', '漫画拼页已存入图库', '漫画拼页不能超过 4000 万像素',
+            '开启/管理手机与安卓端扫码直连', '📱 手机端', '📱 手机与平板直连', '扫码直连工作台',
+            '重置配对码', '已开启 · 已配对 {0} 台', '所有已配对设备将立即失效', '已复制链接 · 仍须输入配对码',
+            '配对已失效，请在电脑上查看新的配对码并重新输入。', 'HTTP 传输未加密。配对后可查看、修改图库并使用付费额度。',
+            '✨ 写词', '🖼 图库', '🎨 改图', '手机工作区', '在图片上单指涂抹，完成后点「改图」调整参数',
+        ):
+            with self.subTest(source=key):
+                en, ja = self.messages[key]
+                self.assertNotRegex(en, r'[一-鿿]')
+                self.assertNotEqual(ja, key)
+
+    def test_manga_templates_and_position_presets(self):
+        manga = (UI / 'manga-studio.js').read_text('utf-8')
+        templates = re.findall(r"\w+:\['([^']+)',\d,\d,", manga)
+        presets = re.findall(r'data-layout="[^"]+" title="([^"]+)">([^<]+)</button>',
+                             (UI / 'index.html').read_text('utf-8'))
+        self.assertEqual(len(templates), 8)
+        self.assertEqual(len(presets), 7)
+        for label in templates + [value for pair in presets for value in pair]:
+            # Coordinate lists after the separator are data, shared by all languages.
+            key = label.split(' · ')[0]
+            self.assertTrue(key in self.messages, key)
