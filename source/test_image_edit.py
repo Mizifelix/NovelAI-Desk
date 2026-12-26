@@ -12,7 +12,7 @@ import zipfile
 
 from PIL import Image, PngImagePlugin
 
-from app import Api, DEFAULT, VERSION, build_request, estimate_cost, read_metadata
+from app import Api, DEFAULT, PUBLIC_VERSION, build_request, estimate_cost, read_metadata
 from generation_queue import GenerationLocked
 from image_edit import align_size, director_quote, pick_bg_removal_primary
 from send_filter_settings import load_workspace_send_filters, validate_workspace_send_filter
@@ -70,6 +70,7 @@ class ImageEditTests(OfflinePromptTests):
             self.assertEqual(im.format, 'PNG')
             self.assertEqual(im.size, size)
             self.assertNotIn('NovelAI Desk', im.info)
+            self.assertNotIn('NovelAI-Shang', im.info)
             return im.copy()
 
     def gallery_source(self, size=(203, 99)):
@@ -464,7 +465,7 @@ class ImageEditTests(OfflinePromptTests):
                 self.assertEqual(request.get_header('Authorization'), 'Bearer offline')
                 self.assertEqual(request.get_header('Content-type'), 'application/json')
                 self.assertEqual(request.get_header('Accept'), 'application/zip')
-                self.assertEqual(request.get_header('User-agent'), 'NovelAI-Desk/' + VERSION)
+                self.assertEqual(request.get_header('User-agent'), 'NovelAI-Shang/' + PUBLIC_VERSION)
                 payload = json.loads(request.data)
                 self.png(payload.pop('image'), (529, 241))
                 self.assertEqual(payload, dict(model='nai-diffusion-5-curated', declared_blur_sigma=0))

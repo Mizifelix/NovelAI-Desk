@@ -1,20 +1,16 @@
-/* 2.0.20 布局与观感优化层：只调整呈现，不移动功能区、不隐藏任何入口。
-   作用于 body.ui-polish，放在全部样式之后加载。 */
+/* 工作台布局与深色语义色。面板与控件材质统一在 apple-glass.css 定义。 */
 
 body.workspace26.workspace-v2.ui-polish{
-  --bg:#1b1e20;--panel:#24282a;--panel-2:#2c3133;--field:#202426;--overlay:#292d2f;
-  --line:#4a5253;--line-soft:#393f40;--border:var(--line);--muted:#b5bcb9;--text:#e6e5dc;
+  --border:var(--line);--muted:#b5b9c2;--text:#eeedf2;
   --gold:#e2bf8e;--gold-soft:#e2b47820;--gold-line:#967959;--focus:#e7be82;
   --accent:var(--gold);--accent-soft:#42382d;--green:#a6d8c0;--rose:#e6b4c0;--danger:#ffb2a4;
   --error-bg:#482d2c;--success-bg:#243e37;--primary-bg:#e1bd8b;--primary-fg:#30251b;
   --main-bg:#dfa77d;--main-fg:#2e211b;--ring:#eabf8145;--thumb:#667272;--backdrop:#101416a6;
   --lift:0 22px 68px -12px #080b0dc4;--tile:#303637;--tile-alt:#272d2e;
-  --r-sm:6px;--r-md:8px;--r-lg:12px;--ctl:30px;
+  --ctl:30px;
   --shadow-1:0 1px 0 #ffffff08 inset,0 1px 2px #0000004d;
   --shadow-2:0 10px 30px #00000059;
-  font:13px/1.55 'Segoe UI Variable Text','Segoe UI','Microsoft YaHei UI','Microsoft YaHei',sans-serif;
-  background:radial-gradient(1000px 480px at 20% -12%,#51423545,transparent 72%),var(--bg);
-  letter-spacing:.1px
+  font-size:13px;line-height:1.55;letter-spacing:.1px
 }
 .ui-polish ::selection{background:#d6b36a55;color:#fff}
 .ui-polish ::-webkit-scrollbar{width:8px;height:8px}
@@ -22,21 +18,18 @@ body.workspace26.workspace-v2.ui-polish{
 .ui-polish ::-webkit-scrollbar-thumb:hover{background:#6a6253;background-clip:padding-box;border:2px solid transparent}
 
 /* ---------- 顶栏 ---------- */
-.workspace26.workspace-v2.ui-polish .topbar{height:52px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line-soft);box-shadow:0 1px 0 #0000004d}
 .workspace26.workspace-v2.ui-polish .brand-mark{width:28px;height:28px;line-height:26px;border-radius:8px;background:linear-gradient(145deg,#3a3122,#211d16);border-color:#6d5b3a;color:#f1d99d;font-weight:700;box-shadow:0 0 0 3px #d6b36a12}
 .workspace26.workspace-v2.ui-polish .brand strong{font-weight:650}
 .workspace26.workspace-v2.ui-polish .branch-badge{border-color:#6d5b3a;color:var(--gold);background:#d6b36a10;border-radius:999px;padding:0 7px}
 .workspace26.workspace-v2.ui-polish .lineage-major-tabs{border-radius:9px;background:var(--field);border-color:var(--line-soft);padding:3px}
 .workspace26.workspace-v2.ui-polish .lineage-major-tabs button{border-radius:6px;padding:5px 12px;font-size:12px}
 .workspace26.workspace-v2.ui-polish .lineage-major-tabs button.active{background:#2f2a22;color:#f3e7cf;box-shadow:inset 0 -2px 0 var(--gold)}
-.workspace26.workspace-v2.ui-polish .advanced-prompts-toggle{padding:0 10px;border-radius:999px;border:1px solid transparent;min-height:30px}
+.workspace26.workspace-v2.ui-polish .advanced-prompts-toggle{padding:0 10px;border-radius:999px;border:1px solid var(--apple-hairline);min-height:30px}
 .workspace26.workspace-v2.ui-polish .advanced-prompts-toggle:hover{border-color:var(--line);background:#ffffff05}
 .workspace26.workspace-v2.ui-polish .advanced-prompts-toggle input:checked+.advanced-prompts-track{background:#7a6337;border-color:var(--gold)}
-.workspace26.workspace-v2.ui-polish .top-actions{gap:6px}
 .workspace26.workspace-v2.ui-polish .top-actions>button{min-height:30px;height:30px;padding:0 11px;font-size:12px;border-radius:8px;border:1px solid var(--line);background:var(--panel-2);color:#ddd6c9}
 .workspace26.workspace-v2.ui-polish .top-actions>button:not(:disabled):hover{background:var(--panel-2);border-color:#5a5246;color:#fff}
 .workspace26.workspace-v2.ui-polish .top-actions>button[aria-pressed=true]{background:#2c271f;border-color:var(--gold-line);color:#f3e2bd}
-.workspace26.workspace-v2.ui-polish .top-actions .save-status{padding:0 8px;margin:0 2px;font-size:11px;color:var(--muted);white-space:nowrap;border-left:1px solid var(--line-soft);border-right:1px solid var(--line-soft);line-height:30px}
 .workspace26.workspace-v2.ui-polish .top-actions #workflowToggle{background:#2a2419;border-color:#5f4e31;color:#ecd3a0}
 .workspace26.workspace-v2.ui-polish .top-actions #accountBtn{background:var(--accent-soft);border-color:var(--gold-line);color:#f6e6c4;font-weight:600}
 .workspace26.workspace-v2.ui-polish .top-actions #accountBtn i{box-shadow:0 0 0 3px #ffffff0c}
@@ -49,19 +42,15 @@ body.workspace26.workspace-v2.ui-polish{
 
 /* ---------- 三栏容器 ---------- */
 .workspace26.workspace-v2.ui-polish .workspace{padding:10px 10px 10px;gap:0}
-.workspace26.workspace-v2.ui-polish .panel,.workspace26.workspace-v2.ui-polish .left-sidebar,.workspace26.workspace-v2.ui-polish .viewer{background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--r-lg);box-shadow:var(--shadow-1),0 8px 24px #0000002e}
 .workspace26.workspace-v2.ui-polish .workspace-divider::after{width:3px;height:40px;border-radius:3px;background:#3d3932}
 .workspace26.workspace-v2.ui-polish .workspace-divider:hover::after,.workspace26.workspace-v2.ui-polish .workspace-divider:focus-visible::after{background:var(--gold);height:64px}
 
 /* ---------- 通用控件 ---------- */
 .workspace26.workspace-v2.ui-polish :is(button,input,select,textarea){border-radius:var(--r-sm)}
-:where(.ui-polish) :where(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea){transition:border-color .15s,box-shadow .15s,background .15s}
 :where(.ui-polish) :where(input:not([type=checkbox]):not([type=radio]):not([type=range]),select):hover{border-color:#4a453c}
 :where(.ui-polish) :where(input,select,textarea):focus{outline:none;border-color:var(--gold-line);box-shadow:0 0 0 3px var(--gold-soft)}
 .workspace26.workspace-v2.ui-polish :is(button,input,select,textarea):focus-visible{outline:2px solid #cfae67;outline-offset:1px}
 .workspace26.workspace-v2.ui-polish input[type=checkbox],.workspace26.workspace-v2.ui-polish input[type=radio],.workspace26.workspace-v2.ui-polish input[type=range]{accent-color:var(--gold)}
-.workspace26.workspace-v2.ui-polish button{transition:background .15s,border-color .15s,color .15s,box-shadow .15s,transform .08s}
-.workspace26.workspace-v2.ui-polish button:not(:disabled):active{transform:translateY(1px)}
 .workspace26.workspace-v2.ui-polish .quiet{background:var(--panel);border-color:var(--line);color:var(--text)}
 .workspace26.workspace-v2.ui-polish .quiet:not(:disabled):hover{background:var(--panel-2);border-color:#5b5347;color:#fff}
 .workspace26.workspace-v2.ui-polish .accent-btn{background:var(--accent-soft);border-color:#5d4d32;color:#ecd6a6}
@@ -73,7 +62,6 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .segmented{background:var(--field);border-color:var(--line-soft);border-radius:9px;padding:3px;gap:3px}
 .workspace26.workspace-v2.ui-polish .segmented button{border-radius:6px;color:var(--muted);font-size:12px}
 .workspace26.workspace-v2.ui-polish .segmented button:not(.active):not(:disabled):hover{background:#ffffff08;color:#e8e0d0}
-.workspace26.workspace-v2.ui-polish .segmented button.active{background:var(--accent-soft);color:#f5e8cc;box-shadow:0 1px 2px #0005,inset 0 1px 0 #ffffff0d}
 .workspace26.workspace-v2.ui-polish .counter{color:var(--muted)}
 .workspace26.workspace-v2.ui-polish details>summary{cursor:pointer;user-select:none}
 
@@ -104,12 +92,10 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .chat-message{border-radius:10px}
 .workspace26.workspace-v2.ui-polish .chat-message.user{background:#2d281f;border-color:#4d4231}
 .workspace26.workspace-v2.ui-polish .chat-message.assistant{background:var(--panel-2);border-color:var(--line)}
-/* 输入区：固定在底部，带上缘阴影，内容在其下方滚动时有清晰分层 */
-.workspace26.workspace-v2.ui-polish .v2-ai-composer{background:var(--panel);border-top:1px solid var(--line);padding-top:10px;gap:8px;box-shadow:0 -12px 18px -10px #0000008c;margin:0 -2px;padding-left:2px;padding-right:2px}
+/* 输入区与会话在同一文档流，用分隔线代替大面积阴影。 */
+.workspace26.workspace-v2.ui-polish .v2-ai-composer{background:var(--panel);border-top:1px solid var(--line)}
 .workspace26.workspace-v2.ui-polish .v2-ai-target{color:var(--gold);font-size:11px;letter-spacing:.3px}
 .workspace26.workspace-v2.ui-polish .v2-ai-quick-actions{gap:4px}
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button{min-height:28px;padding:4px 3px;border-radius:999px;font-size:10px;background:var(--field);color:var(--text);border-color:#818d8e}
-.workspace26.workspace-v2.ui-polish .v2-ai-quick-actions button:not(:disabled):hover{border-color:var(--gold-line);color:#f3e2bd;background:#2a251d}
 .workspace26.workspace-v2.ui-polish .reverse-prompt-panel{border-radius:var(--r-md)}
 .workspace26.workspace-v2.ui-polish #chatInput{background:var(--field);border:1px solid var(--line);border-radius:10px;min-height:84px;padding:10px 12px;line-height:1.6}
 .workspace26.workspace-v2.ui-polish #chatInput:focus{border-color:var(--gold-line);box-shadow:0 0 0 3px var(--gold-soft)}
@@ -121,7 +107,7 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .panel-heading h2{font-size:13px;letter-spacing:.3px}
 .workspace26.workspace-v2.ui-polish .library .search{border:1px solid var(--line);border-radius:var(--r-md);background:var(--field);margin:10px 0}
 .workspace26.workspace-v2.ui-polish .library .search input{background:transparent;border:0;box-shadow:none}
-.workspace26.workspace-v2.ui-polish .preset-card,.workspace26.workspace-v2.ui-polish .chunk-library-card{border-radius:10px;transition:border-color .15s,background .15s}
+.workspace26.workspace-v2.ui-polish .preset-card,.workspace26.workspace-v2.ui-polish .chunk-library-card{border-radius:var(--apple-radius-sm)}
 .workspace26.workspace-v2.ui-polish .preset-card:not(.active):hover,.workspace26.workspace-v2.ui-polish .chunk-library-card:hover{border-color:#5e5240;background:#26231d}
 .workspace26.workspace-v2.ui-polish .library-footer{border-color:var(--line-soft)}
 .workspace26.workspace-v2.ui-polish .library-footer button:hover{color:var(--gold)}
@@ -138,14 +124,13 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .editor-heading{display:grid;grid-template-columns:minmax(128px,1fr) minmax(60px,42%);align-items:center;gap:8px;min-height:32px;padding-bottom:5px;border-bottom:1px solid var(--line-soft)}
 .workspace26.workspace-v2.ui-polish #draftTitle{min-width:0;width:100%;font-size:17px;font-weight:650;color:#f1ebdf;padding:2px 0;border-radius:4px}
 .workspace26.workspace-v2.ui-polish #draftTitle:hover{background:#ffffff05}
-.workspace26.workspace-v2.ui-polish #draftTitle:focus{box-shadow:none;border:0;background:#ffffff07}
 .workspace26.workspace-v2.ui-polish .editor-heading .draft-context-tag{text-align:right}
 .workspace26.workspace-v2.ui-polish #newDraftBtn{color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line);font-weight:600}
 .workspace26.workspace-v2.ui-polish .section-heading{margin-bottom:10px;height:auto;min-height:26px}
 .workspace26.workspace-v2.ui-polish .section-heading h2{font-size:14px;font-weight:650;color:#f0e9dc;gap:9px}
 .workspace26.workspace-v2.ui-polish .section-number{display:inline-grid;place-items:center;min-width:24px;height:20px;padding:0 5px;border-radius:5px;background:#d6b36a18;border:1px solid #d6b36a3a;color:var(--gold);font-weight:600;letter-spacing:.5px}
 .workspace26.workspace-v2.ui-polish .prompt-grid{gap:12px}
-.workspace26.workspace-v2.ui-polish .prompt-parts{border:1px solid var(--line);border-radius:10px;background:var(--field);box-shadow:0 1px 3px #0000003d;transition:border-color .15s,box-shadow .15s}
+.workspace26.workspace-v2.ui-polish .prompt-parts{border:1px solid var(--line);box-shadow:var(--shadow-1)}
 .workspace26.workspace-v2.ui-polish .prompt-parts:hover{border-color:#4b443a}
 .workspace26.workspace-v2.ui-polish .prompt-parts:focus-within{border-color:var(--gold-line);box-shadow:0 0 0 3px var(--gold-soft)}
 .workspace26.workspace-v2.ui-polish .prompt>span{min-height:34px;padding:0 10px 0 12px;font-size:12px;font-weight:600;letter-spacing:.3px}
@@ -172,7 +157,10 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .editor-footer{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,1.35fr);grid-template-areas:'dest dest' 'cost gen' 'status status' 'failed failed';column-gap:12px;row-gap:4px;align-items:center;padding:10px 12px 8px;background:var(--panel-2);border-top:1px solid var(--line);border-radius:0 0 var(--r-lg) var(--r-lg);box-shadow:0 -10px 20px -12px #0000009c}
 .workspace26.workspace-v2.ui-polish .editor-footer>.cost-panel{grid-area:cost;margin:0;padding:6px 10px;border-radius:9px;min-width:0;align-self:stretch;display:flex;flex-direction:column;justify-content:center}
 .workspace26.workspace-v2.ui-polish .editor-footer>.generate-bar{grid-area:gen;min-width:0}
-.workspace26.workspace-v2.ui-polish .editor-footer>.generation-status{grid-area:status;margin:0;padding:0 2px}
+.workspace26.workspace-v2.ui-polish .editor-footer>.generation-status{
+  grid-area:status;justify-self:start;max-width:100%;height:auto;line-height:1.4;
+  margin:0;padding:0 6px;font-size:11px;background:var(--field)
+}
 .workspace26.workspace-v2.ui-polish .editor-footer>.generation-failed-list{grid-area:failed}
 .workspace26.workspace-v2.ui-polish .cost-heading{gap:8px}
 .workspace26.workspace-v2.ui-polish .cost-heading strong{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -206,7 +194,7 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .image-ai-tools{border-radius:var(--r-md);background:var(--panel-2);border-color:var(--line-soft);margin:0 12px 8px}
 .workspace26.workspace-v2.ui-polish .image-ai-tools>summary{min-height:32px;padding:0 10px;color:#d8c8a6;font-weight:600;white-space:nowrap}
 .workspace26.workspace-v2.ui-polish .image-ai-tools>summary:hover{background:#ffffff05}
-.workspace26.workspace-v2.ui-polish .image-ai-tools>summary::before{color:var(--gold);transition:transform .15s}
+.workspace26.workspace-v2.ui-polish .image-ai-tools>summary::before{color:var(--gold)}
 .workspace26.workspace-v2.ui-polish #imageAIToolsStatus{font-weight:400}
 .workspace26.workspace-v2.ui-polish .image-ai-tools[open]{background:var(--panel-2);padding-bottom:4px}
 .workspace26.workspace-v2.ui-polish .image-ai-tools :is(select,button){border-radius:6px}
@@ -243,17 +231,10 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish #batchSelectBtn[aria-pressed=true],.workspace26.workspace-v2.ui-polish #batchSelectBtn.active{background:#2c271f;border-color:var(--gold-line);color:#f3e2bd}
 .workspace26.workspace-v2.ui-polish .batch-bar{margin:0 12px 8px;border-radius:9px;gap:6px}
 .workspace26.workspace-v2.ui-polish .gallery-section .gallery{padding:4px 12px 14px;gap:10px}
-.workspace26.workspace-v2.ui-polish .thumb-item{transition:transform .15s}
-.workspace26.workspace-v2.ui-polish .thumb-item:hover{transform:translateY(-2px)}
-.workspace26.workspace-v2.ui-polish .gallery .thumbnail{border-radius:9px;border:1px solid #34302a;background:var(--field);box-shadow:0 2px 6px #00000040;transition:border-color .15s,box-shadow .15s}
-.workspace26.workspace-v2.ui-polish .gallery .thumbnail:hover{border-color:#5e5240;box-shadow:0 6px 16px #00000066}
-.workspace26.workspace-v2.ui-polish .gallery .thumbnail.active{border:1px solid var(--gold);box-shadow:0 0 0 2px #d6b36a40,0 6px 16px #00000066}
 .workspace26.workspace-v2.ui-polish .thumb-caption{background:var(--panel-2);color:#d4cab8;font-size:11px;padding:0 7px;border-top:1px solid #2c2924}
 .workspace26.workspace-v2.ui-polish .thumbnail.active .thumb-caption{background:#2c271f;color:#f3e2bd}
-.workspace26.workspace-v2.ui-polish .thumb-lineage{border-radius:999px;padding:0 6px;background:#141311d9;border-color:#4a4336;color:#d6c39a;backdrop-filter:blur(4px)}
-/* 删除按钮常驻可见，平时略淡，悬停卡片时加深 */
-.workspace26.workspace-v2.ui-polish .thumb-delete{opacity:.72;transition:opacity .15s,background .15s;border-radius:7px}
-.workspace26.workspace-v2.ui-polish .thumb-item:hover .thumb-delete,.workspace26.workspace-v2.ui-polish .thumb-delete:focus-visible,.workspace26.workspace-v2.ui-polish .thumb-item:focus-within .thumb-delete{opacity:1}
+.workspace26.workspace-v2.ui-polish .thumb-lineage{border-radius:999px;padding:0 6px;background:#141311f2;border-color:#4a4336;color:#d6c39a}
+.workspace26.workspace-v2.ui-polish .thumb-delete{border-radius:7px}
 
 /* ---------- 图谱系页面 ---------- */
 .workspace26.workspace-v2.ui-polish .lineage-workspace{background:transparent}
@@ -262,8 +243,6 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .lineage-browser-tools input{border-radius:999px;padding:0 12px;min-width:220px}
 
 /* ---------- 弹窗与提示 ---------- */
-.workspace26.workspace-v2.ui-polish dialog{background:linear-gradient(180deg,#24211d,#1e1c19 120px);border:1px solid #4d4537;border-radius:14px;box-shadow:0 30px 90px #000000a6,0 0 0 1px #00000066}
-.workspace26.workspace-v2.ui-polish dialog::backdrop{background:#0a0908b3;backdrop-filter:blur(4px)}
 .workspace26.workspace-v2.ui-polish .modal-heading h2{font-size:16px;font-weight:650;letter-spacing:.3px}
 .workspace26.workspace-v2.ui-polish .modal-heading .close{width:30px;height:30px;border-radius:8px;display:inline-grid;place-items:center;padding:0}
 .workspace26.workspace-v2.ui-polish .modal-heading .close:hover{background:#ffffff0d;color:#fff}
@@ -271,24 +250,18 @@ body.workspace26.workspace-v2.ui-polish{
 .workspace26.workspace-v2.ui-polish .primary{background:linear-gradient(#e2cfa4,#cdb784);border-color:#e2cfa4;color:#231e15}
 .workspace26.workspace-v2.ui-polish .primary:not(:disabled):hover{background:linear-gradient(#efdcb2,#dac38f);border-color:#efdcb2}
 /* 提示移到右下角，不再挡住“生成图片”和“发送”按钮 */
-.workspace26.workspace-v2.ui-polish #toast{left:auto;right:22px;bottom:22px;transform:none;max-width:min(460px,40vw);border-radius:10px;padding:9px 16px;background:#2b261eee;border-color:#7a6642;color:#f6e7c8;box-shadow:0 12px 32px #00000080;backdrop-filter:blur(6px);animation:uiPolishToast .18s ease-out}
+.workspace26.workspace-v2.ui-polish #toast{left:auto;right:22px;bottom:22px;transform:none;max-width:min(460px,40vw);border-radius:var(--apple-radius-sm);padding:9px 16px;background:#2b261eee;border-color:#7a6642;color:#f6e7c8;box-shadow:var(--apple-shadow-pop)}
 .workspace26.workspace-v2.ui-polish #toast.error{background:#43241eee;border-color:#9a5a47;color:#ffe1d8}
-.workspace26.workspace-v2.ui-polish #toast button{margin-left:12px;padding:0 4px;border:0;background:none;color:inherit;text-decoration:underline}
-@keyframes uiPolishToast{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.workspace26.workspace-v2.ui-polish #toast button{margin-left:12px;padding:0 4px;border-color:currentColor;background:none;color:inherit}
 
 /* ---------- 矮窗口 ---------- */
 @media(max-height:790px){
-  .workspace26.workspace-v2.ui-polish .topbar{height:46px}
   .workspace26.workspace-v2.ui-polish .workspace{padding:6px 8px 8px}
   .workspace26.workspace-v2.ui-polish .editor-quickbar{padding:7px 10px;gap:5px}
   .workspace26.workspace-v2.ui-polish .editor-quickbar>button{min-height:28px}
   .workspace26.workspace-v2.ui-polish .editor-scroll{padding:12px 12px 14px;gap:14px}
   .workspace26.workspace-v2.ui-polish .editor-footer{padding:8px 10px 6px}
   .workspace26.workspace-v2.ui-polish .generate-bar>#generateBtn,.workspace26.workspace-v2.ui-polish .generate-bar .batch input,.workspace26.workspace-v2.ui-polish .generate-bar>#stopBtn{height:38px}
-}
-@media(prefers-reduced-motion:reduce){
-  .workspace26.workspace-v2.ui-polish *{transition:none!important;animation:none!important}
-  .workspace26.workspace-v2.ui-polish .thumb-item:hover{transform:none}
 }
 
 /* 右栏较窄时，浏览/存入各占一行，按钮不再挤压下拉框 */
@@ -303,10 +276,8 @@ body.workspace26.workspace-v2.ui-polish{
 }
 
 /* Presentation only: keep every node, setting and background task intact. */
-.workspace26.workspace-v2.ui-polish .topbar-left{gap:10px}
 .workspace26.workspace-v2.ui-polish .concise-mode-toggle{padding:0 6px}
 @media(max-width:1200px){
-  .workspace26.workspace-v2.ui-polish .topbar{padding:0 10px;gap:6px}
   .workspace26.workspace-v2.ui-polish .advanced-prompts-toggle{padding:0 3px;gap:5px;font-size:11px}
   .workspace26.workspace-v2.ui-polish .lineage-major-tabs button{padding:5px 7px;font-size:11px}
   .workspace26.workspace-v2.ui-polish .top-actions{gap:4px;min-width:0}
@@ -567,7 +538,7 @@ body.workspace26.workspace-v2.ui-polish .more-trigger[aria-expanded=true]{
 .ui-polish .action-menu:popover-open{display:grid;gap:2px}
 body.workspace26.workspace-v2.ui-polish .action-menu>button[id]{
   order:0;min-height:30px;padding:4px 10px;font-size:12px;white-space:nowrap;text-align:left;
-  border:1px solid transparent;background:transparent;color:var(--text);border-radius:6px
+  border:1px solid var(--apple-hairline);background:var(--field);color:var(--text);border-radius:8px
 }
 body.workspace26.workspace-v2.ui-polish .action-menu>button[id]:not(:disabled):is(:hover,:focus-visible){
   color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
@@ -631,22 +602,36 @@ body.workspace26.workspace-v2.ui-polish .section-heading #removeCharacter:hover{
 }
 
 /* AI 连接：目录和模型列表独立滚动，长模型 ID 不撑开表单。 */
-#aiSettingsDialog{width:min(850px,94vw);max-height:92dvh;overflow:auto}
+#aiSettingsDialog{width:min(920px,94vw);max-height:92dvh;overflow:auto}
 #aiSettingsDialog .ai-settings-grid{grid-template-columns:minmax(0,158px) minmax(0,1fr);gap:18px}
 #aiConnectionList{max-height:72dvh;overflow:auto}
 #aiConnectionList button{flex:none;white-space:nowrap;color:var(--text)}
 #aiConnectionFields{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);margin:0;padding:0;border:0;min-width:0}
 #aiConnectionFields :is(label,input,select){min-width:0;font-size:12px}
 #aiConnectionFields :is(input,select){height:33px}
-#aiConnectionTemplates,#aiConfigModels{display:flex;gap:5px;flex-wrap:wrap}
+#aiConnectionTemplates{display:grid;gap:6px;min-width:0}
+#aiConnectionTemplates section,#aiConfigModels{display:flex;gap:5px;flex-wrap:wrap}
+#aiConnectionTemplates section{
+  padding:8px 10px;border-radius:12px;border:1px solid var(--line);background:var(--panel);min-width:0
+}
+#aiConnectionTemplates h3{margin:0 0 2px;flex-basis:100%;font-size:12px;color:var(--muted);font-weight:600}
 #aiConnectionFields :is([data-ai-template],[data-ai-model]){
-  border:1px solid var(--line);color:var(--text);background:var(--panel-2);
-  padding:5px 9px;font:inherit;font-size:12px;border-radius:99px;max-width:100%;overflow-wrap:anywhere
+  border:1px solid color-mix(in srgb,var(--btn-border-strong) 56%,var(--line));color:var(--text);background:var(--field);
+  padding:5px 10px;font:inherit;font-size:12px;border-radius:99px;max-width:100%;white-space:normal;overflow-wrap:anywhere
 }
 #aiConnectionFields :is([data-ai-template],[data-ai-model]):is([aria-pressed=true],:hover){
-  color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
+  color:var(--gold);background:var(--accent-soft);border-color:var(--gold)
 }
-#aiSettingsDialog .ai-config-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#aiConnectionFields [data-ai-template][aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--gold);font-weight:600}
+#aiConfigAdvanced{min-width:0;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+#aiConfigAdvanced summary{font-size:12px;cursor:pointer;color:var(--text);font-weight:600}
+#aiConfigAdvanced label{display:block;margin-top:9px}
+#aiConfigAdvanced textarea{
+  width:100%;min-width:0;display:block;margin:4px 0;resize:vertical;padding:8px;
+  font:12px/1.5 Consolas,monospace;border:1px solid var(--line);background:var(--field);border-radius:8px
+}
+#aiConnectionFields small{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+#aiSettingsDialog .ai-config-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 #aiSettingsDialog :is(.ai-config-key,.ai-config-test){display:flex;align-items:end;gap:8px}
 #aiSettingsDialog .ai-config-key label{flex:1}
 #aiSettingsDialog .ai-config-test{align-items:center}

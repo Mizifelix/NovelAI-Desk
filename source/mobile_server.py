@@ -13,6 +13,7 @@ from string import Template
 import threading
 import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
+from public_identity import APP_TITLES
 
 
 def _qr_parity(block, degree):
@@ -181,7 +182,7 @@ REMOTE_API_ALLOWLIST = frozenset("""
 
 _NETWORKS = tuple(map(ipaddress.ip_network, ('192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12', '100.64.0.0/10')))
 _MANIFEST = {
-    'name': 'NovelAI Desk', 'short_name': 'NovelAI Desk', 'id': '/', 'start_url': '/', 'scope': '/',
+    'short_name': 'NovelAI-Shang', 'id': '/', 'start_url': '/', 'scope': '/',
     'display': 'standalone', 'orientation': 'any', 'background_color': '#1a1815', 'theme_color': '#24201b',
     'icons': [{'src': f'/icon-{size}.png', 'sizes': f'{size}x{size}', 'type': 'image/png'} for size in (192, 512)]
 }
@@ -193,7 +194,7 @@ self.addEventListener('fetch', event => event.respondWith(fetch(event.request)))
 _UNLOCK = Template("""<!doctype html><html lang="$lang"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#24201b"><link rel="manifest" href="/manifest.webmanifest">
-<title>$title · NovelAI Desk</title><style>
+<title>$title · $brand</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;
 background:radial-gradient(ellipse at top,#463728,#1a1815 74%);font:16px/1.6 system-ui;color:#f6ebd6}
 form{width:min(90vw,380px);border:1px solid #67543e;background:#24201b;border-radius:26px;padding:30px;
@@ -210,15 +211,15 @@ $error<button>$button</button><small>$warning</small></form></html>""")
 
 # The pairing page runs before the user has access to the UI or its catalogues.
 _PAIRING = {
-    'zh': dict(lang='zh-CN', title='配对', heading='连接 NovelAI Desk', label='6 位配对码',
+    'zh': dict(lang='zh-CN', title='配对', heading='连接 ' + APP_TITLES['zh-CN'], label='6 位配对码',
                hint='请在电脑顶栏点击「手机端」，输入窗口中的 6 位配对码。', button='解锁工作台',
                warning='仅在可信的同一 Wi-Fi 下使用。HTTP 未加密。',
                invalid='配对信息无效，请重新输入。', limited='尝试过多，请在一分钟后重试。'),
-    'en': dict(lang='en', title='Pair device', heading='Connect to NovelAI Desk', label='6-digit pairing code',
+    'en': dict(lang='en', title='Pair device', heading='Connect to ' + APP_TITLES['en'], label='6-digit pairing code',
                hint='Click “Mobile” in the top bar on your computer. Enter the 6-digit code shown there.',
                button='Unlock', warning='Use only on the same trusted Wi-Fi network. HTTP is not encrypted.',
                invalid='Invalid pairing details. Try again.', limited='Too many attempts. Try again in one minute.'),
-    'ja': dict(lang='ja', title='ペアリング', heading='NovelAI Desk に接続', label='6 桁のペアリングコード',
+    'ja': dict(lang='ja', title='ペアリング', heading=APP_TITLES['ja'] + 'に接続', label='6 桁のペアリングコード',
                hint='パソコンの上部バーで「スマホ」をクリックし、表示された 6 桁のコードを入力してください。',
                button='ロックを解除', warning='同じ信頼できる Wi-Fi 内でのみ使用してください。HTTP は暗号化されません。',
                invalid='ペアリング情報が正しくありません。入力し直してください。', limited='試行回数が多すぎます。1 分後に再度お試しください。'),
@@ -400,15 +401,19 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(302, Location='/', Set_Cookie=f'desk_session={cookie}; Path=/; HttpOnly; SameSite=Lax')
         self._unlock(status)
 
-    def _unlock(self, status):
+    def _pairing_page(self):
         tags = self.headers.get('Accept-Language', '').lower().split(',')
         languages = (tag.split(';')[0].strip().split('-')[0] for tag in tags)
-        page = next((_PAIRING[lang] for lang in languages if lang in _PAIRING), _PAIRING['zh'])
+        return next((_PAIRING[lang] for lang in languages if lang in _PAIRING), _PAIRING['zh'])
+
+    def _unlock(self, status):
+        page = self._pairing_page()
         error = ''
         if status != 200:
             message = page['limited' if status == 429 else 'invalid']
             error = f'<p role="alert">{message}</p>'
-        self._send(status, _UNLOCK.substitute(page, error=error).encode(), Vary='Accept-Language')
+        html = _UNLOCK.substitute(page, brand=APP_TITLES[page['lang']], error=error)
+        self._send(status, html.encode(), Vary='Accept-Language')
 
     def _export(self, path):
         match = re.fullmatch(r'/export-drag/([0-9a-f]{64})/([^/]+)', path)
@@ -507,7 +512,10 @@ class _Handler(BaseHTTPRequestHandler):
         if export:
             return self._export(path)
         if path == '/manifest.webmanifest':
-            return self._send(200, json.dumps(_MANIFEST, ensure_ascii=False).encode(), 'application/manifest+json')
+            language = self._pairing_page()['lang']
+            manifest = dict(_MANIFEST, lang=language, name=APP_TITLES[language])
+            return self._send(200, json.dumps(manifest, ensure_ascii=False).encode(),
+                              'application/manifest+json', Vary='Accept-Language')
         if path == '/sw.js':
             return self._send(200, _SW, 'text/javascript; charset=utf-8')
         if path in ('/icon-192.png', '/icon-512.png', '/favicon.ico'):

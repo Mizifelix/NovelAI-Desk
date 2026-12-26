@@ -2,11 +2,17 @@
 
 [首页](../README.md) · [完整功能指南](FEATURE_GUIDE.md) · [更新记录](../CHANGELOG.md)
 
-## 当前版本：2.0.135-public.1
+## 当前版本：2.0.136-public.1
 
-### 先试一张图
+### Android：不用电脑，直接在手机上作画
 
-1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1) 完整解压到新目录，运行 `NovelAI Desk.exe`。升级前先退出旧版并备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 在 Android 8.0 或更新版本上下载并安装 [`NovelAI-Shang-2.0.136-public.1-android.apk`](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-android.apk)。它是独立的调试签名应用，**不用启动 Windows 程序，也不用扫码**。
+2. 先点「导入图片」从相册选图，切换预览底色，试试「写词」的分块编辑；在「图库」选择两张图片做对比。这里的图库独立于电脑，不会自动同步。
+3. 要生成时，在「设置」填写自己的 NovelAI 凭据。使用助手时另在「API 设置」配置服务与模型。默认仅在内存中使用凭据，勾选记住后将以明文保存在设备上。升级若遇签名不符，先导出图片再卸载。
+
+### Windows：先试一张图
+
+1. 将 [Windows 压缩包](https://github.com/Mizifelix/NovelAI-Shang/releases/tag/v2.0.136-public.1) 完整解压到新目录，运行 `NovelAI-Shang.exe`。升级前先退出旧版并备份[使用中的数据目录](PRIVACY.md#发布内容)。
 2. 在「？速览 → 从零开始」预览水彩橘猫的示例词，不必先调用模型。按 `Ctrl+K` 搜索命令，↑/↓ 选择，回车执行，`Esc` 返回原来的输入框。只想看说明时不要执行生成命令。
 3. [选参考图或改图](#使用精确参考)、[调整角色与画风](#设置角色位置和画风) 或 [规划分镜](#让-ai-决定分镜张数)。普通和简洁模式都能用。首次提交前核对[发送内容](PRIVACY.md)、点数及是否开启自动重画。
 
@@ -22,13 +28,17 @@
 
 **继续浏览图库。** `150 / 320` 表示当前筛选共 320 张，已加载 150 张。向下滚动自动续载，也可以点「加载全部」。看大图时直接翻到下一张即可跨页。新图到来不会把已加载的多页缩回一页。
 
-**试试分块编辑。** 在空白画稿的正面框输入 `cat, lake`，点 Studio 中栏的「分块」。点 `cat` 再按 `Ctrl+↑`，看到 `1.1×` 徽标后点「定位文本」，就能在原文里找到 `1.1::cat::`。切回「分块」，选中词块，点「联想换词」，按 `Ctrl+A` 选中原词，再输入中文或英文，用方向键选词、`Tab` 确认；想加新词，在末尾输入后按回车即可。
+**试试分块编辑。** 在空白画稿的正面框输入 `cat, lake`，点 Studio 中栏的「分块」。点 `cat` 再按 `Ctrl+↑`，看到 `1.1×` 徽标后点「定位文本」，就能在原文里找到 `1.1::cat::`。切回「分块」，选中词块，点「联想换词」，按 `Ctrl+A` 选中原词，再输入中文或英文，用方向键选词、`Tab` 确认；想加新词，在末尾输入后按 `,`、`，` 或回车即可。点主图上方的背景色块，在透明格、纯白、纯黑与柔灰间切换，放大或并排对比时沿用同一背景。
 
 **把输入框调到顺手的大小。** 在「并排」下拖中线改比例，或选「宽框」上下排。拖底边调高，双击拖柄复位。点框头的原位放大按钮或按 `Alt+Z`，图库和助手仍可用；再按一次还原。重启后会恢复视图、排版、高度、比例和放大的框。按 `Ctrl+K` 搜「重置提示词框大小与比例」可恢复默认布局。
 
 ### 日本語
 
-1. ZIP を新しいフォルダーに展開し、`NovelAI Desk.exe` を起動します。右上の「简体中文」から日本語を選び、「？ガイド」→「はじめに」で作例を確認します。`Ctrl+K` で機能を探せます。簡易表示でも以下の操作ができます。
+**Android 単体版。** Android 8.0 以降の端末に [APK](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-android.apk) をインストールします。PC は不要です。端末の写真を取り込み、背景色を変えて切り抜きの縁を確認できます。生成は「設定」、AI は「API 設定」から接続します。認証情報は保存を選ぶと端末に平文で残ります。PC とは別のギャラリーなので、アンインストール前に必要な画像を書き出してください。
+
+**Windows 版。**
+
+1. ZIP を新しいフォルダーに展開し、`NovelAI-Shang.exe` を起動します。右上の「简体中文」から日本語を選び、「？ガイド」→「はじめに」で作例を確認します。`Ctrl+K` で機能を探せます。簡易表示でも以下の操作ができます。
 2. `Alt+R` で参照画像を開き、適用中、作家タグ、参照お気に入り、ギャラリー、履歴の 5 タブから選びます。星を付けた画像は「作家タグ」→「お気に入り」にも保存されます。「ランダムミックス」で好みの枠を固定し、ほかの枠だけ引き直せます。
 3. `Tab` でタグ候補を確定し、`Ctrl+↑/↓` で重みを調整します。V4.5 / V5 では 5×5 のマスで位置を指定できます。`Alt+E` を押し、画像から生成するか、部分修正でマスクを塗るか、6 種類のディレクターツールから選びます。プレビュー下の「編集・拡大」から 2× 拡大も選べます。
 4. 生成には NovelAI アカウント、AI による編集やレビューには別の接続設定が必要です。「連続生成」「小説挿絵」では「参照付き生成」と「AIレビュー」を個別に設定できます。見積もりと[送信内容](PRIVACY.md#日本語)を確認してください。「タスクを停止」でも送信済みの処理は課金される場合があります。
@@ -41,7 +51,7 @@
 
 **画像を選んで漫画にする。** 大型ギャラリーで直近 7 日の縦長画像に絞り、日付別に表示します。選別モードでは `←` / `→` で移動、`F` でお気に入り、`M` でフォルダー移動、`X` で削除候補の指定・解除ができます。2 枚を A/B 比較して同時に拡大し、プロンプトの違いを確認します。選んだ画像や絵コンテから漫画の編集画面を開き、8 種類のテンプレートから 1 つ選びます。コマの順序や構図を調整して吹き出しを加え、PNG に書き出すかギャラリーに保存します。
 
-**スマートフォンで開く。** 信頼できる同じ Wi-Fi に接続し、PC の上部バーから LAN 接続を有効にします。アプリを起動したまま QR コードを読み取るか、表示されたアドレスを開いて 6 桁のコードを入力します。スマートフォンでは下部の 4 タブ、タブレットでは 2 ペインで操作できます。HTTP は暗号化されず、接続した端末はギャラリーの変更や有料枠の利用ができます。コードは共有せず、使用後は PC で停止してください。PWA の単独インストールには HTTPS と対応ブラウザーが必要です。
+**スマートフォンのブラウザーで PC のギャラリーを開く場合。** 信頼できる同じ Wi-Fi に接続し、PC の上部バーから LAN 接続を有効にします。アプリを起動したまま QR コードを読み取るか、表示されたアドレスを開いて 6 桁のコードを入力します。スマートフォンでは下部の 4 タブ、タブレットでは 2 ペインで操作できます。HTTP は暗号化されず、接続した端末はギャラリーの変更や有料枠の利用ができます。コードは共有せず、使用後は PC で停止してください。PWA の単独インストールには HTTPS と対応ブラウザーが必要です。
 
 **AI と下書きを調整する。** 画像編集では「＋ 参照にも使う」で元画像を参照にできます。別のプレビュー画像なら `Alt+R` でキャラや画風を選びます。正のプロンプトをその場で調整するか、マスクを残して下書きに戻れます。部分修正用のプロンプトを AI に頼み、「左手だけ直して」と書き足します。送信前に「元画像を AI に見せる」を確認してください。オンなら編集元の画像がメタデータを除いて送られ、画像は会話履歴に残りません。返信が下書きに反映されたら、生成前にプロンプトと費用を確認します。
 
@@ -65,18 +75,22 @@
 
 **ギャラリーの続きを見る。** `150 / 320` は、絞り込み結果 320 枚のうち 150 枚を読み込んだ状態です。下にスクロールするか「すべて読み込む」を選びます。拡大表示でもそのまま次のページに進めます。新しい画像が届いても最初の 150 枚だけの表示には戻りません。
 
-**ブロックを試す。** 新しい下書きのポジティブ欄に `cat, lake` と入力し、Studio の「ブロック」を選びます。`cat` をクリックして `Ctrl+↑` を押すと、`1.1×` のバッジが付きます。「テキストへ」で `1.1::cat::` を確認できます。「ブロック」に戻り、タグを選んで「候補から変更」を押します。`Ctrl+A` で元の語を選択し、英語か中国語の検索語を入力します。矢印キーで選択し、`Tab` で確定します。追加する場合は末尾に入力して Enter を押します。
+**ブロックを試す。** 新しい下書きのポジティブ欄に `cat, lake` と入力し、Studio の「ブロック」を選びます。`cat` をクリックして `Ctrl+↑` を押すと、`1.1×` のバッジが付きます。「テキストへ」で `1.1::cat::` を確認できます。「ブロック」に戻り、タグを選んで「候補から変更」を押します。`Ctrl+A` で元の語を選択し、英語か中国語の検索語を入力します。矢印キーで選択し、`Tab` で確定します。末尾に新しいタグを入力し、全角・半角のコンマまたは `Enter` で確定します。
 
 **入力欄を広げる。** 「横並び」では中央の境界をドラッグし、「全幅」では上下に並べます。下端で高さを変え、境界をダブルクリックして元に戻します。`Alt+Z` で現在の欄を拡大しても、画像やアシスタントは隠れません。もう一度押すと元に戻ります。表示形式、配置、高さ、幅の比率、拡大中の欄は次回起動時にも復元されます。`Ctrl+K` で「プロンプト欄のサイズと幅の比率をリセット」を選ぶと、既定の配置に戻ります。
 
 ### English
 
-1. Extract the ZIP to a new folder, run `NovelAI Desk.exe` and choose English from the top-right **简体中文** menu. Open **? Tour → First steps** to preview the sample prompt. Search commands with `Ctrl+K`. The steps below also work in Simple mode.
+**Standalone Android.** Install the [APK](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-android.apk) on Android 8.0 or later. No PC is needed. Import a photo and switch the preview background to check the edges of a cutout. Connect NovelAI under **Settings** and the assistant under **API settings**. Saved credentials are stored as plain text. The app has its own gallery; export images you want to keep before uninstalling.
+
+**Windows.**
+
+1. Extract the ZIP to a new folder, run `NovelAI-Shang.exe` and choose English from the top-right **简体中文** menu. Open **? Tour → First steps** to preview the sample prompt. Search commands with `Ctrl+K`. The steps below also work in Simple mode.
 2. Press `Alt+R` to open the five reference tabs: Active, Artist mix, Saved refs, Gallery and Recent. Star an image to save it under **Artist mix → My favorites**. In **Random mix**, lock the slots you like and reroll the rest.
 3. Press `Tab` to accept a tag, `Ctrl+↑/↓` to adjust its weight, and use the 5×5 character grid with V4.5 or V5. Press `Alt+E` for Img2Img, Inpaint with a mask, or one of six Director Tools. For 2× upscaling, open **Edit/Upscale** below the preview.
 4. Connect NovelAI for generation and a separate model for AI edits or review. **Sequence** and **Novel** let you turn on **Use references** and **AI review** independently. Check the estimate and [outgoing data](PRIVACY.md#english) before confirming. **Stop task** cannot cancel charges for requests already submitted.
 
-**Fix a hand.** Turn off **Generate after AI fills prompts**, select an image and press `Alt+E`. Desk uses the preview unless you’ve already chosen a source. If there is no preview, pick a local file. Choose **Edit a region** and paint the hand directly on the preview. Refine the same mask full-screen and undo or redo up to 40 edits. For other edits, choose **Refine or restyle**, **Cutout or expression** or **Ask AI to edit**. Expand **Advanced settings** for noise and mask edges.
+**Fix a hand.** Turn off **Generate after AI fills prompts**, select an image and press `Alt+E`. NovelAI-Shang uses the preview unless you’ve already chosen a source. If there is no preview, pick a local file. Choose **Edit a region** and paint the hand directly on the preview. Refine the same mask full-screen and undo or redo up to 40 edits. For other edits, choose **Refine or restyle**, **Cutout or expression** or **Ask AI to edit**. Expand **Advanced settings** for noise and mask edges.
 
 **Check the estimate.** For Img2Img and Inpaint you can temporarily cap output at 1 MP and 28 steps. In Director Tools, compare the 1 MP and 3 MP estimates. Background removal costs extra and saves one transparent cutout by default. Opt in to keep the mask and auxiliary layer as well.
 
@@ -84,7 +98,7 @@
 
 **Pick images and make a comic.** In the large gallery, filter for portraits from the last seven days and group by date. In review mode, use `←` / `→` to browse, `F` to star, `M` to move and `X` to mark or unmark a reject. Compare two images side by side, zoom in on both and check prompt differences. Open the comic editor from your selection or storyboard. Choose from eight templates, arrange and frame the panels, add speech bubbles, then export a PNG or save it to the gallery.
 
-**Open Desk on your phone.** Connect both devices to the same trusted Wi-Fi. Enable LAN access in the PC’s top bar and leave Desk running. Scan the QR code or open the displayed address and enter the six-digit code. Phones have four bottom tabs and tablets use two panes. HTTP is unencrypted. Paired devices can change your gallery and spend credits. Keep both codes private and stop access on the PC when done. Standalone PWA installation requires HTTPS and a compatible browser.
+**Optional: access the PC gallery from a browser.** Connect both devices to the same trusted Wi-Fi. Enable LAN access in the PC’s top bar and leave NovelAI-Shang running. Scan the QR code or open the displayed address and enter the six-digit code. Phones have four bottom tabs and tablets use two panes. HTTP is unencrypted. Paired devices can change your gallery and spend credits. Keep both codes private and stop access on the PC when done. Standalone PWA installation requires HTTPS and a compatible browser.
 
 **Edit prompts with AI.** Use **＋ Use as reference** for the source or `Alt+R` to reference the character or style in the preview. Edit the positive prompt in place or return to the draft without losing the mask. Select **AI prompts for Inpaint**, then add “Fix only the left hand.” Before sending, check **Show source to AI**. When enabled, it sends the actual source without metadata. The image is not saved in chat history. Review the updated draft and cost before generating.
 
@@ -94,13 +108,13 @@
 
 **Rename and share.** Open the collapsed **Name / sort** panel, click the image name or press `F2` to rename. Drag from the preview, thumbnails or large gallery to the desktop, or right-click **Copy image file** and paste into a folder. Dragging a selection out exports only its first image. Check the original PNG’s metadata before sharing.
 
-**Save from QuickTag.** Use the toolbar at the lower left. It stays clear of the zoom button and folds away with ▾. Saving no longer waits for the main window to refresh. If the image download times out, Desk keeps the complete prompts.
+**Save from QuickTag.** Use the toolbar at the lower left. It stays clear of the zoom button and folds away with ▾. Saving no longer waits for the main window to refresh. If the image download times out, NovelAI-Shang keeps the complete prompts.
 
 **Change just the coat color.** Turn off **Generate after AI fills prompts**, choose **Strict** in the assistant or via `Ctrl+K`, and enter “Make only the coat blue.” **Prompt** and **Strict** share a chat but save separate system prompts. Turn on **Filters** and preview **Artist mixes / Reference cards**. By default, a style-only reference omits the source character prompts from the copy sent to AI.
 
 **References and edits.** Press `Alt+R` to pause or enable all references on any tab. Use − / + to adjust strength or fidelity in steps of 0.1. In `Alt+E`, choose **Match source** for the recommended size. **Reset settings** keeps your mask. The mask button shows the percentage painted.
 
-**Local Antigravity.** Sign in to `agy`, then click **Refresh** to see available models, including Helium if offered. If the connection fails before any reply text arrives, Desk retries once on a separate connection.
+**Local Antigravity.** Sign in to `agy`, then click **Refresh** to see available models, including Helium if offered. If the connection fails before any reply text arrives, NovelAI-Shang retries once on a separate connection.
 
 **Put a favorite folder first.** Drag it left along the gallery strip. Hold it near the edge to scroll, then release when the gold line appears before the first folder. Open **Folders** to check the new order. If you missed the spot, click **Undo** in the notification. The order survives a restart. To start over, choose **Reset order** in **Quick pick**.
 
@@ -108,7 +122,7 @@
 
 **Keep browsing.** `150 / 320` means the gallery has loaded 150 of 320 matching images. Scroll down or click **Load all**. In the enlarged preview, just go to the next image to cross a page boundary. New images no longer reset the gallery to the first page.
 
-**Try blocks.** In a new draft, type `cat, lake` in the positive field, then choose **Blocks** in Studio. Click `cat` and press `Ctrl+↑`. Look for the `1.1×` badge, then choose **Locate text** to see `1.1::cat::`. Back in **Blocks**, click a tag and open **Suggestions**. Press `Ctrl+A` to select the old tag, type a search term in English or Chinese, select with the arrow keys and press `Tab`. To add a tag instead, type at the end and press Enter.
+**Try blocks.** In a new draft, type `cat, lake` in the positive field, then choose **Blocks** in Studio. Click `cat` and press `Ctrl+↑`. Look for the `1.1×` badge, then choose **Locate text** to see `1.1::cat::`. Back in **Blocks**, click a tag and open **Suggestions**. Press `Ctrl+A` to select the old tag, type a search term in English or Chinese, select with the arrow keys and press `Tab`. To add a tag, type at the end and press `,`, `，` or `Enter`.
 
 **Make more room.** Drag the divider in **Side by side** or choose **Wide** to stack the fields. Drag the bottom edge to resize. Double-click a handle to reset it. Press `Alt+Z` to expand one field without covering the gallery or assistant, and again to restore it. The view, layout, height, split and expanded field return on restart. Press `Ctrl+K` and choose **Reset prompt size and split ratio**.
 
@@ -177,15 +191,17 @@
 
 ## 连接与首次使用
 
-1. 解压发布包，运行 `NovelAI Desk.exe`。程序通过临时的本机回环地址加载内置界面，避免 WebView2 因页面过大而白屏，无需另开服务器。
+1. 解压发布包，运行 `NovelAI-Shang.exe`。程序通过临时的本机回环地址加载内置界面，避免 WebView2 因页面过大而白屏，无需另开服务器。
 2. **只想先生成一张图：** 连接自己的 NovelAI 账号，查看余额。导入图片，或直接编辑画面提示词。将张数设为 1，核对预计点数后，手动点「生成图片」。
 3. **还想让 AI 帮忙改词：** 在左侧助手顶部选择高亮的「平台」和「模型」。点「连接」配置 API，或选 ChatGPT 订阅、本机 Codex 或本机 Antigravity。展开「参数与预设」（纯净对话下为「模型参数」）可选账号和模型档位。助手连接不能代替 NovelAI 生图账号。
 4. **使用本机 Codex：** 先自行安装并登录 Codex CLI。可跟随 CLI 默认，或点「刷新」选择看图模型，再选思考强度和速度。资料随请求提供，无需另开代码工作区；仍会发送给模型服务并消耗额度。等待回复不再限时 180 秒；如需中止研究或分镜规划，请停止对应任务。
 
+**配置万能 API 接入中心：** 在「连接」选择平台预设，核对 Base URL。只有在本机回环地址使用 Ollama、LM Studio 或兼容自定义接口时才可留空 Key。展开「高级设置 · 协议与自定义请求头」，选自动识别或服务商指定的协议。仅在需要时填写 JSON 对象，例如 `{"X-Title":"NovelAI-Shang"}`。同一平台及地址下，留空保留已存请求头，填 `{}` 清空。先确认接收方，再测试连接、选择模型并保存。
+
 **使用 Google 时，按你的账号选择一种连接：**
 
-- **Google Gemini API**：在「平台」选「＋ 连接 Google Gemini」，或点「连接」选择 Google Gemini 模板。填写自己的 API Key，确认接口地址再测试、保存并刷新模型。官方地址会统一为 `https://generativelanguage.googleapis.com/v1beta/openai`。如果已填自定义地址，自动识别密钥不会替你改掉它，请先确认接收方可信。
-- **本机 Antigravity · Google 订阅**：另装官方 Antigravity CLI（`agy`），登录 Antigravity App 或在终端运行 `agy login`。选择该平台，点「刷新」，按账号列出的模型（含可用的 Helium）和思考档位选择。旧模型已下架时会改选列表首项并提示，请在发送前核对。测试连接可查看登录状态及可用的额度摘要。尚未收到回复文字就遇到连接故障时，会用独立连接重试一次；已有回复文字则不会自动重发。看图时会显示读图进度，模型提供的思考摘要也会显示。无需在 Desk 填 Gemini API Key，但资料仍会发送到模型服务并使用订阅额度。
+- **Google Gemini API**：点「连接」选择 Google Gemini 预设。填写自己的 API Key，确认接口地址再测试、保存并刷新模型。官方地址会统一为 `https://generativelanguage.googleapis.com/v1beta/openai`。如果已填自定义地址，自动识别密钥不会替你改掉它，请先确认接收方可信。
+- **本机 Antigravity · Google 订阅**：另装官方 Antigravity CLI（`agy`），登录 Antigravity App 或在终端运行 `agy login`。选择该平台，点「刷新」，按账号列出的模型（含可用的 Helium）和思考档位选择。旧模型已下架时会改选列表首项并提示，请在发送前核对。测试连接可查看登录状态及可用的额度摘要。尚未收到回复文字就遇到连接故障时，会用独立连接重试一次；已有回复文字则不会自动重发。看图时会显示读图进度，模型提供的思考摘要也会显示。无需在 NovelAI-Shang 填 Gemini API Key，但资料仍会发送到模型服务并使用订阅额度。
 
 程序会在加载 AI 工作区时清理已删除的连接、失效的账号引用和损坏的选项。若仍提示读取失败，点「重试加载 AI 工作区」，发送前核对平台和模型。
 
@@ -205,7 +221,7 @@
 ## 快速切换 AI 模型
 
 1. 普通或简洁模式都可按 `Alt+M`、点左栏顶部的模型按钮，或在 `Ctrl+K` 搜「快速切换 AI 模型」。
-2. 输入平台、模型名或账号。按 ↑/↓ 选一行，`Enter` 一起切换连接、账号、模型和支持的档位。仅搜索不刷新列表；需要更新时，点对应平台的「刷新」。
+2. 点顶部胶囊筛选平台，在分组卡片中查找模型，或直接输入平台、模型名或账号。暂无模型的平台折叠在底部。按 ↑/↓ 选一行，`Enter` 一起切换连接、账号、模型和支持的档位。仅搜索不刷新列表；需要更新时，点对应平台的「刷新」。
 3. 点 ☆ 把常用设置置顶，最多 12 套，点 ★ 取消。「最近使用」可找回 5 套，模型下方的圆框仍显示最近 3 套。查看同一模型的不同档位，在面板底部可直接调整当前模型支持的思考强度和速度。按 `Esc` 或点面板外收起。
 
 ## 保存与调用 AI 快捷预设
@@ -378,6 +394,8 @@
 
 预览上方的「命名/整理」默认收起。点图名或在非输入状态下按 `F2`，输入新名，按 `Enter` 或点到别处保存。按 `Esc` 还原未保存的修改，再按一次收起。改的是图库 PNG 的文件名和内嵌标题，不是下一张画稿名。
 
+看图命名、整理和归档使用最长边 448 px 的 JPEG，按词模式只提取精简正面词。原图不缩小，示例图反推仍保留最长边 1024 px。
+
 要让 AI 命名或归档，点「命名/整理」展开，选择独立的连接、模型、账号和识别依据。
 
 - 单张：选中图片后执行对应命名或归档操作。
@@ -448,7 +466,7 @@
 
 ## 数据与备份
 
-数据目录：`%LOCALAPPDATA%\NovelAI Desk Public`。关闭客户端后备份整个目录。运行时可通过 `--data-dir` 指定独立目录。
+新安装默认数据目录：`%LOCALAPPDATA%\NovelAI-Shang Public`。若只有旧版目录，仍沿用该目录。关闭客户端后备份整个目录。运行时可通过 `--data-dir` 指定独立目录。
 
 生成与 AI 请求按所连接服务计费。网络发送和凭据保存方式见 [数据与隐私](PRIVACY.md)。
 

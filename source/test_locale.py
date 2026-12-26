@@ -26,6 +26,26 @@ class LocaleTests(unittest.TestCase):
                 self.assertTrue(text.strip(), source)
                 self.assertEqual(set(re.findall(r'\{\d+\}', text)), slots, source)
 
+    def test_shang_catalogue(self):
+        from ai_providers import PRESETS
+        from public_identity import APP_TITLES
+
+        self.assertEqual(self.messages[APP_TITLES['zh-CN']], [APP_TITLES['en'], APP_TITLES['ja']])
+        self.assertEqual(len(PRESETS), 21)
+        labels = [p['label'] for p in PRESETS.values() if re.search('[一-鿿]', p['label'])]
+        for key in labels + [
+            '快速预设', '国际官方', '国内主流', '本地与中转', '高级设置 · 协议与自定义请求头',
+            '请求协议', '自动识别', '自定义请求头 · JSON 对象', '本机服务无鉴权时可留空',
+            '自定义请求头名称不能重复', '已保存请求头。留空保留，填写 {} 清空。',
+            '按平台或使用记录筛选', '★ 收藏', '最近', '未拉取 / 空平台 ({0})',
+            '透明格', '纯白', '纯黑', '柔灰', '＋ 输入词，逗号或回车成块', '禁用',
+            '提示词模式只传精简正面线索；看图模式发送最长边 448 px 的 JPEG 副本。命名与归档优先关闭或降低思考，不改变聊天设置。',
+        ]:
+            with self.subTest(source=key):
+                en, ja = self.messages[key]
+                self.assertNotRegex(en, '[一-鿿]')
+                self.assertNotEqual(ja, key)
+
     def test_guide_catalogue(self):
         # Read the JS values after string concatenation, not isolated source lines.
         code = (UI / 'app-guide.js').read_text('utf-8') + '\nconsole.log(JSON.stringify(APP_GUIDE_ITEMS));'

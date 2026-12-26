@@ -1428,7 +1428,7 @@ class OfflineTests(OfflinePromptTests):
             return '{"ok":true}'
         with patch.object(self.api, '_request', side_effect=request):
             output = self.api._complete(profile, 'opaque', 'system', [{'role':'user', 'content':'hello'}],
-                                        {'name':'image_title', 'schema':{'type':'object'}}, DEFAULT)
+                                        {'name':'transport_fixture', 'schema':{'type':'object'}}, DEFAULT)
         self.assertEqual(output, {'ok': True})
         return calls
 
@@ -1465,9 +1465,215 @@ class OfflineTests(OfflinePromptTests):
 
     def test_unknown_and_empty_endpoint_declarations(self):
         with self.assertRaisesRegex(ValueError, '^当前模型声明的协议不受支持，请改选服务商对应连接协议$'):
-            resolve_auto_profile(self.profile, {'endpoint_types':['gemini']})
+            resolve_auto_profile(self.profile, {'endpoint_types':['unknown']})
         for value in ([], [' ', '\t']):
             self.assertIs(resolve_auto_profile(self.profile, {'endpoint_types':value, 'capabilities':CLAUDE}), self.profile)
+
+    def test_presets_and_manual_overrides_without_catalog_probes(self):
+        from image_naming import title_schema
+        self.assertEqual(set(PRESETS), set(('openai gemini claude grok openrouter groq mistral together fireworks '
+                                             'deepseek siliconflow dashscope volcengine zhipu moonshot minimax '
+                                             'ollama lmstudio azure responses compatible').split()))
+        self.assertEqual([PRESETS[k]['base_url'] for k in ('responses', 'compatible')], ['', ''])
+        for provider, preset in PRESETS.items():
+            if provider in ('responses', 'compatible', 'azure'):
+                continue
+            with self.subTest(provider=provider):
+                form = dict(PROFILE, id='', provider=provider, base_url=preset['base_url'], protocol=preset['protocol'])
+                profile = self.api._validated_profile(form)
+                with patch.object(self.api, '_request', return_value='{"title":"月夜"}') as send:
+                    self.api._complete(profile, 'opaque', 'JSON', [], title_schema(), DEFAULT)
+                send.assert_called_once()
+                path = {'openai': '/responses', 'claude': '/messages'}.get(provider, '/chat/completions')
+                self.assertEqual(send.call_args.args[1], path)
+        self.api.models['relay'] = [dict(id='opaque', endpoint_types=['gemini'])]
+        for protocol, path in (('openai_chat','/chat/completions'), ('openai_responses','/responses'),
+                               ('anthropic','/messages'), ('gemini','/models/opaque:generateContent'),
+                               ('azure_openai','/chat/completions')):
+            profile = dict(PROFILE, protocol=protocol)
+            with self.subTest(protocol=protocol), patch.object(self.api, '_request', return_value='{}') as send:
+                self.api._complete(profile, 'opaque', 'JSON', [], title_schema(), DEFAULT)
+                send.assert_called_once()
+                self.assertEqual(send.call_args.args[1], path)
+        for suffix, protocol in (('chat/completions','openai_chat'),('responses','openai_responses'),
+                                 ('messages','anthropic'),('models/example:generateContent','gemini')):
+            saved = self.api._validated_profile(dict(PROFILE, protocol='auto', base_url=PROFILE['base_url']+'/'+suffix))
+            self.assertEqual((saved['base_url'], saved['protocol']), (PROFILE['base_url'], protocol))
+
+    def test_legacy_account_round_trip_secret_headers_and_injection(self):
+        self.api._save()
+        old = self.api.path.read_bytes()
+        client = AIProviders(self.api.store, self.api.protect, None)
+        self.assertEqual(client._profile('relay'), PROFILE)
+        self.assertEqual(client.path.read_bytes(), old)
+        headers = {'api-key':'extra-secret', 'X-Custom-Auth':'custom-secret', 'X-Service':'offline-key-suffix',
+                   'HTTP-Referer':'https://example.invalid', 'X-Title':'AI'}
+        state = client.save_profile(dict(PROFILE, key='', protocol='openai_chat', extra_headers=json.dumps(headers)))
+        self.assertTrue(state['profiles'][0]['has_extra_headers'])
+        self.assertNotRegex(json.dumps(state), 'offline-key|custom-secret|extra-secret')
+        client = AIProviders(self.api.store, self.api.protect, None)
+        client.save_profile(dict(PROFILE, key='', name='已改名'))
+        self.assertEqual(client._profile('relay'), dict(PROFILE, name='已改名', protocol='openai_chat', extra_headers=headers))
+        with patch('ai_providers.open_response', return_value=io.BytesIO(b'[{"id":"AI-model"}]')) as opened:
+            self.assertEqual(client.list_models('relay')[0]['id'], 'AI-model')
+        sent = dict(opened.call_args.args[0].header_items())
+        for name, value in headers.items():
+            self.assertEqual(sent[name.capitalize()], value)
+        error = urllib.error.HTTPError(PROFILE['base_url'], 401, '', {}, io.BytesIO(b'custom-secret extra-secret offline-key offline-key-suffix'))
+        with patch('ai_providers.open_response', side_effect=error), self.assertRaises(ValueError) as caught:
+            client.list_models('relay')
+        self.assertNotRegex(str(caught.exception), 'secret|offline-key|suffix')
+        for bad in ('[]', '{', None, '{"X":"a","X":"b"}', {'X':3}, {'x':'a','X':'b'}, {'host':'spoof'}, {'Content-Length':'0'},
+                    {'A B':'c'}, {'X\r\n':'attack'}, {'X':'test\r\nExtra: yes'}, {'X':'a\0b'}, {'X':'a\x7f'}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, '请求头'):
+                client.save_profile(dict(PROFILE, extra_headers=bad))
+        with self.assertRaisesRegex(ValueError, '协议'):
+            client.save_profile(dict(PROFILE, protocol='other'))
+        self.assertEqual(client._validated_profile(dict(PROFILE, base_url='https://new.invalid/v1'))['extra_headers'], {})
+        self.assertEqual(client._validated_profile(dict(PROFILE, extra_headers={}))['extra_headers'], {})
+
+    def test_loopback_keyless_catalog_probe_and_chat(self):
+        from image_naming import title_schema
+        for provider, host in (('ollama','127.0.0.1:11434'), ('lmstudio','127.0.0.1:1234'), ('compatible','localhost:8080')):
+            form = dict(PROFILE, id='', provider=provider, base_url='http://'+host+'/v1', key='')
+            bodies = [io.BytesIO(b'{"data":[{"id":"local"}]}') for _ in range(2)]
+            with self.subTest(provider=provider), patch('ai_providers.open_response', side_effect=[
+                    *bodies, reply_stream('chat', '{"title":"test"}', 'stop')]) as opened:
+                self.assertEqual(self.api.ai_test_profile(form)['sample_models'], ['local'])
+                pid = self.api.save_profile(form)['active']
+                self.assertEqual(self.api.list_models(pid)[0]['id'], 'local')
+                self.api._complete(self.api._profile(pid), 'local', 'JSON', [], title_schema(), DEFAULT)
+                self.assertEqual(opened.call_count, 3)
+                for call in opened.call_args_list:
+                    self.assertFalse(call.args[0].has_header('Authorization'))
+                self.assertEqual(opened.call_args.args[0].full_url, form['base_url']+'/chat/completions')
+            with self.assertRaisesRegex(ValueError, 'Key'):
+                self.api.save_profile(dict(form, base_url='https://localhost.invalid/v1'))
+        with self.assertRaisesRegex(ValueError, 'Key'):
+            self.api.save_profile(dict(form, provider='openai'))
+
+    def test_azure_deployment_and_v1_transport(self):
+        from image_naming import title_schema
+        root = 'https://sample.openai.azure.com/openai'
+        for base, version in (('/deployments/demo', '?api-version=2024-10-21'),
+                              ('/deployments/demo/chat/completions?api-version=2025-01-01-preview', '?api-version=2025-01-01-preview'),
+                              ('/v1', '')):
+            form = dict(PROFILE, id='', provider='azure', protocol='azure_openai', base_url=root+base)
+            profile = self.api._validated_profile(form)
+            with self.subTest(base=base), patch('ai_providers.open_response', side_effect=[
+                    io.BytesIO(b'{"data":[{"id":"demo"}]}'), reply_stream('chat','{}','stop')]) as opened:
+                self.assertTrue(self.api.ai_test_profile(form)['ok'])
+                self.api._complete(profile, 'demo', 'JSON', [], title_schema(), DEFAULT)
+            get, post = (c.args[0] for c in opened.call_args_list)
+            self.assertEqual(get.full_url, root + ('/v1' if not version else '') + '/models' + version)
+            self.assertEqual(post.full_url, root + ('/v1' if not version else '/deployments/demo') + '/chat/completions' + version)
+            for request in (get, post):
+                self.assertEqual(request.get_header('Api-key'), 'offline-key')
+                self.assertFalse(request.has_header('Authorization'))
+        with self.assertRaises(ValueError):
+            self.api.save_profile(dict(form, base_url=root+'/v1?api-version=latest&other=private'))
+
+    def test_native_gemini_auto_vision_filter_thinking_and_retry(self):
+        from image_naming import title_schema
+        for model, thinking in (('gemini-2.5-flash', {'thinkingBudget':0}),
+                                ('gemini-2.5-pro', {'thinkingBudget':128}),
+                                ('gemini-3-flash', {'thinkingLevel':'minimal'}),
+                                ('gemini-3-pro', {'thinkingLevel':'low'})):
+            self.api.models['relay'] = [dict(id=model, supportedGenerationMethods=['generateContent'])]
+            messages = [dict(role='assistant', content='past'), dict(role='user', content='child, adult',
+                        attachments=[dict(kind='image',mime='image/jpeg',data='YWJj')])]
+            def response(reason, text):
+                return io.BytesIO(json.dumps({'candidates':[{'finishReason':reason, 'content':{'parts':[
+                    {'text':'internal','thought':True}, {'text':text}]}}]}).encode())
+            with self.subTest(model=model), patch('ai_providers.open_response', side_effect=[
+                    response('MAX_TOKENS','{"title":'),response('STOP','{"title":"测试"}')]) as opened:
+                result = self.api._complete(self.profile, model, '指令', messages, title_schema(), dict(DEFAULT, effort='high'),
+                                            send_filter=dict(DEFAULT_SEND_FILTER, enabled=True))
+                self.assertEqual(result, {'title':'测试'})
+                first, retry = (c.args[0] for c in opened.call_args_list)
+                self.assertEqual(first.full_url, PROFILE['base_url']+'/models/'+model+':generateContent')
+                self.assertEqual(first.get_header('X-goog-api-key'), PROFILE['key'])
+                body = json.loads(first.data)
+                self.assertEqual(body['generationConfig']['thinkingConfig'], thinking)
+                self.assertEqual(body['generationConfig']['maxOutputTokens'], 160)
+                self.assertGreater(json.loads(retry.data)['generationConfig']['maxOutputTokens'], 160)
+                self.assertEqual(body['contents'][0]['role'], 'model')
+                self.assertNotIn('child', json.dumps(body))
+                self.assertIn('adult', json.dumps(body))
+                self.assertEqual(body['contents'][1]['parts'][1], {'inlineData':{'mimeType':'image/jpeg','data':'YWJj'}})
+        profile = self.api._validated_profile(dict(PROFILE, provider='gemini', protocol='auto',
+            base_url='https://generativelanguage.googleapis.com/v1beta/models'))
+        self.assertEqual(resolve_auto_profile(profile, {})['protocol'], 'gemini')
+        self.assertEqual(resolve_auto_profile(self.profile, {'endpoint_types':['gemini']})['protocol'], 'gemini')
+
+    def test_image_task_budgets_no_dialog_settings_or_duplicate_folders(self):
+        from image_naming import title_schema, organization_schema, character_sort_schema
+        high = {'mode':'enabled','effort':'high','speed':'priority'}
+        for schema, limit in ((title_schema(),160), (organization_schema(),240), (character_sort_schema(),240)):
+            for provider, model, params, expected in (
+                    ('openai','gpt-5',{}, {'reasoning':{'effort':'minimal'}}),
+                    ('openai','id',{'supported_reasoning_levels':['high','low','none']}, {'reasoning':{'effort':'none'}}),
+                    ('deepseek','deepseek-v4-pro',{}, {'thinking':{'type':'disabled'}}),
+                    ('claude','claude-sonnet-4',{'capabilities':CLAUDE}, {'thinking':{'type':'disabled'}}),
+                    ('gemini','gemini-2.5-flash',{}, {'reasoning_effort':'none'}),
+                    ('gemini','gemini-3-flash',{}, {'reasoning_effort':'minimal'}),
+                    ('gemini','gemini-3-pro',{}, {'reasoning_effort':'low'})):
+                profile = dict(PROFILE, provider=provider)
+                self.api.models['relay'] = [dict(id=model, max_output_tokens=8192, **params)]
+                with self.subTest(schema=schema['name'],provider=provider), patch.object(self.api, '_request', return_value='{}') as send:
+                    self.api._complete(profile, model, 'JSON', [], schema, high)
+                    send.assert_called_once()
+                    payload = send.call_args.args[2]
+                    self.assertEqual(payload['max_output_tokens' if provider=='openai' else 'max_tokens'], limit)
+                    self.assertNotIn('high', json.dumps(payload))
+                    self.assertNotIn('priority', json.dumps(payload))
+                    for key, value in expected.items():
+                        self.assertEqual(payload[key], value)
+        self.assertEqual(high, {'mode':'enabled','effort':'high','speed':'priority'})
+        folders = [f'类别{i}' for i in range(100)] + ['主角']
+        self.profile.update(provider='deepseek')
+        with patch.object(self.api, '_request', return_value='{"title":"月夜","folder":"主角","characters":["主角"]}') as send:
+            self.api.name_image('relay','角色1(主角)',[],'deepseek-v4-pro',high,'r',folders=folders,naming_folders=folders)
+        messages = send.call_args.args[2]['messages']
+        text = messages[1]['content'][0]['text']
+        self.assertEqual(text.count('类别'), 23)
+        self.assertIn('"主角"', text)
+        self.assertNotIn('Return JSON matching', messages[0]['content'])
+
+    def test_image_budget_retries_keep_the_declared_ceiling_and_never_retry_auth(self):
+        from image_naming import title_schema
+        self.profile.update(provider='deepseek')
+        self.api.models['relay'] = [dict(id='deepseek-v4-pro', max_output_tokens=4096)]
+        def run():
+            return self.api._complete(self.profile, 'deepseek-v4-pro', 'JSON',
+                                      [{'role':'user','content':'月夜'}], title_schema(), DEFAULT)
+        for status in (401, 429):
+            error = urllib.error.HTTPError(PROFILE['base_url'], status, '', {}, io.BytesIO(b'auth'))
+            with patch('ai_providers.open_response', side_effect=error) as opened, self.assertRaises(ValueError):
+                run()
+            opened.assert_called_once()
+        error = urllib.error.HTTPError(PROFILE['base_url'], 400, '', {}, io.BytesIO(b'thinking'))
+        with patch('ai_providers.open_response', side_effect=[error, reply_stream('chat', '{"title":', 'length'),
+                reply_stream('chat', '{"title":"月夜"}', 'stop')]) as opened:
+            self.assertEqual(run(), {'title':'月夜'})
+        requests = [json.loads(c.args[0].data) for c in opened.call_args_list]
+        self.assertEqual([p['max_tokens'] for p in requests], [160,160,4096])
+        self.assertNotIn('thinking', requests[1])
+        self.assertNotIn('thinking', requests[2])
+
+    def test_subscription_image_naming_minimum_effort_and_retry(self):
+        client = self.api.chatgpt = ChatGPTClient(self.api.store, lambda data: data)
+        client.state.update(active='account', profiles=[dict(client_id='account')])
+        client.models['account'] = [dict(slug='model', modes=['default'], efforts=['default','minimal','high'], speeds=['default'])]
+        with patch.object(client, '_token', return_value='offline') as token, patch.object(client, '_open', side_effect=[
+                reply_stream('responses', '{"title":','max_output_tokens'), conversation_stream('{"title":"湖畔"}')]) as send:
+            result = self.api.name_image('chatgpt','场景: lake',[],'model',dict(DEFAULT,effort='high'),'name', 'account')
+            self.assertEqual(result, '湖畔')
+            token.assert_called_with('account')
+            first, retry = (c.args[1] for c in send.call_args_list)
+            self.assertEqual(first['max_output_tokens'], 160)
+            self.assertEqual(first['reasoning'], {'effort':'minimal'})
+            self.assertGreater(retry['max_output_tokens'], 160)
 
     def test_manual_protocols_are_never_overridden(self):
         for provider in ('compatible','claude','grok','deepseek'):
@@ -1912,7 +2118,7 @@ class OfflineTests(OfflinePromptTests):
         self.assertEqual([r.get_method() for r in requests],['GET','POST'])
         self.assertTrue(requests[-1].full_url.endswith('/messages'))
         self.assertEqual(dict(requests[-1].header_items())['X-api-key'],'offline-key')
-        self.assertEqual(json.loads(requests[-1].data)['max_tokens'],16384)
+        self.assertEqual(json.loads(requests[-1].data)['max_tokens'],160)
 
     def test_real_request_single_model_404_falls_back_to_responses(self):
         stream = io.BytesIO(b'')
@@ -1947,7 +2153,8 @@ class OfflineTests(OfflinePromptTests):
             )
         self.assertEqual(result, {'ok': True})
         self.assertEqual(len(sent), 2)
-        self.assertEqual(sent[0]['max_tokens'], 16384)
+        self.assertEqual(sent[0]['max_tokens'], 160)
+        self.assertEqual(sent[0]['output_config']['effort'], 'low')
         self.assertEqual(sent[1]['max_tokens'], 32768)
         self.assertEqual(sent[1]['output_config'].get('effort'), 'low')
         self.assertNotIn('thinking', sent[1])
@@ -1977,7 +2184,7 @@ class OfflineTests(OfflinePromptTests):
             result = self.api._complete(
                 self.profile, 'claude-fable-5-2', 'system',
                 [{'role': 'user', 'content': 'hello', 'attachments': [{'kind': 'text', 'name': 'ref.txt', 'text': 'ctx'}]}],
-                {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT,
+                {'name': 'transport_fixture', 'schema': {'type': 'object'}}, DEFAULT,
             )
         self.assertEqual(result, {'ok': True})
         self.assertGreaterEqual(len(calls), 3)
@@ -1998,7 +2205,7 @@ class OfflineTests(OfflinePromptTests):
         with patch.object(self.api, '_request', side_effect=compatible_retry):
             result = self.api._complete(
                 self.profile, 'opaque', 'system', [{'role': 'user', 'content': 'hi'}],
-                {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT,
+                {'name': 'transport_fixture', 'schema': {'type': 'object'}}, DEFAULT,
             )
         self.assertEqual(result, {'ok': True})
         self.assertNotIn('max_tokens', comp_calls[0])
@@ -2018,7 +2225,7 @@ class OfflineTests(OfflinePromptTests):
         with patch.object(self.api, '_request', side_effect=responses_retry):
             result = self.api._complete(
                 self.profile, 'opaque', 'system', [{'role': 'user', 'content': 'hi'}],
-                {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT,
+                {'name': 'transport_fixture', 'schema': {'type': 'object'}}, DEFAULT,
             )
         self.assertEqual(result, {'ok': True})
         self.assertEqual(resp_calls[1]['max_output_tokens'], 32768)
@@ -2030,10 +2237,10 @@ class OfflineTests(OfflinePromptTests):
         with patch.object(self.api, '_request', side_effect=lambda a, p, pl, pr=None, **_k: (pr('finish_reason', 'length'), '{"cut"')[1]):
             with self.assertRaisesRegex(AIReplyError, '回复达到输出上限，自动重试后仍未返回完整 JSON；原提示词未修改'):
                 self.api._complete(self.profile, 'opaque', 'system', [{'role': 'user', 'content': 'hi'}],
-                                    {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT)
+                                    {'name': 'transport_fixture', 'schema': {'type': 'object'}}, DEFAULT)
             with self.assertRaisesRegex(AIReplyError, '连续出图回复不完整'):
                 self.api._complete(self.profile, 'opaque', 'system', [{'role': 'user', 'content': 'hi'}],
-                                    {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT, retry_incomplete=False)
+                                    {'name': 'transport_fixture', 'schema': {'type': 'object'}}, DEFAULT, retry_incomplete=False)
 
     def run_reply(self, provider='compatible', **kwargs):
         self.api.models['relay'] = [{'id': 'opaque', 'endpoint_types': [provider],
@@ -2041,7 +2248,7 @@ class OfflineTests(OfflinePromptTests):
         return self.api._complete(
             dict(self.profile, provider=provider), 'opaque', 'system',
             [{'role': 'user', 'content': 'hello'}],
-            {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT, **kwargs)
+            {'name': 'transport_fixture', 'schema': {'type': 'object'}}, DEFAULT, **kwargs)
 
     def test_stream_finish_aliases_and_raw_progress(self):
         for protocol, reader in (('chat', read_chat_stream), ('claude', read_claude_stream),
@@ -2254,7 +2461,7 @@ class OfflineTests(OfflinePromptTests):
                     reply_stream(provider, '{"ok":true}', 'MAX_TOKENS')]) as opened:
                 events = []
                 result = self.api._complete(dict(PROFILE, provider=provider), 'opaque', 'system', messages,
-                    {'name': 'image_title', 'schema': {'type': 'object'}}, DEFAULT,
+                    {'name': 'transport_fixture', 'schema': {'type': 'object'}}, DEFAULT,
                     lambda *e: events.append(e), send_filter=settings)
                 self.assertEqual(result, {'ok': True})
                 self.assertEqual(opened.call_count, 5)
@@ -2667,6 +2874,7 @@ function element(){return {value:'',dataset:{},children:[],setAttribute(){},repo
   replaceChildren(fragment){this.children=fragment.children||[];}};}
 global.$=id=>{if(!elements.has(id))elements.set(id,element());return elements.get(id);};
 global.document={createElement:element,createDocumentFragment:element};
+global.DeskI18n={translate:text=>text};
 global.renderFailureAnalysis=()=>{};
 for(const file of ['ai-integrations.js','ai-status.js'])
   vm.runInThisContext(fs.readFileSync(process.argv[2]+'/'+file,'utf8'));

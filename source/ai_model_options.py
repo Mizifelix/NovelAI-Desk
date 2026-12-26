@@ -3,6 +3,10 @@ import re
 from urllib.parse import urlsplit
 
 DEFAULT = {'mode': 'default', 'effort': 'default', 'speed': 'default'}
+PROTOCOL_PROVIDERS = {
+    'openai_chat': 'compatible', 'openai_responses': 'responses', 'anthropic': 'claude',
+    'gemini': 'gemini', 'azure_openai': 'azure',
+}
 GEMINI_HOST = 'generativelanguage.googleapis.com'
 _NON_CHAT_MODEL = re.compile(
     r'(?:^|[-_.])(?:embeddings?|aqa|imagen|veo|lyria|tts|audio|chirp|learnlm|speech|live)(?:[-_.]|$)')
@@ -16,38 +20,74 @@ CLAUDE_ADAPTIVE_ONLY = (*CLAUDE_ALWAYS_THINKS[:-1], 'claude-opus-5', 'claude-opu
 
 
 def is_gemini_api(profile):
+    protocol = profile.get('protocol', 'auto')
+    if protocol not in ('auto', 'openai_chat'):
+        return protocol == 'gemini'
     return profile['provider'] == 'gemini' or urlsplit(profile['base_url']).hostname == GEMINI_HOST
 
 
-def resolve_auto_profile(profile, metadata):
-    """Resolve only automatic connections, using API declarations rather than names."""
-    if profile['provider'] != 'responses':
+def _wire_profile(profile, protocol):
+    provider = PROTOCOL_PROVIDERS[protocol]
+    if protocol == 'openai_chat' and profile['provider'] in ('grok', 'deepseek', 'gemini'):
+        provider = profile['provider']  # Chat transport with platform-specific options.
+    if provider == 'responses' and profile['provider'] == 'responses':
         return profile
-    if is_gemini_api(profile):
-        return {**profile, 'provider': 'gemini'}
+    return {**profile, 'provider': provider, 'protocol': protocol}
+
+
+def resolve_auto_profile(profile, metadata):
+    """Keep the saved preset intact; select a wire protocol without guessing from model names."""
+    provider = profile['provider']
+    protocol = profile.get('protocol')
+    if protocol is not None and protocol != 'auto':
+        return _wire_profile(profile, protocol)
+    if protocol is None and provider not in ('responses', 'openai'):
+        # Legacy connections other than the automatic relay have a fixed transport.
+        if provider in ('grok', 'deepseek', 'claude', 'azure', 'compatible', 'gemini'):
+            return profile
+        return _wire_profile(profile, 'openai_chat')
+
+    # A model-options query can precede URL setup for a new OpenAI connection.
+    url = urlsplit(profile.get('base_url', ''))
+    if url.hostname == GEMINI_HOST:
+        if url.path.rstrip('/').lower().endswith('/openai'):
+            return {**profile, 'provider': 'gemini', 'protocol': 'openai_chat'}
+        return _wire_profile(profile, 'gemini')
+    if url.hostname == 'api.anthropic.com':
+        return _wire_profile(profile, 'anthropic')
+    if url.hostname and url.hostname.endswith('.openai.azure.com'):
+        return _wire_profile(profile, 'azure_openai')
+
     endpoints = metadata.get('supported_endpoint_types')
     if endpoints is None:
         endpoints = metadata.get('endpoint_types')
+    default = {'openai': 'openai_responses', 'responses': 'openai_responses',
+               'claude': 'anthropic', 'azure': 'azure_openai'}.get(provider, 'openai_chat')
     if endpoints is None:
+        methods = metadata.get('supportedGenerationMethods')
+        if isinstance(methods, list) and 'generateContent' in methods:
+            return _wire_profile(profile, 'gemini')
         capabilities = metadata.get('capabilities')
         if (isinstance(capabilities, dict)
                 and any(isinstance(capabilities.get(key), dict) for key in ('thinking', 'effort'))
                 and metadata.get('supported_reasoning_levels') is None
                 and metadata.get('supported_reasoning_modes') is None):
-            return {**profile, 'provider': 'claude'}
-        return profile
+            return _wire_profile(profile, 'anthropic')
+        return _wire_profile(profile, default)
     if not isinstance(endpoints, list) or any(not isinstance(item, str) for item in endpoints):
         raise ValueError('模型接口声明的协议列表格式无效')
-    endpoints = {item.strip().lower() for item in endpoints if item.strip()}
-    for provider, aliases in (
-            ('responses', {'openai-response', 'responses', 'openai_response'}),
-            ('compatible', {'openai', 'chat', 'chat/completions', 'openai-chat'}),
-            ('claude', {'anthropic', 'claude', 'messages', 'claude-messages'})):
+    endpoints = {item.strip().lower().replace('_', '-').removeprefix('/v1/').removeprefix('/')
+                 for item in endpoints if item.strip()}
+    for protocol, aliases in (
+            ('openai_responses', {'openai-response', 'responses', 'openai-responses'}),
+            ('openai_chat', {'openai', 'chat', 'chat/completions', 'openai-chat', 'openai-chat-completions'}),
+            ('anthropic', {'anthropic', 'claude', 'messages', 'claude-messages', 'anthropic-messages'}),
+            ('gemini', {'gemini', 'google-gemini', 'generatecontent', 'gemini-generate-content', 'gemini-rest'})):
         if endpoints & aliases:
-            return profile if provider == 'responses' else {**profile, 'provider': provider}
+            return _wire_profile(profile, protocol)
     if endpoints:
         raise ValueError('当前模型声明的协议不受支持，请改选服务商对应连接协议')
-    return profile
+    return _wire_profile(profile, default)
 
 
 def _declared(items, key, allowed):
@@ -88,7 +128,7 @@ def external_capabilities(profile, model, metadata):
         pass  # UI remains usable; sending validates the protocol declaration.
     provider = profile['provider']
     result = {'modes': ['default'], 'efforts': ['default'], 'speeds': ['default']}
-    if provider in ('responses', 'compatible', 'gemini'):
+    if provider in ('responses', 'compatible', 'gemini', 'azure'):
         levels = metadata.get('supported_reasoning_levels')
         if levels is None:
             levels = (metadata.get('effort') or {}).get('supported_levels')
@@ -115,7 +155,7 @@ def external_capabilities(profile, model, metadata):
     elif provider == 'deepseek':
         effort = metadata.get('effort') or {}
         levels = effort.get('supported_levels')
-        if levels is None and model in ('deepseek-flash', 'deepseek-v4-pro'):
+        if levels is None and model in ('deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'):
             levels = ['low', 'high', 'max']
         if levels is not None:
             result['modes'] += ['enabled', 'disabled']

@@ -285,6 +285,13 @@ function bindPromptChunks(){
     if(button.dataset.chunkAction==='edit'){clearTimeout(chunkClickTimer);chunkClickTimer=setTimeout(()=>openChunkInstance(entry.id,id),220);return;}
     if(button.dataset.chunkAction==='lock'){await toggleChunkLock(entry.id,id);return;}
     const chunk=ownerChunks(chunkOwner(entry),entry.side).find(c=>c.id===id);if(chunk.locked||entry.readOnly)return;
+    if(!chunk.enabled&&chunk.source_id.startsWith('prompt-tag:')){
+      const field=chunk.source_id.slice('prompt-tag:'.length);
+      const target=promptTagEntry(field);
+      if(!target||chunkOwner(target)!==chunkOwner(entry))return toast('请在原提示词分区启用此块',true);
+      restorePromptTag(promptTagViews.get(field),chunk);
+      return;
+    }
     chunk.enabled=!chunk.enabled;chunkEdited(entry);
   });
   document.addEventListener('dblclick',e=>{const b=e.target.closest('.chunk-label');if(!b)return;e.preventDefault();clearTimeout(chunkClickTimer);const chip=b.closest('[data-chunk-instance]');if($('chunkEditDialog').open)$('chunkEditDialog').close();expandPromptChunk(chip.dataset.chunkEntry,chip.dataset.chunkInstance);});

@@ -1,22 +1,37 @@
-# NovelAI Desk
+# NovelAI-Shang Studio
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
 
-Windows 10 / 11 x64　|　[MIT License](LICENSE.md)　|　[Checks](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
+Windows 10 / 11 x64 · Android 8.0+　|　[MIT License](LICENSE.md)　|　[Checks](https://github.com/Mizifelix/NovelAI-Shang/actions/workflows/checks.yml)
 
-Edit a prompt beside its image, plan a sequence of shots and organize the results in one Windows workspace. Each image keeps its own original prompt, AI edits and conversation. Switching images does not cancel submitted jobs.
+Edit prompts beside a preview, plan shots and organize a gallery on Windows. On Android, write prompts, generate images and retouch them **without a PC or a pairing code**. The APK has its own gallery. The optional LAN browser mode is for accessing your PC’s gallery instead.
 
-**[Download for Windows · 2.0.135-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1)** · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Windows portable ZIP](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-win-x64.zip)** · **[Standalone Android APK](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-android.apk)** · [Checksums](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/SHA256SUMS.txt) · [Release v2.0.136-public.1](https://github.com/Mizifelix/NovelAI-Shang/releases/tag/v2.0.136-public.1)
 
-**New in this release:** Paint a mask on the preview, compare two images side by side and turn your picks into a comic page. You can also pair a phone with the desktop app over a trusted local network. [Release notes](docs/RELEASE_NOTES.md#english)
+[Release notes](docs/RELEASE_NOTES.md#english) · [Getting started](docs/GETTING_STARTED.md#english) · [Feature guide](docs/FEATURE_GUIDE.md#english) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Mizifelix/NovelAI-Shang/issues/new/choose)
 
-## Interface language
+## Release highlights · 2.0.136-public.1
+
+- **Frosted glass and instant tags.** In Blocks, try `cat，lake,`. Both comma styles and `Enter` instantly create color-coded tags in the Apple-inspired interface.
+- **Four preview backgrounds.** Switch between checkerboard, white, black and soft gray in the preview, lightbox or comparison view. Check cutout edges without changing the image.
+- **One API hub.** Choose from 21 provider presets and six protocol options. Add custom headers or use a local server without a key. Press `Alt+M` to filter by provider and browse grouped cards; empty providers collapse at the bottom.
+- **Lower token use.** Naming, sorting and filing use JPEGs up to 448 px on the long edge or concise positive tags, with less or no reasoning where supported. Estimated token savings for naming are **77–96%**, depending on inputs and model. Desktop image-to-prompt analysis still uses up to 1024 px.
+- **Standalone Android APK.** Import photos, write prompts with AI, inpaint and compare images on your phone. Generation and cloud AI still require a network connection and are billed separately.
+- **Desktop tools from 2.0.135.** Paint masks on the preview, choose a lower-cost Director Tools preset, drag character markers, review the large gallery and lay out a comic page.
+
+## Standalone Android APK
+
+[`NovelAI-Shang-2.0.136-public.1-android.apk`](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-android.apk)
+
+Android 8.0 or later: install the APK and open **Settings** to connect NovelAI. Use **API settings** if you want an assistant. Credentials stay in memory unless you opt to save them in plain text. This APK is debug-signed. A different signature prevents an in-place update, so export images before uninstalling.
+
+## Windows interface language
 
 Choose **English**, **日本語** or **简体中文** in the top bar next to the account button. The app starts in Simplified Chinese and remembers your choice. Switching languages does not change prompts, conversations, model IDs or generation settings. External messages can appear in their original language.
 
-## First session
+## First session on Windows
 
-1. Extract [`NovelAI-Desk-2.0.135-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.135-public.1/NovelAI-Desk-2.0.135-public.1-win-x64.zip) to a new folder and run `NovelAI Desk.exe`. Microsoft Edge WebView2 is required. Before upgrading, exit the previous version and back up `%LOCALAPPDATA%\NovelAI Desk Public`.
+1. Extract [`NovelAI-Shang-2.0.136-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-win-x64.zip) to a new folder and run `NovelAI-Shang.exe`. Microsoft Edge WebView2 is required. Before upgrading, close the app and back up the [active data folder](docs/PRIVACY.md#english). New installs use `%LOCALAPPDATA%\NovelAI-Shang Public`; if only the previous folder exists, the app keeps using it.
 2. Choose **English** from the **简体中文** menu beside the account button. Open **? Tour → First steps** to preview a sample prompt without generating an image. Or drop a PNG or WebP into the assistant to inspect available prompts and parameters.
 3. Connect your own NovelAI account for image generation. Configure a separate assistant connection for AI edits. These services meter usage separately. Review the outgoing data and costs before enabling automatic generation. [Data and privacy](docs/PRIVACY.md#english)
 
@@ -51,7 +66,7 @@ Choose **English**, **日本語** or **简体中文** in the top bar next to the
 
 Install the [Python utilities](packages/creative-desk-kit/README.md) from this repository to parse weighted prompts, read PNG/WebP metadata or check Codex model capabilities without installing the desktop app.
 
-The desktop app, UI, workflows and Python utilities are all available under the [MIT License](LICENSE.md). [Contribute](CONTRIBUTING.md) · [Build](#build)
+The desktop and Android apps, UI, workflows and Python utilities are all available under the [MIT License](LICENSE.md). [Contribute](CONTRIBUTING.md) · [Build](#build)
 
 <details>
 <summary><strong>Detailed workflows and controls</strong></summary>
@@ -118,17 +133,17 @@ Maintain shared style and character cores, edit each scene, inspect the previous
 ## Run
 
 1. Install Microsoft Edge WebView2.
-2. Download and extract [`NovelAI-Desk-2.0.135-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1).
-3. Run `NovelAI Desk.exe` and configure your own service connections.
+2. Download and extract [`NovelAI-Shang-2.0.136-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Shang/releases/tag/v2.0.136-public.1).
+3. Run `NovelAI-Shang.exe` and configure your own service connections.
 
-Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
+New installs store data under `%LOCALAPPDATA%\NovelAI-Shang Public`. AI and generation requests use the connected services' quotas. Visual tasks use models that accept image input.
 
 </details>
 
 <details>
-<summary><strong>2.0.135-public.1 and recent changes</strong></summary>
+<summary><strong>Recent desktop updates</strong></summary>
 
-## Current release: 2.0.135-public.1
+### 2.0.135-public.1
 
 - **Masks and costs.** Press `Alt+E` and choose **Edit a region**. The preview and full-screen editor share a mask, with up to 40 steps of undo and redo. Temporarily cap Img2Img or Inpaint at 1 MP and 28 steps. Director Tools show estimates for the 1 MP and 3 MP options. Background removal costs extra and saves one transparent cutout by default.
 - **Styles and placement.** Add an artist card to the assistant without sending a message. Overlay the preview on a canvas that matches the draft’s aspect ratio. Drag character markers, hold `Shift` for finer control or choose one of seven layouts.
@@ -137,17 +152,17 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 
 ### 2.0.134
 
-- **Edit from the preview.** Press `Alt+E` to edit a region, refine the whole image, use Director Tools or ask AI to help. Desk uses the preview unless you’ve selected another source. Check the source label and expand **Advanced settings** for noise and mask edges.
-- **Use references with draft prompts.** Edit the positive prompt in place or return to the full draft without losing the mask. Use `Alt+R` to reference the character or style in the preview, or add the edit source as a reference. The assistant receives the active edit and reference settings. Uncheck **Show source to AI** to omit the source. Otherwise, Desk sends a copy without metadata and keeps the image out of chat history.
+- **Edit from the preview.** Press `Alt+E` to edit a region, refine the whole image, use Director Tools or ask AI to help. NovelAI-Shang uses the preview unless you’ve selected another source. Check the source label and expand **Advanced settings** for noise and mask edges.
+- **Use references with draft prompts.** Edit the positive prompt in place or return to the full draft without losing the mask. Use `Alt+R` to reference the character or style in the preview, or add the edit source as a reference. The assistant receives the active edit and reference settings. Uncheck **Show source to AI** to omit the source. Otherwise, NovelAI-Shang sends a copy without metadata and keeps the image out of chat history.
 - **Models and input.** `Alt+M` restores the connection, account, model and supported settings. Adjust reasoning effort and speed at the bottom. In any of the four prompt fields, use **Tidy** or click **Clear** twice within 3 seconds. Press `Ctrl+Z` to undo. One click clears the assistant input without removing attachments.
-- **Gallery and QuickTag.** **Name / sort** starts collapsed. Drag an original PNG from the preview, gallery or large gallery. Only the first image in a selection is exported. QuickTag’s collapsible toolbar leaves the zoom button accessible. Saving no longer waits for a window refresh. If the image download times out, Desk keeps the complete prompts.
+- **Gallery and QuickTag.** **Name / sort** starts collapsed. Drag an original PNG from the preview, gallery or large gallery. Only the first image in a selection is exported. QuickTag’s collapsible toolbar leaves the zoom button accessible. Saving no longer waits for a window refresh. If the image download times out, NovelAI-Shang keeps the complete prompts.
 
 ### 2.0.133
 
 - **Strict edits.** Choose **Strict** at the top of the assistant or via `Ctrl+K` to ask for just one change, such as a blue coat. **Prompt** and **Strict** share a chat and attachments but save separate system prompts. **Direct** keeps its own context.
 - **Reference filters.** With **Filters** on, artist mixes and cards are filtered by default. Style-only references omit character prompts from the outgoing copy and do not restore them later. **Full edit** keeps those fields and filters them. Check **Artist mixes / Reference cards** in the preview.
 - **References and edits.** Press `Alt+R` to pause or enable all references from any tab, adjust strength or fidelity in steps of 0.1, or set all strengths to 1.0. Press `Alt+E` to match the source size, reset settings or check mask coverage.
-- **Local Antigravity.** Refresh the list for available models, including Helium if offered. Desk notifies you if it replaces an unavailable model. A connection failure before any reply text arrives triggers one retry on a separate connection.
+- **Local Antigravity.** Refresh the list for available models, including Helium if offered. NovelAI-Shang notifies you if it replaces an unavailable model. A connection failure before any reply text arrives triggers one retry on a separate connection.
 
 ### 2.0.132
 
@@ -168,7 +183,7 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 ### 2.0.129
 
 - **Prompt blocks.** Cards show weight badges and Chinese glosses where available. Click a block for actions or double-click to edit. Type a tag at the end and press Enter to add it. **Locate text** jumps to its position in the original prompt.
-- **Field layout.** In **Side by side**, drag the center divider to change the split. Drag the bottom edge to change the height. Double-click a handle to reset it. Desk remembers the view, layout, split, heights and expanded field across restarts. Use `Ctrl+K` to switch views or layouts, expand a field or reset the layout.
+- **Field layout.** In **Side by side**, drag the center divider to change the split. Drag the bottom edge to change the height. Double-click a handle to reset it. NovelAI-Shang remembers the view, layout, split, heights and expanded field across restarts. Use `Ctrl+K` to switch views or layouts, expand a field or reset the layout.
 
 ### 2.0.120–2.0.128
 
@@ -180,17 +195,17 @@ Data is stored under `%LOCALAPPDATA%\NovelAI Desk Public`. AI and generation req
 
 ### 2.0.119-public.1
 
-- **Sending and applying edits.** Fixed stalls while sending a request or waiting for an edit. Desk sends the request without waiting for a generation quote or a settings save, then applies the reply before refreshing chat history in the background. Automatic generation still checks the approved cost limit.
+- **Sending and applying edits.** Fixed stalls while sending a request or waiting for an edit. NovelAI-Shang sends the request without waiting for a generation quote or a settings save, then applies the reply before refreshing chat history in the background. Automatic generation still checks the approved cost limit.
 - **Long chats and large images.** Live progress stays in memory, and workspace switches reuse cached state. Chat history no longer stores full Base64 copies of the current image or single-turn images. Reusable attachments are unchanged.
-- **Saving and closing.** Desk skips unchanged PNGs and retries brief file locks on Windows. If the final save fails, the window stays open so you can retry.
+- **Saving and closing.** NovelAI-Shang skips unchanged PNGs and retries brief file locks on Windows. If the final save fails, the window stays open so you can retry.
 - **Proxy connections.** Choose **Auto-detect · Proxy** and enter your provider’s `/v1` URL. Existing connections need no changes.
 
 ### 2.0.118-public.1
 
-- **Google connections.** Desk recognizes official Gemini URLs and API keys. It can retry HTTP 400/422 parameter errors with fewer options, but not authentication or quota errors. Antigravity shows image-reading progress and streams reasoning summaries when available.
+- **Google connections.** NovelAI-Shang recognizes official Gemini URLs and API keys. It can retry HTTP 400/422 parameter errors with fewer options, but not authentication or quota errors. Antigravity shows image-reading progress and streams reasoning summaries when available.
 - **Reference cards.** In **Full edit**, borrow a pose or replace a character, individually or in bulk. You can also add a character. Camera changes and responses with skipped numbers or duplicate names are handled more reliably, with fewer unnecessary follow-up questions. The artist panel highlights QuickTag and lets you include or omit example images in new references.
 - **Chats and tasks.** Start a new chat next to Send. A gray dot means the task is waiting for a reply or a plan; green means NovelAI is generating. Fixed false point-limit warnings after AI edits. A real price increase still requires confirmation.
-- **Gallery.** Each PNG carries its prompts, characters, seed, settings, draft, AI edits and lineage. Back up first, then use folder management to remove legacy JSON sidecars only after Desk verifies the PNGs. Right-click images and folders to locate them in File Explorer. Check embedded metadata before sharing.
+- **Gallery.** Each PNG carries its prompts, characters, seed, settings, draft, AI edits and lineage. Back up first, then use folder management to remove legacy JSON sidecars only after NovelAI-Shang verifies the PNGs. Right-click images and folders to locate them in File Explorer. Check embedded metadata before sharing.
 
 Switch between English, Japanese and Simplified Chinese in the top bar. Earlier notes below use Chinese control names.
 
@@ -207,7 +222,7 @@ Choose **＋ 新建** for a blank draft or **⋯ 更多 → 带词新建** to ke
 
 ### December 14, 2026 · Edit from image metadata and compare research runs
 
-Drop a PNG or WebP into the assistant. It reads NovelAI comments, EXIF, hidden metadata and Desk snapshots locally. **Info only** sends the filtered prompt fields and parameters, not the original file, and works with text models. **Info + clean image** adds a new RGB copy without the original metadata. **Regular attachment** sends the original file, which may contain unfiltered metadata.
+Drop a PNG or WebP into the assistant. It reads NovelAI comments, EXIF, hidden metadata and workspace snapshots locally. **Info only** sends the filtered prompt fields and parameters, not the original file, and works with text models. **Info + clean image** adds a new RGB copy without the original metadata. **Regular attachment** sends the original file, which may contain unfiltered metadata.
 
 Review the outgoing fields before sending. Source settings are suggestions until you click **载入原图参数** (Load original settings). This does not copy locks or the image count. Apply the reply first, or enable automatic generation after applying it. Images without recognized generation data remain ordinary attachments.
 
@@ -274,6 +289,20 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -B source/build.py
 .\.venv\Scripts\python.exe -B tools/package_release.py
 ```
+
+The executable is `source/dist/NovelAI-Shang.exe`. The ZIP and `SHA256SUMS.txt` go to `source/dist/release/`.
+
+### Android and joint releases
+
+Run these commands from the repository root. The web tests use Node.js 24 and Chrome (set `CHROME_BIN` if needed). The build needs JDK 17, Gradle 8.10.2 and Android SDK 35. The project checks use only the Python 3.12 standard library.
+
+```sh
+node mobile/tests/test_mobile_standalone.mjs
+python -B -m unittest mobile/tests/test_android_project.py
+gradle -p mobile/android assembleDebug
+```
+
+The local debug APK is `mobile/android/app/build/outputs/shang/NovelAI-Shang-android.apk`. Use [android-apk.yml](https://github.com/Mizifelix/NovelAI-Shang/actions/workflows/android-apk.yml) for an Android-only build. The joint workflow, [release.yml](https://github.com/Mizifelix/NovelAI-Shang/actions/workflows/release.yml), reads `python -B tools/package_release.py --version` and waits for both builds. It publishes the Windows ZIP, versioned APK and a two-entry `SHA256SUMS.txt` under one tag without replacing a published release. Run it manually on `main` or push to `main` with a commit message starting with `Release `.
 
 ## License
 

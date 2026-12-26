@@ -14,7 +14,7 @@ function scanPromptTags(source) {
     if(char==='"'){quoted=!quoted;continue;}
     if(quoted)continue;
     if(char==='|'){reason='包含分支语法，请在文本模式编辑';break;}
-    const weight=(i===0||/[\s,([{]/.test(source[i-1]))?source.slice(i).match(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)::/):null;
+    const weight=(i===0||/[\s,，([{]/.test(source[i-1]))?source.slice(i).match(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)::/):null;
     if(weight){stack.push('::');i+=weight[0].length-1;continue;}
     if(char===':'&&source[i+1]===':'){
       if(stack.pop()!=='::'){reason='权重结构未配对';break;}
@@ -25,7 +25,7 @@ function scanPromptTags(source) {
       if(stack.pop()!==pairs[char]){reason='括号结构未配对';break;}
       continue;
     }
-    if(char===','&&!stack.length){segments.push({start,end:i,raw:source.slice(start,i)});start=i+1;}
+    if((char===','||char==='，')&&!stack.length){segments.push({start,end:i,raw:source.slice(start,i)});start=i+1;}
   }
   if(!reason&&(escaped||quoted||stack.length))reason='存在未闭合的转义、引号或权重括号';
   if(reason)return {source,safe:false,reason,segments:[],tags:[]};
@@ -51,6 +51,15 @@ function parsePromptTagWeight(text) {
   }
   return {body:text,weight:1,prefix:'',suffix:''};
 }
+function promptTagKind(field,{body,prefix}){
+  if(/negative$/i.test(field))return 'negative';
+  if(prefix)return 'weight';
+  const text=body.trim().toLowerCase().replace(/[_-]+/g,' ');
+  if(/^(?:artist|画师)\s*[:：]/.test(text))return 'artist';
+  if(/^(?:from (?:below|above|behind|the side|side)|(?:cowboy|wide|medium|long|full|overhead|establishing) shot|(?:dutch|low|high|wide) angle|(?:extreme )?close up|(?:upper|lower|full) body|portrait|landscape|panorama|wide aspect ratio|(?:front|side|back|aerial) view|profile|pov|仰拍|仰视|俯拍|俯视|远景|全景|近景|特写|半身|全身|荷兰角|横幅|竖幅)$/.test(text))return 'camera';
+  if(/^(?:character|角色|人物)\s*[:：]|^(?:\d+\+?\s*(?:girls?|boys?|people|others?)|solo|couple|multiple (?:girls|boys)|少女|少年|女孩|男孩|单人|双人)$/.test(text))return 'character';
+  return 'plain';
+}
 function changePromptTags(source,operation) {
   const parsed=scanPromptTags(source);
   if(!parsed.safe)throw new Error(parsed.reason+'；原文未改动');
@@ -67,9 +76,9 @@ function changePromptTags(source,operation) {
   }
   if(operation.type==='remove'){
     const selected=new Set(operation.indices);
-    const kept=parsed.segments.filter((_,index)=>!selected.has(index)).map(segment=>segment.raw);
-    if(kept.length&&selected.has(0))kept[0]=source.match(/^\s*/)[0]+kept[0].trimStart();
-    return kept.join(',');
+    const kept=parsed.segments.filter((_,index)=>!selected.has(index));
+    return kept.map(({start,raw},i)=>i?source[start-1]+raw:
+      selected.has(0)?source.match(/^\s*/)[0]+raw.trimStart():raw).join('');
   }
   if(operation.type==='move'||operation.type==='weight'){
     // Only replace the tag spans. Keep the original spaces, line breaks,
@@ -86,7 +95,9 @@ function changePromptTags(source,operation) {
       let text=tags[i].text;
       if(selected.has(slot.index)){
         const {body,weight}=parsePromptTagWeight(text);
-        text=formatPromptTagWeight(body,weight+operation.delta);
+        text=weight<0?Number(Math.min(-.1,weight+operation.delta).toFixed(10))+'::'+body+'::':
+          formatPromptTagWeight(body,weight+operation.delta);
+        if(text===body&&scanPromptTags(body).tags.length>1)text='1.0::'+body+'::';
       }
       next+=source.slice(start,slot.start)+text;
       start=slot.end;
@@ -125,19 +136,72 @@ function commitPromptTagChange(view,binding,next) {
   }
   return accepted;
 }
-function promptTagOperation(view,operation,binding=view.binding) {
-  if(promptTagMode!=='tags')return false;
-  let next;
-  try{next=changePromptTags(binding.source,operation);}
-  catch(error){view.feedback.textContent=error.message;return false;}
-  if(!commitPromptTagChange(view,binding,next))return false;
+// Hidden textareas have no native edit target. Keep chip edits local to the
+// exact owner and text; never replay one over an AI fill, new draft or lock.
+function applyPromptTagStep(view,step,undo=false){
+  const {binding,next,chunk,disable}=step;
+  const before=undo?{...binding,source:next}:binding;
+  if(!samePromptTagBinding(view,before))return false;
+  const entry=promptTagEntry(view.field);
+  const list=chunk&&ownerChunks(chunkOwner(entry),entry.side);
+  const park=disable!==undo;
+  if(chunk&&(chunk.enabled||chunk.locked||chunk.text!==step.text||list.includes(chunk)===park))return false;
+  if(!commitPromptTagChange(view,before,undo?binding.source:next))return false;
+  if(chunk){
+    if(park)list.push(chunk);else list.splice(list.indexOf(chunk),1);
+    renderChunkInstances();coreChanged();
+  }
   view.selected.clear();view.editor.hidden=true;view.feedback.textContent='';
   closePromptInlineEdit(view);
-  // A second keystroke can arrive before the next frame. Rebind immediately
-  // after a chip command; ordinary textarea input still only marks dirty fields.
   refreshPromptTags(view.field);
-  cancelAnimationFrame(promptTagFrame);renderDirtyPromptTags();
+  if(promptTagMode==='tags'){cancelAnimationFrame(promptTagFrame);renderDirtyPromptTags();}
   return true;
+}
+function promptTagOperation(view,operation,binding=view.binding) {
+  if(promptTagMode!=='tags'&&!operation.restore)return false;
+  let next;
+  try{next=operation.type==='restore'?operation.source:changePromptTags(binding.source,operation);}
+  catch(error){view.feedback.textContent=error.message;return false;}
+  const chunk=operation.disable||operation.restore;
+  const step={binding,next,chunk,disable:!!operation.disable,text:chunk?.text};
+  if(!applyPromptTagStep(view,step))return false;
+  if(next!==binding.source){
+    if(view.undo.at(-1)?.next!==binding.source)view.undo.length=0;
+    view.undo.push(step);view.redo.length=0;
+    if(view.undo.length>100)view.undo.shift();
+  }
+  return true;
+}
+function promptTagHistory(view,event){
+  if(event.isComposing||event.keyCode===229||event.altKey||!(event.ctrlKey||event.metaKey))return;
+  const target=event.target;
+  if(target.matches('input,textarea')&&target!==view.area&&(target!==view.quickAdd||target.value))return;
+  const key=event.key.toLowerCase();
+  if(key!=='z'&&key!=='y')return;
+  const undo=key==='z'&&!event.shiftKey,from=undo?view.undo:view.redo;
+  const step=from.at(-1);
+  if(!step||!applyPromptTagStep(view,step,undo))return;
+  (undo?view.redo:view.undo).push(from.pop());
+  event.preventDefault();event.stopPropagation();
+  if(target!==view.area)view.quickAdd.focus({preventScroll:true});
+}
+function disablePromptTag(view,tag){
+  if(!promptTagWritable(view))return;
+  if(/!macro:[^!\r\n]+!/.test(tag.text)){view.feedback.textContent='请先展开提示词块引用';return;}
+  const disable={id:newPromptCoreId(),source_id:'prompt-tag:'+view.field,name:tag.text.slice(0,64),
+    text:tag.text,enabled:false,locked:false};
+  if(promptTagOperation(view,{type:'remove',indices:[tag.index],disable}))view.quickAdd.focus({preventScroll:true});
+}
+function restorePromptTag(view,chunk){
+  const binding=promptTagBinding(view);
+  const step=view.undo.findLast(item=>item.disable&&item.chunk===chunk);
+  // A direct toggle restores even the original whitespace and separators.
+  // If other text was edited in the meantime, append without overwriting it.
+  const operation=step&&step.next===binding.source&&step.text===chunk.text?
+    {type:'restore',source:step.binding.source}:{type:'add',text:chunk.text};
+  if(promptTagOperation(view,{...operation,restore:chunk},binding)){
+    (promptTagMode==='tags'?view.quickAdd:view.area).focus({preventScroll:true});
+  }
 }
 function promptTagSelected(view) {return view.parsed.tags.filter(tag=>view.selected.has(tag.index));}
 function promptTagQuery(view) {
@@ -180,11 +244,11 @@ function updatePromptTagControls(view,entry) {
   if(selected.length){
     const single=selected.length===1;
     const {actions}=view;
-    actions.suggest.hidden=actions.edit.hidden=actions.locate.hidden=actions.weight.hidden=!single;
+    actions.suggest.hidden=actions.edit.hidden=actions.locate.hidden=actions.weight.hidden=actions.disable.hidden=!single;
     actions.all.hidden=single;
     actions.copy.textContent=single?'复制':'复制选中';
     actions.remove.textContent=single?'删除':'删除选中';
-    actions.suggest.disabled=actions.edit.disabled=actions.remove.disabled=actions.decrease.disabled=actions.increase.disabled=!writable;
+    actions.suggest.disabled=actions.edit.disabled=actions.remove.disabled=actions.decrease.disabled=actions.increase.disabled=actions.disable.disabled=!writable;
     if(single)actions.weight.textContent=view.chips.get(selected[0].index).weight+'×';
   }
   for(const [index,node] of view.chips){
@@ -260,31 +324,57 @@ function openPromptInlineEdit(view,index,suggest=false){
 }
 function bindPromptTagInput(input,submit,cancel){
   let composing=false;
+  const quick=input.classList.contains('prompt-tag-quick-add');
+  function commitSeparator(event){
+    // Touch keyboards and some IMEs only emit input, not keydown.
+    if(composing||event.isComposing)return;
+    const pasted=event.inputType==='insertFromPaste';
+    if(!pasted&&!/[,，]$/.test(input.value))return;
+    const parsed=scanPromptTags(input.value);
+    if(!parsed.safe||parsed.segments.length<2)return;
+    if(!pasted&&parsed.segments.at(-1).raw)return;
+    closePromptTagSuggestions();
+    submit(input.value.replace(/[,，]$/,''));
+  }
   input.addEventListener('compositionstart',()=>{composing=true;});
-  input.addEventListener('compositionend',()=>{composing=false;});
+  input.addEventListener('compositionend',event=>{composing=false;if(quick)commitSeparator(event);});
+  if(quick){
+    input.addEventListener('input',commitSeparator);
+    input.addEventListener('paste',event=>{
+      if(composing)return;
+      const text=event.clipboardData.getData('text/plain');
+      if(!/[,，\n]/.test(text))return;
+      const value=input.value.slice(0,input.selectionStart)+text.replace(/\r\n?/g,'\n')+input.value.slice(input.selectionEnd);
+      event.preventDefault();closePromptTagSuggestions();
+      input.value=value;
+      submit(value);
+    });
+  }
   input.addEventListener('prompt-tag-pick',event=>{if(!composing)submit(event.detail);});
   input.onkeydown=event=>{
     if(composing||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
-    const quick=input.classList.contains('prompt-tag-quick-add');
-    const commit=event.key==='Enter'||(quick&&event.key===',');
+    const comma=quick&&(event.key===','||event.key==='，');
+    if(comma&&!scanPromptTags(input.value).safe)return;
+    const commit=event.key==='Enter'||comma;
     const cancelKey=quick?event.key==='Backspace'&&!input.value:event.key==='Escape';
     if(!commit&&!cancelKey)return;
     event.preventDefault();event.stopPropagation();
     closePromptTagSuggestions();
-    if(commit)submit(input.value);else cancel();
+    if(commit)submit(input.value);else if(!event.repeat)cancel();
   };
 }
 function makePromptQuickAdd(view){
   const input=document.createElement('input');
   input.className='prompt-tag-quick-add';input.spellcheck=false;
-  input.placeholder='＋ 输入 Tag（支持中文联想），回车成块';
+  input.placeholder='＋ 输入词，逗号或回车成块';
   input.setAttribute('aria-label',PROMPT_FIELDS[view.field]+'添加词块');
   bindPromptTagInput(input,text=>{
-    if(!text.trim()||!promptTagOperation(view,{type:'add',text:text.trim()}))return;
+    if(!text.trim()){input.value='';return;}
+    if(!promptTagOperation(view,{type:'add',text:text.trim()}))return;
     input.value='';input.focus();input.scrollIntoView({block:'nearest'});
   },()=>{
     const last=[...view.chips.values()].findLast(node=>!node.row.hidden);
-    if(last){selectPromptTag(view,last.tag,{});last.button.focus();}
+    if(last&&promptTagOperation(view,{type:'remove',indices:[last.tag.index]}))input.focus({preventScroll:true});
   });
   return input;
 }
@@ -303,6 +393,8 @@ function makePromptTagActions(view){
   actions.decrease.title='减权 0.1 · Ctrl+↓';actions.increase.title='加权 0.1 · Ctrl+↑';
   action('suggest','联想换词',()=>openPromptInlineEdit(view,selectedIndex(),true));
   action('edit','改词',()=>openPromptInlineEdit(view,selectedIndex()));
+  action('disable','禁用',()=>disablePromptTag(view,promptTagSelected(view)[0]));
+  actions.disable.title='暂存为停用词块 · 右键标签也可禁用';
   action('copy','复制',()=>view.copy.click());
   action('all','全选',()=>view.all.click());
   action('locate','定位文本',()=>view.locate.click());
@@ -349,14 +441,25 @@ function refreshPromptTagTranslations(){
     for(const node of view.chips.values())updatePromptTagTranslation(node);
 }
 function renderPromptTagChips(view) {
-  view.chips.clear();view.list.replaceChildren();
+  const previous=view.chips;
+  view.chips=new Map();
   if(!view.parsed.safe){
     const raw=document.createElement('div');raw.className='prompt-tags-raw';raw.textContent=view.area.value;
-    view.list.append(raw);view.feedback.textContent=view.parsed.reason+'；原文保留，可切回文本编辑';
+    view.list.replaceChildren(raw);view.feedback.textContent=view.parsed.reason+'；原文保留，可切回文本编辑';
     return;
   }
   view.feedback.textContent='';
+  if(!view.quickAdd.parentNode)view.list.replaceChildren(view.quickAdd);
+  let cursor=view.list.firstElementChild;
   for(const tag of view.parsed.tags){
+    const old=previous.get(tag.index);
+    if(old?.tag.text===tag.text){
+      Object.assign(old.tag,tag);
+      view.chips.set(tag.index,old);
+      if(old.row!==cursor)view.list.insertBefore(old.row,cursor);
+      cursor=old.row.nextElementSibling;
+      continue;
+    }
     const row=document.createElement('div');row.className='prompt-tag';row.dataset.index=tag.index;
     const button=document.createElement('button');button.type='button';button.className='prompt-tag-label';
     const body=document.createElement('span');body.className='prompt-tag-body';
@@ -368,15 +471,24 @@ function renderPromptTagChips(view) {
       promptTagOperation(view,{type:'remove',indices:[tag.index]});
     };
     const node={row,button,remove,tag,zh,...parsePromptTagWeight(tag.text)};
+    row.dataset.kind=promptTagKind(view.field,node);
     body.textContent=node.body;button.append(body,zh);
     if(node.prefix){
       const badge=document.createElement('span');badge.className='prompt-tag-weight';
-      badge.textContent=node.weight+'×';button.append(badge);
+      badge.textContent='×'+node.weight;button.append(badge);
       if(node.weight!==1)row.classList.add(node.weight>1?'weight-up':'weight-down');
     }
     updatePromptTagTranslation(node);
-    button.onclick=event=>selectPromptTag(view,tag,event);
+    button.onclick=event=>{
+      if(event.target===body&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&promptTagWritable(view))
+        openPromptInlineEdit(view,tag.index);
+      else selectPromptTag(view,tag,event);
+    };
     button.ondblclick=event=>{event.preventDefault();openPromptInlineEdit(view,tag.index);};
+    row.oncontextmenu=event=>{
+      if(event.target.matches('input,textarea')||!promptTagWritable(view))return;
+      event.preventDefault();disablePromptTag(view,tag);
+    };
     const after=event=>{const rect=row.getBoundingClientRect();return event.clientX>rect.left+rect.width/2;};
     const clearDrop=()=>row.classList.remove('drop-before','drop-after');
     row.addEventListener('dragstart',event=>{
@@ -402,15 +514,15 @@ function renderPromptTagChips(view) {
       promptTagDrag=null;row.classList.remove('dragging');
       view.list.querySelectorAll('.drop-before,.drop-after').forEach(node=>node.classList.remove('drop-before','drop-after'));
     });
-    row.append(button,remove);view.list.append(row);view.chips.set(tag.index,node);
+    row.append(button,remove);view.list.insertBefore(row,cursor);view.chips.set(tag.index,node);
   }
-  view.list.append(view.quickAdd);
+  for(const [index,node] of previous)if(view.chips.get(index)!==node)node.row.remove();
 }
 function makePromptTagView(field) {
   const area=$(field),wrapper=document.createElement('div');wrapper.className='prompt-tags-view';wrapper.hidden=true;
   const list=document.createElement('div');list.className='prompt-tags-list';list.setAttribute('aria-label',PROMPT_FIELDS[field]+'标签');
   const toolbar=document.createElement('div');toolbar.className='prompt-tags-toolbar';
-  const view={field,area,wrapper,list,toolbar,selected:new Set(),anchor:null,chips:new Map(),parsed:null,binding:null,composing:false,inlineComposing:false};
+  const view={field,area,wrapper,list,toolbar,selected:new Set(),anchor:null,chips:new Map(),parsed:null,binding:null,composing:false,inlineComposing:false,undo:[],redo:[]};
   function tool(key,label,title){
     const button=document.createElement('button');button.type='button';button.textContent=label;button.title=title;button.className='prompt-tags-tool';
     toolbar.append(button);view[key]=button;
@@ -429,6 +541,7 @@ function makePromptTagView(field) {
   view.actionbar=makePromptTagActions(view);
   wrapper.append(list,view.actionbar,toolbar,editor,feedback);area.after(wrapper);
   wrapper.addEventListener('keydown',event=>promptTagKeydown(view,event));
+  for(const node of [wrapper,area])node.addEventListener('keydown',event=>promptTagHistory(view,event));
   view.add.onclick=()=>openPromptTagEdit(view);
   view.edit.onclick=()=>openPromptTagEdit(view,promptTagSelected(view)[0].index);
   view.remove.onclick=()=>promptTagOperation(view,{type:'remove',indices:[...view.selected]});
@@ -457,6 +570,9 @@ function refreshPromptTags(field) {
 }
 function renderDirtyPromptTags() {
   promptTagFrame=0;
+  if(dirtyPromptTagFields.size)paintPromptTagViews();
+}
+function paintPromptTagViews(){
   const entries=new Map(),choices=[],updates=[];
   for(const entry of promptEntries())if(entry.field&&!entry.isChunk)entries.set(entry.field,entry);
   // Read every visible prompt and current binding before changing the layout.
@@ -477,6 +593,7 @@ function renderDirtyPromptTags() {
     view.wrapper.hidden=!entry;view.area.classList.toggle('prompt-tags-source-hidden',!!entry);
     const previous=view.binding;
     if(!entry||!previous||previous.owner!==binding.owner||previous.entryId!==binding.entryId||previous.workspace!==binding.workspace||previous.source!==binding.source){
+      if(!entry||!previous||previous.owner!==binding.owner||previous.workspace!==binding.workspace)view.undo.length=view.redo.length=0;
       closePromptInlineEdit(view);
       if(document.activeElement===view.quickAdd)closePromptTagSuggestions();
       view.quickAdd.value='';
@@ -516,6 +633,7 @@ function setPromptTagMode(mode,save=true) {
   closePromptTagSuggestions();
   if(mode==='tags'){
     refreshPromptTags();
+    paintPromptTagViews();
     loadPromptTagTranslations();
     return;
   }

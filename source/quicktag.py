@@ -32,7 +32,7 @@ MAX_IMAGE = 40 * 1024 * 1024
 
 
 def _get(url, limit, timeout=60):
-    request = urllib.request.Request(url, headers={'User-Agent': 'NovelAI-Desk/2', 'Accept': '*/*'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'NovelAI-Shang/2', 'Accept': '*/*'})
     with open_response(request, timeout) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -625,7 +625,7 @@ document.addEventListener('mousemove',e=>{
 addEventListener('scroll',()=>place(),true);addEventListener('resize',()=>place());
 const run=async kind=>{
   if(!current||busy)return;const src=current.currentSrc||current.src,a=api();
-  if(!(a&&a.import_entry&&a.send_entry&&a.entry_data)){show(tr('NovelAI Desk 连接未就绪，请稍后再试','NovelAI Desk is not ready. Try again shortly.','NovelAI Desk にまだ接続できません。しばらくしてから再試行してください。'),true);return;}
+  if(!(a&&a.import_entry&&a.send_entry&&a.entry_data)){show(tr('NovelAI-Shang 工作台尚未连接，请稍后再试','NovelAI-Shang Studio is not ready. Try again shortly.','NovelAI-Shang スタジオにまだ接続できません。しばらくしてから再試行してください。'),true);return;}
   clearTimeout(identifyTimer);busy=kind;label();
   try{
     if(kind==='copy'){
@@ -648,7 +648,7 @@ const run=async kind=>{
         r.status==='exists'?tr('已保存，无需重复保存：','Already saved: ','保存済みです：'):
         tr('已完整保存到 App：','Saved to app: ','アプリに保存しました：');
       show(status+(r.category?'['+category(r.category)+'] ':'')+(r.name?r.name+'\n':'')+notice(r.text));}
-    else{const r=await call(a.send_entry(src));show(tr('已送到 NovelAI Desk','Sent to NovelAI Desk','NovelAI Desk に送信しました')+(r.title?tr('：',': ','：')+r.title:''));}
+    else{const r=await call(a.send_entry(src));show(tr('已送到 NovelAI-Shang 工作台','Sent to NovelAI-Shang Studio','NovelAI-Shang スタジオに送信しました')+(r.title?tr('：',': ','：')+r.title:''));}
   }catch(err){
     const prefix=kind==='copy'?tr('复制失败：','Copy failed: ','コピー失敗：'):
       kind==='artist'?tr('导入提示：','Import: ','インポート：'):tr('发送失败：','Send failed: ','送信失敗：');

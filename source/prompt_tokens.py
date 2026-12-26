@@ -15,6 +15,7 @@ import zlib
 import regex
 
 from network_transport import open_response
+from public_identity import public_data_dir
 
 
 LIMITS = {'nai-diffusion-5-full': 1471, 'nai-diffusion-5-curated': 703,
@@ -44,7 +45,7 @@ def _tokenizer_bytes(kind):
     manifest = Path(__file__).resolve().parent / 'ui' / 'tokenizers' / 'SOURCES.json'
     asset = next(item for item in json.loads(manifest.read_text(encoding='utf-8'))['assets']
                  if Path(urllib.parse.urlsplit(item['url']).path).name == name)
-    cache = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public' / 'cache' / 'tokenizers' / name
+    cache = public_data_dir() / 'cache' / 'tokenizers' / name
     def verified(data):
         return len(data) == asset['bytes'] and hashlib.sha256(data).hexdigest() == asset['sha256']
     if cache.is_file():
@@ -52,7 +53,7 @@ def _tokenizer_bytes(kind):
         if not verified(data):
             raise RuntimeError('Token 词表缓存校验失败，请删除此文件后重试：' + str(cache))
         return data
-    request = urllib.request.Request(asset['url'], headers={'User-Agent': 'NovelAI-Desk-Public'})
+    request = urllib.request.Request(asset['url'], headers={'User-Agent': 'NovelAI-Shang/2'})
     try:
         with open_response(request, timeout=60) as response:
             data = response.read(asset['bytes'] + 1)

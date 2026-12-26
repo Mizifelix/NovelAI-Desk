@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import zipfile
 
 from PIL import Image, PngImagePlugin, ExifTags
-from app import Api, DEFAULT, Store, VERSION, build_request, crypt, draft_from_metadata, estimate_cost, read_metadata
+from app import Api, DEFAULT, Store, PUBLIC_VERSION, VERSION, build_request, crypt, draft_from_metadata, estimate_cost, read_metadata
 
 
 IMAGE_SIZES = [((40, 40), (64, 64)), ((720, 1280), (704, 1280)), ((1080, 1920), (1088, 1920)),
@@ -367,6 +367,97 @@ class OfflinePromptTests(unittest.TestCase):
         cls.enterClassContext(patch('prompt_tokens._load', encoders.__getitem__))
 
 
+class ImageNamingBudgetTests(OfflinePromptTests):
+    def test_vision_budget_and_white_alpha(self):
+        from image_naming import image_input
+        example = Image.effect_mandelbrot((1920, 1088), (-2, -1.1, 1, 1.1), 50).convert('RGB')
+        png = io.BytesIO()
+        example.save(png, format='PNG')
+        _, (item,) = image_input(png.getvalue())
+        self.assertEqual((item['name'], item['mime']), ('image.jpg', 'image/jpeg'))
+        self.assertLess(item['size'], len(png.getvalue()) * .1)
+        with Image.open(io.BytesIO(base64.b64decode(item['data']))) as result:
+            self.assertEqual((result.mode, result.format, result.size), ('RGB', 'JPEG', (448, 254)))
+        info = PngImagePlugin.PngInfo()
+        info.add_text('Comment', 'private prompt')
+        png = io.BytesIO()
+        Image.new('RGBA', (32, 48), (255, 0, 0, 0)).save(png, format='PNG', pnginfo=info)
+        _, (item,) = image_input(png.getvalue())
+        clean = base64.b64decode(item['data'])
+        self.assertNotIn(b'private prompt', clean)
+        with Image.open(io.BytesIO(clean)) as result:
+            self.assertEqual(result.size, (32, 48))
+            self.assertEqual(result.getpixel((0, 0)), (255, 255, 255))
+        with self.assertRaisesRegex(ValueError, '20 MB'):
+            image_input(b'')
+
+    def test_offline_prompt_token_budget(self):
+        from image_naming import (prompt_input, character_sort_input, NAMING_INSTRUCTIONS,
+                                  ORGANIZING_INSTRUCTIONS, CHARACTER_SORT_INSTRUCTIONS)
+        from prompt_tokens import _load
+        meta, size, _ = read_metadata(fixture()[0])
+        snapshot = draft_from_metadata(meta, size)
+        tokenizer = _load('qwen35')
+        # 2.0.135 with this offline byte alphabet, not a production tokenizer estimate.
+        for compose, before in [(prompt_input, 661), (character_sort_input, 499)]:
+            prompt, images = compose(snapshot)
+            self.assertFalse(images)
+            self.assertIn('watercolor, garden', prompt)
+            self.assertIn('角色1: black hair, red coat', prompt)
+            self.assertIn('角色2: white hair, blue coat', prompt)
+            self.assertNotRegex(prompt, 'negative|blurry|hat|glasses')
+            self.assertLessEqual(len(tokenizer.encode(prompt)), before * .25)
+        for instructions, before in [(NAMING_INSTRUCTIONS, 288), (ORGANIZING_INSTRUCTIONS, 688),
+                                     (CHARACTER_SORT_INSTRUCTIONS, 776)]:
+            self.assertLessEqual(len(instructions), before * .5)
+            self.assertIn('JSON', instructions)
+            self.assertIn('Windows', instructions)
+
+    def test_positive_tags_only_and_identity_priority(self):
+        from image_naming import prompt_input, character_sort_input, has_character_sort_hints
+        noisy = ('artist:ignored, masterpiece, best quality, amazing quality, very aesthetic, '
+                 'absurdres, highres, newest, recent, year 2025, score_9, score_8_up')
+        snapshot = dict(positive=noisy + ', 1.5::{garden, [night]}::', negative='secret',
+                        core=dict(positive='Garden, stars', negative='hidden'),
+                        prompt_chunks=dict(positive=[dict(text='stars, snow', enabled=True),
+                                                     dict(text='disabled', enabled=False)],
+                                           negative=[dict(text='masked', enabled=True)]),
+                        characters=[dict(name='角色 1', positive='red coat', negative='blindfold'),
+                                    dict(name='凛', positive='blue eyes', core=dict(positive='blue_eyes, black hair'))])
+        prompt, _ = prompt_input(snapshot)
+        self.assertEqual(prompt, '场景: garden, night, stars, snow\n角色1: red coat\n角色2(凛): blue eyes, black hair')
+        hints, _ = character_sort_input(snapshot)
+        self.assertEqual(json.loads(hints.partition('：')[2]), {'primary_character': '凛', '线索': prompt})
+        self.assertEqual(prompt_input({'positive': '1girl, sky'}), ('场景: 1girl, sky', []))
+        self.assertEqual(prompt_input({'positive': '1.5::Unit_2::'}), ('场景: Unit_2', []))
+        self.assertFalse(has_character_sort_hints({'positive': noisy}))
+        self.assertIn('无有效正面词', prompt_input(dict(positive=noisy, characters=[dict(name='角色 1')]))[0])
+        long = ', '.join(f'extra {i}' for i in range(90))
+        prompt, _ = prompt_input(dict(positive=long + ', sunset, walking, copyright:atlas',
+                                      characters=[dict(name='凛', positive=long + ', blue eyes, black hair, white dress')]))
+        scene, role = prompt.splitlines()
+        self.assertLessEqual(len(scene.split(': ', 1)[1]), 260)
+        self.assertLessEqual(len(role.split(': ', 1)[1]), 140)
+        self.assertIn('sunset, walking, copyright:atlas', scene)
+        self.assertIn('blue eyes, black hair, white dress', role)
+
+    def test_compact_references_and_relevant_folders(self):
+        from image_naming import NamingIndex, library_naming_context, relevant_folders
+        snapshot = dict(positive='silver hair, green eyes, garden', characters=[dict(name='凛')])
+        rows = [dict(id=str(i), title=f'冬日{i}' + '雪' * 60 + '尾部', filename=f'目录/{i}.png',
+                     snapshot=json.dumps(snapshot), draft=None) for i in range(4)]
+        with patch('image_naming.naming_index', return_value=NamingIndex(1, rows, None)):
+            result = library_naming_context(object(), '0', snapshot)
+        self.assertEqual(len(result['similar_refs']), 2)
+        hints = result['hint_text']
+        self.assertIn('凛', hints)
+        self.assertEqual(hints.count('冬日'), 2)
+        self.assertNotRegex(hints, '目录|尾部|similarity|characters|silver hair')
+        frequent = [f'常用{i}' for i in range(100)]
+        folders = relevant_folders(frequent + ['凛', '凛/冬装', 'Alice_May'], hints + '\n冬装, alice may')
+        self.assertEqual(folders, ['凛/冬装', '凛', 'Alice_May', *frequent[:21]])
+
+
 class AppTests(OfflinePromptTests):
     def setUp(self):
         self.temp=TemporaryLibrary()
@@ -441,7 +532,7 @@ class AppTests(OfflinePromptTests):
                 with Image.open(path) as saved:
                     self.assertEqual((saved.format, saved.size), ('PNG', size))
                     self.assertEqual(saved.convert('RGBA').tobytes(), expected)
-                    desk = json.loads(saved.info['NovelAI Desk'])
+                    desk = json.loads(saved.info['NovelAI-Shang'])
                 for fields in (desk['metadata'], desk['snapshot'], item['snapshot'], item['metadata']):
                     self.assertTrue(fields['composed_manga'])
                     self.assertEqual((fields['width'], fields['height']), size)
@@ -478,9 +569,12 @@ class AppTests(OfflinePromptTests):
     def test_interface_language_survives_reopen_without_changing_the_draft(self):
         initial = self.api.bootstrap()
         self.assertEqual(initial['ui_language'], 'zh-CN')
-        for language in ('en', 'ja', 'zh-CN'):
+        self.api._window = Mock()
+        for language, title in [('en', 'NovelAI-Shang Studio'), ('ja', 'NovelAI-Shang スタジオ'),
+                                ('zh-CN', 'NovelAI-Shang 工作台')]:
             with self.subTest(language=language):
                 self.assertEqual(self.api.save_ui_language(language), language)
+                self.api._window.set_title.assert_called_with(title)
                 with self.assertRaises(ValueError):
                     self.api.save_ui_language('invalid')
                 reopened = Api(self.root).bootstrap()
@@ -501,7 +595,7 @@ class AppTests(OfflinePromptTests):
         context = dict(frame_context(DEFAULT, True), story=None)
         self.assertEqual(api.ai_chat_mode(), 'prompt')
         self.assertEqual(api.bootstrap()['ai_chat_mode'], 'prompt')
-        self.assertEqual(api.bootstrap()['version'], VERSION)
+        self.assertEqual(api.bootstrap()['version'], PUBLIC_VERSION)
         self.assertEqual(api.set_ai_chat_mode('pure_chat'), 'pure_chat')
         for invalid in (True, 0, None, 'pure', 'prompt ', [], {}):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, '对话模式'):
@@ -767,8 +861,8 @@ class AppTests(OfflinePromptTests):
         path = Path(api.image(iid)['path'])
         with Image.open(path) as edited, Image.open(io.BytesIO(archived_bytes)) as original:
             self.assertEqual(edited.tobytes(), original.tobytes())
-            desk = json.loads(edited.info['NovelAI Desk'])
-            self.assertEqual(desk['snapshot'], json.loads(original.info['NovelAI Desk'])['snapshot'])
+            desk = json.loads(edited.info['NovelAI-Shang'])
+            self.assertEqual(desk['snapshot'], json.loads(original.info['NovelAI-Shang'])['snapshot'])
             self.assertEqual(desk['draft']['positive'], 'moon')
         self.assertFalse(path.with_suffix('.json').exists())
 
@@ -909,6 +1003,7 @@ class AppTests(OfflinePromptTests):
             self.assertFalse(image.getexif())
             self.assertNotIn('comment', image.info)
         self.assertNotIn(b'NovelAI Desk', clean)
+        self.assertNotIn(b'NovelAI-Shang', clean)
         api.switch_image_prompt_version(iid, 'original')
         before = state()
         source = api.ai_gallery_reference(iid)
@@ -1148,6 +1243,28 @@ class AppTests(OfflinePromptTests):
                          workspace_id='image:'+source, window_id='tab', include_restricted=False)
         return dict(image_id=source, example_id=source, result_id=None, version=None, goal='初始', online=False,
                     rounds=2, batch=1, patience=0, budget=100, settings=None, selection=selection)
+
+    def test_reverse_attachments_keep_more_detail_than_naming(self):
+        from image_naming import image_input
+        from image_prompt_reverse import _study_images, prepare_request, set_example
+
+        def sizes(items):
+            result = []
+            for item in items:
+                with Image.open(io.BytesIO(base64.b64decode(item['data']))) as image:
+                    result.append(image.size)
+            return result
+
+        store = self.api._store
+        data, _ = fixture(size=(1600, 900))
+        source = store.archive(data, '示例')
+        set_example(store, source)
+        trial = store.archive(fixture(size=(900, 1600))[0], '样张', parent_id=source)
+        spec = dict(action='refine', example_id=source, result_id=trial)
+        _, attachments = prepare_request(store, 'image:' + source, spec, {})
+        self.assertEqual(sizes(image_input(data)[1]), [(448, 252)])
+        self.assertEqual(sizes(attachments), [(1024, 576), (576, 1024)])
+        self.assertEqual(sizes(_study_images(store, source, trial)), [(1024, 576), (576, 1024)])
 
     def test_reverse_original_sizes_quote_trial_and_iteration(self):
         api = self.api
@@ -2630,7 +2747,8 @@ class AppTests(OfflinePromptTests):
             self.assertEqual(restarted.bootstrap()['draft'], original)
 
     def test_director_budget_survives_new_webview_origin(self):
-        self.assertEqual(VERSION, '2.0.135-public.1')
+        self.assertEqual(VERSION, '2.0.136')
+        self.assertEqual(PUBLIC_VERSION, '2.0.136-public.1')
         self.assertEqual(self.api.bootstrap()['director_budget_mode'], 'saver')
         self.assertEqual(self.api.save_director_budget_mode('original'), 'original')
         with self.assertRaisesRegex(ValueError, '档位'):
@@ -3179,7 +3297,7 @@ class AppTests(OfflinePromptTests):
         row=self.api.image(iid)
         with Image.open(row['path']) as saved, Image.open(io.BytesIO(self.data)) as original:
             self.assertEqual(saved.tobytes(),original.tobytes())
-            self.assertEqual(json.loads(saved.info['NovelAI Desk'])['snapshot'],row['snapshot'])
+            self.assertEqual(json.loads(saved.info['NovelAI-Shang'])['snapshot'],row['snapshot'])
         self.assertEqual(iid,hashlib.sha256(self.data).hexdigest())
         self.assertFalse(Path(row['path']).with_suffix('.json').exists())
         self.assertTrue(self.api.images('black hair',False))
@@ -3697,14 +3815,22 @@ class AppTests(OfflinePromptTests):
 
     def test_default_storage_is_public_localappdata(self):
         from app import DEFAULT_DATA_DIR
-        self.assertEqual(DEFAULT_DATA_DIR,Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public')
+        from public_identity import public_data_dir
+        self.assertEqual(DEFAULT_DATA_DIR, public_data_dir())
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root)):
+            new, old = self.root / 'NovelAI-Shang Public', self.root / 'NovelAI Desk Public'
+            self.assertEqual(public_data_dir(), new)
+            old.mkdir()
+            self.assertEqual(public_data_dir(), old)
+            new.mkdir()
+            self.assertEqual(public_data_dir(), new)
 
     def test_public_tokenizer_checks_download_and_cache_offline(self):
         from prompt_tokens import _tokenizer_bytes
         data = b'fixture'
         asset = dict(url='https://example.org/t5_tokenizer.def', bytes=len(data),
                      sha256=hashlib.sha256(data).hexdigest())
-        cache = self.root / 'NovelAI Desk Public' / 'cache' / 'tokenizers' / 't5_tokenizer.def'
+        cache = self.root / 'NovelAI-Shang Public' / 'cache' / 'tokenizers' / 't5_tokenizer.def'
         with (patch.dict(os.environ, LOCALAPPDATA=str(self.root)),
               patch.object(Path, 'read_text', return_value=json.dumps({'assets': [asset]})),
               patch('prompt_tokens.open_response', side_effect=[io.BytesIO(b'invalid'), io.BytesIO(data)]) as fetch):

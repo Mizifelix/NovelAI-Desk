@@ -13,6 +13,9 @@ from PIL import Image, PngImagePlugin
 
 from prompt_core import compose_prompt_cores
 
+SNAPSHOT_KEY = 'NovelAI-Shang'
+LEGACY_KEY = 'NovelAI Desk'
+
 
 def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
@@ -46,7 +49,7 @@ def standard_fields(desk, defaults):
         comment[key] = v4
     return {'Title': desk['title'], 'Description': composed['positive'], 'Software': 'NovelAI',
             'Source': original.get('Source') or 'NovelAI Diffusion ' + comment['model'],
-            'Comment': compact(comment), 'NovelAI Desk': compact(desk)}
+            'Comment': compact(comment), SNAPSHOT_KEY: compact(desk)}
 
 
 def chunks(data):
@@ -79,9 +82,9 @@ def encode(data, desk, defaults):
     info = PngImagePlugin.PngInfo()
     for key, value in fields.items():
         # Only compress the private block and respect Pillow's per-chunk inflate limit.
-        compress = key == 'NovelAI Desk' and len(value.encode('utf-8')) < PngImagePlugin.MAX_TEXT_CHUNK
+        compress = key == SNAPSHOT_KEY and len(value.encode('utf-8')) < PngImagePlugin.MAX_TEXT_CHUNK
         info.add_itxt(key, value, zip=compress)
-    replaced = {key.encode('ascii') for key in fields}
+    replaced = {key.encode('ascii') for key in (*fields, LEGACY_KEY)}
     output = io.BytesIO()
     output.write(data[:8])
     for kind, chunk in chunks(data):
@@ -163,16 +166,16 @@ def reconcile(data, embedded, raw, desk):
             desk[key][field] = value
     if embedded is None:
         if hashlib.sha256(data).hexdigest() != desk['sha256'] or 'sha256' not in old:
-            raise ValueError('无 Desk 快照，无法核实原图哈希')
+            raise ValueError('无 NovelAI-Shang 快照，无法核实原图哈希')
     else:
         if embedded.get('sha256', desk['sha256']) != desk['sha256'] or embedded.get('title') != desk['title']:
             raise ValueError('PNG 与图库身份不匹配')
         if embedded.get('version', 1) not in (1, 2):
-            raise ValueError('未知 Desk 快照版本，保留原文件')
+            raise ValueError('未知 NovelAI-Shang 快照版本，保留原文件')
         if any(k in embedded and k not in desk for k in ('draft', 'prompt_versions')):
             raise ValueError('PNG 有未在图库中登记的编辑分支，保留原文件')
         if embedded.keys() - {'version', 'title', 'sha256', 'snapshot', 'metadata', 'draft', 'prompt_versions', 'lineage'}:
-            raise ValueError('PNG 有未知 Desk 字段，保留原文件')
+            raise ValueError('PNG 有未知 NovelAI-Shang 字段，保留原文件')
         for key in ('snapshot', 'metadata'):
             if not isinstance(embedded.get(key), dict):
                 raise ValueError('旧 PNG 快照不完整')

@@ -1,7 +1,7 @@
 /* 2.0.128 · 两种布局共用同一组控件和主题色板。 */
 body.ui-polish{
   --btn-border-strong:#7d8586;
-  --seamless-fade:opacity .14s ease,color .14s ease,background-color .14s ease,border-color .14s ease;
+  --seamless-fade:opacity .1s ease,border-color .1s ease;
 }
 
 @media(max-height:840px){
@@ -24,19 +24,6 @@ body.ui-polish{
   }
 }
 
-/* Three surface levels, shared by paper and charcoal. */
-body.workspace26.workspace-v2.ui-polish{
-  --panel:var(--studio-panel,#282724);--panel-2:var(--studio-inset,#312f2c);--field:var(--studio-field,#201f1d);
-  --overlay:var(--studio-float,#302e2b);--line:var(--studio-edge,#56524b);--line-soft:var(--studio-hairline,#413e38);
-  --r-md:10px;--r-lg:14px;
-}
-body.workspace26.workspace-v2.ui-polish .topbar{
-  border-bottom:1px solid var(--line-soft);box-shadow:var(--shadow-1);background:var(--panel)
-}
-body.workspace26.workspace-v2.ui-polish .workspace>.panel{
-  background:var(--panel);border-color:var(--line-soft);border-radius:14px;
-  box-shadow:var(--shadow-card,var(--shadow-1))
-}
 body.workspace26.workspace-v2.ui-polish :is(.editor-quickbar,.editor-heading,.editor-footer,.gallery-section,.gallery-heading){
   border-color:var(--line-soft)
 }
@@ -134,12 +121,6 @@ body.ui-polish #previewEditMenu #imageEditTools button{
 #previewEditMenu #imageEditTools button:not(:disabled):is(:hover,:focus-visible){
   background:var(--accent-soft);color:var(--gold);border-color:var(--gold-line)
 }
-#imageStage #zoomImageBtn{
-  position:absolute;top:9px;right:9px;z-index:1;padding:5px 11px;border-radius:999px;
-  background:color-mix(in srgb,var(--overlay) 94%,transparent);color:var(--text);
-  border-color:var(--line);box-shadow:var(--shadow-1)
-}
-#imageStage #zoomImageBtn:disabled,#imageStage:has(#mainImage[hidden]) #zoomImageBtn{display:none}
 
 /* 编辑操作始终可见，键盘、鼠标进入和离开时均不改变命中位置。 */
 body.ui-polish.concise-mode-on .editor :is(#saveBase,#saveCharacter,.prompt .feature-help-mark):not([hidden]){
@@ -158,7 +139,7 @@ body.workspace26.workspace-v2.ui-polish :is(
   &:is(:hover,:focus-visible){border-color:var(--gold-line);color:var(--gold);transform:none}
 }
 body.workspace26.workspace-v2.ui-polish :is(.thumb-delete,.workspace-pane-handle){
-  opacity:var(--show-tools,var(--touch-tools,0));transition:var(--seamless-fade);transform:none
+  opacity:var(--show-tools,var(--touch-tools,0));transform:none
 }
 body.ui-polish .prompt .core-lock[aria-pressed=true]{
   opacity:1;color:var(--gold);background:var(--accent-soft);border-color:var(--gold-line)
@@ -180,14 +161,14 @@ body.ui-polish #galleryFastActions #galleryQuickFilters #galleryFilterReset:enab
 
 /* 标题始终保持同一条基线。 */
 body.workspace26.workspace-v2.ui-polish .panel :is(#draftTitle,#imageTitle){
-  color:var(--text);background:transparent;border:1px solid transparent;box-shadow:none;
+  color:var(--text);background:var(--field);border:1px solid var(--apple-hairline);box-shadow:none;
   padding-inline:6px;transition:var(--seamless-fade)
 }
 body.workspace26.workspace-v2.ui-polish .panel #draftTitle{
   height:26px;margin:0;padding:1px 5px;border-radius:7px;font-size:14px;line-height:1.4
 }
 body.workspace26.workspace-v2.ui-polish .panel #draftTitle::placeholder{font-weight:400;font-size:12px;opacity:.5}
-body.ui-polish .panel :is(#draftTitle,#imageTitle):not(:disabled):hover{background:var(--field)}
+body.ui-polish .panel :is(#draftTitle,#imageTitle):not(:disabled):hover{border-color:var(--gold-line)}
 body.workspace26.workspace-v2.ui-polish .panel :is(#draftTitle,#imageTitle):focus{
   background:var(--field);border-color:var(--gold-line);outline:none
 }
@@ -248,8 +229,7 @@ body.workspace26.workspace-v2.ui-polish :is(
   &.danger:not(:disabled):hover{background:var(--error-bg);color:var(--danger)}
 }
 body.ui-polish :is(.seamless-delete-toggle,#imageAITools>summary){border-radius:7px;padding-inline:5px}
-body.ui-polish .topbar #saveStatus{opacity:.45;border-color:transparent;transition:var(--seamless-fade)}
-body.ui-polish .topbar #saveStatus.is-updated{opacity:1;color:var(--gold)}
+body.ui-polish .topbar #saveStatus.is-updated{color:var(--gold);border-color:var(--gold-line)}
 body.workspace26.workspace-v2.ui-polish .topbar .top-actions #accountBtn{
   color:var(--primary-fg);background:var(--primary-bg);border-color:var(--primary-bg)
 }
@@ -338,7 +318,7 @@ body.ui-polish #chatPanel #v2ReplaceCleanToggle[aria-checked=false]:is(:hover,:f
 #quickCommandList{min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px 3px;scroll-padding:3px}
 #quickCommandList>.quick-command-item{
   display:grid;align-items:center;grid-template-columns:8em minmax(0,1fr) minmax(0,auto);gap:9px;
-  min-height:39px;padding:6px 9px;border:1px solid transparent;border-radius:8px;cursor:pointer;
+  min-height:39px;padding:6px 9px;border:1px solid var(--apple-hairline);border-radius:8px;cursor:pointer;
   overflow-wrap:anywhere;color:var(--text);transition:var(--seamless-fade)
 }
 #quickCommandList [aria-disabled=true]{cursor:not-allowed;color:var(--muted)}
@@ -396,7 +376,7 @@ body.ui-polish .editor-actions #editorMoreBtn.studio-icon>.studio-symbol{display
 /* The surface lifts, not the hit target: toggle geometry stays invariant. */
 body.workspace26.workspace-v2.ui-polish button[aria-expanded]:not(:disabled):active{transform:none}
 body.ui-polish :is(.studio-icon,.primary,#chatSend,#accountBtn,#imageEditPresets button,#directorTools button,.continuous-launch):not(.is-armed){
-  transition:var(--seamless-fade),box-shadow .15s ease;
+  transition:var(--seamless-fade);
   &:not(:disabled):hover{box-shadow:inset 0 1px #ffffff26,0 3px 7px #1e110f26;border-color:var(--gold-line)}
   &:not(:disabled):active{box-shadow:inset 0 2px 5px #17131040}
 }
@@ -444,7 +424,7 @@ body.workspace26.workspace-v2.ui-polish :is(#aiChatMode,#chatFixedPromptMode,.li
   }
 }
 body.ui-polish :is(#aiChatMode,#chatFixedPromptMode)>button{
-  transform:none;transition:border-color .14s ease,box-shadow .14s ease
+  transform:none;transition:var(--seamless-fade)
 }
 
 #imageStage:has(#imageEmpty:not([hidden])){container:canvas / size}
@@ -479,8 +459,8 @@ body.ui-polish :is(#aiChatMode,#chatFixedPromptMode)>button{
 /* Keep a fixed footprint when the destructive action asks for a second click. */
 body.ui-polish .prompt-tools :is([data-prompt-tidy],[data-prompt-clear]){
   flex:none;width:31px;height:26px;min-height:0;min-width:0;padding:0;
-  border:1px solid transparent;border-radius:6px;color:var(--muted);
-  background:transparent;font-size:11px;line-height:1.1;white-space:normal
+  border:1px solid var(--apple-hairline);border-radius:6px;color:var(--muted);
+  background:var(--field);font-size:11px;line-height:1.1;white-space:normal
 }
 body.ui-polish .prompt-tools [data-prompt-tidy]:is(:hover,:focus-visible){
   color:var(--gold);border-color:var(--gold-line);background:var(--accent-soft)

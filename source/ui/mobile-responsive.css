@@ -125,17 +125,17 @@ body.remote-web-client :is(#mobileConnectBtn,#tokenPage,#accountDialog label:has
     max-height:42px; overflow-y:auto; font-size:12px; line-height:1.3;
   }
   #mobileBottomNav {
-    position:fixed; inset:auto 0 0; z-index:50; height:var(--mobile-nav-height);
+    position:fixed; z-index:50; height:54px; bottom:calc(4px + env(safe-area-inset-bottom));
+    left:max(8px,env(safe-area-inset-left)); right:max(8px,env(safe-area-inset-right));
     display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px;
-    padding:5px max(6px,env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
-    border-top:1px solid var(--line); background:var(--panel);
+    padding:4px;
   }
   #mobileBottomNav button {
-    padding:0 2px; border-radius:12px; background:transparent; color:var(--text); font-size:14px;
-    font-weight:600; touch-action:manipulation; border-color:transparent;
+    padding:0 2px; border-radius:var(--apple-pill); background:transparent; color:var(--muted); font-size:14px;
+    font-weight:600; touch-action:manipulation; border:1px solid transparent;
   }
   #mobileBottomNav button[aria-pressed=true] {
-    color:var(--gold); border-color:var(--gold-line); background:var(--accent-soft);
+    color:var(--focus); border-color:var(--line); background:var(--apple-slider); box-shadow:var(--apple-raised);
   }
   body.workspace26.workspace-v2.ui-polish.mobile-keyboard { --mobile-nav-height:0px; }
   body.mobile-keyboard #mobileBottomNav { display:none; }

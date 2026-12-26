@@ -25,6 +25,10 @@ __pycache__/
 .venv/
 venv/
 build/
+mobile/tests/build/
+mobile/android/.gradle/
+mobile/android/app/build/
+mobile/android/build/
 dist/
 *.spec
 *.exe

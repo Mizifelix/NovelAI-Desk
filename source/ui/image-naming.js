@@ -12,9 +12,10 @@ function imageNamingReady(){
     imageNamingOptions.pid===imageNamingState.active&&imageNamingOptions.model===imageNamingState.profiles[imageNamingState.active].model;
 }
 function syncImageNamingConnections(){
-  const signature=JSON.stringify([aiState.profiles.map(p=>[p.id,p.name]),chatState.profiles.map(p=>[p.id,p.label])]);
+  const signature=JSON.stringify([aiState.profiles.map(p=>[p.id,p.name,p.provider,p.protocol,p.base_url]),chatState.profiles.map(p=>[p.id,p.label])]);
   if(signature===imageNamingConnections)return;
   imageNamingConnections=signature;
+  imageNamingCatalogs.clear();
   const provider=$('imageAINameProvider'),account=$('imageAINameAccount');
   provider.replaceChildren(new Option('ChatGPT · 订阅','chatgpt'));
   for(const p of aiState.profiles)provider.add(new Option(p.name+' · API',p.id));
@@ -123,6 +124,7 @@ function syncImageNamingUI(){
   button.textContent=queued?'等待整理…':running&&job.organize&&!job.character?'整理中…':'当前 · 命名＋归档';
   $('imageAICharacterBtn').textContent=running&&job.character?'归档中…':'当前 · 按角色归档';
   $('imageAINameMode').disabled=false;
+  $('imageAINameMode').title='提示词模式只传精简正面线索；看图模式发送最长边 448 px 的 JPEG 副本。命名与归档优先关闭或降低思考，不改变聊天设置。';
   $('imageAINameMode').value=characterSortSettingsReady?characterSortSettings.mode:(id?(imageNamingModes.get(id)||imageNamingDefaultMode):imageNamingDefaultMode);
   $('imageAINameProvider').disabled=!imageNamingState;
   $('imageAINameAccount').hidden=imageNamingState?.active!=='chatgpt';

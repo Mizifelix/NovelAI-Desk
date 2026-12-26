@@ -1,0 +1,63 @@
+name: Android APK
+
+"on":
+  push:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-apk.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Offline mobile tests
+        run: |
+          node mobile/tests/test_mobile_standalone.mjs
+          python3 -B -m unittest mobile/tests/test_android_project.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build debug APK
+        run: cd mobile/android && gradle assembleDebug --no-daemon --stacktrace
+      - name: Verify and package APK
+        id: package
+        shell: bash
+        run: |
+          version=$(python3 -B tools/package_release.py --version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          dir=mobile/android/app/build/outputs/shang
+          apk="$dir/NovelAI-Shang-$version-android.apk"
+          mv "$dir/NovelAI-Shang-android.apk" "$apk"
+          test -s "$apk"
+          unzip -tq "$apk"
+          for file in mobile/web/*; do
+            cmp "$file" <(unzip -p "$apk" "assets/web/$(basename "$file")")
+          done
+          cd "$dir"
+          sha256sum "NovelAI-Shang-$version-android.apk" > SHA256SUMS-android.txt
+          sha256sum --check SHA256SUMS-android.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovelAI-Shang-android
+          if-no-files-found: error
+          path: |
+            mobile/android/app/build/outputs/shang/NovelAI-Shang-${{ steps.package.outputs.version }}-android.apk
+            mobile/android/app/build/outputs/shang/SHA256SUMS-android.txt

@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'">
-<title>NovelAI Desk</title>
+<title>NovelAI-Shang 工作台</title>
 <style>/* APP_CSS */</style>
 </head>
 <body class="workspace26 workspace-v2 ui-polish">
 <header class="topbar">
   <div id="mobileCompactBar">
-    <strong>NovelAI Desk</strong>
+    <strong>NovelAI-Shang 工作台</strong>
     <button id="mobileAiToggle" type="button" class="quiet" aria-controls="leftSidebar" aria-expanded="false">🤖 AI 助手</button>
     <button id="mobileMoreBtn" type="button" class="quiet" popovertarget="mobileMoreMenu" aria-controls="mobileMoreMenu">更多 ⋯</button>
   </div>
   <div id="mobileMoreMenu" popover="auto" role="group" aria-label="工作台与设置"></div>
-  <div class="topbar-left"><div class="brand"><span class="brand-mark">N</span><strong>NovelAI <span>Desk</span></strong></div><nav class="lineage-major-tabs" aria-label="客户端大类"><button id="lineageEditorTab" class="active" aria-pressed="true">编辑工作台</button><button id="lineageBrowseTab" aria-pressed="false">图谱系</button></nav><label class="advanced-prompts-toggle" title="开启后显示画风/角色核心词与🔒锁定、词块与完整导出；关闭后原有核心仍参与生图且不受锁定拦截。精确参考独立在「参考图」，发送过滤在「总过滤」"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="核心锁定"><span class="advanced-prompts-track" aria-hidden="true"></span><span>核心锁定</span></label><label class="advanced-prompts-toggle concise-mode-toggle" title="界面更清爽、右边看图更大，同时保留了 NovelAI 的全套核心能力（画师串、精确参考、图生图、局部重绘、导演工具、2×放大、角色站位、连续/小说出图与反推）。关闭随时切回完整普通模式，数据与任务完全互通。"><input id="conciseModeToggle" type="checkbox" role="switch" aria-label="简洁模式"><span class="advanced-prompts-track" aria-hidden="true"></span><span>简洁模式</span></label><div class="top-send-filter-group"><label class="advanced-prompts-toggle" title="总过滤独立于核心锁定；简洁模式下与左侧审查过滤同步"><input id="topSendFilterToggle" type="checkbox" role="switch" aria-label="总过滤"><span class="advanced-prompts-track" aria-hidden="true"></span><span>总过滤</span></label><button id="topSendFilterSettingsBtn" class="quiet" type="button" aria-controls="sendFilterDialog" aria-expanded="false" hidden>设置</button></div></div>
+  <div class="topbar-left"><div class="brand"><span class="brand-mark">S</span><strong>NovelAI-Shang 工作台</strong></div><nav class="lineage-major-tabs" aria-label="客户端大类"><button id="lineageEditorTab" class="active" aria-pressed="true">编辑工作台</button><button id="lineageBrowseTab" aria-pressed="false">图谱系</button></nav><label class="advanced-prompts-toggle" title="开启后显示画风/角色核心词与🔒锁定、词块与完整导出；关闭后原有核心仍参与生图且不受锁定拦截。精确参考独立在「参考图」，发送过滤在「总过滤」"><input id="advancedPromptsToggle" type="checkbox" role="switch" aria-label="核心锁定"><span class="advanced-prompts-track" aria-hidden="true"></span><span>核心锁定</span></label><label class="advanced-prompts-toggle concise-mode-toggle" title="界面更清爽、右边看图更大，同时保留了 NovelAI 的全套核心能力（画师串、精确参考、图生图、局部重绘、导演工具、2×放大、角色站位、连续/小说出图与反推）。关闭随时切回完整普通模式，数据与任务完全互通。"><input id="conciseModeToggle" type="checkbox" role="switch" aria-label="简洁模式"><span class="advanced-prompts-track" aria-hidden="true"></span><span>简洁模式</span></label><div class="top-send-filter-group"><label class="advanced-prompts-toggle" title="总过滤独立于核心锁定；简洁模式下与左侧审查过滤同步"><input id="topSendFilterToggle" type="checkbox" role="switch" aria-label="总过滤"><span class="advanced-prompts-track" aria-hidden="true"></span><span>总过滤</span></label><button id="topSendFilterSettingsBtn" class="quiet" type="button" aria-controls="sendFilterDialog" aria-expanded="false" hidden>设置</button></div></div>
   <div class="top-actions" role="group" aria-label="工作台与账号"><button id="toggleAI" class="quiet" type="button" aria-pressed="true">AI 助手</button><button id="workflowToggle" class="accent-btn">分镜工作流</button><button id="importBtn" class="quiet">↥ 导入图片</button><span class="save-status" id="saveStatus">本地工作台</span><button id="mobileConnectBtn" type="button" class="quiet" aria-controls="mobileConnectDialog" aria-haspopup="dialog" title="开启/管理手机与安卓端扫码直连">📱 手机端</button><button id="appGuideBtn" aria-label="功能速览与从零开始" class="quiet app-guide-btn" type="button" aria-expanded="false" aria-controls="appGuidePopover" title="从零开始 · 分步定位和功能速览">？速览</button><select id="uiLanguage" title="界面语言" aria-label="界面语言" disabled>
     <option lang="zh-CN" value="zh-CN">简体中文</option>
     <option lang="ja" value="ja">日本語</option>
@@ -423,7 +423,15 @@
           <button type="button" id="stageInpaintExpand">⤢ 大画布</button>
         </div>
       </div>
-      <button id="zoomImageBtn" class="quiet" aria-label="放大预览" title="放大预览" disabled>⤢ 放大<span class="viewer-detail">预览</span></button>
+      <div id="stageOverlayBar">
+        <div id="stageBackdropSwitch" class="stage-backdrop-switch" role="group" aria-label="画布背景">
+          <button type="button" data-backdrop="checker" aria-label="透明格" title="透明格 · 检查透明边缘"></button>
+          <button type="button" data-backdrop="white" aria-label="纯白" title="纯白"></button>
+          <button type="button" data-backdrop="black" aria-label="纯黑" title="纯黑"></button>
+          <button type="button" data-backdrop="soft" aria-label="柔灰" title="柔灰"></button>
+        </div>
+        <button id="zoomImageBtn" class="quiet" aria-label="放大预览" title="放大预览" disabled>⤢ 放大<span class="viewer-detail">预览</span></button>
+      </div>
     </div>
     <section id="postGenReviewCard" aria-label="AI 出图审核" aria-live="polite" hidden></section>
     <div class="image-toolbar" role="group" aria-label="查看图片、改图、载入与再次生成">
@@ -631,7 +639,13 @@
 
 
 
-<dialog id="imagePreviewDialog" class="image-preview-dialog" aria-label="图片放大预览"><header class="preview-heading"><strong id="previewTitle"></strong><span id="previewDimensions"></span><button id="previewClose" class="close" data-close="imagePreviewDialog" aria-label="关闭放大预览">×</button></header><div id="previewViewport" class="preview-viewport"><div class="preview-canvas"><img id="previewImage" alt="放大图片" draggable="false"></div></div><footer class="preview-controls"><button id="previewPrevious" class="quiet" title="上一张 · ←">←</button><button id="previewNext" class="quiet" title="下一张 · →">→</button><button id="previewDelete" class="quiet danger" title="永久删除当前图片 · Delete">永久删除</button><span class="preview-tip">单击图片返回 · 双击切换比例 · 滚轮缩放 · 拖动平移 · Esc 关闭</span><button id="previewZoomOut" class="quiet" aria-label="缩小">−</button><span id="previewZoom">100%</span><button id="previewZoomIn" class="quiet" aria-label="放大">＋</button><button id="previewFit" class="quiet">适应窗口</button><button id="previewActual" class="quiet">100%</button></footer></dialog>
+<dialog id="imagePreviewDialog" class="image-preview-dialog" aria-label="图片放大预览">
+  <header class="preview-heading"><strong id="previewTitle"></strong><span id="previewDimensions"></span>
+    <div id="previewBackdropSwitch" class="stage-backdrop-switch" role="group" aria-label="预览背景"></div>
+    <button id="previewClose" class="close" data-close="imagePreviewDialog" aria-label="关闭放大预览">×</button></header>
+  <div id="previewViewport" class="preview-viewport"><div class="preview-canvas"><img id="previewImage" alt="放大图片" draggable="false"></div></div>
+  <footer class="preview-controls"><button id="previewPrevious" class="quiet" title="上一张 · ←">←</button><button id="previewNext" class="quiet" title="下一张 · →">→</button><button id="previewDelete" class="quiet danger" title="永久删除当前图片 · Delete">永久删除</button><span class="preview-tip">单击图片返回 · 双击切换比例 · 滚轮缩放 · 拖动平移 · Esc 关闭</span><button id="previewZoomOut" class="quiet" aria-label="缩小">−</button><span id="previewZoom">100%</span><button id="previewZoomIn" class="quiet" aria-label="放大">＋</button><button id="previewFit" class="quiet">适应窗口</button><button id="previewActual" class="quiet">100%</button></footer>
+</dialog>
 <dialog id="saveDialog"><form method="dialog" class="modal-content"><div class="modal-heading"><h2 id="saveDialogTitle">保存预设</h2><button value="cancel" class="close" aria-label="关闭">×</button></div><label>名称<input id="presetName" autocomplete="off" required></label><div class="modal-actions"><button id="overwritePreset" type="button" class="quiet" hidden>更新原预设</button><button id="confirmSavePreset" type="button" class="primary">保存</button></div></form></dialog>
 <dialog id="accountDialog"><div class="modal-content"><div class="modal-heading"><h2>连接 NovelAI</h2><button class="close" data-close="accountDialog" aria-label="关闭">×</button></div><p id="accountStartHint">这是生图账号。打开账号页获取 NovelAI 的长期令牌，粘贴到下方再保存。不要填登录密码或 AI 助手的密钥。</p><label>Persistent API Token<input id="token" aria-describedby="accountStartHint" type="password" placeholder="粘贴 Token" autocomplete="off"></label><div class="modal-actions"><button id="tokenPage" class="quiet">打开账号页 ↗</button><button id="connectBtn" class="primary">保存并连接</button></div><div id="accountStatus" class="subtle"></div></div></dialog>
 <dialog id="generationRetryDialog"><div class="modal-content"><div class="modal-heading"><h2>重试失败图片</h2><button class="close" data-close="generationRetryDialog" aria-label="关闭">×</button></div><p id="generationRetryStatus" aria-live="polite"></p><p class="subtle">上次请求可能已扣点，再次发送可能重复扣点。</p><div class="modal-actions"><button class="quiet" data-close="generationRetryDialog">取消</button><button id="generationRetryConfirm" class="primary" disabled>确认重试</button></div></div></dialog>
@@ -669,6 +683,7 @@
 <dialog id="aiQuickSwitcherPopover" aria-labelledby="aiQuickSwitcherTitle">
   <header><h2 id="aiQuickSwitcherTitle">切换 AI 模型</h2><button type="button" id="aiQuickManage">管理连接</button><button type="button" id="aiQuickClose" aria-label="关闭">×</button></header>
   <input type="search" id="aiQuickSwitcherSearch" placeholder="搜索模型、平台或账号 · ↑ ↓ 选择，Enter 切换" aria-label="跨平台搜索模型" aria-controls="aiQuickSwitcherList" autocomplete="off" autofocus>
+  <div id="aiQuickSwitcherFilters" role="group" aria-label="按平台或使用记录筛选"></div>
   <div id="aiQuickSwitcherList"></div>
   <div id="aiQuickSwitcherStatus" role="status"></div>
   <div id="aiQuickSwitcherOptions" aria-label="当前模型档位"></div>
@@ -680,20 +695,27 @@
   <div><strong>本机 Codex</strong><output>未测试 · 读取 CLI 看图模型，不发送对话</output><button type="button" class="quiet" data-test-local="local_codex">测试连接</button></div>
 </section>
 <div class="ai-settings-grid"><nav id="aiConnectionList" aria-label="已保存连接"></nav><form id="aiConnectionForm"><fieldset id="aiConnectionFields">
-<p class="starter-connect-note">这里连接写词、看图的 AI，不是生图账号。选择平台，填服务商提供的地址和密钥。测试只读取模型列表，选好模型后记得保存。</p>
-<div id="aiConnectionTemplates" role="group" aria-label="快速模板">
-<button type="button" data-ai-template="gemini">Google Gemini</button><button type="button" data-ai-template="responses">自动协议 · 中转站</button><button type="button" data-ai-template="compatible">OpenAI 兼容</button>
-<button type="button" data-ai-template="claude">Claude</button><button type="button" data-ai-template="deepseek">DeepSeek</button>
-<button type="button" data-ai-template="grok">Grok</button><button type="button" data-ai-template="local" title="Ollama 默认端口 11434；vLLM 常用 8000">本机 Ollama/vLLM</button>
-</div>
+<p class="starter-connect-note">连接写词、看图的 AI，不是生图账号。选预设后填入 Key；使用「自动协议 · 中转站」时还需填写服务商地址。</p>
+<div id="aiConnectionTemplates" role="group" aria-label="快速预设"></div>
 <div class="ai-config-pair">
-<label>平台<select id="aiConfigProvider"><option value="gemini">Google Gemini</option><option value="grok">Grok</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option><option value="compatible">OpenAI 兼容 · Chat Completions</option><option value="responses">自动协议 · 中转站</option></select></label>
+<label>平台<select id="aiConfigProvider"></select></label>
 <label>连接名称<input id="aiConfigName" maxlength="80" required></label>
 </div>
 <label>API 地址 · Base URL<input id="aiConfigURL" spellcheck="false" placeholder="https://你的中转站/v1（勿填控制台）" required></label>
+<small id="aiConfigURLHint" hidden>请替换 &lt;resource&gt; 和 &lt;deployment&gt;，或使用 /openai/v1 地址。可在末尾指定 ?api-version=2024-10-21。</small>
 <div class="ai-config-key"><label>API Key<input id="aiConfigKey" type="password" autocomplete="off" spellcheck="false" placeholder="在本机加密保存"></label>
 <button id="aiConfigKeyToggle" type="button" class="quiet" aria-pressed="false" title="仅显示本次输入的 Key">👁 显示</button></div>
 <label id="aiWorkspaceLabel" hidden>Workspace ID<input id="aiConfigWorkspace" placeholder="未限定工作区的 Claude Key 需要填写"></label>
+<details id="aiConfigAdvanced">
+<summary>高级设置 · 协议与自定义请求头</summary>
+<label>请求协议<select id="aiConfigProtocol">
+<option value="auto">自动识别</option><option value="openai_chat">OpenAI Chat Completions</option>
+<option value="openai_responses">OpenAI Responses</option><option value="anthropic">Anthropic Messages</option>
+<option value="gemini">Gemini REST</option><option value="azure_openai">Azure OpenAI</option>
+</select></label>
+<label>自定义请求头 · JSON 对象<textarea id="aiConfigExtraHeaders" rows="3" spellcheck="false" autocomplete="off" placeholder='{"HTTP-Referer":"https://example.com","X-Title":"NovelAI-Shang"}'></textarea></label>
+<small id="aiConfigHeadersHint"></small>
+</details>
 <div class="ai-config-test"><button id="aiTestConnection" class="accent-btn" type="button" title="只读取 /models，不发起对话，不保存连接">测试连接</button>
 <span id="aiConnectionTestStatus" role="status">仅读取 /models · 不发送对话</span></div>
 <label>默认模型 ID<input id="aiConfigModel" spellcheck="false" placeholder="手动填写，或测试连接后从列表中选择"></label>
@@ -778,6 +800,7 @@
   <header class="theater-actions">
     <strong id="compareHeading">⚖ 并排对比</strong>
     <span id="compareStatus" role="status"></span>
+    <div id="compareBackdropSwitch" class="stage-backdrop-switch" role="group" aria-label="对比画布背景"></div>
     <button id="compareActual" class="quiet">1:1</button>
     <button id="compareFit" class="quiet">适应</button>
     <button id="compareClose">返回 ×</button>
@@ -794,10 +817,11 @@
   </section>
 </dialog>
 <dialog id="theaterPreview" aria-labelledby="theaterPreviewTitle">
-  <img id="theaterPicture" alt="" title="点击图片返回画廊" draggable="false">
+  <div id="theaterImageStage"><img id="theaterPicture" alt="" title="点击图片返回画廊" draggable="false"></div>
   <footer class="theater-actions">
     <button id="theaterPrev" aria-label="上一张">←</button><button id="theaterNext" aria-label="下一张">→</button>
     <strong id="theaterPreviewTitle"></strong>
+    <div id="theaterBackdropSwitch" class="stage-backdrop-switch" role="group" aria-label="画廊背景"></div>
     <button id="theaterLoad" class="primary">载入到编辑器</button><button id="theaterClosePreview">返回画廊</button>
   </footer>
 </dialog>
@@ -912,6 +936,7 @@
 <script>// LOCALE_ASSISTANT_JS</script>
 <script>// LOCALE_RESEARCH_JS</script>
 <script>// LOCALE_INSPECTOR_JS</script>
+<script>// LOCALE_SHANG_JS</script>
 <script>// SEND_FILTER_JS</script>
 <script>// APP_JS</script>
 <script>// WORKFLOW_JS</script>

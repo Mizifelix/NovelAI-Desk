@@ -18,6 +18,7 @@ from assistant_settings import (DEFAULT_INSTRUCTIONS, PURE_CHAT_INSTRUCTIONS, as
 from send_filter_settings import (filter_outbound_history, prepare_outbound_payload, filter_outbound_context,
                                   reply_character_name, renumber_character_names)
 from network_transport import open_response
+from public_identity import APP_TITLES
 import secrets
 import threading
 import time
@@ -449,7 +450,7 @@ class ChatGPTClient:
 
     @contextmanager
     def _open(self, url, payload=None, token=None, form=False, *, send_filter=None, emit=ignore_progress):
-        headers = {'User-Agent': 'NovelAI-Desk/1.0.22', 'Accept': 'application/json'}
+        headers = {'User-Agent': 'NovelAI-Shang/2', 'Accept': 'application/json'}
         if token:
             headers['Authorization'] = 'Bearer ' + token
         audit = None
@@ -532,6 +533,8 @@ class ChatGPTClient:
                 previous = copy.deepcopy(before)
                 self._save()
             state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
+            language = self.store.get('ui_language', 'zh-CN')
+            title = APP_TITLES[language]
             result = {}
             class Callback(BaseHTTPRequestHandler):
                 # server.timeout bounds accept(), not an already accepted idle socket.
@@ -547,10 +550,13 @@ class ChatGPTClient:
                     if valid and all(len(values) == 1 for values in query.values()):
                         result.update({key: values[0] for key, values in query.items()})
                         self.send_response(200)
-                        message = '已收到登录结果，请返回 NovelAI Desk。'
+                        message = {'zh-CN': f'已收到登录结果，请返回 {title}。',
+                                   'en': f'Sign-in response received. Return to {title}.',
+                                   'ja': f'ログイン結果を受け取りました。{title}に戻ってください。'}[language]
                     else:
                         self.send_response(400)
-                        message = '登录回调不匹配。'
+                        message = {'zh-CN': '登录回调不匹配。', 'en': 'Sign-in callback mismatch.',
+                                   'ja': 'ログインのコールバックが一致しません。'}[language]
                     self.send_header('Content-Type', 'text/plain; charset=utf-8')
                     self.send_header('Cache-Control', 'no-store')
                     self.end_headers()
@@ -563,7 +569,7 @@ class ChatGPTClient:
                           'state': state, 'nonce': nonce, 'code_challenge_method': 'S256',
                           'code_challenge': base64.urlsafe_b64encode(hashlib.sha256(verifier.encode('ascii')).digest()).rstrip(b'=').decode('ascii')}
                 if previous is None:
-                    params['agent_name_hint'] = 'NovelAI Desk'
+                    params['agent_name_hint'] = title
                 elif previous.get('id_token'):
                     params['id_token_hint'] = previous['id_token']
                 if not webbrowser.open(AUTH + '/api/accounts/authorize?' + urllib.parse.urlencode(params)):

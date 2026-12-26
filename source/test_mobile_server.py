@@ -148,7 +148,10 @@ class MobileTests(OfflinePromptTests):
                 self.assertEqual((status, headers['Vary']), (200, 'Accept-Language'))
                 self.assertIn(f'<html lang="{lang}">', page.decode())
                 self.assertIn(label, page.decode())
-                self.assertIn('NovelAI Desk', page.decode())
+                self.assertIn(app.APP_TITLES[lang], page.decode())
+                status, headers, manifest = self.request('/manifest.webmanifest', **{'Accept-Language': tag})
+                self.assertEqual((status, headers['Vary']), (200, 'Accept-Language'))
+                self.assertEqual(json.loads(manifest)['name'], app.APP_TITLES[lang])
                 status, _, page = self.request('/?pair=invalid', **{'Accept-Language': tag})
                 self.assertEqual(status, 401)
                 self.assertIn(error, page.decode())
@@ -216,9 +219,9 @@ class MobileTests(OfflinePromptTests):
                 subprocess.run(['node', '--check', '-'], input=body, check=True)
             else:
                 manifest = json.loads(body)
-                self.assertEqual(manifest['short_name'], 'NovelAI Desk')
+                self.assertEqual(manifest['short_name'], 'NovelAI-Shang')
                 self.assertEqual((manifest['name'], manifest['display'], manifest['start_url']),
-                                 ('NovelAI Desk', 'standalone', '/'))
+                                 ('NovelAI-Shang 工作台', 'standalone', '/'))
         cookie = self.cookie()
         status, headers, data = self.request('/', Cookie=cookie, **{'Accept-Encoding': 'br, gzip'})
         self.assertEqual((status, headers['Content-Encoding']), (200, 'gzip'))

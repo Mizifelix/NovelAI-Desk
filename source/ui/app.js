@@ -211,7 +211,10 @@ function filterOutboundOwner(owner,scope,settings=sendFilter) {
   for(const side of ['positive','negative']) {
     owner[side]=filterOutboundText(owner[side],scope+'_'+side,settings).text;
     if(owner.core&&owner.core[side]!==null)owner.core[side]=filterOutboundText(owner.core[side],scope+'_'+side,settings).text;
-    if(owner.prompt_chunks)for(const chunk of owner.prompt_chunks[side])chunk.text=filterOutboundText(chunk.text,scope+'_'+side,settings).text;
+    if(owner.prompt_chunks){
+      owner.prompt_chunks[side]=owner.prompt_chunks[side].filter(chunk=>chunk.enabled);
+      for(const chunk of owner.prompt_chunks[side])chunk.text=filterOutboundText(chunk.text,scope+'_'+side,settings).text;
+    }
   }
   return owner;
 }
@@ -2154,7 +2157,30 @@ function deletePreviewImage() {
   if(previewMode==='gallery'&&!previewRequest&&!switchingImage&&$('previewImage').dataset.galleryId===selected?.id)
     deleteImage(selected.id,$('previewDelete'));
 }
+function bindStageBackdrops() {
+  const key='stage_backdrop_mode_v1', source=$('stageBackdropSwitch');
+  const stages=[$('imageStage'),$('previewViewport'),$('theaterImageStage'),$('imageCompareDialog')];
+  const buttons=[];
+  function apply(mode) {
+    for(const stage of stages)stage.dataset.stageBackdrop=mode;
+    for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.backdrop===mode));
+  }
+  for(const group of document.querySelectorAll('.stage-backdrop-switch')){
+    if(group!==source)group.replaceChildren(...Array.from(source.children,button=>button.cloneNode(true)));
+    for(const button of group.children){
+      buttons.push(button);
+      button.onclick=()=>{
+        const mode=button.dataset.backdrop;
+        apply(mode);
+        localStorage.setItem(key,mode);
+      };
+    }
+  }
+  const saved=localStorage.getItem(key);
+  apply(buttons.some(button=>button.dataset.backdrop===saved)?saved:'checker');
+}
 function bindImagePreview() {
+  bindStageBackdrops();
   $('zoomImageBtn').onclick = openImagePreview;
   $('mainImage').onclick = () => { if($('stageInpaintLayer').hidden)openImagePreview(); };
   $('mainImage').tabIndex = 0;
@@ -3744,19 +3770,19 @@ window.addEventListener('pywebviewready',async()=>{
   if(currentImage)await safeInit('选中图片',()=>selectImage(currentImage));
 
   // Independent panels never hold the editor or the current image hostage.
-  void safeInit('图库偏好',async()=>{
+  const bgInits=[safeInit('图库偏好',async()=>{
     const previous=galleryFolderPreferences,order=galleryFolderOrder;
     const [settings,saved]=await Promise.all([api.folder_preferences(),
       !Array.isArray(initial.gallery_folder_order)&&api.folder_order?.()]);
     if(order===galleryFolderOrder&&Array.isArray(saved))galleryFolderOrder=saved.slice();
     if(previous===galleryFolderPreferences)galleryFolderPreferences=settings;
     renderFolders();
-  });
-  void safeInit('图库分类与缩放栏',bindGalleryLayout);
-  void safeInit('工作区布局',bindWorkspaceLayout);
-  void safeInit('审查设置',loadAIReviewSettings);
-  void safeInit('功能速览',bindAppGuide);
-  void safeInit('画师收藏',bindArtistStyles);
+  })];
+  bgInits.push(safeInit('图库分类与缩放栏',bindGalleryLayout));
+  bgInits.push(safeInit('工作区布局',bindWorkspaceLayout));
+  bgInits.push(safeInit('审查设置',loadAIReviewSettings));
+  bgInits.push(safeInit('功能速览',bindAppGuide));
+  bgInits.push(safeInit('画师收藏',bindArtistStyles));
   bindPromptInspector();
   bindPromptCompare();
   bindReversePrompt();
@@ -3768,13 +3794,13 @@ window.addEventListener('pywebviewready',async()=>{
   bindPromptTags();
   restorePromptTagMode();
   arrangeConciseTools();
-  void safeInit('工作区标签',bindV2Workspace);
-  void safeInit('连续出图',bindContinuousGeneration);
-  if(initial.connected)void safeInit('账号连接',connect);
-  void safeInit('分镜工作流',()=>bindWorkflow(initial));
-  void safeInit('AI 快捷工具',bindAIQuickTools);
-  void safeInit('界面整理',bindUITidy);
-  void safeInit('AI 出图审核',bindPostGenReview);
+  bgInits.push(safeInit('工作区标签',bindV2Workspace));
+  bgInits.push(safeInit('连续出图',bindContinuousGeneration));
+  if(initial.connected)bgInits.push(safeInit('账号连接',connect));
+  bgInits.push(safeInit('分镜工作流',()=>bindWorkflow(initial)));
+  bgInits.push(safeInit('AI 快捷工具',bindAIQuickTools));
+  bgInits.push(safeInit('界面整理',bindUITidy));
+  bgInits.push(safeInit('AI 出图审核',bindPostGenReview));
   async function startAssistant(){
     try{
       if(!await initializeAIWorkspace(editorAIWorkspace()))return;
@@ -3792,7 +3818,7 @@ window.addEventListener('pywebviewready',async()=>{
         return addAIFiles(picked).catch(error=>chatStatus(error.message,true));
       };
     }
-    void safeInit('AI 命名与整理',bindImageNaming);
+    bgInits.push(safeInit('AI 命名与整理',bindImageNaming));
     const id=currentAIWorkspace(),revision=aiWorkspaceRevision;
     try{await restoreAIWorkspace();}
     catch(error){
@@ -3800,4 +3826,6 @@ window.addEventListener('pywebviewready',async()=>{
     }
   }
   await safeInit('AI 工作区',startAssistant);
+  await Promise.all(bgInits);
+  window.__deskInitDone=true;
 });

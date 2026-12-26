@@ -1,22 +1,37 @@
-# NovelAI Desk
+# NovelAI-Shang 工作台
 
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md)
 
-Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https://github.com/Mizifelix/NovelAI-Desk/actions/workflows/checks.yml)
+Windows 10 / 11 x64 · Android 8.0+　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https://github.com/Mizifelix/NovelAI-Shang/actions/workflows/checks.yml)
 
-在同一个窗口里查看图片、改提示词、排分镜和整理图库。每张图保留自己的原稿、AI 编辑版和对话，切换图片不打断已提交的任务。
+在 Windows 上看图改词、排分镜、整理图库。出门只带手机，也能用独立 Android 版写词、生图和改图。**APK 不需要电脑或扫码配对**，与通过局域网访问电脑图库的「手机端」是两种用法。
 
-**[下载 Windows 版 · 2.0.135-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[Windows 便携版](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-win-x64.zip)** · **[独立 Android APK](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-android.apk)** · [校验文件](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/SHA256SUMS.txt) · [发布页 v2.0.136-public.1](https://github.com/Mizifelix/NovelAI-Shang/releases/tag/v2.0.136-public.1)
 
-**本版新增**：在主图上涂蒙版，选两张图并排比较，再把选中的图片排成漫画页。还可在可信局域网内用手机扫码访问电脑上的工作台。[本版说明](docs/RELEASE_NOTES.md#简体中文)
+[本版说明](docs/RELEASE_NOTES.md#简体中文) · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Shang/issues/new/choose)
 
-## 界面语言
+## 本版亮点 · 2.0.136-public.1
+
+- **苹果风毛玻璃与即时分块**：在「分块」末尾输入 `cat，lake,`，两种逗号或回车都能立即生成按语义着色的标签。
+- **四档看图背景**：主图、灯箱和对比视图可一键切换透明格、纯白、纯黑或柔灰，方便检查抠图边缘，不改变原图。
+- **万能 API 接入中心**：21 个平台预设、6 种协议选项、自定义请求头，本机服务可免 Key。按 `Alt+M` 从顶部筛选平台，模型按平台分卡显示，暂无模型的平台折叠在底部。
+- **AI 命名更省 Token**：命名、整理和归档使用最长边 448 px 的 JPEG 或精简正面词，按模型降低或关闭思考预算。命名预计节省 **77–96%** 的 Token，实际取决于输入和模型；桌面端反推仍保留最长边 1024 px。
+- **独立 Android APK**：手机直连所选服务，支持相册导入、AI 写词、局部重绘和图库对比。生图与云端 AI 仍需联网，分别计费。
+- **延续 2.0.135 的桌面工具**：主图直涂蒙版、导演工具省点档、拖拽角色站位、大画廊挑图与漫画工坊拼页。
+
+## 独立 Android APK
+
+[`NovelAI-Shang-2.0.136-public.1-android.apk`](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-android.apk)
+
+Android 8.0 及以上：安装 APK，打开「设置」配置自己的 NovelAI 账号，需要助手时再选「API 设置」。默认不保存凭据；勾选记住后会在本机明文保存。此 APK 为调试签名版，若签名不同，不能直接覆盖安装。卸载前请先导出要保留的图片。
+
+## Windows 界面语言
 
 顶栏右侧的语言菜单可直接选择 **简体中文、日本語、English**，不用重启。首次使用默认简体中文，重启后沿用上次的选择。语言只影响界面，不会改写画稿、对话、提示词、模型 ID 或生成参数。第三方返回的信息可能仍以原文显示。
 
-## 第一次打开
+## 第一次打开 Windows 版
 
-1. 下载 [`NovelAI-Desk-2.0.135-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.135-public.1/NovelAI-Desk-2.0.135-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 下载 [`NovelAI-Shang-2.0.136-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Shang/releases/download/v2.0.136-public.1/NovelAI-Shang-2.0.136-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI-Shang.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份实际使用的[数据目录](docs/PRIVACY.md#发布内容)。新安装默认使用 `%LOCALAPPDATA%\NovelAI-Shang Public`，仅有旧目录时继续沿用。
 2. 想先看看怎么用？点 **速览 → 从零开始**。预览示例词不需要生成图片。已有作品可以直接拖入 PNG 或 WebP，查看能读取到的画面、角色与参数。
 3. 要出图时连接自己的 NovelAI 账号。需要 AI 改词再配置助手。两者分别计费，开启自动生成前先核对点数和发送内容。[数据与隐私](docs/PRIVACY.md)
 
@@ -51,7 +66,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 [Python 组件](packages/creative-desk-kit/README.zh-CN.md) 随本仓库一起维护。只需解析加权提示词、读取 PNG/WebP 元数据或检查 Codex 模型能力时，可以单独安装组件，无需安装桌面程序。
 
-桌面程序、界面、工作流和 Python 组件均按 [MIT 许可证](LICENSE.md) 开源。[参与贡献](CONTRIBUTING.md) · [构建说明](#源码运行与构建)
+桌面与 Android 程序、界面、工作流和 Python 组件均按 [MIT 许可证](LICENSE.md) 开源。[参与贡献](CONTRIBUTING.md) · [构建说明](#源码运行与构建)
 
 <details>
 <summary><strong>功能详解与操作入口</strong></summary>
@@ -81,9 +96,9 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 ## 从图片读取提示词，再交给 AI 编辑
 
-导入图片可读取画面及角色正负面、生成参数。直接拖进助手则生成本轮资料卡：客户端在本机解析 PNG Comment、WebP EXIF、隐写信息和 Desk 快照，原图参数默认不覆盖画稿。需要复用时点「载入原图参数」，不导入锁定标记或张数。
+导入图片可读取画面及角色正负面、生成参数。直接拖进助手则生成本轮资料卡：客户端在本机解析 PNG Comment、WebP EXIF、隐写信息和 工作台快照，原图参数默认不覆盖画稿。需要复用时点「载入原图参数」，不导入锁定标记或张数。
 
-AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、自动协议 · 中转站和 OpenAI 兼容接口。用 Google 时，可选择「＋ 连接 Google Gemini」配置 API，或安装并登录官方 `agy` CLI 后选「本机 Antigravity · Google 订阅」。另支持已登录的本机 Codex CLI。本机 CLI 仍把所选资料发送给模型服务。图片由 NovelAI 生成。
+AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、自动协议 · 中转站和 OpenAI 兼容接口。用 Google 时，可在「连接」中选 Google Gemini 预设配置 API，或安装并登录官方 `agy` CLI 后选「本机 Antigravity · Google 订阅」。另支持已登录的本机 Codex CLI。本机 CLI 仍把所选资料发送给模型服务。图片由 NovelAI 生成。
 
 图片各自保留对话、草稿和附件，运行中任务始终写回原目标。法典和社区支持完整保存及仅存画师串，旧收藏可点「补全提示词」。点「完整填入 AI」后，展开资料卡查看、复制、编辑或移除例图；发送时按画面和角色正负面四区及角色专属规则处理，指令库不混入参考资料。
 
@@ -179,25 +194,25 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 
 ## 开始使用
 
-1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.135-public.1) 下载 `NovelAI-Desk-2.0.135-public.1-win-x64.zip`。
-2. 解压并运行 `NovelAI Desk.exe`；系统需安装 Microsoft Edge WebView2 运行时。
+1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Shang/releases/tag/v2.0.136-public.1) 下载 `NovelAI-Shang-2.0.136-public.1-win-x64.zip`。
+2. 解压并运行 `NovelAI-Shang.exe`；系统需安装 Microsoft Edge WebView2 运行时。
 3. 连接自己的 NovelAI 账号，导入图片或输入提示词。
 4. 配置 AI 接口与模型，保存常用快捷预设。
 
 图片生成与 AI 请求使用所连接服务的额度。视觉识别使用支持图片输入的模型。
 
-运行数据保存在 `%LOCALAPPDATA%\NovelAI Desk Public`。发布包包含程序、源码、说明和许可文件。
+新安装的运行数据默认保存在 `%LOCALAPPDATA%\NovelAI-Shang Public`。发布包包含程序、源码、说明和许可文件。
 
-[详细操作](docs/GETTING_STARTED.md) · [数据与隐私](docs/PRIVACY.md) · [提交问题](https://github.com/Mizifelix/NovelAI-Desk/issues)
+[详细操作](docs/GETTING_STARTED.md) · [数据与隐私](docs/PRIVACY.md) · [提交问题](https://github.com/Mizifelix/NovelAI-Shang/issues)
 
 </details>
 
 <details>
-<summary><strong>2.0.135-public.1 与近期更新</strong></summary>
+<summary><strong>近期桌面更新</strong></summary>
 
 此前 2.0.50～2.0.70 的更新包括：AI 自定义技能、零额度全角色识别与三按钮整理、？速览与图库联动缩放、小说生图、全链路过滤，以及任意第三方中转站自动识别模型与协议。详见更新记录。
 
-## 当前版本：2.0.135-public.1
+### 2.0.135-public.1
 
 - **主图涂改与点数**：按 `Alt+E` 选「涂哪改哪」，在主图或全屏画布涂同一张蒙版，支持 40 步撤回与重做。图生图和局部重绘可临时限制到 1 MP、28 步。导演工具可比较省点档和原图高清档的报价；去背景另计点数，默认只存一张透明前景。
 - **画师与人物站位**：画师卡上的「AI 填入」只添加参考资料，不会自动发送。展开角色站位，在与画稿比例一致的画布上叠加预览图、拖动彩点；按住 `Shift` 精调，或从 7 种预设开始。
@@ -347,7 +362,19 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -B .\tools\package_release.py
 ```
 
-程序输出到 `source/dist/NovelAI Desk.exe`，发布包与 SHA256 输出到 `releases/`。Token 词表首次使用时下载并缓存。
+程序输出到 `source/dist/NovelAI-Shang.exe`，发布包与 SHA256 输出到 `source/dist/release/`。Token 词表首次使用时下载并缓存。
+
+### Android 与双端发布
+
+从仓库根目录运行下列命令。移动网页测试使用 Node.js 24 和 Chrome（可用 `CHROME_BIN` 指定）。构建需要 JDK 17、Gradle 8.10.2 和 Android SDK 35；工程检查只用 Python 3.12 标准库。
+
+```sh
+node mobile/tests/test_mobile_standalone.mjs
+python -B -m unittest mobile/tests/test_android_project.py
+gradle -p mobile/android assembleDebug
+```
+
+本地调试包位于 `mobile/android/app/build/outputs/shang/NovelAI-Shang-android.apk`。[独立 Android 构建](https://github.com/Mizifelix/NovelAI-Shang/actions/workflows/android-apk.yml) 可单独检查 APK。[release.yml](https://github.com/Mizifelix/NovelAI-Shang/actions/workflows/release.yml) 读取 `python -B tools/package_release.py --version` 的版本号，等待两端构建通过，再将 Windows ZIP、带版本号的 APK 和包含两行校验值的 `SHA256SUMS.txt` 发布到同一标签，不覆盖正式版。可在 `main` 手动触发，也可用以 `Release ` 开头的提交消息触发。
 
 ## 许可
 

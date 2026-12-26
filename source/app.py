@@ -37,6 +37,7 @@ import image_edit
 from mobile_server import MobileServer
 from send_filter import filter_prompt_tags
 from network_transport import open_response
+from public_identity import APP_TITLES, public_data_dir
 from gallery_folders import FOLDER_SQL
 from prompt_tokens import MODEL_ALIASES, normalize_model_id
 from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, load_send_filter,
@@ -45,10 +46,11 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.135-public.1'
+VERSION = '2.0.136'
+PUBLIC_VERSION = VERSION + '-public.1'
 AI_PINNED_MODELS_KEY = 'ai_pinned_models_v1'
 AI_CHAT_MODES = ('prompt', 'strict', 'pure_chat')
-DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
+DEFAULT_DATA_DIR = public_data_dir()
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
     'nai-diffusion-4-5-curated': 'V4.5 Curated',
@@ -108,9 +110,10 @@ def read_metadata(data, *, jpeg_exif=False):
     with Image.open(io.BytesIO(data)) as im:
         im.load()
         meta = {k: im.info[k] for k in ('Description', 'Comment', 'Software', 'Source', 'Title', 'Generation time') if k in im.info}
-        desk = json.loads(im.info['NovelAI Desk']) if 'NovelAI Desk' in im.info else None
-        if 'NovelAI Desk' in im.info and not isinstance(desk, dict):
-            raise ValueError('Desk 快照格式无效')
+        key = gallery_png.SNAPSHOT_KEY if gallery_png.SNAPSHOT_KEY in im.info else gallery_png.LEGACY_KEY
+        desk = json.loads(im.info[key]) if key in im.info else None
+        if key in im.info and not isinstance(desk, dict):
+            raise ValueError('NovelAI-Shang 快照格式无效')
         if 'Comment' not in meta and (im.format == 'WEBP' or (jpeg_exif and im.format == 'JPEG')):
             exif = im.getexif()
             meta['Description'] = exif.get(270, '')
@@ -1788,7 +1791,7 @@ class Api:
                 self._store.put('draft', current(self._store, iid))
         gallery_folder = self._store.get('gallery_folder', None)
         gallery = self.gallery_snapshot('', False, gallery_folder)
-        return {'version': VERSION, 'ui_language': self._store.get('ui_language', 'zh-CN'),
+        return {'version': PUBLIC_VERSION, 'ui_language': self._store.get('ui_language', 'zh-CN'),
                 'draft': self._store.get('draft', DEFAULT),
                 'drag_export_base': self._drag_export_base,
                 'prompt_autocomplete': self._store.get('prompt_autocomplete', True),
@@ -2503,7 +2506,7 @@ class Api:
     def _naming_folders(self):
         with self._store.lock:
             rows = self._gallery_folders(self._store.gallery_versions()['folders'], False)
-        return [row['name'] for row in rows if row['name']]
+        return [row['name'] for row in sorted(rows, key=lambda row: -row['count']) if row['name']]
 
     def _naming_input(self, image_id, source_mode, action):
         from image_naming import naming_rows, file_versions, effective_image_snapshot
@@ -2956,9 +2959,11 @@ class Api:
         return True
 
     def save_ui_language(self, language):
-        if language not in ('zh-CN', 'en', 'ja'):
+        if language not in APP_TITLES:
             raise ValueError('Unsupported interface language')
         self._store.put('ui_language', language)
+        if self._window is not None:
+            self._window.set_title(APP_TITLES[language])
         window = getattr(self, '_quicktag_window', None)
         if window is not None:
             from quicktag import SITE_TITLES
@@ -4745,7 +4750,7 @@ class Api:
         request = urllib.request.Request(url, data=None if payload is None else dumps(payload).encode('utf-8'),
                                          headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
                                                   'Accept': 'application/zip' if payload is not None else 'application/json',
-                                                  'User-Agent': 'NovelAI-Desk/' + VERSION})
+                                                  'User-Agent': 'NovelAI-Shang/' + PUBLIC_VERSION})
         try:
             with open_response(request, timeout=180) as response:
                 if image_request:
@@ -5333,7 +5338,8 @@ def main():
     import webview
     payload = render_ui_html().encode('utf-8')
     ui_server, ui_url = _start_ui_server(payload, api)
-    api._window = webview.create_window('NovelAI Desk', url=ui_url, js_api=api,
+    title = APP_TITLES[api._store.get('ui_language', 'zh-CN')]
+    api._window = webview.create_window(title, url=ui_url, js_api=api,
                                         width=1440, height=900, min_size=(1080, 720),
                                         background_color='#f3f1ec', text_select=True)
     closing = False

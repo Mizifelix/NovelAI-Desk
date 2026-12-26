@@ -1,4 +1,4 @@
-name: Windows release
+name: NovelAI-Shang release
 
 on:
   push:
@@ -6,16 +6,19 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: public-release
   cancel-in-progress: false
 
 jobs:
-  release:
+  windows-build:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release '))
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      tag: ${{ steps.package.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -26,6 +29,9 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Install build dependencies
         shell: pwsh
         run: python -m pip install -r source/requirements-build.txt -r source/requirements-ai.txt -r source/requirements-prompt-tokens.txt
@@ -47,21 +53,108 @@ jobs:
           "tag=$($release.tag)" >> $env:GITHUB_OUTPUT
           "archive=$($release.archive)" >> $env:GITHUB_OUTPUT
           "checksum=$($release.checksum)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovelAI-Shang-windows
+          if-no-files-found: error
+          path: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.checksum }}
+
+  android-build:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release '))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Offline mobile tests
+        run: |
+          node mobile/tests/test_mobile_standalone.mjs
+          python3 -B -m unittest mobile/tests/test_android_project.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build debug APK
+        run: cd mobile/android && gradle assembleDebug --no-daemon --stacktrace
+      - name: Verify and package APK
+        id: package
+        shell: bash
+        run: |
+          version=$(python3 -B tools/package_release.py --version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          dir=mobile/android/app/build/outputs/shang
+          apk="$dir/NovelAI-Shang-$version-android.apk"
+          mv "$dir/NovelAI-Shang-android.apk" "$apk"
+          test -s "$apk"
+          unzip -tq "$apk"
+          for file in mobile/web/*; do
+            cmp "$file" <(unzip -p "$apk" "assets/web/$(basename "$file")")
+          done
+          cd "$dir"
+          sha256sum "NovelAI-Shang-$version-android.apk" > SHA256SUMS-android.txt
+          sha256sum --check SHA256SUMS-android.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovelAI-Shang-android
+          if-no-files-found: error
+          path: |
+            mobile/android/app/build/outputs/shang/NovelAI-Shang-${{ steps.package.outputs.version }}-android.apk
+            mobile/android/app/build/outputs/shang/SHA256SUMS-android.txt
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: [windows-build, android-build]
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.windows-build.outputs.version }}
+      RELEASE_TAG: ${{ needs.windows-build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: NovelAI-Shang-windows
+          path: windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: NovelAI-Shang-android
+          path: android
+      - name: Verify both artifacts and combine checksums
+        shell: bash
+        run: |
+          test "$RELEASE_TAG" = "v$RELEASE_VERSION"
+          zip="NovelAI-Shang-$RELEASE_VERSION-win-x64.zip"
+          apk="NovelAI-Shang-$RELEASE_VERSION-android.apk"
+          (cd windows && sha256sum "$zip" | cmp - SHA256SUMS.txt)
+          (cd android && sha256sum "$apk" | cmp - SHA256SUMS-android.txt)
+          cat windows/SHA256SUMS.txt android/SHA256SUMS-android.txt > SHA256SUMS.txt
+          mv "windows/$zip" "android/$apk" .
+          sha256sum --check --strict SHA256SUMS.txt
       - name: Publish
         shell: python
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ steps.package.outputs.version }}
-          RELEASE_TAG: ${{ steps.package.outputs.tag }}
-          RELEASE_ARCHIVE: ${{ steps.package.outputs.archive }}
-          RELEASE_CHECKSUM: ${{ steps.package.outputs.checksum }}
         run: |
           import hashlib, json, os, subprocess, time
           from pathlib import Path
 
           repo, tag, sha = (os.environ[k] for k in ('GITHUB_REPOSITORY', 'RELEASE_TAG', 'GITHUB_SHA'))
           version = os.environ['RELEASE_VERSION']
-          files = [Path(os.environ[k]) for k in ('RELEASE_ARCHIVE', 'RELEASE_CHECKSUM')]
+          files = [Path(f'NovelAI-Shang-{version}-win-x64.zip'),
+                   Path(f'NovelAI-Shang-{version}-android.apk'), Path('SHA256SUMS.txt')]
           expected = {f.name: 'sha256:' + hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
 
           def api(path, *args):
@@ -72,7 +165,7 @@ jobs:
           matches = [r for page in pages for r in page if r['tag_name'] == tag]
           if not matches:
               subprocess.run(['gh', 'release', 'create', tag, '--repo', repo, '--target', sha,
-                              '--title', f'NovelAI Desk {version}', '--notes-file', 'docs/RELEASE_NOTES.md',
+                              '--title', f'NovelAI-Shang {version}', '--notes-file', 'docs/RELEASE_NOTES.md',
                               '--draft'], check=True)
               release_id = subprocess.check_output(['gh', 'release', 'view', tag, '--repo', repo,
                                                     '--json', 'databaseId', '--jq', '.databaseId']).decode().strip()

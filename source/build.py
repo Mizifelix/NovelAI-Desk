@@ -15,6 +15,6 @@ if 'RS256' not in jwt.algorithms.get_default_algorithms():
     raise RuntimeError('RS256 dependency missing: install requirements-ai.txt before building')
 subprocess.run([
     sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile', '--windowed',
-    '--name', 'NovelAI Desk', '--add-data', str(root / 'ui') + ';ui',
+    '--name', 'NovelAI-Shang', '--add-data', str(root / 'ui') + ';ui',
     '--add-data', str(certificate) + ';.', '--collect-all', 'webview', '--collect-all', 'cryptography', '--collect-all', 'certifi', str(root / 'app.py'),
 ], cwd=root, check=True)

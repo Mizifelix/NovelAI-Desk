@@ -244,7 +244,7 @@ class GalleryToolsTests(OfflinePromptTests):
         after=self.api.image(iid);expected=copy.deepcopy(snapshot);expected['characters'][0]['name']='殇'
         self.assertEqual(after['snapshot'],expected)
         path=Path(after['path']);self.assertFalse(path.with_suffix('.json').exists())
-        with Image.open(path) as image:self.assertEqual(json.loads(image.info['NovelAI Desk'])['snapshot'],expected)
+        with Image.open(path) as image:self.assertEqual(json.loads(image.info['NovelAI-Shang'])['snapshot'],expected)
         self.assertEqual((target/'殇.png').read_bytes(),b'keep png');self.assertEqual((target/'殇（2）.json').read_bytes(),b'keep json')
 
     def test_character_sort_on_existing_child_updates_only_placeholder(self):
@@ -802,7 +802,7 @@ class GalleryToolsTests(OfflinePromptTests):
             self.assertNotIn('snapshot', item)
             path = Path(item['path'])
             with Image.open(path) as png:
-                meta = json.loads(png.info['NovelAI Desk'])
+                meta = json.loads(png.info['NovelAI-Shang'])
             self.assertFalse(path.with_suffix('.json').exists())
             self.assertEqual(meta['sha256'], iid)
             for key in ('snapshot', 'title'):

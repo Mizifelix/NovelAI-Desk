@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import app
+from ai_providers import PRESETS
 
 
 SOURCE = Path(__file__).resolve().parent
@@ -967,8 +968,7 @@ SEQUENCE_CHECKS = r"""
     let saved=null,gate,chatGate,state;
     draft=ensurePromptCores({title:'原画稿',model:'nai-diffusion-5-full',positive:'blue sky',negative:'',
       characters:[],precise_references:[],count:1,advanced_prompts_enabled:true});
-    aiState={active:pid,profiles:[{id:pid,name:'离线',model}],presets:Object.fromEntries(
-      ['gemini','grok','deepseek','claude','responses','compatible'].map(id=>[id,{label:id}]))};
+    aiState={active:pid,profiles:[{id:pid,name:'离线',model,provider:'responses'}],presets:PRESETS_JSON};
     aiOptions={pid,model,modes:['default'],speeds:['default'],efforts_by_mode:{default:['default']},
       selected:{mode:'default',speed:'default',effort:'default'},image_input:true};
     chatConversations={active:'one',items:[{id:'one',title:'one'},{id:'two',title:'two'}]};
@@ -1175,7 +1175,7 @@ SEQUENCE_CHECKS = r"""
   }catch(error){report.error=error.stack;}
   const out=document.createElement('pre');out.id='sequence-result';out.textContent=JSON.stringify(report);document.body.append(out);
 })();
-"""
+""".replace("PRESETS_JSON", json.dumps(PRESETS))
 
 
 def rendered_html():
@@ -1194,7 +1194,7 @@ def rendered_html():
             with urllib.request.urlopen(captured['url']) as resp:
                 captured['body'] = resp.read().decode('utf-8')
     fake_webview = SimpleNamespace(create_window=create_window, start=start)
-    with patch.dict(sys.modules, webview=fake_webview), patch.object(app, 'Api', return_value=SimpleNamespace()), patch.object(sys, 'argv', ['app.py']):
+    with patch.dict(sys.modules, webview=fake_webview), patch.object(app, 'Api', return_value=SimpleNamespace(_store={})), patch.object(sys, 'argv', ['app.py']):
         app.main()
     return captured['body']
 
@@ -1222,6 +1222,7 @@ def new_draft_case(root):
     project = api.create_workflow('故事', case['before'])
     case['project'] = project
     case['builtinTags'] = BUILTIN_TAGS
+    case['aiPresets'] = api.ai_state()['presets']
     case['scene'] = api.new_draft('copy', app.compose_workflow(project, project['active']))
     return case
 
@@ -1319,8 +1320,8 @@ class GalleryUITests(unittest.TestCase):
 
     def test_actual_rendering_and_offline_dom(self):
         rendered = rendered_html()
-        self.assertIn('<title>NovelAI Desk</title>', rendered)
-        self.assertIn('<strong>NovelAI <span>Desk</span></strong>', rendered)
+        self.assertIn('<title>NovelAI-Shang 工作台</title>', rendered)
+        self.assertIn('<strong>NovelAI-Shang 工作台</strong>', rendered)
         self.assertNotIn('api.background_image()', rendered)
         self.assertFalse(hasattr(app.Api, 'background_image'))
         manifest = json.loads((SOURCE/'ui/ui-manifest.json').read_text(encoding='utf-8'))
@@ -1413,7 +1414,7 @@ class GalleryUITests(unittest.TestCase):
             def __isub__(self, fn):
                 return self
         def create_window(title, **options):
-            self.assertEqual(title, 'NovelAI Desk')
+            self.assertEqual(title, 'NovelAI-Shang 工作台')
             captured.update(options)
             return SimpleNamespace(events=SimpleNamespace(closing=Event()))
         def start(**kwargs):
@@ -1429,7 +1430,7 @@ class GalleryUITests(unittest.TestCase):
                     urllib.request.urlopen(url + path)
                 self.assertEqual(missing.exception.code, 404)
         fake_webview = SimpleNamespace(create_window=create_window, start=start)
-        with patch.dict(sys.modules, webview=fake_webview), patch.object(app, 'Api', return_value=SimpleNamespace()), patch.object(sys, 'argv', ['app.py']):
+        with patch.dict(sys.modules, webview=fake_webview), patch.object(app, 'Api', return_value=SimpleNamespace(_store={})), patch.object(sys, 'argv', ['app.py']):
             app.main()
         self.assertEqual(captured['served'], app.render_ui_html())
         with self.assertRaises(Exception):

@@ -37,7 +37,8 @@ class GalleryPngTests(OfflinePromptTests):
         self.assertFalse(path.with_suffix('.json').exists())
         with Image.open(path) as png:
             png.load()
-            desk = json.loads(png.info['NovelAI Desk'])
+            desk = json.loads(png.info['NovelAI-Shang'])
+            self.assertNotIn('NovelAI Desk', png.info)
             comment = json.loads(png.info['Comment'])
             self.assertEqual(png.info['Software'], 'NovelAI')
             self.assertTrue(png.info['Source'])

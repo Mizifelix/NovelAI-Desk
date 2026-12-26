@@ -716,7 +716,7 @@ async function openImageCompare(rows){
     pane,img:pane.firstElementChild,info:dialog.querySelectorAll('.compare-info')[i]
   }));
   const state=imageCompare={rows,views,ready:false};
-  for(const button of dialog.querySelectorAll('button:not(#compareClose)'))button.disabled=true;
+  for(const button of dialog.querySelectorAll('#compareActual,#compareFit,.compare-info button'))button.disabled=true;
   views.forEach(({img,info},i)=>{
     img.removeAttribute('src');img.style.transform='';
     info.firstElementChild.textContent=(i?'B　':'A　')+rows[i].title;

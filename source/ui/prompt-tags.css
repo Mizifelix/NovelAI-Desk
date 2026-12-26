@@ -11,47 +11,53 @@
 
 /* All controls stay inside the prompt, including at the narrow end of a split. */
 body.workspace26.workspace-v2 .prompt-tags-view{
-  --tag-tint:var(--green);
   container:taglist / inline-size;
-  flex:1;min-width:0;width:100%;padding:5px;background:var(--field);color:var(--text);
+  flex:1;min-width:0;width:100%;padding:4px;background:var(--field);color:var(--text);
   & .prompt-tags-list{
-    display:flex;flex-wrap:wrap;align-content:flex-start;align-items:flex-start;gap:6px;
+    display:flex;flex-wrap:wrap;align-content:flex-start;align-items:flex-start;gap:8px;
     min-width:0;overflow:auto;padding:4px;scrollbar-width:thin;
   }
   & .prompt-tag{
-    --weight-color:var(--muted);
+    --tag-tint:light-dark(#8994aa,#afb9d1);
+    --tag-shine:color-mix(in srgb,var(--tag-tint) 16%,transparent);
     display:inline-flex;align-items:center;position:relative;min-width:0;max-width:100%;
-    border:1px solid color-mix(in srgb,var(--tag-tint) 28%,var(--line));border-radius:8px;
-    background:color-mix(in srgb,var(--tag-tint) 6%,var(--panel));color:var(--text);
-    transition:background .12s,border-color .12s,transform .12s;
+    border:1px solid color-mix(in srgb,var(--tag-tint) 45%,var(--apple-glass-border));
+    border-radius:var(--apple-radius-sm);color:var(--text);
+    background:var(--apple-gloss),linear-gradient(115deg,var(--tag-shine),transparent 70%),
+      color-mix(in srgb,var(--tag-tint) 12%,var(--apple-glass-bg));
+    /* 保留分块的 10px 采样；高斯方差相加，合成半径为 22px。 */
+    backdrop-filter:blur(10px) blur(19.596px) saturate(185%);
+    box-shadow:var(--apple-highlight),0 1px 2px #10193912,0 3px 8px -4px color-mix(in srgb,var(--tag-tint) 45%,transparent);
   }
-  & .prompt-tag.weight-up{--weight-color:var(--gold)}
-  & .prompt-tag.weight-down{--weight-color:var(--green)}
-  & .prompt-tag:is(.weight-up,.weight-down){border-color:color-mix(in srgb,var(--weight-color) 66%,var(--line))}
-  & .prompt-tag:hover{border-color:var(--gold-line);transform:translateY(-1px);box-shadow:var(--shadow-1)}
+  & .prompt-tag[data-kind=artist]{--tag-tint:light-dark(#905fc9,#c29cff);--tag-shine:#ffc46642}
+  & .prompt-tag[data-kind=weight]{--tag-tint:light-dark(#cd8416,#fbc764)}
+  & .prompt-tag[data-kind=camera]{--tag-tint:light-dark(#1596ce,#61cdf9)}
+  & .prompt-tag[data-kind=character]{--tag-tint:light-dark(#159272,#6cddb8)}
+  & .prompt-tag[data-kind=negative]{--tag-tint:light-dark(#d04a70,#ff88a4)}
+  & .prompt-tag:is(:hover,:focus-within){border-color:var(--tag-tint)}
   & .prompt-tag.selected{
-    border-color:var(--gold);background:var(--accent-soft);box-shadow:0 0 0 1px var(--gold-line);
+    border-color:var(--gold);box-shadow:var(--apple-highlight),0 0 0 1px var(--gold-line);
   }
   & .prompt-tag-label{
-    display:flex;align-items:center;gap:4px;min-width:0;min-height:26px;padding:3px 2px 3px 7px;
+    display:flex;flex-wrap:wrap;align-items:center;gap:1px 4px;min-width:0;min-height:26px;padding:3px 2px 3px 7px;
     background:transparent;border:0;border-radius:7px;color:inherit;font-size:12px;line-height:1.4;text-align:left;
   }
-  & :is(.prompt-tag-body,.prompt-tag-zh,.prompt-tag-weight){
+  & :is(.prompt-tag-zh,.prompt-tag-weight){
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   }
   & .prompt-tag-zh:empty{display:none}
-  & .prompt-tag-zh{color:var(--muted);font-size:11px;max-width:42%;flex-shrink:2}
+  & .prompt-tag-body{cursor:text;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  & .prompt-tag-zh{color:var(--muted);font-size:11px;max-width:100%}
   & .prompt-tag-weight{
-    flex:none;max-width:52px;padding:1px 4px;border-radius:5px;
-    font:600 10px/1.4 'Segoe UI',sans-serif;color:var(--weight-color);
-    background:color-mix(in srgb,var(--weight-color) 12%,var(--field));
+    flex:none;max-width:52px;padding:1px 4px;border-radius:6px;
+    font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--gold);
+    border:1px solid var(--gold-line);background:var(--gold-soft);
   }
   & .prompt-tag-delete{
     width:18px;min-width:0;height:22px;min-height:0;flex:none;padding:0;margin-right:1px;
-    border:none;border-radius:6px;background:transparent;font:15px/1 sans-serif;color:var(--muted);
-    opacity:0;transition:opacity .1s;
+    border:1px solid transparent;border-radius:6px;background:transparent;font:15px/1 sans-serif;color:var(--muted);
   }
-  & .prompt-tag:is(:hover,:focus-within,.selected) .prompt-tag-delete:not(:disabled){opacity:1}
+  & .prompt-tag:is(:hover,:focus-within,.selected) .prompt-tag-delete:not(:disabled){border-color:var(--apple-hairline)}
   & .prompt-tag-delete:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
   & .prompt-tag.dragging{opacity:.4}
   & .prompt-tag:is(.drop-before,.drop-after)::after{
@@ -69,7 +75,7 @@ body.workspace26.workspace-v2 .prompt-tags-view{
   }
   & .prompt-tags-inline-input{width:100%;border:none}
   & .prompt-tag.editing textarea.prompt-tags-inline-input{height:4em;resize:vertical;line-height:1.5}
-  & .prompt-tag-quick-add{flex:1 1 14em;border:1px dashed color-mix(in srgb,var(--muted) 65%,var(--line))}
+  & .prompt-tag-quick-add{flex:1 1 14em;border:1px solid var(--apple-hairline);border-radius:var(--apple-radius-sm)}
   & .prompt-tag-quick-add:focus{border:1px solid var(--gold)}
   & :is(.prompt-tags-toolbar,.prompt-tag-actionbar,.prompt-tags-inline){
     display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;
@@ -86,11 +92,11 @@ body.workspace26.workspace-v2 .prompt-tags-view{
   & .prompt-tag-actionbar :is([data-action=increase],[data-action=decrease]){
     min-width:23px;color:var(--gold);font-size:14px;font-weight:600;
   }
-  & .prompt-tag-actionbar [data-action=remove]{color:var(--danger)}
   & .prompt-tag-actionbar [data-action=suggest],
   & :is(.prompt-tags-toolbar,.prompt-tag-actionbar,.prompt-tags-inline) button:hover:not(:disabled){
     color:var(--gold);border-color:var(--gold-line);background:var(--accent-soft);
   }
+  & .prompt-tag-actionbar button[data-action=remove]:hover:enabled{color:var(--danger);background:var(--error-bg)}
   & .prompt-tags-count{margin-left:auto;color:var(--muted);font-size:10px;padding:0 2px}
   & .prompt-tags-inline{padding:4px;border:1px solid var(--gold-line);border-radius:6px;background:var(--panel)}
   & .prompt-tags-inline textarea{
@@ -101,10 +107,23 @@ body.workspace26.workspace-v2 .prompt-tags-view{
   & .prompt-tags-feedback:empty{display:none}
   & .prompt-tags-raw{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 Consolas,'Microsoft YaHei',monospace;color:var(--text)}
 }
-body.workspace26.workspace-v2 .negative .prompt-tags-view{--tag-tint:var(--rose)}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more){
+  body.workspace26.workspace-v2 .prompt-tags-view .prompt-tag{
+    backdrop-filter:none;background:var(--apple-glass-bg);
+    border-color:color-mix(in srgb,var(--tag-tint) 60%,var(--text));box-shadow:none;
+    &.selected{outline:2px solid var(--focus)}
+  }
+}
+body.workspace26.workspace-v2 .prompt-chunk-chip.muted{
+  opacity:1;background:var(--apple-glass-bg);border:1px solid var(--apple-hairline);border-radius:var(--apple-radius-sm);
+  & .chunk-label{text-decoration:line-through;color:var(--muted)}
+}
+@container taglist (max-width:200px){
+  body.workspace26.workspace-v2 .prompt-tags-view .prompt-tag-zh{order:1}
+}
 @container taglist (max-width:120px){
-  body.workspace26.workspace-v2 .prompt-tags-view .prompt-tag-label{flex-wrap:wrap;padding-inline:3px 0;gap:1px}
-  body.workspace26.workspace-v2 .prompt-tags-view :is(.prompt-tag-zh,.prompt-tag-weight){max-width:100%}
+  body.workspace26.workspace-v2 .prompt-tags-view .prompt-tag-label{padding-inline:3px 0;gap:1px}
+  body.workspace26.workspace-v2 .prompt-tags-view .prompt-tag-weight{max-width:100%}
   body.workspace26.workspace-v2 .prompt-tags-view .prompt-tag-delete{width:14px}
   body.workspace26.workspace-v2 .prompt-tags-view :is(.prompt-tags-toolbar,.prompt-tag-actionbar,.prompt-tags-inline) button{padding-inline:2px}
 }

@@ -1981,7 +1981,7 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
 
     // Use the real platform change handler, with only external API results mocked.
     const connection={id:'fixture-api',name:'Fixture API',provider:'compatible',model:'fixture-model'};
-    api.ai_state=async()=>({active:'chatgpt',profiles:[connection],presets:Object.fromEntries(['gemini','grok','deepseek','claude','responses','compatible'].map(key=>[key,{label:key,base_url:'https://fixture.invalid'}]))});
+    api.ai_state=async()=>({active:'chatgpt',profiles:[connection],presets:window.__newDraftCase.aiPresets});
     api.ai_workspace_state=async()=>({active:'chatgpt',profiles:{chatgpt:{model:'fixture-subscription',options:{},profile_id:'account-two'},'fixture-api':{model:'fixture-model',options:{},profile_id:null}}});
     api.save_ai_workspace=async(id,value)=>{calls.push(['ai-workspace-selection',id,clone(value)]);return value;};
     api.ai_conversations=async()=>({active:'fixture-conversation',items:[{id:'fixture-conversation',title:'Fixture conversation',turns:0}],history:[]});
@@ -2804,12 +2804,17 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
             'one click routes current image and dismisses preview popover '+mode+' '+compact);
         }
         const z=zoom.getBoundingClientRect(),s=stage.getBoundingClientRect();
-        ok(stage.contains(zoom)&&getComputedStyle(zoom).position==='absolute'&&z.right<=s.right&&z.right>s.right-32&&
+        const overlay=$('stageOverlayBar'),switcher=$('stageBackdropSwitch');
+        ok(stage.contains(overlay)&&zoom.parentElement===overlay&&getComputedStyle(overlay).position==='absolute'&&z.right<=s.right&&z.right>s.right-32&&
            z.top>=s.top&&z.top<s.top+32,'zoom floats at top right of artwork '+compact);
+        ok(overlay.contains(switcher)&&switcher.getBoundingClientRect().right<z.left&&overlay.getBoundingClientRect().left>=s.left&&
+          overlay.scrollWidth<=overlay.clientWidth&&overlay.scrollHeight<=overlay.clientHeight,'four swatches fit beside zoom '+compact);
+        testStageBackdrops(ok,switcher,[stage,main]);
         assertVisibleTools(zoom,[zoom],'zoom overlay '+compact);
         for(const entry of [main,zoom]){
           entry.click();
           ok($('imagePreviewDialog').open&&$('previewImage').dataset.galleryId===selected.id,'opens current preview via '+entry.id);
+          testStageBackdrops(ok,$('previewBackdropSwitch'),[$('previewViewport')]);
           $('previewClose').click();await settle();
         }
         await testQuickCommands(ok,compact,settle);
@@ -2894,7 +2899,12 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
       const matchSize=$('imageEditMatchSize'),resetParams=$('imageEditResetParams'),openMask=$('imageEditOpenMask');
       const clipFree=node=>node.scrollWidth<=node.clientWidth+1;
       const waitFor=async(test,name)=>{
-        for(let n=0;n<100&&!test();n++)await tick();
+        // Virtual timers can run ahead of the real worker decoding the previous mask PNG.
+        // Yield renderer tasks between timer ticks without consuming extra virtual time.
+        for(let n=0;n<100&&!test();n++){
+          await tick();
+          for(let i=0;i<50&&!test();i++)await scheduler.yield();
+        }
         ok(test(),name);
       };
       const keyboard=(el,key,options)=>el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options}));
@@ -2992,6 +3002,12 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
           !$('mainImage').draggable&&base.src===imageEdit.source.src&&box.width>0&&box.height>0&&
           equal(box.toJSON(),direct.getBoundingClientRect().toJSON())&&box.bottom<=bar.getBoundingClientRect().top&&
           direct.width===320&&direct.height===256,'infill immediately aligns the stage, hides zoom and reserves toolbar space');
+        for(const button of $('stageBackdropSwitch').children){
+          button.click();
+          ok(!shown($('stageOverlayBar'))&&equal(box.toJSON(),base.getBoundingClientRect().toJSON())&&
+            equal(box.toJSON(),direct.getBoundingClientRect().toJSON())&&direct.width===320&&direct.height===256,
+            'switch does not cover or move the live inpaint canvas '+button.dataset.backdrop);
+        }
         $('imageEditToPrompts').click();direct.focus();
         const size=$('stageInpaintSize'),initialSize=size.valueAsNumber;
         keyboard(direct,']');ok(size.valueAsNumber>initialSize,'stage brush grows');keyboard(direct,'[');
@@ -5942,6 +5958,7 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
       input('theaterSize','232');ok(getComputedStyle(tiles).getPropertyValue('--theater-size')==='232px','large gallery size independent of dock');
       tile('b').click();await settle();
       ok($('theaterPreview').open&&!$('theaterLoad').disabled&&selected.id===beforeSelected&&JSON.stringify(draft)===beforeDraft,'zoom only, no draft activation');
+      testStageBackdrops(ok,$('theaterBackdropSwitch'),[$('theaterImageStage'),$('theaterPicture')]);
       await locateAt($('theaterPicture'),'b');
       $('theaterPicture').click();await settle();
       ok(!$('theaterPreview').open&&theaterDialog.open&&selected.id===beforeSelected,'clicking preview returns to the same gallery');
@@ -5983,18 +6000,30 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
     {
       const modal=$('aiSettingsDialog'),key=$('aiConfigKey'),url=$('aiConfigURL'),model=$('aiConfigModel');
       let saved=[],tests=[];
-      const fixture={...connection,workspace:'',base_url:'https://fixture.invalid/v1'};
+      const fixture={...connection,workspace:'',base_url:'https://fixture.invalid/v1',protocol:'openai_responses',has_extra_headers:true};
       aiState={...await api.ai_state(),profiles:[fixture]};
       api.ai_save_profile=async value=>{
-        saved.push({id:value.id,model:value.model,base_url:value.base_url});
-        const {key,...publicFields}=value;
-        return {...aiState,active:fixture.id,profiles:[{...publicFields,id:fixture.id}]};
+        saved.push({id:value.id,model:value.model,base_url:value.base_url,protocol:value.protocol,extra_headers:value.extra_headers});
+        const {key,extra_headers,...publicFields}=value;
+        return {...aiState,active:fixture.id,profiles:[{...publicFields,has_extra_headers:true,id:fixture.id}]};
       };
       const report={ok:true,latency_ms:46,model_count:2,protocol_hint:'OpenAI 兼容',sample_models:['fixture-model','vision-2'],message:'HTTP 200 · 有图片输入声明'};
-      $('aiSettings').click();editAIConnection();
+      const protocol=$('aiConfigProtocol'),advanced=$('aiConfigAdvanced'),headers=$('aiConfigExtraHeaders');
+      $('aiSettings').click();editAIConnection(fixture.id);
+      ok(!advanced.open&&protocol.value===fixture.protocol&&!headers.value&&!('extra_headers' in readAIConnection())&&
+        $('aiConfigHeadersHint').textContent.includes('{}'),'editing preserves existing header secrets without exposing their values');
+      headers.value='{}';ok(readAIConnection().extra_headers==='{}','empty object explicitly clears headers');
+      editAIConnection();
       const templates=[...$('aiConnectionTemplates').querySelectorAll('[data-ai-template]')];
       key.value='form-only';
       await checkPanelLanguages(ok,modal,[...$('aiLocalConnections').querySelectorAll('button')]);
+      advanced.open=true;
+      await checkStudioLocales(ok,[modal,advanced,$('aiConnectionTemplates'),...templates],
+        [...templates,...$('aiConfigProvider').options,...$('aiConnectionTemplates').querySelectorAll('h3'),
+         advanced.querySelector('summary'),protocol.options[0],$('aiConfigHeadersHint'),$('aiConfigURLHint'),
+         modal.querySelector('.starter-connect-note'),[$('stageBackdropSwitch'),'aria-label'],
+         ...[...$('stageBackdropSwitch').children].map(button=>[button,'title'])]);
+      advanced.open=false;
       const localTests=[];
       api.ai_test_profile=async value=>{localTests.push(value);return {...report,message:'已登录 · 额度剩余 80%'};};
       for(const id of ['local_agy','local_codex']){
@@ -6005,13 +6034,30 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
           !button.disabled&&!saved.length&&key.value==='form-only','local test sends only the CLI id, displays report '+id);
       }
       api.ai_test_profile=async value=>{tests.push(value.base_url);return report;};
-      ok(modal.open&&templates.length===7&&templates.some(b=>b.dataset.aiTemplate==='gemini'),'seven API quick templates including Gemini');
+      ok(modal.open&&templates.length===21&&equal([...$('aiConnectionTemplates').children].map(section=>section.childElementCount-1),[9,7,5])&&
+        $('aiConfigProvider').options.length===21&&protocol.options.length===6,'all presets grouped by platform and six protocol options');
       for(const b of templates){
+        key.value='form-only';headers.value='{"api-key":"temporary"}';
         b.click();
-        const p=b.dataset.aiTemplate;
-        ok($('aiConfigProvider').value===(p==='local'?'compatible':p)&&!!$('aiConfigName').value&&key.value==='form-only','template changes provider and preserves key '+p);
+        const p=b.dataset.aiTemplate,preset=aiState.presets[p];
+        ok($('aiConfigProvider').value===p&&$('aiConfigName').value===preset.label&&!key.value&&!headers.value&&
+          url.value===preset.base_url&&protocol.value===preset.protocol&&b.getAttribute('aria-pressed')==='true'&&
+          getComputedStyle(b).borderStyle==='solid','template fills provider, URL, protocol without carrying credentials '+p);
+        if(['ollama','lmstudio'].includes(p))ok(key.placeholder.includes('留空')&&url.value.startsWith('http://127.0.0.1:'),'keyless local '+p);
+        if(p==='responses'||p==='compatible')ok(!url.value&&url.placeholder.includes('中转站'),'neutral URL placeholder '+p);
       }
-      ok(url.value==='http://localhost:11434/v1','local template base URL');
+      for(const provider of ['responses','openai']){
+        templates.find(b=>b.dataset.aiTemplate===provider).click();
+        for(const endpoint of ['/chat/completions','/responses','/messages']){
+          url.value='https://fixture.invalid/v1'+endpoint+'/';url.onblur();
+          ok(readAIConnection().base_url.endsWith(endpoint),'auto mode keeps endpoint for '+provider+endpoint);
+        }
+      }
+      templates.find(b=>b.dataset.aiTemplate==='compatible').click();key.value='form-only';
+      advanced.open=true;protocol.value='gemini';protocol.onchange();
+      url.value='https://generativelanguage.googleapis.com/v1beta';url.onblur();
+      ok(readAIConnection().base_url.endsWith('/v1beta')&&protocol.value==='gemini','explicit native Gemini URL survives normalization');
+      protocol.value='openai_responses';protocol.onchange();headers.value='{"X-Title":"fixture"}';headers.oninput();
       $('aiConfigKeyToggle').click();ok(key.type==='text','key visible by explicit toggle');
       $('aiConfigKeyToggle').click();ok(key.type==='password','key masked again');
       url.value=' https://fixture.invalid/v1/chat/completions/ ';
@@ -6026,12 +6072,14 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
       ok($('aiConfigModelPicker').hidden,'late probe cannot overwrite a different endpoint');
       api.ai_models=async()=>[{id:'fixture-model',name:'Fixture model'}];
       $('aiSaveFetchModels').click();await settle();
-      ok(saved.length===1&&saved[0].base_url==='https://fixture.invalid/v1'&&modal.open&&key.value===''&&$('aiConfigModels').childElementCount===1,'save and fetch retains picker, clears secret: '+$('aiSettingsStatus').textContent+' '+$('aiConnectionTestStatus').textContent);
+      ok(saved.length===1&&saved[0].base_url==='https://fixture.invalid/v1'&&saved[0].protocol==='openai_responses'&&
+        saved[0].extra_headers==='{"X-Title":"fixture"}'&&!headers.value&&modal.open&&key.value===''&&$('aiConfigModels').childElementCount===1,
+        'save and fetch retains picker, clears secrets: '+$('aiSettingsStatus').textContent+' '+$('aiConnectionTestStatus').textContent);
       $('aiConfigModels').firstChild.click();$('aiSaveConnection').click();await settle();
       ok(!modal.open&&saved.length===2&&saved.at(-1).model==='fixture-model'&&saved.at(-1).id===fixture.id,'save-and-finish updates same profile');
-      $('aiSettings').click();key.value='temporary';$('aiConfigKeyToggle').click();
+      $('aiSettings').click();key.value='temporary';headers.value='{"api-key":"temporary"}';$('aiConfigKeyToggle').click();
       modal.close();
-      ok(!key.value&&key.type==='password','close forgets revealed key');
+      ok(!key.value&&!headers.value&&key.type==='password','close forgets revealed key and custom headers');
     }
     // The assistant uses its production handlers and save queue; only the bridge is simulated.
     {
@@ -6275,12 +6323,31 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
         const chooseOption=async selector=>{await tiersBar.querySelector(selector).onclick();};
         ok(shown(trigger)&&trigger.textContent.includes('other-agy')&&trigger.textContent.includes('Antigravity')&&
           quickCommandItems().some(c=>c.key==='Alt+M'&&c.enabled()),'switcher reflects traditional platform and model selectors, available in Ctrl+K');
+        const filters=$('aiQuickSwitcherFilters'),chipFor=id=>filters.querySelector('[data-filter="'+id+'"]');
+        const unconfigured={id:'empty-ai',provider:'ollama',name:'本地空平台',base_url:'http://127.0.0.1:11434/v1',workspace:'',model:''};
+        aiState.profiles.push(unconfigured);renderAIControls();
         press('m',{altKey:true});
         ok(dialog.open&&document.activeElement===search&&fits(dialog)&&fits(list)&&
           [...list.querySelectorAll('section')].find(s=>s.querySelector('header').textContent==='最近使用').querySelectorAll('[data-model]').length===5&&
           buttons().length===3,'Alt+M focuses search, shows five recents without growing the compact bar');
-        await checkStudioLocales(ok,[dialog,list,tiersBar,trigger],
-          [$('aiQuickSwitcherTitle'),$('aiQuickManage'),[search,'placeholder'],[trigger,'title'],[list.querySelector('[data-pin]'),'title']]);
+        await checkStudioLocales(ok,[dialog,list,tiersBar,trigger,filters],
+          [$('aiQuickSwitcherTitle'),$('aiQuickManage'),[search,'placeholder'],[trigger,'title'],[list.querySelector('[data-pin]'),'title'],
+           chipFor('all'),chipFor('favorites'),chipFor('recent'),list.querySelector('summary'),[filters,'aria-label']]);
+        const outline=node=>getComputedStyle(node).borderStyle==='solid'&&parseFloat(getComputedStyle(node).borderWidth)>0;
+        ok(fits(filters)&&[search,chipFor('all'),list.querySelector('[data-model]'),list.querySelector('[data-pin]'),tiersBar,
+          list.querySelector('[data-platform]'),list.querySelector('[data-refresh]')].every(outline),'bordered filters, cards, model, star, refresh, tiers and search');
+        ok(!list.textContent.includes('默认')&&!$('aiQuickTiers').textContent&&list.querySelector('.ai-switch-tier')&&
+          chipFor(pid).querySelector('.ai-switch-count').textContent==='2','no default noise, explicit mini tier labels and catalog counts');
+        ok(!chipFor('empty-ai')&&!list.querySelector('[data-platform="empty-ai"]')&&list.lastElementChild.matches('details:not([open])')&&
+          list.lastElementChild.querySelector('summary').textContent.includes('未拉取 / 空平台'),'empty providers are folded at the bottom, not mixed into filters');
+        list.lastElementChild.querySelector('summary').click();
+        ok(shown(list.querySelector('[data-refresh="empty-ai"]'))&&shown(list.querySelector('[data-configure="empty-ai"]')),'per-connection empty state actions');
+        chipFor('recent').click();
+        ok(list.childElementCount===1&&list.querySelectorAll('[data-model]').length===5&&!list.querySelector('details'),'recent filter isolates five choices');
+        chipFor(pid).click();
+        ok(list.childElementCount===1&&list.firstChild.dataset.platform===pid&&!list.textContent.includes('最近使用')&&
+          list.querySelectorAll('[data-model]').length===2&&fits(list),'platform filter excludes recent and unrelated groups');
+        filter('HELIUM');ok(!highlighted(),'search and platform filters intersect');chipFor('all').click();
         filter('HELIUM');
         ok(highlighted().dataset.pid==='local_agy'&&highlighted().dataset.model==='gemini-helium','case-insensitive cached model search');
         filter('relay api-a');
@@ -6288,8 +6355,10 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
         press('ArrowDown');ok(highlighted()!==first,'keyboard moves across model groups');
         press('ArrowUp');ok(highlighted()===first&&first.dataset.pid===pid,'keyboard returns to the intended connection');
         await first.nextElementSibling.onclick();
-        ok(savedPins[0][0].pid===pid&&savedPins[0][0].model==='api-a'&&list.firstChild.textContent.includes('★ 常用')&&
+        ok(savedPins[0][0].pid===pid&&savedPins[0][0].model==='api-a'&&list.firstChild.textContent.includes('★ 收藏')&&
           highlighted().nextElementSibling.textContent==='★','pin persists a public model snapshot and promotes it to the first group');
+        chipFor('favorites').click();
+        ok(list.childElementCount===1&&list.querySelectorAll('[data-model]').length===1&&highlighted().dataset.pid===pid,'favorites view restores only pinned selections');
         press('Enter');await aiModelChange;
         ok(!dialog.open&&currentAI()===pid&&$('aiProvider').value===pid&&$('apiModelPicker').value==='api-a'&&
           equal(selectedAIOptions(),tiers)&&!fold.open,'Enter restores pinned connection, model and exact tiers');
@@ -6298,7 +6367,7 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
         ok(dialog.open&&selectedAIOptions().speed==='priority'&&selectedAIOptions().effort==='persistent'&&
           equal(aiWorkspaceProfile(pid).options,selectedAIOptions())&&!fold.open&&fits(tiersBar),'direct effort and speed capsules save through the same settings path');
         await list.querySelector('[data-pin="api-a"]').onclick();
-        ok(!savedPins.at(-1).length&&!list.firstChild.textContent.includes('★ 常用'),'unpin persists immediately');
+        ok(!savedPins.at(-1).length&&!list.firstChild.textContent.includes('★ 收藏'),'unpin persists immediately');
         press('Escape');bindConciseMode(true);
         ok(!dialog.open&&shown(trigger)&&fits(card),'Escape dismisses; trigger remains in compact mode');
         trigger.click();filter('second account chat-b');press('Enter');await aiModelChange;
@@ -6309,6 +6378,13 @@ if(typeof window==='undefined'&&process.argv[2]==='--mobile-dom'){
         await list.querySelector('[data-refresh="backup-api"]').onclick();filter('neon');
         ok(equal(refreshes,['backup-api'])&&highlighted().dataset.pid==='backup-api'&&currentAI()==='chatgpt',
           'refresh only the requested connection without switching or sending');
+        filter('');list.querySelector('[data-configure="empty-ai"]').click();
+        ok(!dialog.open&&$('aiSettingsDialog').open&&aiConfigId==='empty-ai'&&$('aiConfigProvider').value==='ollama','configure opens the correct empty connection');
+        $('aiSettingsDialog').close();trigger.click();
+        await list.querySelector('[data-refresh="empty-ai"]').onclick();
+        ok(equal(refreshes,['backup-api','empty-ai'])&&chipFor('empty-ai')&&list.querySelector('[data-platform="empty-ai"]')&&
+          !list.querySelector('[data-configure="empty-ai"]'),'refresh promotes an empty platform to its own filter and card');
+        aiState.profiles.pop();aiModelCatalogs.delete('empty-ai');renderAIControls();
         api.ai_models=readModels;
         dialog.dispatchEvent(new MouseEvent('click',{clientX:0,clientY:0,bubbles:true}));
         ok(!dialog.open,'click outside dismisses quick switcher');
@@ -7255,12 +7331,14 @@ async function checkStudioLocales(ok,boxes,labels){
   const initial=labels.map(read);
   for(const code of ['en','ja','zh-CN']){
     picker.value=code;await picker.onchange();
+    const title=DeskI18n.translate('NovelAI-Shang 工作台');
+    ok(document.title===title&&document.querySelector('.brand strong').textContent===title,'studio title '+code);
     ok(document.documentElement.lang===code&&document.documentElement.scrollWidth===innerWidth&&
       !window.__galleryErrors.length,'studio viewport and script errors '+code);
     if(boxes.includes($('aiQuickSwitcherPopover'))){
       const high=$('aiQuickSwitcherOptions').querySelector('[data-effort="high"]');
       ok(high.textContent===(code==='en'?'High':'高'),'reasoning effort is not image height '+code);
-      const tiers=quickTierText({mode:'default',effort:'none',speed:'flex'},'chatgpt');
+      const tiers=quickTierLabels({mode:'default',effort:'none',speed:'flex'},'chatgpt').join(' / ');
       ok(DeskI18n.translate(tiers)===({'zh-CN':'关闭 / 灵活调度',ja:'オフ / フレックス',en:'Off / Flex'})[code],
         'reasoning and service tiers '+code);
     }
@@ -7853,6 +7931,42 @@ async function testSlotConflicts(ok,settle,thumb,fixture){
   ok(exclusive(null),'leaving workflow closes editor overlays');
 }
 
+function checkWorkspaceMaterials(ok,thumb){
+  const light=getComputedStyle(document.body).colorScheme==='light';
+  ok(getComputedStyle(document.body).backgroundColor===(light?'rgb(242, 242, 245)':'rgb(12, 13, 17)'),'ambient canvas');
+  const panels=document.querySelectorAll('.workspace > .panel');
+  ok(panels.length===3&&[...panels].every(panel=>{
+    const style=getComputedStyle(panel);
+    return style.backgroundColor===(light?'rgba(255, 255, 255, 0.84)':'rgba(28, 30, 38, 0.8)')&&
+      style.borderRadius==='18px'&&style.backdropFilter==='none'&&style.boxShadow.includes('inset');
+  }),'three grouped panels with inset highlights, no backdrop sampling');
+  for(const node of document.querySelectorAll('.topbar,.editor-footer,#stageOverlayBar,#stageInpaintBar,#toast,dialog')){
+    const style=getComputedStyle(node);
+    ok(style.backdropFilter==='blur(22px) saturate(1.85)'&&style.boxShadow.includes('inset'),
+      'liquid glass: '+(node.id||node.className)+' '+style.backdropFilter);
+  }
+  ok(getComputedStyle($('generateBtn')).borderRadius==='999px'&&
+    ['steps','seed','count','costTotal'].every(id=>getComputedStyle($(id)).fontVariantNumeric.includes('tabular-nums')),
+    'generation capsule and stable numeric widths');
+  const selected=getComputedStyle($('aiChatMode').querySelector('[aria-pressed=true]'));
+  ok(selected.boxShadow!=='none'&&selected.backgroundColor!==getComputedStyle($('aiChatMode').querySelector('[aria-pressed=false]')).backgroundColor,
+    'raised active segment distinct from inactive segments');
+
+  // Exercise real cards, badges and actions without fetching thumbnails or replacing the library.
+  const gallery=$('gallery'),page=document.createDocumentFragment();
+  const ids=Array.from({length:1000},(_,i)=>'material-'+i);
+  for(const id of ids){
+    page.append(createGalleryCard(id).item);
+    patchGalleryCard({id,title:id,folder:'',favorite:true,thumb},false);
+  }
+  gallery.append(page);
+  ok(gallery.scrollHeight>gallery.clientHeight&&gallery.clientWidth>0&&gallery.scrollWidth<=gallery.clientWidth,
+    'thousand-card gallery scrolls vertically only');
+  ok([...gallery.querySelectorAll('.thumb-item,.thumb-item *')].every(node=>getComputedStyle(node).backdropFilter==='none'),
+    'thousand-card gallery has no per-item backdrop sampling');
+  ids.forEach(dropGalleryCard);
+}
+
 // Fresh offline document for each theme/width; no generation or AI transport.
 async function testStage2(){
   const result={passed:0,width:innerWidth,errors:window.__galleryErrors,studioLocales};
@@ -7887,6 +8001,7 @@ async function testStage2(){
     await testStageBGallery(ok,tick);
     result.studioAndGalleryChecks=result.passed-stageBStart;
     await testMobilePairing(ok,settle);
+    checkWorkspaceMaterials(ok,thumb);
     await settle();
     result.overflow=Math.max(0,document.documentElement.scrollWidth-innerWidth);
   }catch(error){result.error=error.stack;}
@@ -7944,11 +8059,12 @@ async function testRemoteScreens(){
       await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<=1024});
       await send('Emulation.setTouchEmulationEnabled',{enabled:width<=1024});
       await send('Page.navigate',{url:width===390?url:new URL('/',url).href});
-      for(let i=0;i<150;i++){
+      let ready=false;
+      for(let i=0;i<200&&!ready;i++){
         await delay(60);
-        const ready=await execute("!window.__staleViewport&&document.readyState==='complete'&&typeof draft==='object'&&!!draft&&!!document.querySelector('#model option')").catch(()=>false);
-        if(ready)break;
+        ready=await execute("!window.__staleViewport&&window.__deskInitDone===true&&document.readyState==='complete'&&typeof draft==='object'&&!!draft&&!!document.querySelector('#model option')").catch(()=>false);
       }
+      assert.ok(ready,'Studio initialization timed out at '+width+'×'+height+': '+JSON.stringify(errors));
       const matrix=width===390||((width===1080||width===1440)&&height===900);
       const reports=[];
       for(const theme of matrix?['light','dark']:['light']){
@@ -7966,6 +8082,26 @@ async function testRemoteScreens(){
         for(const language of matrix?['zh-CN','en','ja']:['zh-CN']){
           const report=await execute('('+measureMobileScreen.toString()+')('+JSON.stringify(language)+')');
           reports.push({...report,theme,language});
+        }
+        if(width===1440&&height===900){
+          for(const [name,value] of [['prefers-reduced-transparency','reduce'],['prefers-contrast','more'],['prefers-reduced-motion','reduce']]){
+            await send('Emulation.setEmulatedMedia',{features:[{name,value}]});
+            assert.ok(await execute(`matchMedia('(${name}: ${value})').matches`),name);
+            if(name==='prefers-reduced-motion'){
+              assert.ok(await execute(`['generateBtn','aiQuickSwitcherBtn'].every(id=>{
+                const style=getComputedStyle($(id));
+                return style.transitionDuration==='0s'&&style.animationName==='none';
+              })`),theme+' motion disabled');
+            }else{
+              const failures=await execute(`[...document.querySelectorAll('.topbar,.editor-footer,.workspace>.panel,#stageOverlayBar,#stageInpaintBar,#toast,dialog')]
+                .filter(node=>{
+                  const style=getComputedStyle(node);
+                  return style.backdropFilter!=='none'||!style.backgroundColor.startsWith('rgb(');
+                }).map(node=>node.id||node.className)`);
+              assert.deepEqual(failures,[],theme+' '+name+' opaque surfaces');
+            }
+          }
+          await send('Emulation.setEmulatedMedia',{features:[]});
         }
       }
       // Do not abort the previous page's asynchronous init RPCs by navigating too early.
@@ -8484,13 +8620,13 @@ async function testPromptBlocks(ok,settle){
       chip(0).button.querySelector('.prompt-tag-zh').textContent==='银发'&&
       (chip(0).button.title+chip(0).row.title).includes(rows.find(r=>r.tag==='silver hair').cat),'cached bilingual labels with category');
     ok(chip(0).row.matches('.weight-up')&&chip(1).row.matches('.weight-down')&&
-      chip(0).row.querySelector('.prompt-tag-weight').textContent==='1.2×'&&
-      chip(1).row.querySelector('.prompt-tag-weight').textContent==='0.8×','positive and reduced weight badges');
+      chip(0).row.querySelector('.prompt-tag-weight').textContent==='×1.2'&&
+      chip(1).row.querySelector('.prompt-tag-weight').textContent==='×0.8','positive and reduced weight badges');
     ok(parsePromptTagWeight('{微光}').weight>1&&parsePromptTagWeight('[cold]').weight<1&&
       parsePromptTagWeight('-0.5::fog::').weight===-.5&&chip(7).row.matches('.weight-down'),'brace, bracket and negative weight parsing');
     source('-3::artist collaboration::, -3::artist collaboration::');
     ok(view.chips.size===2&&[0,1].every(i=>chip(i).row.matches('.weight-down')&&
-      chip(i).button.querySelector('.prompt-tag-weight').textContent==='-3×'&&
+      chip(i).button.querySelector('.prompt-tag-weight').textContent==='×-3'&&
       chip(i).button.querySelector('.prompt-tag-zh').textContent==='画师合作（负权融合）'&&chip(i).button.title.includes('画风')),
       'Fusion renders two separate negative-weight cards with bilingual style labels');
     source(original);
@@ -8501,6 +8637,59 @@ async function testPromptBlocks(ok,settle){
     ok(pressed('promptQuickTextMode')&&saved==='tags'&&area.value===original&&draft.positive===original,'More switch returns exact original');
     localStorage.setItem(preference,saved);restorePromptTagMode();paint();
     ok(pressed('promptQuickBlocksMode')&&pressed('promptTagsMode')&&!view.wrapper.hidden,'startup restores explicit card preference');
+    source('');
+    const kinds=()=>[...view.chips.values()].map(c=>c.row.dataset.kind);
+    for(const [word,separator,kind] of [['artist:mist',',','artist'],['1.5::光晕::','，','weight'],
+        ['cowboy shot','Enter','camera'],['1girl',',','character'],['中文注释','，','plain']]){
+      input(tail(),word);key(tail(),separator);
+      ok(kinds().at(-1)===kind&&area.value.endsWith(word)&&draft.positive===area.value&&!tail().value,
+        'no paint or timer before '+separator+' commits '+kind);
+    }
+    const clipboardData=new DataTransfer(),batch='from below, wide shot，dutch angle, close-up, {雨}, [雪], 1.3::red, blue::';
+    clipboardData.setData('text/plain',batch);
+    tail().dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+    ok(kinds().slice(5).join()==='camera,camera,camera,camera,weight,weight,weight'&&
+       area.value.endsWith(batch)&&draft.positive===area.value,'paste splits top-level commas only, preserving nested syntax');
+    const negative=$('negative'),prev=negative.value;
+    input(negative,'from below, grain');paint();
+    const rose=promptTagViews.get('negative').chips.get(0).row;
+    ok(rose.dataset.kind==='negative'&&draft.negative===negative.value,'negative field overrides camera semantics');
+    const samples=[...Array.from({length:5},(_,i)=>chip(i).row),rose];
+    ok(new Set(samples.map(el=>getComputedStyle(el).borderColor)).size===samples.length&&
+       samples.every(el=>getComputedStyle(el).backdropFilter.includes('blur(10px)')),
+       'distinct semantic glass borders for artist, weight, shot, subject, plain and negative');
+    input(negative,prev);paint();
+    chip(1).button.querySelector('.prompt-tag-body').click();
+    input(inline(),'薄雾');key(inline(),'Enter');
+    ok(area.value.includes('1.5::薄雾::')&&draft.positive===area.value,'click edits only the weighted body in place');
+    chip(1).button.click();action('increase').click();
+    ok(area.value.includes('1.6::薄雾::')&&chip(1).row.querySelector('.prompt-tag-weight').textContent==='×1.6',
+      'weight increment immediately updates badge and text');
+    action('decrease').click();
+    const enabled=area.value;
+    ok(enabled.includes('1.5::薄雾::')&&draft.positive===enabled,'decrement preserves raw Chinese and unedited groups');
+    const muted=()=>document.querySelector('[data-chunk-strip="positive"] .prompt-chunk-chip.muted .chunk-use');
+    chip(1).row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    ok(muted()&&!area.value.includes('薄雾')&&!composeChunkSide(draft,'positive').includes('薄雾'),
+      'right-click disables the tag in text and composed output');
+    const outbound=filterOutboundDraft(draft,effectiveSendFilter());
+    ok(!outbound.prompt_chunks.positive.some(chunk=>chunk.text.includes('薄雾'))&&
+      draft.prompt_chunks.positive.some(chunk=>!chunk.enabled&&chunk.text.includes('薄雾')),
+      'send-filter preview excludes parked chips without mutating the local draft');
+    key(tail(),'z',{ctrlKey:true});
+    ok(!muted()&&area.value===enabled&&draft.positive===enabled,'undo restores text and removes parked tag atomically');
+    key(tail(),'y',{ctrlKey:true});
+    ok(muted()&&!area.value.includes('薄雾'),'redo disables once');
+    muted().click();await settle();
+    ok(!muted()&&area.value===enabled&&draft.positive===enabled,'enable restores syntax, position and separators');
+    $('promptQuickTextMode').click();
+    ok(area.value===enabled,'block to text retains Chinese and every delimiter');
+    input(area,'artist:mist，仰拍, [中文注释]');
+    $('promptQuickBlocksMode').click();
+    ok(kinds().join()==='artist,camera,weight'&&draft.positive===area.value,'text edits repopulate chips on the same click');
+    source('1.5::'+ 'long_unbroken_word'.repeat(4)+'::, from below');
+    ok([...view.list.querySelectorAll('.prompt-tag-body')].every(el=>el.clientWidth&&el.scrollWidth<=el.clientWidth+1)&&
+      view.list.scrollWidth<=view.list.clientWidth,'long labels wrap instead of truncating or overflowing');
     for(const bad of ['blue | red','a, (b','"open,quote','1.2::missing','x, {z]']){
       source(bad);
       ok(!view.parsed.safe&&view.list.querySelector('.prompt-tags-raw').textContent===bad&&!view.chips.size&&
@@ -8554,7 +8743,10 @@ async function testPromptBlocks(ok,settle){
     ok(area.value.endsWith(', plain custom tag, last custom tag')&&draft.positive===area.value,'raw comma and Enter append consecutive cards');
     const last=view.chips.size-1,prior=area.value;
     key(tail(),'Backspace');
-    ok(view.selected.has(last)&&area.value===prior,'first empty Backspace only selects previous card');
+    ok(view.chips.size===last&&area.value.endsWith(', plain custom tag')&&draft.positive===area.value&&
+       document.activeElement===tail(),'empty Backspace immediately removes one card and retains focus');
+    input(tail(),'last custom tag');key(tail(),'Enter');
+    ok(area.value===prior,'re-add the removed card before testing the cross');
     chip(last).row.querySelector('.prompt-tag-delete').click();paint();
     ok(area.value.endsWith(', plain custom tag')&&!document.querySelector('dialog[open]'),'card cross removes only this card without a dialog');
     tail().focus();input(tail(),'stale input');
@@ -9434,6 +9626,36 @@ async function testArtistRoll(ok,settle,thumb){
   }
 }
 
+function testStageBackdrops(ok,group,geometry){
+  const stages=[$('imageStage'),$('theaterImageStage'),$('previewViewport'),$('imageCompareDialog')];
+  const surfaces=[...stages.slice(0,3),...$('imageCompareDialog').querySelectorAll('.compare-pane')];
+  const storage='stage_backdrop_mode_v1',before=stages[0].dataset.stageBackdrop;
+  const bounds=()=>JSON.stringify(geometry.map(node=>node.getBoundingClientRect()));
+  const initial=bounds(),buttons=[...group.children];
+  ok(buttons.map(b=>b.dataset.backdrop).join()==='checker,white,black,soft'&&
+     group.clientWidth>0&&group.scrollWidth<=group.clientWidth&&buttons.every(b=>b.title&&b.offsetWidth&&!b.disabled),
+     group.id+' four named swatches fit and remain enabled');
+  const colors={white:'rgb(255, 255, 255)',black:'rgb(0, 0, 0)',soft:'rgb(200, 201, 205)'};
+  for(const button of buttons){
+    const mode=button.dataset.backdrop;
+    button.click();
+    ok(stages.every(stage=>stage.dataset.stageBackdrop===mode)&&localStorage.getItem(storage)===mode&&
+      [...document.querySelectorAll('.stage-backdrop-switch')].every(bar=>
+        [...bar.children].every(b=>b.getAttribute('aria-pressed')===String(b.dataset.backdrop===mode))),
+      group.id+' immediately syncs all backdrops, storage and selection '+mode);
+    ok(surfaces.every(node=>{
+      const style=getComputedStyle(node);
+      return mode==='checker'?style.backgroundImage.includes('conic-gradient'):
+        style.backgroundColor===colors[mode]&&style.backgroundImage==='none';
+    })&&bounds()===initial,group.id+' exact fill with stable geometry '+mode);
+  }
+  if(group.id==='stageBackdropSwitch'){
+    stages[0].dataset.stageBackdrop='black';bindStageBackdrops();
+    ok(stages.every(stage=>stage.dataset.stageBackdrop==='soft'),'rebind restores persisted background');
+  }
+  group.querySelector('[data-backdrop="'+before+'"]').click();
+}
+
 async function testStageBGallery(ok,tick){
   const before={api,images,folders,batchSelecting,batchSelection,galleryCharacters,galleryHasMore,galleryTotal,
     galleryRangeAnchor,moveTargetIds,favoriteOnly,sort:$('theaterSort').value,direct:$('seamlessDirectDelete').checked};
@@ -9473,6 +9695,8 @@ async function testStageBGallery(ok,tick){
     ok(fit(dialog)&&fit($('theaterQuickFilters'))&&[...dialog.querySelectorAll('.theater-actions:not([hidden])')].every(fit),'Stage B theater bars fit');
     await checkStudioLocales(ok,[dialog,$('theaterQuickFilters')],[$('theaterGroupByDate'),$('theaterCullToggle'),
       $('theaterMangaBtn'),$('theaterCompareBtn'),button('filter','week'),button('orientation','portrait')]);
+    ok([...grid.querySelectorAll('.theater-card,.theater-card *')].every(el=>getComputedStyle(el).backdropFilter==='none'),
+      'no backdrop filters on scrolling theater tiles or their controls');
     for(const [filter,expected] of [['today','review-a,review-b'],['week','review-a,review-b,review-c,review-f'],
       ['favorite','review-c'],['uncategorized','review-a']]){
       button('filter',filter).click();ok(ids()===expected,'Stage B local filter '+filter);
@@ -9520,6 +9744,7 @@ async function testStageBGallery(ok,tick){
     ok($('theaterCompareBtn').disabled,'Stage B comparison requires two explicit picks');
     tile('review-b').click();await $('theaterCompareBtn').onclick();
     const [left,right]=compare.querySelectorAll('.compare-info'),panes=[...compare.querySelectorAll('.compare-pane')];
+    testStageBackdrops(ok,$('compareBackdropSwitch'),[...panes,...panes.map(p=>p.firstElementChild)]);
     ok(compare.open&&fit(compare)&&fit(left)&&fit(right)&&left.textContent.includes('640 × 896')&&
       left.textContent.includes('test-model')&&left.textContent.includes('步数 20')&&left.textContent.includes('Seed 0')&&
       left.querySelector('mark').textContent==='blue'&&right.querySelector('mark').textContent==='red'&&

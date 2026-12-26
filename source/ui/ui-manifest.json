@@ -33,6 +33,7 @@
     "ui-seamless.css",
     "prompt-layout.css",
     "manga-studio.css",
+    "apple-glass.css",
     "mobile-responsive.css",
     "locale.css"
   ],
@@ -68,6 +69,10 @@
     [
       "LOCALE_INSPECTOR_JS",
       "locale-inspector.js"
+    ],
+    [
+      "LOCALE_SHANG_JS",
+      "i18n.js"
     ],
     [
       "SEND_FILTER_JS",

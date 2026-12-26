@@ -1,16 +1,21 @@
-# NovelAI Desk 功能与修改对照指南
+# NovelAI-Shang 工作台 · 功能与修改对照指南
 
-## 当前版本：2.0.135-public.1
+## 当前版本：2.0.136-public.1
 
-### 2.0.120–2.0.135 · 新入口
+### 2.0.120–2.0.136 · 新入口
 
 | 想完成的操作 | 入口 | 对照项 |
 | --- | --- | --- |
+| 在手机上独立生图、改图 | [Android APK](RELEASE_NOTES.md) →「设置」，无需电脑 | DAT-11 |
+| 检查透明边缘、切换底色 | 主图、灯箱或对比视图的背景色块 | UI-12 |
+| 用逗号或回车生成语义标签 | Studio「分块」末尾输入 | PRM-20 |
+| 选择平台预设、协议和自定义请求头 | 「连接」→「高级设置」 | AIA-44 |
+| 节省 AI 命名、整理与归档的 Token | 「命名/整理」按需选看图或按词 | NAM-14 |
 | 直接涂改、比较点数、只存透明前景 | `Alt+E` →「涂哪改哪」或「一键抠图 / 换表情」 | EDT-02～03、EDT-07 |
 | 引用画师卡、拖动人物站位 | 画师卡「AI 填入」；角色名旁「站位」 | ART-21、PRM-14 |
 | 挑片、比较两张图 | 大画廊「极速挑图」；多选两张 →「并排对比」 | LIB-26～27 |
 | 拼漫画、查看分镜成图 | `Ctrl+K` 搜「漫画」，或从分镜、图库、系列条打开 | STY-09 |
-| 从手机或平板访问 | 电脑顶栏「手机端」或 `Ctrl+K` 搜「扫码」 | UI-11、DAT-10 |
+| 从手机或平板浏览器访问电脑 | 电脑顶栏「手机端」或 `Ctrl+K` 搜「扫码」 | UI-11、DAT-10 |
 | 从预览图直接改图、用参考图配合改词 | `Alt+E` 选新手卡片；`Alt+R` 按类型加参考；`Ctrl+K` 搜「改词」 | EDT-05～06、REF-10、AIA-43 |
 | 搜索或固定 AI 模型 | 左栏模型按钮或 `Alt+M` | AIA-30 |
 | 整理或清空一框词 | 画面或角色的正、负面框头 | PRM-19 |
@@ -32,6 +37,11 @@
 
 ### 日本語
 
+- **すりガラス風の画面とタグ入力**：「ブロック」で `cat，lake,` と入力してみてください。全角・半角のコンマまたは `Enter` で、意味ごとに色分けしたタグがすぐにできます。画面は Apple 風の半透明デザインです。
+- **背景は 4 種類**：プレビュー、拡大表示、比較画面で市松模様・白・黒・ライトグレーをワンタップで切り替えられます。元画像を変更せず、切り抜きの縁を確認できます。
+- **API 接続を一元管理**：21 種類のプリセットと 6 通りのプロトコル設定を用意。追加ヘッダーも指定でき、ローカル接続ではキーを省略できます。`Alt+M` で上部のボタンから接続先を絞り込むと、モデルがカードごとにまとまります。モデルがない接続先は下部に折りたたまれます。
+- **AI 命名のトークンを節約**：命名・整理・振り分けには長辺 448 px 以下の JPEG または絞り込んだ正のタグを使い、対応モデルでは推論を抑えます。命名時の削減幅は推定 **77–96%** で、画像やモデルによって異なります。PC で画像からプロンプトを作る場合は従来どおり長辺 1024 px まで使います。
+- **Android 単体版**：端末の写真の取り込み、AI でのプロンプト作成、部分修正、画像比較に対応。画像生成とクラウド AI には通信が必要で、料金は別々にかかります。
 - **部分修正と費用**：プレビューに直接マスクを塗り、全画面で細部を修正できます。取り消し・やり直しは最大 40 回です。画像から生成・部分修正は一時的に 1 MP・28 ステップ以内に制限できます。ディレクターツールは 1 MP 以下が初期設定で、高画質は 3 MP 以下。背景除去は別料金で、通常は背景を透過した画像を 1 枚だけ保存します。マスクと補助レイヤーも選択できます。
 - **画風と配置**：作家タグのカードから資料を AI に追加しても自動送信されません。詳細からコピーや下書きへの入力ができます。下書きの縦横比に合わせたキャンバス上で、プレビューに重ねてキャラの目印をドラッグします。`Shift` で微調整でき、7 種類の配置も使えます。
 - **画像の選別と A/B 比較**：大型ギャラリーで日付や状態と画像の向きを組み合わせて絞り込み、日付別にまとめて選択できます。選別モードでは `←` / `→` で移動、`F` でお気に入り、`M` でフォルダー移動、`X` で削除候補を切り替えます。削除時は対象枚数を確認してください。2 枚の画像の拡大と移動を連動させ、設定やプロンプトの違いを確認できます。
@@ -63,13 +73,18 @@
 
 ### English
 
+- **Frosted glass and instant tags.** In Blocks, try `cat，lake,`. Both comma styles and `Enter` instantly create color-coded tags in the Apple-inspired interface.
+- **Four preview backgrounds.** Switch between checkerboard, white, black and soft gray in the preview, lightbox or comparison view. Check cutout edges without changing the image.
+- **One API hub.** Choose from 21 provider presets and six protocol options. Add custom headers or use a local server without a key. Press `Alt+M` to filter by provider and browse grouped cards; empty providers collapse at the bottom.
+- **Lower token use.** Naming, sorting and filing use JPEGs up to 448 px on the long edge or concise positive tags, with less or no reasoning where supported. Estimated token savings for naming are **77–96%**, depending on inputs and model. Desktop image-to-prompt analysis still uses up to 1024 px.
+- **Standalone Android APK.** Import photos, write prompts with AI, inpaint and compare images on your phone. Generation and cloud AI still require a network connection and are billed separately.
 - **Inpainting and costs.** Paint a mask directly on the preview and refine it full-screen. Undo or redo up to 40 edits. Temporarily cap Img2Img or Inpaint at 1 MP and 28 steps. Director Tools default to a 1 MP cap, with a 3 MP option. Background removal costs extra and saves one transparent cutout unless you also request the mask and auxiliary layer.
 - **Artist cards and placement.** Attach references to the assistant from a favorite without sending. Open the details to copy or apply prompts. Overlay the preview on a canvas with the draft’s aspect ratio, drag a character marker and hold `Shift` for fine placement. There are seven presets.
 - **Review and A/B comparison.** In the large gallery, combine a date or status filter with orientation and select whole date groups. In review mode, use `←` / `→` to browse, `F` to star, `M` to move and `X` to mark or unmark rejects. Check the count before deleting. Compare two images with linked zoom and pan, settings and highlighted prompt differences.
 - **Comics and storyboards.** Open the editor from the gallery, a storyboard, a Sequence or Novel series, or `Ctrl+K`. Choose one of eight templates, reorder panels, adjust framing, and add three kinds of text bubbles. Export as PNG or save to the gallery. Composing a page uses no generation credits.
 - **Phones and tablets.** Start LAN access on the PC and scan the QR code, or open the displayed address and enter the six-digit code. Phones get four bottom tabs, tablets two panes, and wide desktops more space between controls. HTTP is unencrypted. Paired devices can change the gallery and spend credits. Use only on a trusted LAN and stop access when done. Standalone PWA installation requires HTTPS and a compatible browser.
 
-- **Image editing.** Press `Alt+E` for **Edit a region**, **Refine or restyle**, **Cutout or expression** or **Ask AI to edit**. Desk uses the preview unless a source is already selected. Noise and mask edges are under **Advanced settings**.
+- **Image editing.** Press `Alt+E` for **Edit a region**, **Refine or restyle**, **Cutout or expression** or **Ask AI to edit**. NovelAI-Shang uses the preview unless a source is already selected. Noise and mask edges are under **Advanced settings**.
 - **References and prompts.** Img2Img and Inpaint use the current draft. Edit the positive prompt in place or return to the full editor without losing the mask. Choose **＋ Use as reference** for the source, or `Alt+R` and a reference type for the preview. The assistant receives the active settings and applies its reply to the draft. **Show source to AI** sends the actual source, even a favorite or local file, without metadata. The image stays out of chat history.
 - **Models.** Use `Alt+M` to search across providers and switch accounts, models and supported settings together. Pin up to 12 choices or return to one of the last five. Adjust reasoning effort and speed at the bottom. Model switching and reference-based prompt edits are also available from `Ctrl+K`.
 - **Tidy and clear.** In each of the four scene and character fields, **Tidy** removes extra commas, spaces and repeated short tags while preserving weighted groups. Click **Clear** twice within 3 seconds to empty that field. Press `Ctrl+Z` to undo. In the assistant, one click clears the message text and keeps attachments.
@@ -77,15 +92,15 @@
 - **QuickTag.** The toolbar at the lower left collapses and stays clear of the zoom button. Saving no longer waits for the main window to refresh. Image downloads use a 15-second timeout. If a download times out, the complete prompts are kept.
 
 - **Strict edits.** Switch modes in the assistant or with `Ctrl+K`. **Prompt** and **Strict** share a conversation, input and attachments. Save or reset their system prompts separately. **Direct** has its own conversation.
-- **Artist mixes and reference cards.** With **Filters** on, Desk combines scene, character and slot rules for references by default. Style-only cards omit character prompts from the outgoing copy and do not restore them later. **Full edit** keeps and filters the character fields. Favorites stay unchanged.
+- **Artist mixes and reference cards.** With **Filters** on, NovelAI-Shang combines scene, character and slot rules for references by default. Style-only cards omit character prompts from the outgoing copy and do not restore them later. **Full edit** keeps and filters the character fields. Favorites stay unchanged.
 - **Image controls.** In `Alt+R`, pause or enable all references from any tab, adjust strength or fidelity in steps of 0.1, or reset only the strengths with **All strengths to 1.0**. In `Alt+E`, match the recommended source dimensions, reset settings or check mask coverage.
-- **Local Antigravity.** Refresh the model list for available models such as Helium. Test the connection to see login status and a usage summary if available. Desk retries once on a separate connection if it loses the connection before receiving any reply text.
+- **Local Antigravity.** Refresh the model list for available models such as Helium. Test the connection to see login status and a usage summary if available. NovelAI-Shang retries once on a separate connection if it loses the connection before receiving any reply text.
 - **Folder order.** Drag sideways on the gallery strip or vertically in **Quick pick → Folders** (including **Manage**) or the **Large gallery** sidebar. Clear the search field and finish any inline rename first. A top-level folder takes its subfolders with it. Subfolders can only change position within their parent. The **Save to** list updates too, and the order persists across restarts.
 - **Undo and reset.** After a drag, **Manage** shows **Custom (drag to reorder)**. **Reset order** restores pinned folders first, then your previous sort by image count or name. **Undo reorder** reverses up to 30 changes this session, including a reset. Both commands are also available by right-clicking a folder or pressing `Ctrl+K`.
 - **Random mix 3.1.** In **Artist mix**, draw 1–5 groups and drag any slot header to reorder slots. Use a slider or enter an exact weight. Double-click the weight to reset it. Click 👁 to mute a slot or ✎ to edit just its tags. In `Ctrl+K`, **Tiered** and **Shuffle weights** skip locked and muted slots. Choose **Add slot** to include another source. The share bar, slots and prompt highlight together. Use **↺ Reset mix** to restore the original draw.
 - **Add to mix and strong blend.** With the mixer open, click **＋ Add to mix** on a favorite to keep your existing adjustments. **Suppress artist collaboration ×2** is off by default. Turn it on to end the mix with two copies of `-3::artist collaboration::`. To change the current positive prompt directly, click **No collab ×2** or search for **Strong blend** with `Ctrl+K`. You can undo this change.
 - **Continuous gallery browsing.** `150 / 320` means 150 of 320 matching images have loaded. Scroll down or click **Load all**. You can step from image 150 to 151 without leaving the enlarged preview. New images no longer reset the gallery to the first 150.
-- **Drafts and saving.** **Replace last mix only** appends the mix if Desk cannot identify the previous insertion. **Sync draft** starts off. With it on, undo consecutive adjustments in one step. The last 30 mixes are available only for this session. Save any mix you want to keep with a name, section and cover.
+- **Drafts and saving.** **Replace last mix only** appends the mix if NovelAI-Shang cannot identify the previous insertion. **Sync draft** starts off. With it on, undo consecutive adjustments in one step. The last 30 mixes are available only for this session. Save any mix you want to keep with a name, section and cover.
 - **Studio blocks.** **Text** and **Blocks** edit the same prompt. Cards show weight badges and Chinese glosses when available. Click a block, then **Suggestions**, to search in English or Chinese. Picking a replacement keeps the surrounding weight markers. Double-click or press `F2` to edit. `Ctrl`-click to select individual blocks, `Shift`-click for a range, then press `Ctrl+↑/↓` to change weights by 0.1. **Locate text** selects the tag in the text view.
 - **Prompt fields.** Drag the center divider in **Side by side** or use **Wide** to stack the fields. Drag the bottom edge to resize, or double-click a handle to reset it. `Alt+Z` expands or restores one field without covering the preview or assistant. The view, layout, heights, splits and expanded field persist across restarts. Press `Ctrl+K` and choose **Reset prompt size and split ratio**.
 - Search with `Ctrl+K`. Even in Simple mode, `Alt+R` opens five reference tabs: Active, Artist mix, ★ Saved refs, ☆ Gallery and Recent. Starring an image also saves it under Artist mix.
@@ -161,7 +176,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 
 完整更新见[发布说明](RELEASE_NOTES.md)。沿用独立公开版数据目录、按需词表下载和用户自配模型指令；不附带私人数据。以下保留既有功能基线及历史说明，发生冲突时以当前版本为准。
 
-当前功能基线：2.0.135-public.1。更新日期：2026-12-26；下方历史修改表保留版本沿革。
+当前功能基线：2.0.136-public.1。更新日期：2026-12-26；下方历史修改表保留版本沿革。
 
 用途：使用说明、既有功能清单、后续修改前后的对照基线。
 
@@ -213,6 +228,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | UI-09 | 三栏抓手与「⋯ 更多」。 | 悬停或键盘聚焦时显示换位抓手，保留拖动和键盘调序。编辑区菜单可带词新建、完整导出、分框贴入或展开提示词，预览区菜单可导出、定位、命名或查看参数。Esc 分层关闭菜单。 |
 | UI-10 | 快速命令、普通和简洁模式。 | `Ctrl+K` 按名称、别名或快捷键查找，方向键选择，回车执行，`Esc` 退出并还原输入焦点和选区。命令仍遵守原按钮的可用条件和费用确认。简洁模式保留改图、参考图、角色快切与站位、连续出图、小说生图、反推研究。中栏覆盖面板互斥，右栏整理浮层可原地关闭。两种模式都有改图和参考图联动条，`Ctrl+K` 可查找改图、参考图改词、模型快切、漫画工坊和手机配对。明暗主题下退出简洁模式时立即更新图库布局，避免延迟重算导致滚动位置跳动。 |
 | UI-11 | 自适应布局。 | 按浏览器可用宽度切换：≤768 px（如 360 / 390 px）为写词、AI、图库、改图四个底部入口；769–1024 px（如 820 px）为双栏和可收起的 AI 抽屉；桌面宽屏按可用空间调整字号、间距和对话框尺寸。手机浏览器可从相册选图并上传到电脑。 |
+| UI-12 | 毛玻璃界面与背景切换。 | 主图、放大视图、灯箱与对比视图共用透明格、纯白、纯黑、柔灰。仅改变显示背景，不改变画面像素、透明度或导出内容。 |
 
 ## 3. 图片、图库与文件夹
 
@@ -236,7 +252,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | LIB-16 | 独立图谱系大类、母系卡片、分支树与细分设置。 | 顶部独立入口；首页按母系显示缩略图，点进先显示母图和直接子图，再点子图逐层浏览其后代。支持全部后代、路径返回、树状导航、折叠、搜索和仅有子系筛选。缩略图按可见范围加载，不向 AI 发送图片；读取失败可见。母系/分支可自定义显示名称、调整上级或拆系，名称和上级原子保存，循环禁止，不改文件名或提示词。删除中间图保留缺失节点和后代导航。仅查看不改工作区或生成来源、不触发生图；明确“以此图编辑”才载入所选图片，已有任务不停。返回工作台恢复原界面，后台刷新与晚到请求不抢浏览层级。 |
 | LIB-17 | 角色文件夹快切。 | 快切条对应实际文件夹，未自定义排序时置顶优先，再按图片数或名称排列；支持行内子夹、滚轮横向浏览和拖图移入。点选或在图库内按 `Alt+[` / `Alt+]` 只切浏览列表，清除角色筛选，不切换画稿。输入、弹窗及输入法组字时不触发快捷键。 |
 | LIB-18 | 从主图或图库进入所属夹。 | 点主图文件栏或缩略图左上角的文件夹名，清除冲突筛选，选中并定位该图，不改变新图「存入」位置。缩略图入口悬停、聚焦或选中时出现，多选及同夹无筛选时隐藏。缩略图省去母图、子图和代数角标，保留连续进度、角色状态及完整谱系功能。 |
-| LIB-19 | 单 PNG 图库。 | 图片生成、导入、编辑、改名、移夹和旧回收站恢复不再新建配套 JSON。PNG 内嵌标准生成信息及 Desk 快照，包含可用的画稿、AI 版本和谱系。更新元数据不改变 PNG 非文本数据，图库标识保持不变。 |
+| LIB-19 | 单 PNG 图库。 | 图片生成、导入、编辑、改名、移夹和旧回收站恢复不再新建配套 JSON。PNG 内嵌标准生成信息及 工作台快照，包含可用的画稿、AI 版本和谱系。更新元数据不改变 PNG 非文本数据，图库标识保持不变。 |
 | LIB-20 | 文件夹管理 → 清理图库多余 JSON。 | 仅处理在库 PNG 对应的旧伴随文件。核对图片身份和字段，必要时原子补写 PNG，回读确认后再删同名 JSON。数据冲突、无法核实或文件异常时保留并跳过。结果列出检查、补写、清理、释放字节和跳过数量。 |
 | LIB-21 | 右键定位。 | 右键缩略图、主预览、放大图、大画廊、任务标签及连续、小说、反推和分镜结果图，选「打开所在文件夹并选中图片」或「打开所在文件夹」。原图缺失时可打开仍存在的目录。角色快切、所属夹、图库空白区、文件夹管理及存入列表也可打开对应目录。输入框保留原生菜单。 |
 | LIB-22 | 连续加载与跨页预览。 | 首批最多 150 张，顶栏显示已加载数 / 筛选总数，「全部」显示整库总数。多选区区分已选、已加载与筛选总数。向下滚动自动续载，底部可加载下一批、剩余或全部。切换筛选从首批开始；新图刷新保留已加载的页数。放大预览可从第 150 张翻到第 151 张。排序上限 50,000 张。 |
@@ -269,6 +285,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | PRM-17 | 正负面并排 / 宽框、单框原位放大。 | 「宽框」上下排；「并排」拖中线调比例（24%～76%）。拖底边调高度（120～680 px），双击拖柄或聚焦后按 `Home` 复位。选标准、加高、特大后清除自定义高度。`Alt+Z` 仅放大当前框，同组另一框收起，仍可看图和使用助手。 |
 | PRM-18 | 跨重启恢复视图与布局。 | 本机 `prompt_preferences` 独立于图片与画稿，记录文本/分块视图、排版、高度档、各组高度与比例及放大框。`Ctrl+K` 可切换视图、排版、原位放大或重置布局。重置恢复并排、标准高度和等宽，不改提示词或切换文本/分块。 |
 | PRM-19 | 四个提示词框的「整理」「清空」。 | 画面和当前角色各自的正负面框独立操作。「整理」规范分隔符和空格，去掉完全重复的普通短词，不拆权重组；解析不安全时保留原文。「清空」须 3 秒内在同一框再点一次，点别处取消。可用 `Ctrl+Z` 撤回。AI 输入框单击清空当前文字，不移除附件。 |
+| PRM-20 | 即时语义标签。 | 在分块末尾输入，使用半角逗号、全角逗号或回车确认。分块按语义着色，不把分类或颜色写入原文。 |
 
 ## 5. 核心锁定与独立发送过滤
 
@@ -338,15 +355,15 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | AIA-25 | 只反推一次 / 反推并生成 1 张。 | 前者只调用模型；后者确认报价后只生成一张，不循环、不评分、不改原稿。单次 L1 或原自由反推调用一次模型，L2 或 L3 调用两次，自动迭代另计每张评分。 |
 | AIA-26 | 助手顶部「平台」→ 本机 Codex。 | 需另装并登录 CLI。可用默认模型或刷新看图模型，按能力选思考强度与速度。各类请求明示素材已附上，要求不调用工具，避免误报「无法读取工作区」。模型回复无 180 秒硬超时；停止研究、分镜规划或退出时回收相应进程。 |
 | AIA-27 | 连续出图 / 小说生图 → 跟随 AI 助手。 | 两面板与助手同步 API、本机 Codex 或本机 Antigravity 设置，不用 ChatGPT 订阅通道。规划一开始就记录配置和目标工作区；切图、切对话、换模型、进出分镜工作流或修改其他画稿不会中断，完成或失败时提醒。两类任务各自运行，不误停对话、研究或命名；同一账号的生图仍排队。 |
-| AIA-28 | 直接拖入带信息图片。 | 本机解析 PNG Comment、WebP EXIF、隐写信息与 Desk 快照。正负面角色按较长列表配对，保留只有负面词的角色。默认「仅图片信息」，可选「信息＋净图」或「普通附件」。绑定工作区、连接和会话。 |
+| AIA-28 | 直接拖入带信息图片。 | 本机解析 PNG Comment、WebP EXIF、隐写信息与 工作台快照。正负面角色按较长列表配对，保留只有负面词的角色。默认「仅图片信息」，可选「信息＋净图」或「普通附件」。绑定工作区、连接和会话。 |
 | AIA-29 | 按图信息改写、发送并填入、填入并生成。 | 输入可留空；生图沿用当前画稿及「AI 填入后生图」设置。只有「载入原图参数」会应用可用参数，不改提示词、张数或锁定。切图或版本变化时不覆盖新稿。 |
-| AIA-30 | 平台、模型与最近 5 套 AI 设置。 | 两种布局均可从模型按钮、`Alt+M` 或 `Ctrl+K` 打开跨平台切换面板。输入平台、模型或账号搜索，↑/↓ 选行，`Enter` 同时恢复连接、账号、模型和可用档位。面板显示最近 5 套，模型下方圆框仍是最近 3 套。点 ☆ 置顶（最多 12 套），点 ★ 取消。打开和搜索读取本机列表，点对应平台的「刷新」才更新该列表。底部可直接调整当前模型支持的模式、思考强度和速度。同模型不同档位分开显示，重启保留，不另存密钥。工作区读取时修复失效连接、旧账号引用或损坏选项，仍失败可点「重试加载 AI 工作区」。 |
+| AIA-30 | 平台、模型与最近 5 套 AI 设置。 | 两种布局均可从模型按钮、`Alt+M` 或 `Ctrl+K` 打开跨平台切换面板。通过顶部胶囊筛选平台，按平台分卡显示，暂无模型的平台折叠在底部。输入平台、模型或账号搜索，↑/↓ 选行，`Enter` 同时恢复连接、账号、模型和可用档位。面板显示最近 5 套，模型下方圆框仍是最近 3 套。点 ☆ 置顶（最多 12 套），点 ★ 取消。打开和搜索读取本机列表，点对应平台的「刷新」才更新该列表。底部可直接调整当前模型支持的模式、思考强度和速度。同模型不同档位分开显示，重启保留，不另存密钥。工作区读取时修复失效连接、旧账号引用或损坏选项，仍失败可点「重试加载 AI 工作区」。 |
 | AIA-31 | 提示词 / 专注执行 / 纯净对话。 | 默认「提示词」。在助手顶部或 `Ctrl+K` 切换，重启记住选择，以提交时的模式处理本轮。「专注执行」只要求修改指定部分，不主动扩写。前两种模式共用输入、附件和对话，系统提示词分别编辑、保存和恢复默认。纯净对话单独保存输入、附件和对话，不加内置写词规则、自定义系统提示词、技能、自动清旧冲突或视角规则，填入前不自动删视角冲突词。仍带画稿、角色、锁定状态和所选资料，按设置过滤与回填。仅要求按栏返回；支持自动填词、复制、手动再填入和「AI 填入后生图」。 |
 | AIA-32 | 主图、图库或画师串拖入助手。 | 三种对话模式均可用，图库可多选。按已保存的提示词版本生成引用资料卡，含画面及角色正负面，按「AI 附例图」设置加入可用例图；无词图片作看图附件。每次最多 8 张资料卡。不切图、不改输入框或画稿、不自动发送。 |
 | AIA-33 | 分镜看图与角色一致性。 | 看图模型默认启用「AI 读图」，两个面板分别记住取消选择，纯文字模型暂停看图。规划与逐镜写词时要求保持人物编号、外貌、服饰、画师和画风一致。 |
 | AIA-34 | 生图带参考（额外计点）。 | 连续出图、小说生图开始时不带入画稿手动参考、底图和蒙版。该开关与 AI 看图独立，默认关闭。V4.5 / V5 可选「上一张」（第 2 张起）或「首图」（先选图，第 1 张起）。每次使用一张参考预计加 5 点。 |
 | AIA-35 | 删图后继续、停止或出错后续跑。 | 上张被删时依次找同轮最近可用的成图、起点图，都不可用则按分镜和可用提示词继续。部分完成后若停止或出错，可修改未完成的分镜，点「继续剩余」，沿用本轮设置，只确认剩余报价；「重新再跑一遍」从第 1 张开始。 |
-| AIA-36 | ＋ 连接 Google Gemini。 | 识别官方地址和密钥，保留自定义名称，已填自定义地址时需用户核对。归一常见官方路径，筛选对话模型并标明看图、思考档位；默认档不发 `reasoning_effort`。不截断其他兼容接口的 `models/` 前缀。HTTP 400/422 参数错误按顺序放宽结构约束、去掉可选思考参数、改用 JSON 对象格式。鉴权或额度错误不这样重试。 |
+| AIA-36 | Google Gemini 预设。 | 识别官方地址和密钥，保留自定义名称，已填自定义地址时需用户核对。归一常见官方路径，筛选对话模型并标明看图、思考档位；默认档不发 `reasoning_effort`。不截断其他兼容接口的 `models/` 前缀。HTTP 400/422 参数错误按顺序放宽结构约束、去掉可选思考参数、改用 JSON 对象格式。鉴权或额度错误不这样重试。 |
 | AIA-37 | 本机 Antigravity · Google 订阅。 | 另装并登录 `agy` CLI，刷新模型和思考档位。支持提示词、专注执行、纯净对话、快切、预设、连续出图、小说生图和反推研究；命名配置独立。按账号列出 Helium 等可用模型。缓存未命中时刷新一次，旧模型不在列表时改选首项并提示。测试连接显示登录状态及可用的额度摘要。查询遇到连接故障或回复尚未出字时发生连接故障，使用 `--no-server` 重试一次。按需在临时目录为附图授权读取，流式显示读图进度和可用思考摘要。停止或退出时回收对应进程。模型请求仍联网。 |
 | AIA-38 | 引用资料卡 → 完整改图。 | 勾选参考角色，按本轮要求自动对应、指定已有目标或新增人物。已有目标默认「只换动作（保当前角色）」，可逐人或批量切成「替换当前角色」。若需参考图的角色词，避免只选画风导致这些词被剥离（见 ADV-09）。保留核心锁定、只读词块与四区发送过滤。 |
 | AIA-39 | 提示词模式换视角。 | 常驻机位规则与当轮强制提醒配合，要求在画面和对应角色正面词开头突出新机位，清理旧视角，并排查四区中与新透视冲突的负面词。纯净对话不附加这套规则。 |
@@ -354,6 +371,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | AIA-41 | 终止任务。 | 可从连续出图或小说生图的入口、面板顶部或操作栏停止规划、审核或后续生成。已经提交的请求无法撤回，可能继续计费。 |
 | AIA-42 | 六枚快捷指令。 | 「优化提示词」整理层次、去重；「调整构图」改变镜头、取景和画面层次；「延展画面」扩充环境而不改生成尺寸。「只换画风」「只留角色重画」见 ADV-08；「换视角」见 AIA-39。按钮只填入指令，可编辑再发送。 |
 | AIA-43 | 改图与精确参考上下文、底图看图。 | 助手接收改图模式、强度、噪声、蒙版覆盖率和启用的参考名称、类型、强度。参考图名走总过滤；仅提示词模式附加协作提醒，专注执行和纯净对话不加；纯净对话不预填引导句。改图写词入口对已确认支持看图的模型自动勾选「AI 看改图底图」，可在发送前取消。勾选时发送当前底图（含图库收藏和本地图）的去元数据副本，不用右侧另一张预览图，图片不写入对话历史。换底图时取消原勾选。 |
+| AIA-44 | 万能 API 接入中心。 | 21 个平台预设。协议可自动识别或指定 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini REST、Azure OpenAI。高级设置接受 JSON 请求头；相同平台及地址下留空保留、填 `{}` 清空。本机回环地址的 Ollama、LM Studio、兼容自定义连接可免 Key。 |
 
 **研究资料与费用：** 目标图、试图、所选例图及相关提示词会发送给所选模型，不把研究图片上传到法典。关研究页、切图或最小化不会停止计费；暂停、继续和停止只针对所在任务。退出软件停止后续提交，已发送的请求仍可能计费。NovelAI 点数上限不限制 API 或本机 CLI 的模型用量。
 
@@ -374,6 +392,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | NAM-11 | 持久未识别标记和只重试未识别。 | 看图仍不确定时不猜角色、不移动原图；原有明确未识别状态可读入标记，不自动付费重跑。错误与未识别区分，标记重启后保留；仅角色归档请求不混入提示词编辑固定指令。 |
 | NAM-12 | 跳过已整理 / 重新整理全部图片。 | 默认跳过；命名、命名＋整理、角色归档各自记录成功，命名整理成功也算命名完成。可读取旧版明确成功的状态；未识别和失败不标成功。“重试未识别”仍只针对未识别图片并允许重试；重新整理全部不受成功记录拦截，但同图正在执行或排队时不重复提交。整库与多选范围保持区分。 |
 | NAM-13 | 独立并行整理区域。 | 不替换原逐张入口；并行操作可选命名、命名＋整理和按角色归档，范围可选整库或所选，正整数并行数可调，不固定为两路。批次捕获模型/账号/依据和数量，切图或换配置不影响已提交批次；进度包含进行中、成功、未完成。停止只移除本批未发队列，不抢占其他批次；外部接口错误按单图显示，不自动付费重发。 |
+| NAM-14 | 低用量命名、整理和归档。 | 看图使用最长边 448 px 的 JPEG；按词提取场景与角色的正面词，去掉画质套话和负面词。使用精简指令，按支持情况关闭或降低思考预算。原稿不变，反推保留最长边 1024 px。 |
 
 ## 10. 生图、参数与自动生图
 
@@ -441,11 +460,12 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 | DAT-03 | API/账号凭据本机保存。 | 不写入 Markdown、日志展示、截图示例、公开包或 GitHub；不得把真实账号作为文档样例。 |
 | DAT-04 | 网络错误与不完整图片数据识别。 | 显示实际失败原因，保留已收到且可用的结果；不把断连伪装成空图片或成功。 |
 | DAT-05 | 文件名、路径、外部返回与用户输入边界校验。 | 防止覆盖、错目录和不一致写入；边界校验不扩展成无关的提示词内容限制。 |
-| DAT-06 | 便携客户端、现用源码与版本说明。 | 程序与 `%LOCALAPPDATA%\NovelAI Desk Public` 数据目录分开；更新程序保留已有数据和功能入口。 |
+| DAT-06 | 便携客户端、现用源码与版本说明。 | 程序与数据目录分开，新安装默认使用 `%LOCALAPPDATA%\NovelAI-Shang Public`；更新程序保留已有数据和功能入口。 |
 | DAT-07 | 清理临时构建、缓存及重复旧程序。 | 只清本次可确认的程序产物；历史账号、图库与会话不等于可删除的旧版本。 |
 | DAT-08 | 纯净发布包与本地私用版本隔离。 | 未经明确要求不发布；发布时不包含数据目录、API Key、账号、私人图片和对话；许可证按用户明确选择处理。 |
-| DAT-09 | WebView2 界面加载。 | `NovelAI Desk.exe` 从程序内置资源组装页面，经 `127.0.0.1` 临时 HTTP 端口加载，绕开大页面白屏问题，不读取外层旧版界面。该服务只提供本机页面，支持 Gzip，退出时关闭。 |
+| DAT-09 | WebView2 界面加载。 | `NovelAI-Shang.exe` 从程序内置资源组装页面，经 `127.0.0.1` 临时 HTTP 端口加载，绕开大页面白屏问题，不读取外层旧版界面。该服务只提供本机页面，支持 Gzip，退出时关闭。 |
 | DAT-10 | 可选的手机局域网服务。 | 仅桌面端可查看状态、启停服务和重置配对码。离线生成二维码，或用地址和 6 位码配对。HTTP RPC 校验会话并限制可用方法，账号和密钥在电脑管理。配对设备可修改图库和使用付费额度。HTTP 不加密，仅在可信局域网启用；重置码会撤销全部配对，退出程序会停服。提供 PWA 清单、图标和 Service Worker；标准独立安装需要 HTTPS 和浏览器支持，不能离线代替电脑运行。 |
+| DAT-11 | Android 8.0+ 独立 APK。 | 不依赖电脑或局域网服务。手机单独配置 NovelAI 和 AI 接口，图库在设备内。导入图片、编辑提示词、涂蒙版、生成、保存与分享均从应用操作。调用在线服务仍需联网，卸载前应先导出图片。 |
 
 ## 14. 跨模块修改对照表
 
@@ -589,7 +609,7 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 - 反推参考缩略图显示加载中、原图缺失和预览失败，晚到请求不覆盖新选择。
 - 同步浅色工作台、紧凑 AI 助手布局、画师串库及法典图鉴词条导入与引用功能。
 - 保留图片独立工作区、提示词版本、预设、分镜、自动归档、并行整理和图谱系功能。
-- 该版许可见 [2.0.29-public.1 的 LICENSE.md](https://github.com/Mizifelix/NovelAI-Desk/blob/v2.0.29-public.1/LICENSE.md)。沿用纯净版独立数据目录与按需词表下载；不附带私人账号、密钥、图片、会话或私用模型指令。
+- 该版许可见 [2.0.29-public.1 的 LICENSE.md](https://github.com/Mizifelix/NovelAI-Shang/blob/v2.0.29-public.1/LICENSE.md)。沿用纯净版独立数据目录与按需词表下载；不附带私人账号、密钥、图片、会话或私用模型指令。
 
 ## 中转站与模型识别
 
@@ -627,5 +647,5 @@ Google Gemini API 和本机 Antigravity 是两种不同的连接：前者用 API
 - 修复高级提示词关闭后仍受核心锁拦截；复制/导入/AI 填入保留原字段及角色，核心锁只在开启高级提示词时生效。
 - 修复 AI 引用例图在模型切换或异步返回时丢失/串区，图文绑定原工作区、连接和对话；明确不支持图片的模型保留附件并提示。
 - 按维护者要求移除左侧词块/提示词预设、专注编辑、草稿历史和公开思考摘要入口；保留原数据兼容、AI 连接快捷预设、系统提示词及自动生图开关。
-- 该版许可见 [2.0.49-public.1 的 LICENSE.md](https://github.com/Mizifelix/NovelAI-Desk/blob/v2.0.49-public.1/LICENSE.md)。沿用独立公开版数据目录与按需词表下载。仅发布代码和公共文档，不附带私人账号、密钥、图片、对话、私用模型指令或本地维护记录。
+- 该版许可见 [2.0.49-public.1 的 LICENSE.md](https://github.com/Mizifelix/NovelAI-Shang/blob/v2.0.49-public.1/LICENSE.md)。沿用独立公开版数据目录与按需词表下载。仅发布代码和公共文档，不附带私人账号、密钥、图片、对话、私用模型指令或本地维护记录。
 - 本轮完成 15 项保存链路与 12 项隔离界面短测，并进行基线/修改/回滚对照；未调用付费 AI 或真实生图，不代表所有线上接口均已验证。

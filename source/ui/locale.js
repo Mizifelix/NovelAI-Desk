@@ -73,6 +73,9 @@ const DeskI18n = (() => {
   function translate(raw) {
     if (language === 'zh-CN' || !/[\u3400-\u9fff]/.test(raw)) return raw;
     const original = raw.trim();
+    if (original.startsWith('＋ 连接 ') && !messages.has(original)) {
+      return format('＋ 连接 {0}').replace('{0}', format(original.slice(5)));
+    }
     // The AI flow lists reference types; the editor instead shows a price or "not used".
     const types = /^精确参考 ×(\d+)（((?:角色\+画风|角色|画风|服装)(?:、(?:角色\+画风|角色|画风|服装))*)）$/.exec(original);
     if (types) {
@@ -129,7 +132,9 @@ const DeskI18n = (() => {
     if (attr === 'title' && (node.matches('[data-slot],.prompt-tag') ||
         (node.matches('[data-own-id],[data-roll-image]') && !/(^|\n)无独立画风词/.test(raw)))) return;
     let shown;
-    if (language !== 'zh-CN' && /^(高|关闭)$/.test(raw) &&
+    if (language !== 'zh-CN' && attr === 'data' && node.parentElement.matches('#aiQuickTiers,.ai-switch-tier')) {
+      shown = raw.split(' · ').map(tier => /^(高|关闭)$/.test(tier) ? format('推理档位 ' + tier) : translate(tier)).join(' · ');
+    } else if (language !== 'zh-CN' && /^(高|关闭)$/.test(raw) &&
         (attr === 'data' ? node.parentElement : node).matches('[data-effort], #chatReasoningEffort, #chatReasoningEffort option')) {
       shown = format('推理档位 ' + raw);
     } else {
@@ -187,6 +192,7 @@ const DeskI18n = (() => {
     observer.disconnect();
     language = code;
     document.documentElement.lang = code;
+    document.title = translate('NovelAI-Shang 工作台');
     document.getElementById('uiLanguage').value = code;
     visit(document.body);
     observe();  // Detached tabs may be reattached after switching back to Chinese.

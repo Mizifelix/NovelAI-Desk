@@ -141,8 +141,51 @@
   #galleryTheaterDialog .theater-actions :is(button,select),#galleryTheaterDialog #theaterQuickFilters button{padding-inline:7px}
 }
 #theaterPreview[open]{display:grid;grid-template-rows:minmax(0,1fr) auto}
-#theaterPicture{cursor:zoom-out;width:100%;height:100%;object-fit:contain;background:var(--bg)}
+#theaterImageStage{min-width:0;min-height:0}
+#theaterPicture{display:block;cursor:zoom-out;width:100%;height:100%;object-fit:contain}
 #theaterPreviewTitle{flex:1}
+
+/* The backdrop is paint only: never resize the image, the editing surface or either A/B pane. */
+[data-stage-backdrop="checker"],[data-backdrop="checker"]{
+  --stage-fill:#f5f5f6 conic-gradient(#d8d9dd 25%,transparent 0 50%,#d8d9dd 0 75%,transparent 0) 0 0/20px 20px
+}
+[data-stage-backdrop="white"],[data-backdrop="white"]{--stage-fill:#ffffff}
+[data-stage-backdrop="black"],[data-backdrop="black"]{--stage-fill:#000}
+[data-stage-backdrop="soft"],[data-backdrop="soft"]{--stage-fill:#c8c9cd}
+:is(#imageStage,#previewViewport,#theaterImageStage)[data-stage-backdrop],
+#imageCompareDialog[data-stage-backdrop] .compare-pane{background:var(--stage-fill);box-shadow:none}
+#imageStage[data-stage-backdrop] #mainImage{filter:none}
+#imageStage:is(.reverse-comparing,:has(#mainImage[hidden],#zoomImageBtn:disabled,#stageInpaintLayer:not([hidden]))) #stageOverlayBar{
+  display:none
+}
+#stageOverlayBar,.stage-backdrop-switch{display:flex;align-items:center;flex:none;gap:4px}
+#stageOverlayBar{position:absolute;top:8px;right:8px;z-index:1;padding:4px;gap:8px}
+.stage-backdrop-switch{
+  padding:4px;border-radius:var(--apple-pill);background:var(--apple-track);
+  box-shadow:inset 0 1px 3px #080d2226
+}
+#imageStage #zoomImageBtn{min-height:24px;padding:2px 9px;border-radius:999px;font-size:11px}
+body.ui-polish .stage-backdrop-switch button[data-backdrop]{
+  display:grid;place-items:center;min-width:0;width:24px;height:24px;min-height:0;padding:0;
+  border:1px solid var(--apple-hairline);border-radius:50%;background:var(--stage-fill);
+  box-shadow:inset 0 0 0 1px #ffffff30;transition:none;transform:none
+}
+body.ui-polish .stage-backdrop-switch button[data-backdrop="checker"]{background-size:10px 10px}
+body.ui-polish .stage-backdrop-switch button:is(:hover,:focus-visible){outline:2px solid var(--gold);outline-offset:0}
+body.ui-polish .stage-backdrop-switch button[aria-pressed=true]{
+  border-color:var(--apple-slider);box-shadow:0 0 0 2px var(--focus),var(--apple-raised)
+}
+.stage-backdrop-switch button[aria-pressed=true]::after{
+  content:"";width:5px;height:9px;transform:translateY(-1px) rotate(45deg);
+  border:solid #172334;border-width:0 2px 2px 0
+}
+.stage-backdrop-switch button[data-backdrop="black"]::after{border-color:white}
+@media(max-width:768px){
+  #imagePreviewDialog .preview-heading{gap:6px;padding-inline:8px;height:auto;min-height:52px;flex-wrap:wrap}
+  #imagePreviewDialog #previewTitle{min-width:0}
+  body.ui-polish .stage-backdrop-switch button[data-backdrop]{width:32px;height:32px}
+  dialog .stage-backdrop-switch button[data-backdrop]{min-height:32px!important}
+}
 #characterSortOrganizerDialog[open]{
   display:grid;grid-template-rows:auto minmax(0,1fr) auto;
   max-width:1320px;width:94vw;height:88dvh

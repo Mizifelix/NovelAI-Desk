@@ -368,7 +368,7 @@ class SendFilterTests(unittest.TestCase):
                         with ChatGPTClient.__new__(ChatGPTClient)._open('https://offline.invalid',body,send_filter=rules):
                             pass
                 else:
-                    profile = dict(key='fixture',provider=provider,workspace='',base_url='https://offline.invalid')
+                    profile = dict(id='fixture',key='fixture',provider=provider,workspace='',base_url='https://offline.invalid')
                     with patch('ai_providers.open_response',return_value=io.BytesIO(b'{}')) as opened:
                         AIProviders.__new__(AIProviders)._request(profile,'/test',body,send_filter=rules)
                 blocks = json.loads(opened.call_args.args[0].data)[key][0]['content']
@@ -1430,7 +1430,7 @@ class SendFilterTests(unittest.TestCase):
                     with patch('chatgpt_client.open_response',side_effect=capture):
                         with ChatGPTClient.__new__(ChatGPTClient)._open('https://offline.invalid/responses',payload,'offline',send_filter=rules):pass
                 else:
-                    profile={'key':'offline','provider':provider,'workspace':'','base_url':'https://offline.invalid','name':'fixture'}
+                    profile={'id':'fixture','key':'offline','provider':provider,'workspace':'','base_url':'https://offline.invalid','name':'fixture'}
                     with patch('ai_providers.open_response',side_effect=capture):
                         AIProviders.__new__(AIProviders)._request(profile,'/test',payload,send_filter=rules)
                 self.assertEqual(len(captured),1)
@@ -1460,7 +1460,7 @@ class SendFilterTests(unittest.TestCase):
                                     payload, 'offline-fixture', send_filter=settings(enabled=enabled)):
                                 pass
                     else:
-                        profile={'key':'offline-fixture','provider':provider,'workspace':'','base_url':'https://offline.invalid','name':'fixture'}
+                        profile={'id':'fixture','key':'offline-fixture','provider':provider,'workspace':'','base_url':'https://offline.invalid','name':'fixture'}
                         with patch('ai_providers.open_response',side_effect=capture):
                             AIProviders.__new__(AIProviders)._request(profile,'/test',payload,send_filter=settings(enabled=enabled))
                     text=captured[0][key][0]['content']

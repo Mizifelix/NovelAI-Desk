@@ -20,14 +20,14 @@ import urllib.parse
 import urllib.request
 from ai_attachments import content_blocks, public_history
 import chat_sessions
-from ai_model_options import (DEFAULT, external_capabilities, saved_selection, validate_options, apply_external_options,
+from ai_model_options import (DEFAULT, PROTOCOL_PROVIDERS, external_capabilities, saved_selection, validate_options, apply_external_options,
                               GEMINI_HOST, GEMINI_GENERATION, is_gemini_api, is_gemini_model, gemini_non_chat,
                               efforts_by_mode, apply_openai_options, resolve_auto_profile,
                               CLAUDE_ALWAYS_THINKS, CLAUDE_ADAPTIVE_ONLY, _claude_family, _combination_error)
 from ai_paste import (FILTER_INSTRUCTIONS, PASTE_INSTRUCTIONS, filter_input,
                       filter_schema, paste_input, paste_schema, validate_filter,
                       validate_routes)
-from chatgpt_client import response_schema, parse_prompt_reply, assistant_input, decode_reply_json, read_completed_response
+from chatgpt_client import RESOURCE, response_schema, parse_prompt_reply, assistant_input, decode_reply_json, read_completed_response
 from assistant_settings import MESSAGE_INPUT_NOTICE, PURE_CHAT_INSTRUCTIONS, STRICT_TURN, assistant_instructions
 from send_filter_settings import filter_outbound_history, prepare_outbound_payload
 from deepseek_profile import instructions_for_model
@@ -46,13 +46,31 @@ LOCAL_CLI = ('local_codex', 'local_agy')
 BUILTIN = ('chatgpt', *LOCAL_CLI)
 
 PRESETS = {
-    'gemini': {'label':'Google Gemini','base_url':'https://generativelanguage.googleapis.com/v1beta/openai'},
-    'grok': {'label':'Grok','base_url':'https://api.x.ai/v1'},
-    'deepseek': {'label':'DeepSeek','base_url':'https://api.deepseek.com'},
-    'claude': {'label':'Claude','base_url':'https://api.anthropic.com/v1'},
-    'compatible': {'label':'OpenAI 兼容','base_url':''},
-    'responses': {'label':'自动协议 · 中转站','base_url':''},
+    'openai': dict(label='OpenAI 官方', base_url='https://api.openai.com/v1', protocol='auto'),
+    'gemini': dict(label='Google Gemini', base_url='https://generativelanguage.googleapis.com/v1beta/openai', protocol='auto'),
+    'claude': dict(label='Anthropic Claude', base_url='https://api.anthropic.com/v1', protocol='anthropic'),
+    'grok': dict(label='xAI Grok', base_url='https://api.x.ai/v1', protocol='openai_chat'),
+    'openrouter': dict(label='OpenRouter', base_url='https://openrouter.ai/api/v1', protocol='openai_chat'),
+    'groq': dict(label='Groq', base_url='https://api.groq.com/openai/v1', protocol='openai_chat'),
+    'mistral': dict(label='Mistral', base_url='https://api.mistral.ai/v1', protocol='openai_chat'),
+    'together': dict(label='Together AI', base_url='https://api.together.xyz/v1', protocol='openai_chat'),
+    'fireworks': dict(label='Fireworks AI', base_url='https://api.fireworks.ai/inference/v1', protocol='openai_chat'),
+    'deepseek': dict(label='DeepSeek', base_url='https://api.deepseek.com', protocol='openai_chat'),
+    'siliconflow': dict(label='硅基流动 SiliconFlow', base_url='https://api.siliconflow.cn/v1', protocol='openai_chat'),
+    'dashscope': dict(label='阿里云百炼 / 通义', base_url='https://dashscope.aliyuncs.com/compatible-mode/v1', protocol='openai_chat'),
+    'volcengine': dict(label='火山引擎 / 豆包 Ark', base_url='https://ark.cn-beijing.volces.com/api/v3', protocol='openai_chat'),
+    'zhipu': dict(label='智谱 BigModel / GLM', base_url='https://open.bigmodel.cn/api/paas/v4', protocol='openai_chat'),
+    'moonshot': dict(label='月之暗面 Kimi', base_url='https://api.moonshot.cn/v1', protocol='openai_chat'),
+    'minimax': dict(label='MiniMax', base_url='https://api.minimaxi.com/v1', protocol='openai_chat'),
+    'ollama': dict(label='本地 Ollama', base_url='http://127.0.0.1:11434/v1', protocol='openai_chat'),
+    'lmstudio': dict(label='本地 LM Studio', base_url='http://127.0.0.1:1234/v1', protocol='openai_chat'),
+    'azure': dict(label='Azure OpenAI', base_url='https://<resource>.openai.azure.com/openai/deployments/<deployment>', protocol='azure_openai'),
+    'responses': dict(label='自动协议 · 中转站', base_url='', protocol='auto'),
+    'compatible': dict(label='OpenAI 兼容自定义', base_url='', protocol='openai_chat'),
 }
+
+IMAGE_LIMITS = {'image_title': 160, 'image_organization': 240, 'image_character_sort': 240}
+CONNECTION_FIELDS = ('provider', 'base_url', 'key', 'workspace', 'protocol', 'extra_headers')
 
 
 def _normalize_gemini_url(base_url, provider):
@@ -113,6 +131,90 @@ def _gemini_candidates(payload):
     return candidates
 
 
+def _gemini_body(payload):
+    # Convert after the shared outbound filter has checked text and references.
+    contents = []
+    for message in payload['messages']:
+        blocks = message['content']
+        if isinstance(blocks, str):
+            parts = [{'text': blocks}]
+        else:
+            parts = []
+            for block in blocks:
+                if block['type'] == 'image':
+                    source = block['source']
+                    parts.append({'inlineData': {'mimeType': source['media_type'], 'data': source['data']}})
+                else:
+                    parts.append({'text': block['text']})
+        contents.append({'role': 'model' if message['role'] == 'assistant' else 'user', 'parts': parts})
+    config = dict(payload['generationConfig'])
+    if 'max_tokens' in payload:
+        config['maxOutputTokens'] = payload['max_tokens']
+    return {'systemInstruction': {'parts': [{'text': payload['system']}]},
+            'contents': contents, 'generationConfig': config}
+
+
+def _gemini_result(body, emit):
+    if body.get('error'):
+        raise AIReplyError('error', str(body['error']))
+    if body.get('usageMetadata'):
+        emit('usage', body['usageMetadata'])
+    if not body.get('candidates'):
+        if body.get('promptFeedback', {}).get('blockReason'):
+            raise AIReplyError('refused', 'Gemini 拒绝了本次请求')
+        raise AIReplyError('empty', 'Gemini 未返回候选回复')
+    result = body['candidates'][0]
+    reason = result.get('finishReason')
+    emit('finish_reason', reason)
+    if reason in ('SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'RECITATION', 'SPII'):
+        raise AIReplyError('refused', 'Gemini 拒绝了本次请求')
+    if normalize_finish_reason(reason) not in ('stop', *OUTPUT_LIMIT_REASONS):
+        raise AIReplyError('incomplete', 'Gemini 未确认回复完整')
+    return ''.join(p['text'] for p in result.get('content', {}).get('parts', [])
+                   if 'text' in p and not p.get('thought'))
+
+
+def _image_options(profile, model, info):
+    """Per-request only: never overwrite the user's editor/chat selection."""
+    provider = profile['provider']
+    caps = external_capabilities(profile, model, info)
+    name = model.rsplit('/', 1)[-1].lower()
+    effort = next((e for e in ('none', 'minimal', 'low') if e in caps['efforts']), 'default')
+    if provider == 'deepseek' or (provider == 'compatible' and name.startswith('deepseek-')):
+        return dict(DEFAULT, mode='disabled')
+    if (provider in ('gemini', 'compatible') and is_gemini_model(model) and '-flash' in name
+            and 'supported_reasoning_levels' not in info and not info.get('effort')):
+        if name.startswith('gemini-2.5-'):
+            return dict(DEFAULT, effort='none')
+        if GEMINI_GENERATION.match(name):
+            return dict(DEFAULT, effort='minimal')
+    if provider == 'claude':
+        if _claude_family(name, (*CLAUDE_ALWAYS_THINKS, 'claude-sonnet-5-5')):
+            return dict(DEFAULT, effort='low')
+        if 'disabled' in caps['modes'] or name.startswith('claude-') and 'thinking' not in (info.get('capabilities') or {}):
+            return dict(DEFAULT, mode='disabled')
+    elif provider in ('responses', 'compatible', 'azure') and caps['efforts'] == ['default']:
+        if re.match(r'gpt-5(?:[.-]|$)', name) and not any(s in name for s in ('chat', 'pro')):
+            effort = 'low' if '.' in name or 'codex' in name else 'minimal'
+        elif re.match(r'o[134](?:-|$)', name):
+            effort = 'low'
+    return dict(DEFAULT, effort=effort)
+
+
+def _gemini_thinking(model, effort, image_task):
+    name = model.rsplit('/', 1)[-1].lower()
+    generation = GEMINI_GENERATION.match(name)
+    if not generation or (not image_task and effort == 'default'):
+        return {}
+    if generation[1] == '2.5':
+        floor = 128 if '-pro' in name else 0
+        budget = floor if image_task else {'none': floor, 'minimal': 128, 'low': 1024, 'medium': 4096, 'high': 8192}[effort]
+        return {'thinkingBudget': budget}
+    if image_task or effort == 'none':
+        effort = 'low' if '-pro' in name else 'minimal'
+    return {'thinkingLevel': effort}
+
+
 def is_heju_auto(profile):
     return profile['provider']=='responses' and urllib.parse.urlsplit(profile['base_url']).hostname in (
         'www.hejuapi.com','hejuapi.com','hk.hejuapi.com','origin.hejuapi.com')
@@ -122,14 +224,16 @@ model_request_profile = resolve_auto_profile
 
 
 def _protocol_hint(profile, models):
-    if is_gemini_api(profile):
-        return PRESETS['gemini']['label']
-    if profile['provider'] != 'responses':
-        return PRESETS[profile['provider']]['label']
-    labels = {'responses':'Responses', 'compatible':'Chat Completions', 'claude':'Claude'}
+    resolved = resolve_auto_profile(profile, {})
+    labels = {'responses':'Responses', 'compatible':'Chat Completions', 'claude':'Claude',
+              'gemini':'Gemini REST' if resolved.get('protocol') == 'gemini' else 'Google Gemini',
+              'azure':'Azure OpenAI'}
+    if (profile['provider'] != 'responses' or profile.get('protocol', 'auto') != 'auto'
+            or resolved['provider'] != 'responses'):
+        return labels.get(resolved['provider'], PRESETS[profile['provider']]['label'])
     declared = set()
     for model in models:
-        if not (model.get('supported_endpoint_types') or model.get('endpoint_types')):
+        if not (model.get('supported_endpoint_types') or model.get('endpoint_types') or model.get('supportedGenerationMethods')):
             continue
         try:
             declared.add(labels[resolve_auto_profile(profile, model)['provider']])
@@ -229,18 +333,25 @@ def _apply_low_reasoning_retry(payload, profile, model, provider, info):
             payload['reasoning']['effort'] = 'low'
 
 
-def _build_incomplete_retry_candidates(profile, model, provider, protocol, info, payload):
+def _build_incomplete_retry_candidates(profile, model, provider, protocol, info, payload, *, image_task=False):
     base_retry = copy.deepcopy(payload)
-    _append_retry_instruction(base_retry, protocol, _RETRY_COMPACT_NOTE)
+    note = '上次截断。只返回紧凑单行完整 JSON。' if image_task else _RETRY_COMPACT_NOTE
+    _append_retry_instruction(base_retry, protocol, note)
     limit_field = (
         'max_output_tokens' if provider == 'responses'
         else 'max_tokens' if provider == 'claude'
-        else ('max_completion_tokens' if provider == 'grok' else 'max_tokens')
+        else ('max_completion_tokens' if provider == 'grok' or 'max_completion_tokens' in payload else 'max_tokens')
     )
     limit_only = copy.deepcopy(base_retry)
     bumped_limit = _retry_output_limit(limit_only.get(limit_field))
+    if image_task:
+        # Preserve the accepted reasoning settings, including options removed after a 400.
+        limit_only[limit_field] = min(bumped_limit, _output_limit(info or {}) or bumped_limit)
+        return [limit_only, base_retry] if limit_only != base_retry else [base_retry]
     if bumped_limit is not None:
         limit_only[limit_field] = bumped_limit
+    if protocol == 'gemini':
+        return [limit_only, base_retry]
     option_only = copy.deepcopy(base_retry)
     _apply_low_reasoning_retry(option_only, profile, model, provider, info)
     tuned = copy.deepcopy(limit_only)
@@ -252,7 +363,44 @@ def _build_incomplete_retry_candidates(profile, model, provider, protocol, info,
     return candidates
 
 
-def validate_url(value):
+def _extra_headers(value):
+    if isinstance(value, str):
+        def unique_headers(pairs):
+            headers = dict(pairs)
+            if len(headers) != len(pairs):
+                raise ValueError('自定义请求头名称不能重复')
+            return headers
+
+        try:
+            value = json.loads(value, object_pairs_hook=unique_headers)
+        except json.JSONDecodeError:
+            raise ValueError('自定义请求头须填写 JSON 对象') from None
+    if not isinstance(value, dict):
+        raise ValueError('自定义请求头须为 JSON 对象')
+    seen = set()
+    for name, header in value.items():
+        if (not isinstance(name, str) or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-zA-Z-]+", name)
+                or name.lower() in seen or name.lower() in ('host', 'content-length', 'transfer-encoding', 'connection',
+                                                            'proxy-authorization', 'upgrade', 'trailer', 'te')
+                or not isinstance(header, str) or re.search(r'[^\x20-\x7e\xa0-\xff]', header)):
+            raise ValueError('请检查自定义请求头：名称须合法且唯一，值不能包含换行、控制字符或非 Latin-1 字符')
+        seen.add(name.lower())
+    return dict(value)
+
+
+def _credentials(profile):
+    return [v for k, v in [('key', profile['key']), *profile.get('extra_headers', {}).items()]
+            if v and k.lower() not in ('http-referer', 'x-title')]
+
+
+def _redact(profile, text):
+    # A header credential may include the API key as a prefix.
+    for secret in sorted(_credentials(profile), key=len, reverse=True):
+        text = text.replace(secret, '[Key]')
+    return text
+
+
+def validate_url(value, *, azure=False):
     value = value.strip().rstrip('/')
     try:
         parts = urllib.parse.urlsplit(value)
@@ -266,10 +414,27 @@ def validate_url(value):
     local = parts.hostname in ('localhost', '127.0.0.1', '::1')
     if (not parts.hostname or (parts.scheme != 'https' and not (parts.scheme == 'http' and local))
             or parts.username is not None or port == 0 or '%' in parts.netloc
-            or re.search(r'[\s\x00-\x1f\\?#]', value)):
+            or re.search(r'[\s\x00-\x1f\\#<>]', value)
+            or '?' in value and not (azure and re.fullmatch(r'api-version=[A-Za-z0-9.-]+', parts.query))):
         raise ValueError('API 地址须为 HTTPS；本机服务可用 HTTP。请勿包含账号、空格或查询参数')
     base_path = re.sub(r'/(?:chat/completions|messages|responses|models)$', '', parts.path, flags=re.I)
     return parts._replace(path=base_path.rstrip('/')).geturl()
+
+
+def _request_url(profile, path):
+    base = profile['base_url']
+    if profile['provider'] == 'azure':
+        base, _, version = base.partition('?')
+        if not base.endswith('/openai/v1'):
+            version = version or 'api-version=2024-10-21'
+            if path == '/models':
+                base = base.partition('/deployments/')[0]
+        return base + path + ('?' + version if version else '')
+    if profile.get('protocol') == 'gemini':
+        base = base.removesuffix('/openai')
+        if not urllib.parse.urlsplit(base).path:
+            base += '/v1beta'
+    return base + path
 
 def _research_codex_exe():
     """Only native executables in the Windows app or official npm package; never run PATH shims."""
@@ -1016,7 +1181,9 @@ class AIProviders:
     def state(self):
         with self.lock:
             return {'active':self.store.get('ai_active','chatgpt'), 'presets':PRESETS,
-                    'profiles':[{k:v for k,v in p.items() if k!='key'} | {'has_key':bool(p['key']), 'name':PRESETS['responses']['label'] if (p.get('provider')=='responses' and p['name'] in ('合聚 API · Responses', '自动协议 · 中转站 / 合聚 API')) else p['name']}
+                    'profiles':[{k:v for k,v in p.items() if k not in ('key', 'extra_headers')}
+                                | {'has_key':bool(p['key']), 'has_extra_headers':bool(p.get('extra_headers')),
+                                   'name':PRESETS['responses']['label'] if (p.get('provider')=='responses' and p['name'] in ('合聚 API · Responses', '自动协议 · 中转站 / 合聚 API')) else p['name']}
                                 for p in self.config['profiles']]}
 
     def _workspace_accounts(self):
@@ -1198,25 +1365,50 @@ class AIProviders:
 
     def _validated_profile(self, value):
         required = {'id','provider','name','base_url','key','model','workspace'}
-        if not isinstance(value,dict) or set(value)!=required or any(not isinstance(v,str) for v in value.values()):
+        if (not isinstance(value, dict) or set(value) - {'protocol', 'extra_headers'} != required
+                or any(not isinstance(value[k], str) for k in required)):
             raise ValueError('连接设置不完整')
-        if value['provider'] not in PRESETS or not value['name'].strip():
+        provider = value['provider']
+        if provider not in PRESETS or not value['name'].strip():
             raise ValueError('请选择平台并填写连接名称')
-        base = _normalize_gemini_url(validate_url(value['base_url']), value['provider'])
-        key = value['key'].strip()
+        old = {}
         if value['id']:
             with self.lock:
                 old = dict(self._profile(value['id']))
-            if not key and (base != old['base_url'] or value['provider'] != old['provider']):
-                raise ValueError('更换平台或 API 地址后请重新填写 Key')
+        preset_protocol = PRESETS[provider]['protocol']
+        protocol = value.get('protocol', old.get('protocol', preset_protocol) if old.get('provider') == provider else preset_protocol)
+        if protocol not in ('auto', *PROTOCOL_PROVIDERS):
+            raise ValueError('请选择有效的 API 协议')
+        url = value['base_url'].strip().rstrip('/')
+        if protocol == 'auto' and (provider == 'azure' or re.match(r'https://[\w.-]+\.openai\.azure\.com(?::\d+)?/', url, re.I)):
+            protocol = 'azure_openai'
+        if protocol == 'auto' and 'protocol' in value:
+            for suffix, kind in (('/chat/completions', 'openai_chat'), ('/responses', 'openai_responses'),
+                                 ('/messages', 'anthropic'), (':generatecontent', 'gemini')):
+                if url.lower().endswith(suffix):
+                    protocol = kind
+                    break
+        base = validate_url(url, azure=protocol == 'azure_openai')
+        if protocol == 'gemini':
+            base = re.sub(r'/models/[^/]+:generateContent$', '', base, flags=re.I).removesuffix('/openai')
+        elif protocol == 'openai_chat' or 'protocol' not in value and 'protocol' not in old:
+            base = _normalize_gemini_url(base, provider)
+        same = base == old.get('base_url') and provider == old.get('provider')
+        key = value['key'].strip()
+        local = provider in ('ollama', 'lmstudio', 'compatible') and urllib.parse.urlsplit(base).hostname in (
+            '127.0.0.1', 'localhost', '::1')
+        if same:
             key = key or old['key']
-        if not key or not key.isascii() or not key.isprintable() or ' ' in key:
+        elif old and not key and not local:
+            raise ValueError('更换平台或 API 地址后请重新填写 Key')
+        if (not key and not local) or not key.isascii() or not key.isprintable() or ' ' in key:
             raise ValueError('请填写有效 API Key')
+        headers = _extra_headers(value.get('extra_headers', old.get('extra_headers', {}) if same else {}))
         workspace = value['workspace'].strip()
         if not workspace.isascii() or not workspace.isprintable():
             raise ValueError('请检查 Workspace ID')
         return {**value, 'name':value['name'].strip(), 'base_url':base, 'key':key,
-                'model':value['model'].strip(), 'workspace':workspace}
+                'model':value['model'].strip(), 'workspace':workspace, 'protocol':protocol, 'extra_headers':headers}
 
     def save_profile(self, value):
         with self.lock:
@@ -1224,7 +1416,8 @@ class AIProviders:
             changed = False
             if profile['id']:
                 old = self._profile(profile['id'])
-                changed = any(profile[k] != old[k] for k in ('provider', 'base_url', 'key', 'workspace'))
+                previous = {'protocol': PRESETS[old['provider']]['protocol'], 'extra_headers': {}, **old}
+                changed = any(profile[k] != previous[k] for k in CONNECTION_FIELDS)
                 self.config['profiles'] = [profile if p['id']==profile['id'] else p for p in self.config['profiles']]
             else:
                 profile['id'] = secrets.token_hex(12)
@@ -1257,19 +1450,34 @@ class AIProviders:
             return self.state()
 
     def _request(self,profile,path,payload=None,emit=ignore_progress,*,send_filter=None,probe=None,pure_chat=False):
+        if profile['id'] == 'chatgpt':
+            with self.chatgpt._open(RESOURCE + path, payload, self.chatgpt._token(profile['profile_id'])) as response:
+                emit('waiting')
+                return read_completed_response(response, emit)
+        profile = resolve_auto_profile(profile, {})
         gemini = is_gemini_api(profile) or (path == '/chat/completions' and is_gemini_model(payload['model']))
-        headers = {'Authorization':'Bearer '+profile['key'],'Accept':'application/json',
-                   'Content-Type':'application/json','User-Agent':'NovelAI-Desk/1.0.28'}
+        native = profile.get('protocol') == 'gemini'
+        headers = {'Accept':'application/json', 'Content-Type':'application/json','User-Agent':'NovelAI-Shang/2'}
+        if profile['key']:
+            if native:
+                headers['x-goog-api-key'] = profile['key']
+            elif profile['provider'] == 'azure':
+                headers['api-key'] = profile['key']
+            else:
+                headers['Authorization'] = 'Bearer ' + profile['key']
         if profile['provider']=='claude':
-            headers['anthropic-version']='2026-10-21'
-            if urllib.parse.urlsplit(profile['base_url']).hostname != 'api.anthropic.com':
+            headers['anthropic-version']='2023-06-01' if profile.get('protocol') == 'anthropic' else '2026-10-21'
+            if profile['key'] and (profile.get('protocol') == 'anthropic' or urllib.parse.urlsplit(profile['base_url']).hostname != 'api.anthropic.com'):
                 headers['x-api-key']=profile['key']
             if profile['workspace']:
                 headers['anthropic-workspace-id']=profile['workspace']
+        headers.update(profile.get('extra_headers', {}))
         audit = None
         if send_filter is not None:
             payload, audit = prepare_outbound_payload(payload, send_filter)
-        request = urllib.request.Request(profile['base_url']+path,
+        if native and payload is not None:
+            payload = _gemini_body(payload)
+        request = urllib.request.Request(_request_url(profile, path),
                     data=None if payload is None else json.dumps(payload,ensure_ascii=False).encode('utf-8'),
                     headers=headers,method='GET' if payload is None else 'POST')
         if audit is not None:
@@ -1287,9 +1495,12 @@ class AIProviders:
                     return json.loads(response.read(8 * 1024 * 1024))
                 if audit is not None:
                     emit('outbound', {**audit, 'stage': 'response_received'})
+                if native and payload is not None:
+                    emit('waiting')
+                    return _gemini_result(json.load(response), emit)
                 if payload is not None and payload.get('stream'):
                     emit('waiting')
-                    if (pure_chat or gemini) and response.headers.get_content_type() == 'application/json':
+                    if response.headers.get_content_type() == 'application/json':
                         return _plain_response(json.load(response), profile['provider'], emit)
                     if response.headers.get_content_type()!='text/event-stream':
                         raise AIReplyError('error','接口未返回事件流：'+response.headers.get_content_type())
@@ -1298,8 +1509,8 @@ class AIProviders:
                     return read_claude_stream(response,emit) if profile['provider']=='claude' else read_chat_stream(response,emit)
                 return json.load(response)
         except AIReplyError as error:
-            if gemini and error.status == 'error':
-                hint = _gemini_error(None, str(error)) or str(error).replace(profile['key'], '[Key]')
+            if error.status == 'error':
+                hint = (gemini and _gemini_error(None, str(error))) or _redact(profile, str(error))
                 raise AIReplyError('error', hint) from error
             raise
         except urllib.error.HTTPError as error:
@@ -1319,9 +1530,11 @@ class AIProviders:
                     detail=detail.get('message',json.dumps(detail,ensure_ascii=False))
             if gemini and error.code in (400, 422):
                 detail='Gemini 不接受本次请求参数，请核对模型 ID 和输入内容。'+str(detail)
-            raise ValueError(profile['name']+' '+str(error.code)+': '+str(detail).replace(profile['key'],'[Key]')[:1400]) from error
+            raise ValueError(profile['name']+' '+str(error.code)+': '+_redact(profile, str(detail))[:1400]) from error
 
     def _fetch_models(self,profile,*,probe=None):
+        profile = resolve_auto_profile(profile, {})
+        secrets = _credentials(profile)
         def read(path):
             if probe is None:
                 return self._request(profile,path)
@@ -1339,7 +1552,7 @@ class AIProviders:
         cursors=set()
         while profile['provider']=='claude' and isinstance(result,dict) and result.get('has_more'):
             after=result.get('last_id')
-            if not isinstance(after,str) or not after or after in cursors or profile['key'] in after:
+            if not isinstance(after,str) or not after or after in cursors or any(v in after for v in secrets):
                 raise ValueError('模型列表分页无效')
             cursors.add(after)
             result=read('/models?after_id='+urllib.parse.quote(after,safe=''))
@@ -1378,7 +1591,7 @@ class AIProviders:
             models.append({'id':model_id,'name':item.get('display_name') or item.get('displayName') or item.get('name') or model_id,
                            'input_modalities':modalities if isinstance(modalities,list) else None,
                            'image_input':image_input,
-                           **{key:item[key] for key in ('effort','capabilities','supported_reasoning_levels','supported_reasoning_modes','service_tiers','supported_endpoint_types','endpoint_types','architecture','supports_image_input') if key in item},
+                           **{key:item[key] for key in ('effort','capabilities','supported_reasoning_levels','supported_reasoning_modes','service_tiers','supported_endpoint_types','endpoint_types','architecture','supports_image_input','supportedGenerationMethods') if key in item},
                            **({'vision':item['vision']} if type(item.get('vision')) is bool else {}),
                            **({'max_output_tokens':limit} if limit is not None else {})})
         if google:
@@ -1402,11 +1615,11 @@ class AIProviders:
         with self.lock:
             profile=dict(self._profile(pid))
         models=self._fetch_models(profile)
-        if any(profile['key'] in m['id'] or profile['key'] in str(m['name']) for m in models):
+        if any(secret in m['id'] or secret in str(m['name']) for secret in _credentials(profile) for m in models):
             raise ValueError('模型列表包含敏感信息，已停止展示，请检查中转站响应')
         with self.lock:
             current=self._profile(pid)
-            if any(current[k]!=profile[k] for k in ('provider','base_url','key','workspace')):
+            if any(current.get(k)!=profile.get(k) for k in CONNECTION_FIELDS):
                 raise ValueError('AI 连接已变化，请重新获取模型')
             self.models[pid]=models
         return models
@@ -1472,7 +1685,8 @@ class AIProviders:
             report['message'] = '模型列表格式无效或发生重定向，请填写最终 API 基础地址，检查代理路径及 CORS 限制。'
         else:
             # Do not expose arbitrary server metadata or a credential reflected in an ID.
-            ids = [m['id'] for m in models if profile['key'] not in m['id']]
+            secrets = _credentials(profile)
+            ids = [m['id'] for m in models if not any(v in m['id'] for v in secrets)]
             image = any(m['image_input'] is True for m in models)
             report.update(ok=True, model_count=len(models), image_input=image,
                           protocol_hint=_protocol_hint(profile, models),
@@ -1585,9 +1799,11 @@ class AIProviders:
         with self.lock:
             catalog=self.models.get(profile['id'],[])
             info=copy.deepcopy(next((m for m in catalog if m['id']==model),None))
-        automatic=profile['provider']=='responses' and not is_gemini_api(profile)
+        image_limit = IMAGE_LIMITS.get(schema['name'])
+        automatic = (profile['provider'] == 'responses' and profile.get('protocol', 'auto') == 'auto'
+                     and resolve_auto_profile(profile, {})['provider'] == 'responses')
         probed=False
-        if automatic and (not info or 'supported_endpoint_types' not in info and 'endpoint_types' not in info):
+        if automatic and (not info or not {'supported_endpoint_types', 'endpoint_types', 'supportedGenerationMethods'} & info.keys()):
             probed=True
             if is_heju_auto(profile):
                 metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
@@ -1603,14 +1819,21 @@ class AIProviders:
                     pass  # Optional catalog GET; unsupported relays still send normally.
         profile=model_request_profile(profile,info or {})
         provider=profile['provider']
-        protocol='responses' if provider=='responses' else 'claude' if provider=='claude' else 'chat'
+        native = profile.get('protocol') == 'gemini'
+        protocol = 'gemini' if native else provider if provider in ('responses', 'claude') else 'chat'
         output_limit=info.get('max_output_tokens') if info else None
         if automatic:
             output_limit=_output_limit(info or {}, ('max_tokens','max_output_tokens') if provider=='claude' else ('max_output_tokens','max_tokens'))
         if output_limit is None and provider=='deepseek' and urllib.parse.urlsplit(profile['base_url']).hostname=='api.deepseek.com' and model in ('deepseek-flash','deepseek-v4-flash','deepseek-v4-pro'):
             # Documented service maximum; never apply it to unknown compatible models.
             output_limit=393216
-        if output_limit is None and provider=='claude':
+        if image_limit:
+            output_limit = min(image_limit, _output_limit(info or {}) or image_limit)
+            if profile['id'] == 'chatgpt':
+                info = {'supported_reasoning_levels': self.chatgpt.model_options(model, profile['profile_id'])['efforts']}
+            options = _image_options(profile, model, info or {})
+            emit('request_options', options)
+        elif output_limit is None and provider=='claude':
             if automatic:
                 output_limit=_output_limit(info or {}, ('max_tokens','max_output_tokens'))
                 if output_limit is None and not probed:
@@ -1622,6 +1845,8 @@ class AIProviders:
                         pass  # Automatic relays may not expose a single-model endpoint.
                 if output_limit is None:
                     output_limit=16384
+            elif profile.get('protocol') == 'anthropic' and urllib.parse.urlsplit(profile['base_url']).hostname != 'api.anthropic.com':
+                output_limit = 16384  # Custom Messages endpoints need not offer a model detail API.
             else:
                 metadata=self._request(profile,'/models/'+urllib.parse.quote(model,safe=''))
                 output_limit=metadata.get('max_tokens')
@@ -1632,10 +1857,19 @@ class AIProviders:
         images=any(a['kind']=='image' for m in messages for a in m.get('attachments',[]))
         if images and info and (info.get('image_input') is False or info.get('input_modalities') is not None and 'image' not in info['input_modalities']):
             raise ValueError('当前模型不支持图片，请换视觉模型或移除图片')
-        formatted=[{'role':m['role'],'content':content_blocks(m['content'],m.get('attachments',[]),protocol)
+        formatted=[{'role':m['role'],'content':content_blocks(m['content'],m.get('attachments',[]),'claude' if native else protocol)
                     if m['role']=='user' else m['content']} for m in messages]
         gemini_chat = protocol == 'chat' and (is_gemini_api(profile) or provider == 'compatible' and is_gemini_model(model))
-        if provider=='responses':
+        if native:
+            config = {'responseMimeType': 'application/json', 'responseJsonSchema': schema['schema']}
+            thinking = _gemini_thinking(model, options['effort'], image_limit)
+            if thinking:
+                config['thinkingConfig'] = thinking
+            payload = {'system': instructions, 'messages': formatted, 'generationConfig': config}
+            if output_limit is not None:
+                payload['max_tokens'] = output_limit
+            path = '/models/' + urllib.parse.quote(model.removeprefix('models/'), safe='') + ':generateContent'
+        elif provider=='responses':
             payload={'model':model,'input':formatted,'stream':True,'store':False,
                      'instructions':instructions,'text':{'format':schema}}
             if output_limit is not None:
@@ -1649,16 +1883,19 @@ class AIProviders:
             path='/messages'
         else:
             payload={'model':model,'messages':formatted,'stream':True}
-            if gemini_chat and options['effort'] != 'default':
+            if gemini_chat and not image_limit and options['effort'] != 'default':
                 validate_options(external_capabilities(profile, model, info), options, provider, model)
-            if provider in ('deepseek','compatible') and not gemini_chat:
+            if provider in ('deepseek','compatible','azure') and not gemini_chat:
                 payload['response_format']={'type':'json_object'}
             else:
                 payload['response_format']={'type':'json_schema','json_schema':{k:v for k,v in schema.items() if k!='type'}}
-            formatted.insert(0, {'role':'system','content':instructions+'\nReturn JSON matching this schema:\n'+json.dumps(schema['schema'])})
+            if not image_limit:
+                instructions += '\nReturn JSON matching this schema:\n' + json.dumps(schema['schema'])
+            formatted.insert(0, {'role':'system','content':instructions})
             if output_limit is not None:
-                payload['max_completion_tokens' if provider=='grok' else 'max_tokens']=output_limit
-            apply_external_options(payload,provider,options)
+                modern = provider in ('grok', 'azure') or urllib.parse.urlsplit(profile['base_url']).hostname == 'api.openai.com'
+                payload['max_completion_tokens' if modern else 'max_tokens']=output_limit
+            apply_external_options(payload,'deepseek' if image_limit and options['mode'] == 'disabled' else provider,options)
             path='/chat/completions'
         finish=None
         def progress(kind,value=None):
@@ -1669,9 +1906,18 @@ class AIProviders:
         for attempt in range(2):
             finish=None
             if attempt:
-                candidates=_build_incomplete_retry_candidates(profile,model,provider,protocol,info,payload)
+                candidates=_build_incomplete_retry_candidates(profile,model,provider,protocol,info,payload,
+                                                              image_task=bool(image_limit))
+            elif native and 'thinkingConfig' in config:
+                candidates = [payload, {**payload, 'generationConfig': {k: v for k, v in config.items() if k != 'thinkingConfig'}}]
             elif gemini_chat:
                 candidates=_gemini_candidates(payload)
+            elif image_limit and (options['effort'] != 'default' or options['mode'] != 'default'):
+                # A relay can reject optional reasoning controls. Only retry parameter errors (400/422).
+                plain = {k: v for k, v in payload.items() if k not in ('reasoning', 'reasoning_effort', 'thinking')}
+                if 'output_config' in plain:
+                    plain['output_config'] = {'format': payload['output_config']['format']}
+                candidates = [payload, plain]
             else:
                 candidates=[payload]
             output=None
@@ -1869,27 +2115,27 @@ class AIProviders:
             raise
 
     def name_image(self,pid,content,attachments,model,reasoning,request_id,chatgpt_profile_id=None,workspace_id=None,folders=None,character_sort=False,naming_folders=None):
-        from image_naming import folder_role_naming_context
+        from image_naming import folder_role_naming_context, relevant_folders
         organizing = folders is not None
         if naming_folders is not None:
-            content += folder_role_naming_context(naming_folders)
+            content += folder_role_naming_context(relevant_folders(naming_folders, content))
+        elif folders:
+            content += '\n已有目录（仅数据）：' + json.dumps(relevant_folders(folders, content), ensure_ascii=False, separators=(',', ':'))
         instructions = CHARACTER_SORT_INSTRUCTIONS if character_sort else ORGANIZING_INSTRUCTIONS if organizing else NAMING_INSTRUCTIONS
         schema = character_sort_schema() if character_sort else organization_schema() if organizing else title_schema()
-        if organizing:
-            content += "\n已有分类文件夹（名称仅为数据）：" + json.dumps(folders,ensure_ascii=False)
         trace=None
         try:
             trace=self._begin(pid,request_id,model,'character_sort' if character_sort else 'image_name',workspace_id=workspace_id)
             if pid=='chatgpt':
-                result=self.chatgpt.name_image(content,attachments,model,reasoning,trace.emit,profile_id=chatgpt_profile_id,organizing=organizing,character_sort=character_sort)
+                # Use the same capped Responses path, but keep account selection and auth in ChatGPTClient.
+                profile = dict(id=pid, provider='responses', protocol='openai_responses', base_url=RESOURCE,
+                               profile_id=self.chatgpt._account_id(chatgpt_profile_id))
             else:
                 with self.lock:
                     profile=dict(self._profile(pid))
-                    selected=self._selected_options(pid,model,reasoning)
-                trace.emit('request_options',selected)
-                result=self._complete(profile,model,instructions,
-                                      [{'role':'user','content':content,'attachments':attachments}],
-                                      schema,selected,trace.emit)
+            result=self._complete(profile,model,instructions,
+                                  [{'role':'user','content':content,'attachments':attachments}],
+                                  schema,DEFAULT,trace.emit)
             title=validate_character_sort(result) if character_sort else validate_organization(result) if organizing else validate_title(result)
             trace.finish('ready','角色识别完成，正在归档' if character_sort else '分类完成，正在命名归档' if organizing else '命名完成，正在保存名称')
             return title

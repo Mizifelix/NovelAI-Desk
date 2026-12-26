@@ -78,7 +78,7 @@ def prepare_request(store, workspace_id, spec, context):
         attachments = []
         for index, iid in enumerate(ids):
             row = image_row(store, iid)
-            _, items = image_input(store.image_paths(row)['image.png'].read_bytes())
+            _, items = image_input(store.image_paths(row)['image.png'].read_bytes(), max_side=1024)
             attachment = items[0]
             attachment.update(id='reverse-image:' + iid, name=('示例图：' if index == 0 else '生成结果：') + row['title'])
             attachments.append(attachment)
@@ -217,7 +217,7 @@ def _study_images(store, example_id, result_id):
         if path.stat().st_size > MAX_BYTES:
             raise ValueError(label + '超过单图 20 MB 上限，请缩小后重试')
         try:
-            images.append(image_input(path.read_bytes())[1][0])
+            images.append(image_input(path.read_bytes(), max_side=1024)[1][0])
         except (ValueError, OSError) as error:
             raise ValueError(f'{label}无法用作研究图片：{error}') from error
     if sum(image['size'] for image in images) > MAX_TOTAL:
