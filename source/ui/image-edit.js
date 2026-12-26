@@ -9,6 +9,7 @@ const imageEditTips={
   infill:'只想改画面里的某一块（比如修崩了的手、换表情、换衣服）：先点「涂抹蒙版」把要改的地方涂成洋红色，没涂的地方会尽量保持原样。',
   director:'不用写复杂提示词，一键让官方工具帮你抠图去背景、改表情、给线稿上色、提线稿、转草图，或者抹掉画面里的多余文字和杂物。'
 };
+const imageEditDefaultStrength={img2img:.7,infill:1};
 const imageEditPresets={
   img2img:[['轻度精修',.35,0],['保构图换细节',.6,0],['参考构图大改',.8,.1]],
   infill:[['修手/修脸微调',.65,0],['换表情/换发型',.85,0],['彻底重画涂抹区',1,0]]
@@ -84,6 +85,7 @@ function syncImageEdit(){
   $('generateBtn').firstChild.nodeValue={generate:'生成图片 ',img2img:'图生图生成 ',infill:'局部重绘生成 ',director:'开始处理 '}[mode];
   $('generateBtn').classList.toggle('image-edit-active',!!state);
   $('imageEditPanel').dataset.mode=mode;
+  $('imageEditPanel').dataset.hasSource=String(!!source);
   $('imageEditTip').textContent=imageEditTips[mode];
   for(const button of $('imageEditPanel').querySelectorAll('[data-edit-mode]'))
     button.setAttribute('aria-pressed',String(button.dataset.editMode===mode));
@@ -95,10 +97,13 @@ function syncImageEdit(){
   $('imageEditControls').hidden=!state||director;
   $('directorPanel').hidden=!director;
   $('imageEditOutput').hidden=$('imageEditArrow').hidden=director;
+  $('imageEditMatchSize').hidden=!source||director||(draft.width===source.output_width&&draft.height===source.output_height);
   $('imageEditMaskTools').hidden=!infill;
   $('imageEditKeepRow').hidden=!infill;
   $('imageEditSource').hidden=!source;
   $('imageEditLoadPrompt').hidden=director||!source?.id||workflowActive;
+  const coverage=infill?state.paint?.coverage*100:0;
+  $('imageEditOpenMask').textContent=coverage>0?`编辑蒙版（已涂 ${coverage<.01?'<0.01':coverage.toFixed(1)}%）`:'涂抹蒙版';
   $('imageEditOpenMask').disabled=!source;
   $('imageEditClearMask').disabled=!state?.paint;
   const preview=$('imageEditPreview'),overlay=$('imageEditOverlay');
@@ -106,8 +111,7 @@ function syncImageEdit(){
     $('imageEditOriginal').textContent='原图 '+source.width+' × '+source.height;
     $('imageEditOutput').textContent='输出 '+draft.width+' × '+draft.height;
     const frame=$('imageEditThumb'),{width,height}=director?source:draft;
-    frame.style.aspectRatio=width+'/'+height;
-    frame.style.width='min(100%, '+(124*width/height)+'px)';
+    frame.style.setProperty('--edit-aspect',width+'/'+height);
     if(preview.src!==source.src)preview.src=source.src;
   }else preview.removeAttribute('src');
   overlay.hidden=!infill||!state.paint;
@@ -115,7 +119,6 @@ function syncImageEdit(){
   else overlay.src=state.paint.overlay;
   if(!state)return;
   if(director)return syncDirectorControls();
-  const coverage=state.paint?.coverage*100;
   $('imageEditCoverage').textContent=coverage?'已涂抹 '+(coverage<.01?'不足 0.01':coverage.toFixed(2))+'%':'未涂抹 · 请先标出重绘区域';
   $('imageEditCoverage').classList.toggle('empty',!coverage);
   $('imageEditKeep').checked=state.keep;
@@ -170,7 +173,7 @@ function setImageEditMode(mode,source){
     setImageEditOpen(false);
     $('imageEditQuickBtn').focus();
   }else{
-    const state=imageEdit||{strength:{img2img:.7,infill:1},noise:0,keep:true,feather:0,source:null,paint:null};
+    const state=imageEdit||{strength:{...imageEditDefaultStrength},noise:0,keep:true,feather:0,source:null,paint:null};
     if(source){
       if(state.paint&&(mode==='infill'||state.mode==='infill'))toast('已更换底图，旧蒙版已清空，请重新涂抹新图区域');
       state.source=source;
@@ -271,6 +274,14 @@ function bindImageEditInputs(){
     imageEdit.noise=Number(button.dataset.noise);
     if(imageEdit.mode==='infill')imageEdit.keep=true;
     syncImageEdit();scheduleCost();
+  };
+  $('imageEditResetParams').onclick=()=>{
+    const {mode}=imageEdit;
+    imageEdit.strength[mode]=imageEditDefaultStrength[mode];
+    imageEdit.noise=0;
+    if(mode==='infill'){imageEdit.keep=true;imageEdit.feather=0;}
+    syncImageEdit();scheduleCost();
+    toast('已恢复默认改图参数');
   };
   $('imageEditKeep').onchange=event=>{imageEdit.keep=event.target.checked;syncImageEditStrength();};
   $('imageEditFeather').onchange=event=>{imageEdit.feather=Number(event.target.value);};
@@ -531,7 +542,10 @@ function bindImageEdit(){
       <div id="imageEditDropZone">
         <div id="imageEditSource" hidden>
           <button type="button" id="imageEditThumb" aria-label="点击涂抹蒙版" disabled><img id="imageEditPreview" alt="改图底图" draggable="false"><img id="imageEditOverlay" alt="蒙版" draggable="false" hidden></button>
-          <div class="edit-sizes"><span id="imageEditOriginal"></span><span id="imageEditArrow">→</span><button id="imageEditOutput" title="调整输出宽高"></button></div>
+          <div class="edit-sizes">
+            <span id="imageEditOriginal"></span><span id="imageEditArrow">→</span><button id="imageEditOutput" title="调整输出宽高"></button>
+            <button type="button" id="imageEditMatchSize" class="quiet" hidden title="将画稿输出宽高对齐到当前底图的推荐比例尺寸">对齐底图</button>
+          </div>
           <button id="imageEditLoadPrompt" class="text-btn" title="用底图的提示词与角色替换当前画稿内容">载入底图提示词与角色</button>
         </div>
         <div class="edit-choices">
@@ -576,7 +590,10 @@ function bindImageEdit(){
         <p class="panel-plain-tip" id="imageEditStrengthTip"></p>
         ${slider('imageEditNoise','额外噪声',0)}
         <label id="imageEditKeepRow"><input type="checkbox" id="imageEditKeep" checked>保持原图未涂抹区域一致</label>
-        <button id="imageEditExit" class="quiet">退出改图（回文生图）</button>
+        <div class="edit-actions">
+          <button type="button" id="imageEditResetParams" class="quiet" title="将当前改图模式的重绘强度、噪声与蒙版选项恢复默认">复位参数</button>
+          <button id="imageEditExit" class="quiet">退出改图（回文生图）</button>
+        </div>
       </div>
     </section>`);
   const quick=$('imageEditQuickBtn'),panel=$('imageEditPanel');
@@ -595,6 +612,12 @@ function bindImageEdit(){
   $('imageEditUpscale').onclick=()=>openImageTool(imageEdit?.source?.id||selected.id,'upscale');
   $('imageEditLoadPrompt').onclick=loadImageEditPrompt;
   $('imageEditOutput').onclick=openAdvanced;
+  $('imageEditMatchSize').onclick=()=>{
+    const {source}=imageEdit;
+    draft.width=source.output_width;draft.height=source.output_height;
+    renderSize();persist(false);syncImageEdit();scheduleCost();
+    toast(`已对齐底图比例 ${source.output_width} × ${source.output_height}`);
+  };
   $('imageEditOpenMask').onclick=openImageEditMask;
   $('imageEditClearMask').onclick=()=>{imageEdit.paint=null;syncImageEdit();};
   document.addEventListener('keydown',event=>{

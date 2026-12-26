@@ -270,6 +270,7 @@ body.workspace26.workspace-v2.ui-polish{--drop-line:#226549;--drop-bg:#d5f2e2;--
 .workspace26.workspace-v2.ui-polish .gallery-recent-filters.folder-drop-active{--drop-line:#226549;--drop-bg:#d5f2e2;--drop-text:#123b28;background:#eff7f2;border-color:#45815f}
 .workspace26.workspace-v2.ui-polish .folder-drop-hover .folder-drop-action{background:#18583a;color:#fff}
 .workspace26.workspace-v2.ui-polish .send-filter-preset-chips label{background:var(--field);color:#423c32}
+#sendFilterBox>.send-filter-controls>label:has(input:checked),
 .workspace26.workspace-v2.ui-polish .send-filter-preset-chips label:has(input:checked){background:#e0efe6;border-color:#397352;color:#173d29}
 .workspace26.workspace-v2.ui-polish .send-filter-preset-chips label:has(input:indeterminate){border-color:#397352}
 .workspace26.workspace-v2.ui-polish .continuous-launch{background:var(--field);border-color:var(--line);color:#3e382f}

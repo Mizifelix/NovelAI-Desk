@@ -43,7 +43,8 @@ from send_filter_settings import (DEFAULT_SEND_FILTER, validate_send_filter, loa
                                   save_workspace_send_filter, inherit_workspace_send_filters,
                                   prune_workspace_send_filters_in_conn)
 
-VERSION = '2.0.132-public.1'
+VERSION = '2.0.133-public.1'
+AI_CHAT_MODES = ('prompt', 'strict', 'pure_chat')
 DEFAULT_DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'NovelAI Desk Public'
 MODELS = {
     'nai-diffusion-4-5-full': 'V4.5 Full',
@@ -1795,11 +1796,15 @@ class Api:
         return self._ai.delete_turn('chatgpt',index)
 
     def chatgpt_ask(self, message, model, context, reasoning):
+        from assistant_settings import STRICT_TURN
         settings = load_send_filter(self._store)
-        return self._ai.ask('chatgpt', message, model, context,
-                            reasoning, [], secrets.token_hex(16), send_filter=settings,
-                            allow_empty=has_outbound_protection(context, settings),
-                            pure_chat=self.ai_chat_mode() == 'pure_chat')
+        mode = self.ai_chat_mode()
+        with ExitStack() as turn:
+            turn.callback(STRICT_TURN.reset, STRICT_TURN.set(mode == 'strict'))
+            return self._ai.ask('chatgpt', message, model, context,
+                                reasoning, [], secrets.token_hex(16), send_filter=settings,
+                                allow_empty=has_outbound_protection(context, settings),
+                                pure_chat=mode == 'pure_chat')
 
     def prompt_tag_index(self):
         from prompt_lexicon import prompt_tag_index
@@ -1842,7 +1847,7 @@ class Api:
         return self._store.get('ai_chat_mode', 'prompt')
 
     def set_ai_chat_mode(self, mode):
-        if mode not in ('prompt', 'pure_chat'):
+        if mode not in AI_CHAT_MODES:
             raise ValueError('AI 对话模式无效')
         self._store.put('ai_chat_mode', mode)
         return mode
@@ -2127,13 +2132,15 @@ class Api:
         from assistant_settings import instruction_state
         return instruction_state(self._store)
 
-    def ai_save_instructions(self, text):
+    def ai_save_instructions(self, text, mode='prompt'):
         from assistant_settings import save_instructions
-        return save_instructions(self._store, text)
+        return save_instructions(self._store, text, mode)
 
-    def ai_reset_instructions(self):
-        from assistant_settings import DEFAULT_INSTRUCTIONS, save_instructions
-        return save_instructions(self._store, DEFAULT_INSTRUCTIONS)
+    save_ai_instructions = ai_save_instructions
+
+    def ai_reset_instructions(self, mode='prompt'):
+        from assistant_settings import DEFAULT_INSTRUCTIONS, STRICT_EXECUTION_INSTRUCTIONS, save_instructions
+        return save_instructions(self._store, STRICT_EXECUTION_INSTRUCTIONS if mode == 'strict' else DEFAULT_INSTRUCTIONS, mode)
 
     def ai_prompt_budget(self, draft):
         from assistant_settings import prompt_budget
@@ -2144,16 +2151,20 @@ class Api:
         return self.ai_prompt_budget(draft)
 
     def ai_ask(self, pid, message, model, context, reasoning, attachment_ids, request_id,
-               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None, reverse_images=None, skills=None, references=None, image_modes=None, pure_chat=None):
+               current_image_id=None, budget_draft=None, send_filter=None, conversation_id=None, chatgpt_profile_id=None, workspace_id=None, reverse_images=None, skills=None, references=None, image_modes=None, pure_chat=None, chat_mode=None):
+        from assistant_settings import STRICT_TURN
         from ai_attachments import decode_attachment, reference_attachments, _clean_image, MAX_BYTES, MAX_TOTAL
         from send_filter_settings import reference_protection
         from prompt_core import compose_prompt_cores
         # The UI snapshots the mode at submission. Never re-read it during a request.
-        if pure_chat is None:
-            pure_chat = self.ai_chat_mode() == 'pure_chat'
-        if type(pure_chat) is not bool:
-            raise ValueError('纯净对话开关须为布尔值')
-        send_filter = load_send_filter(self._store) if pure_chat and send_filter is None else validate_send_filter(send_filter)
+        if chat_mode is None:
+            if pure_chat is not None and type(pure_chat) is not bool:
+                raise ValueError('纯净对话开关须为布尔值')
+            chat_mode = self.ai_chat_mode() if pure_chat is None else ('pure_chat' if pure_chat else 'prompt')
+        if chat_mode not in AI_CHAT_MODES:
+            raise ValueError('AI 对话模式无效')
+        pure_chat = chat_mode == 'pure_chat'
+        send_filter = load_send_filter(self._store) if send_filter is None else validate_send_filter(send_filter)
         if not isinstance(context, dict) or not isinstance(budget_draft, dict):
             raise ValueError('当前编辑上下文无效')
         enabled = budget_draft.get('advanced_prompts_enabled', True)
@@ -2233,6 +2244,8 @@ class Api:
                 raise ValueError('本机 Antigravity 已停止')
 
         with self._attachments.sending(attachment_ids, *owner), ExitStack() as requests:
+            # Shared with the subscription client and reference formatter; scoped to this request.
+            requests.callback(STRICT_TURN.reset, STRICT_TURN.set(chat_mode == 'strict'))
             if pid == 'local_agy':
                 stop = threading.Event()
                 with self._ai.lock:
@@ -2748,16 +2761,22 @@ class Api:
         return self._attachments.available(workspace_id, pid, conversation_id)
 
     def ai_preview_image_info(self, aid, mode, workspace_id, pid, conversation_id, settings, context):
-        from ai_attachments import content_blocks
-        from send_filter_settings import filter_outbound_history, prepare_outbound_payload
         items = self._attachments.resolve([aid], workspace_id, pid, conversation_id, {aid: mode})
         if mode == 'original':
             return '普通附件会发送原图，文件内可能包含未过滤的元数据。'
+        return self._preview_reference_text(items, settings, context)
+
+    def _preview_reference_text(self, items, settings, context):
+        from ai_attachments import content_blocks
+        from assistant_settings import STRICT_TURN
+        from send_filter_settings import filter_outbound_history, prepare_outbound_payload
         history = [{'role': 'user', 'content': '', 'attachments': items}]
         checked = filter_outbound_history(history, settings, context)[0]
-        blocks = content_blocks('', checked['attachments'], 'responses')
+        with ExitStack() as turn:
+            turn.callback(STRICT_TURN.reset, STRICT_TURN.set(self.ai_chat_mode() == 'strict'))
+            blocks = content_blocks('', checked['attachments'], 'responses')
         payload, _ = prepare_outbound_payload({'input': [{'role': 'user', 'content': blocks}]}, settings)
-        return payload['input'][0]['content'][1]['text']
+        return '\n\n'.join(block['text'] for block in payload['input'][0]['content'][1:] if block['type'] == 'input_text')
 
     def prompt_chunks(self):
         from prompt_chunks import EMPTY_LIBRARY
@@ -3122,11 +3141,18 @@ class Api:
             return {'draft': draft, 'filter': settings, 'folder': self._store.get('archive_folder', None),
                     'advanced_prompts_enabled': enabled}
 
-    def preview_send_filter(self, context, draft, settings):
+    def preview_send_filter(self, context, draft, settings, references=None):
+        from ai_attachments import reference_attachments
         from prompt_core import compose_prompt_cores
         settings = validate_send_filter(settings)
-        return {'context': filter_outbound_context(context, settings),
-                'draft': compose_prompt_cores(draft)}
+        result = {'context': filter_outbound_context(context, settings),
+                  'draft': compose_prompt_cores(draft)}
+        if references is not None:
+            cards = reference_attachments(references, context['character_limit'])
+            for card, source in zip(cards, references):
+                card['with_image'] = 'image_id' in source
+            result['references'] = self._preview_reference_text(cards, settings, context)
+        return result
 
     def save_workspace_send_filter(self, workspace, value):
         return save_workspace_send_filter(self._store, workspace, value)

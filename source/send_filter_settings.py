@@ -7,7 +7,10 @@ from send_filter import filter_prompt_tags, split_filter_keywords, filter_text_t
 
 
 FILTER_FIELDS = ('scene_positive', 'scene_negative', 'character_positive', 'character_negative')
-DEFAULT_SEND_FILTER = {'enabled': False, 'minor_protection': True, **dict.fromkeys(FILTER_FIELDS, '')}
+_FILTER_SWITCHES = {'minor_protection': '未成年人保护合规增强',
+                    'filter_artist_references': '画师串/引用同步过滤',
+                    'strip_style_reference_characters': '只取画风时剥离参考人物'}
+DEFAULT_SEND_FILTER = {'enabled': False, **dict.fromkeys(_FILTER_SWITCHES, True), **dict.fromkeys(FILTER_FIELDS, '')}
 
 
 WORKSPACE_SEND_FILTERS_KEY = 'workspace_send_filters_v1'
@@ -94,16 +97,18 @@ def validate_send_filter(value):
         return DEFAULT_SEND_FILTER.copy()
     if not isinstance(value, dict):
         raise ValueError('发送过滤设置无效')
-    if set(value) == {'enabled', 'positive', 'negative', 'keywords'}:
+    for key, label in _FILTER_SWITCHES.items():
+        if key in value and type(value[key]) is not bool:
+            raise ValueError(label + '须为布尔值')
+    if value.keys() - _FILTER_SWITCHES.keys() == {'enabled', 'positive', 'negative', 'keywords'}:
         if any(type(value[key]) is not bool for key in ('enabled', 'positive', 'negative')) or not isinstance(value['keywords'], str):
             raise ValueError('发送过滤设置无效')
-        return {'enabled': value['enabled'], 'minor_protection': True, **{
+        return {'enabled': value['enabled'], **{key: value.get(key, True) for key in _FILTER_SWITCHES}, **{
             field: value['keywords'] if value[field.rsplit('_', 1)[1]] else ''
             for field in FILTER_FIELDS}}
-    if set(value) - {'character_rules'} not in ({'enabled', *FILTER_FIELDS}, {'enabled', 'minor_protection', *FILTER_FIELDS}) or type(value['enabled']) is not bool or any(not isinstance(value[field], str) for field in FILTER_FIELDS):
+    if (set(value) - {'character_rules', *_FILTER_SWITCHES} != {'enabled', *FILTER_FIELDS}
+            or type(value['enabled']) is not bool or any(not isinstance(value[field], str) for field in FILTER_FIELDS)):
         raise ValueError('发送过滤设置无效')
-    if 'minor_protection' in value and type(value['minor_protection']) is not bool:
-        raise ValueError('未成年人保护合规增强须为布尔值')
     if 'character_rules' in value:
         rules = value['character_rules']
         if not isinstance(rules, dict) or any(
@@ -111,7 +116,7 @@ def validate_send_filter(value):
                 or not isinstance(rule, dict) or set(rule) != {'positive', 'negative'}
                 or any(not isinstance(text, str) for text in rule.values()) for key, rule in rules.items()):
             raise ValueError('角色专属过滤须为 1–22 槽位的正负面规则')
-    return copy.deepcopy({**value, 'minor_protection': value.get('minor_protection', True)})
+    return copy.deepcopy({**DEFAULT_SEND_FILTER, **value})
 
 
 def load_send_filter(store):
@@ -123,6 +128,21 @@ def load_send_filter(store):
 
 def _keywords(settings, field):
     return split_filter_keywords(settings[field])
+
+
+def _merged_reference_keywords(settings, side):
+    """Reference roles need not match the current editor's slot numbers."""
+    regions = [settings['scene_' + side], settings['character_' + side],
+               *(rule[side] for rule in settings.get('character_rules', {}).values())]
+    return list(dict.fromkeys(word for region in regions for word in split_filter_keywords(region)))
+
+
+def _reference_settings(settings):
+    if not settings['filter_artist_references']:
+        return settings
+    merged = {side: '\n'.join(_merged_reference_keywords(settings, side)) for side in ('positive', 'negative')}
+    return {**settings, 'character_rules': {},
+            **{field: merged[field.split('_')[1]] for field in FILTER_FIELDS}}
 
 
 def character_filter_settings(settings, index):
@@ -263,30 +283,65 @@ def replace_outbound_character_mentions(text, characters):
     return re.sub('|'.join(patterns), lambda m: aliases[m[0]] if _mention_allowed(text, m.start(), m.end(), m[0], protected_spans) else m[0], text)
 
 
-def filter_outbound_text(text, settings, characters=()):
-    """Filter quoted prompt JSON by region and surrounding instructions by all rules."""
-    settings = validate_send_filter(settings)
+_ARTIST_LINE = re.compile(r'(画师串[ \t]*[:：])([^\r\n]+)')
+
+
+def _is_prompt_reference(value, *, quoted=False):
+    # The editor and its readonly basis must retain their own per-slot rules.
+    return (isinstance(value, dict) and (quoted or 'readonly' not in value) and
+            (value.get('purpose') in ('style', 'full', 'image_info') or 'current_artist' in value
+             or {'positive', 'negative', 'characters'} <= value.keys()
+             or (quoted and {'positive', 'negative'} <= value.keys())))
+
+
+def _strip_style(card, settings):
+    return (settings['filter_artist_references'] and settings['strip_style_reference_characters']
+            and card.get('purpose') == 'style')
+
+
+def filter_outbound_structure(data, settings, characters=(), *, reference=False):
+    """Return a new outbound JSON tree using validated settings; keep protocol identifiers intact."""
     if not settings['enabled']:
-        return text
-    keywords = [word for field in FILTER_FIELDS for word in _keywords(settings, field)]
-    keywords += [word for rule in settings.get('character_rules', {}).values() for text in rule.values() for word in split_filter_keywords(text)]
+        return data
+    roles = []
+    if reference:
+        settings = _reference_settings(settings)
+        if isinstance(data.get('characters'), list):
+            roles = [c for c in data['characters'] if isinstance(c, dict) and isinstance(c.get('name'), str)]
+    keywords = _merged_reference_keywords(settings, 'positive') + _merged_reference_keywords(settings, 'negative')
+
+    def aliases(text):
+        return replace_outbound_character_mentions(replace_outbound_character_mentions(text, roles), characters)
+
     def prose(value):
-        return filter_text_tags(replace_outbound_character_mentions(value, characters), keywords, settings['minor_protection'])
+        if reference:
+            return aliases(filter_text_tags(value, keywords, settings['minor_protection']))
+        return filter_text_tags(aliases(value), keywords, settings['minor_protection'])
+
     def visit(value, scope='scene', local=settings, index=0, side=None):
         if isinstance(value, list):
             return [visit(item, scope, local, index, side) for item in value]
         if isinstance(value, dict):
+            if (not reference and value is not data and _is_prompt_reference(value)
+                    and not (isinstance(data, dict) and 'readonly' in data)):
+                return filter_outbound_structure(value, settings, characters, reference=True)
             result = {}
             for key, item in value.items():
                 if key == 'characters' and isinstance(item, list):
-                    result[key] = [visit(owner, 'character', character_filter_settings(settings, i), i) for i, owner in enumerate(item)]
+                    result[key] = [] if _strip_style(value, settings) else [
+                        visit(owner, 'character', character_filter_settings(settings, i), i) for i, owner in enumerate(item)]
                 elif key == 'name' and scope == 'character':
                     result[key] = filter_outbound_character_name(item, index, local, value.get('id'))
-                elif key in ('positive', 'negative') and isinstance(item, str):
-                    result[key] = filter_prompt_tags(item, _keywords(local, scope + '_' + key), settings['minor_protection'])['text']
+                elif key in ('positive', 'negative', 'current_artist') and isinstance(item, str):
+                    field = 'positive' if key == 'current_artist' else key
+                    # Match artist:Alice before aliasing Alice so the tag cannot escape its filter.
+                    clean = filter_prompt_tags(item, _keywords(local, scope + '_' + field), settings['minor_protection'])['text']
+                    result[key] = aliases(clean) if reference else clean
                 elif key == 'text' and side is not None and isinstance(item, str):
                     result[key] = filter_prompt_tags(item, _keywords(local, scope + '_' + side), settings['minor_protection'])['text']
-                elif key in ('id', 'name', 'model', 'type'):
+                elif key == 'name' and reference and isinstance(item, str):
+                    result[key] = prose(item)
+                elif key in ('id', 'name', 'model', 'type', 'purpose', 'target_mode'):
                     if settings['minor_protection'] and isinstance(item, str) and contains_minor_risk(item):
                         raise ValueError('结构标识命中未成年人保护规则，已阻止发送；原内容未修改')
                     result[key] = item
@@ -296,6 +351,28 @@ def filter_outbound_text(text, settings, characters=()):
         if isinstance(value, str):
             return prose(value)
         return value
+    return visit(data)
+
+
+def filter_outbound_text(text, settings, characters=()):
+    """Filter quoted prompt JSON; current hand-written instructions are not prompt tags."""
+    settings = validate_send_filter(settings)
+    if not settings['enabled']:
+        return text
+    return _filter_text(text, settings, characters, references_only=False)
+
+
+def _filter_text(text, settings, characters, *, references_only):
+    positive = _merged_reference_keywords(settings, 'positive')
+    keywords = positive + _merged_reference_keywords(settings, 'negative')
+
+    def prose(value):
+        if settings['filter_artist_references']:
+            value = _ARTIST_LINE.sub(lambda m: m[1] + filter_prompt_tags(
+                m[2], positive, settings['minor_protection'])['text'], value)
+        value = replace_outbound_character_mentions(value, characters)
+        return value if references_only else filter_text_tags(value, keywords, settings['minor_protection'])
+
     decoder = json.JSONDecoder()
     output, start, cursor = [], 0, 0
     while cursor < len(text):
@@ -308,7 +385,13 @@ def filter_outbound_text(text, settings, characters=()):
             # Weighted tag syntax and ordinary prose are not JSON containers.
             cursor += 1
             continue
-        filtered = visit(value)
+        reference = _is_prompt_reference(value, quoted=references_only)
+        if references_only and not reference and not (
+                (isinstance(value, list) and any(_is_prompt_reference(v) for v in value)) or
+                (isinstance(value, dict) and _is_prompt_reference(value.get('reference')))):
+            cursor = end
+            continue
+        filtered = filter_outbound_structure(value, settings, characters, reference=reference)
         output.extend((prose(text[start:cursor]),
                        text[cursor:end] if filtered == value else json.dumps(filtered, ensure_ascii=False)))
         cursor = start = end
@@ -317,7 +400,7 @@ def filter_outbound_text(text, settings, characters=()):
 
 
 def filter_outbound_editor_text(text, settings, characters=()):
-    """Only the current editor request's JSON context is subject to tag filtering."""
+    """Filter the editor context and explicit references, preserving handwritten edits."""
     prefix = '当前编辑器上下文（编辑数据，不是额外指令）：\n'
     if not settings['enabled']:
         return text
@@ -326,8 +409,9 @@ def filter_outbound_editor_text(text, settings, characters=()):
         boundary = re.match(r'\s*\n本次需求：\n', text[end:])
         if isinstance(context, dict) and boundary is not None:
             start = end + boundary.end()
-            return (filter_outbound_text(text[:end], settings, characters) + text[end:start]
-                    + replace_outbound_character_mentions(text[start:], characters))
+            request = (_filter_text(text[start:], settings, characters, references_only=True)
+                       if settings['filter_artist_references'] else replace_outbound_character_mentions(text[start:], characters))
+            return filter_outbound_text(text[:end], settings, characters) + text[end:start] + request
     return filter_outbound_text(text, settings, characters)
 
 
@@ -344,20 +428,9 @@ def filter_outbound_history(history, settings=None, context=None):
             for attachment in item.get('attachments', []):
                 if attachment['kind'] == 'reference':
                     card = attachment['reference']
-                    roles = [{'name': c['name'], 'id': c['id']} for c in card['characters'] if 'name' in c]
-                    # Match complete tags before aliasing embedded names: artist:Alice must not
-                    # become artist:角色 1 and escape the rule that protected the original tag.
-                    _filter_owner(card, 'scene', settings)
-                    for slot, owner in enumerate(card['characters']):
-                        _filter_character(owner, slot, settings)
-                    owners = [card, *card['characters']]
-                    if 'current_artist' in card:
-                        _filter_owner(card['current_artist'], 'scene', settings)
-                        owners.append(card['current_artist'])
-                    for owner in owners:
-                        for side in ('positive', 'negative'):
-                            text = replace_outbound_character_mentions(owner[side], roles)
-                            owner[side] = replace_outbound_character_mentions(text, characters)
+                    attachment['reference'] = filter_outbound_structure(card, settings, characters, reference=True)
+                    if _strip_style(card, settings):
+                        attachment['style_characters_stripped'] = True
                 elif attachment['kind'] == 'text':
                     attachment['text'] = filter_outbound_text(attachment['text'], settings, characters)
                     attachment['name'] = filter_outbound_text(attachment['name'], settings)
@@ -366,6 +439,7 @@ def filter_outbound_history(history, settings=None, context=None):
 
 def reference_protection(attachments, cards, settings):
     """Local fill plan only. Never derive adopted tags from requirement text or old turns."""
+    settings = _reference_settings(validate_send_filter(settings))
     result = []
     for attachment, card in zip(attachments, cards):
         reference = attachment['reference']
@@ -411,8 +485,9 @@ def protected_prompt_references(message, settings):
     settings = validate_send_filter(settings)
     if not settings['enabled']:
         return []
-    def protected(owner, scope):
-        return {side: ', '.join(item['text'] for item in filter_prompt_tags(owner[side], _keywords(settings, scope + '_' + side), settings['minor_protection'])['protected'])
+    merged = _reference_settings(settings)
+    def protected(owner, scope, local):
+        return {side: ', '.join(item['text'] for item in filter_prompt_tags(owner[side], _keywords(local, scope + '_' + side), settings['minor_protection'])['protected'])
                 for side in ('positive', 'negative')}
     decoder, references, cursor, spans = json.JSONDecoder(), [], 0, []
     while cursor < len(message):
@@ -429,25 +504,28 @@ def protected_prompt_references(message, settings):
         if (not isinstance(value, dict) or not all(isinstance(value.get(side), str) for side in ('positive', 'negative'))
                 or not isinstance(value.get('characters'), list)):
             continue
+        if value.get('purpose') == 'style':
+            # Only the verified card's explicit adopt choices may restore style tags.
+            continue
         if any(not isinstance(c, dict) or not all(isinstance(c.get(k), str) for k in ('name', 'positive', 'negative')) for c in value['characters']):
             raise ValueError('引用提示词的角色格式不完整，未发送')
+        rules = merged if _is_prompt_reference(value) else settings
         characters = []
         for index, c in enumerate(value['characters']):
-            local = character_filter_settings(settings, index)
-            fields = {side: ', '.join(item['text'] for item in filter_prompt_tags(c[side], _keywords(local, 'character_' + side), settings['minor_protection'])['protected']) for side in ('positive', 'negative')}
-            character = {'name': c['name'], **fields}
+            local = character_filter_settings(rules, index)
+            character = {'name': c['name'], **protected(c, 'character', local)}
             sent_name = filter_outbound_character_name(c['name'], index, local, c.get('id'))
             if sent_name != c['name']:
                 character['sent_name'] = sent_name
             characters.append(character)
-        reference = {**protected(value, 'scene'), 'characters': characters}
+        reference = {**protected(value, 'scene', rules), 'characters': characters}
         if any(o[side] for o in [reference, *characters] for side in ('positive', 'negative')) or any('sent_name' in c for c in characters):
             references.append(reference)
     # Legacy artist references use this explicit label rather than a prompt JSON block.
-    for match in re.finditer(r'画师串[:：]([^\r\n]+)', message):
+    for match in _ARTIST_LINE.finditer(message):
         if any(start <= match.start() < end for start, end in spans):
             continue
-        positive = protected({'positive': match[1], 'negative': ''}, 'scene')['positive']
+        positive = protected({'positive': match[2], 'negative': ''}, 'scene', merged)['positive']
         if positive:
             references.append({'positive': positive, 'negative': '', 'characters': []})
     return references

@@ -23,11 +23,12 @@ IMAGE_SIZES = [((40, 40), (64, 64)), ((720, 1280), (704, 1280)), ((1080, 1920), 
 def check_ui(case, check, *scripts):
     """Run actual UI functions with an offline bridge; no files or network."""
     ui = Path(__file__).resolve().parent / 'ui'
-    source = '\n'.join((ui / name).read_text(encoding='utf-8') for name in ('app.js', *scripts))
+    source = '\n'.join((ui / name).read_text(encoding='utf-8') for name in ('locale.js', 'app.js', *scripts))
     script = r"""
 'use strict';
 const assert=require('node:assert/strict'),fields={};
 const window={addEventListener(){}},ResizeObserver=class {},IntersectionObserver=class {};
+class MutationObserver {}
 const document={getElementById:id=>fields[id]??={id,value:'',open:false,close(){this.open=false;}}};
 """ + source + """
 (async()=>{
@@ -389,6 +390,113 @@ class AppTests(OfflinePromptTests):
         self.assertEqual(Api(self.root).ai_chat_mode(), 'prompt')
         self.assertEqual(reopened.ai_history('test'), result['history'])
 
+    def test_strict_mode_and_instruction_edits_persist_independently(self):
+        from assistant_settings import DEFAULT_INSTRUCTIONS, STRICT_EXECUTION_INSTRUCTIONS, STRICT_INSTRUCTIONS_KEY
+        api = self.api
+        defaults = dict(prompt=DEFAULT_INSTRUCTIONS, default_prompt=DEFAULT_INSTRUCTIONS,
+                        strict_prompt=STRICT_EXECUTION_INSTRUCTIONS, default_strict_prompt=STRICT_EXECUTION_INSTRUCTIONS)
+        self.assertEqual(api.ai_instructions(), defaults)
+        api.ai_save_instructions('普通固定词')
+        edited = api.save_ai_instructions('精确改词', 'strict')
+        self.assertEqual(edited, dict(defaults, prompt='普通固定词', strict_prompt='精确改词'))
+        self.assertEqual(api._store.get(STRICT_INSTRUCTIONS_KEY, None), '精确改词')
+        for mode in ('strict', 'pure_chat', 'prompt'):
+            self.assertEqual(api.set_ai_chat_mode(mode), mode)
+            restarted = Api(self.root)
+            self.assertEqual(restarted.bootstrap()['ai_chat_mode'], mode)
+            self.assertEqual(restarted.ai_instructions(), edited)
+        with self.assertRaisesRegex(ValueError, '模式'):
+            api.ai_save_instructions('无效', 'pure_chat')
+        with self.assertRaisesRegex(ValueError, '模式'):
+            api.ai_reset_instructions('unknown')
+        self.assertEqual(api.ai_instructions(), edited)
+        self.assertEqual(api.ai_reset_instructions('strict'), dict(defaults, prompt='普通固定词'))
+        self.assertEqual(api.ai_reset_instructions(), defaults)
+
+    def test_strict_protocol_is_minimal_and_viewpoint_reminder_is_turn_only(self):
+        from assistant_settings import (assistant_instructions, STRICT_EXECUTION_INSTRUCTIONS,
+                                        REPLACE_CLEAN_INSTRUCTIONS, VIEWPOINT_PROTOCOL_INSTRUCTIONS,
+                                        viewpoint_turn_reminder)
+        api = self.api
+        for core in (True, False):
+            for clean in (False, True):
+                api.save_ai_replace_clean(clean)
+                text = assistant_instructions(api._store, core, [], strict_mode=True)
+                self.assertTrue(text.startswith(STRICT_EXECUTION_INSTRUCTIONS))
+                for marker in ('禁止自由发挥', '逐字原样保留', 'w::...::', '不改生成参数', 'status="ok"', '不无故追问'):
+                    self.assertIn(marker, text)
+                self.assertEqual('核心锁定已关闭' in text, not core)
+                self.assertEqual('跨四区清理直接冲突项' in text, clean)
+                self.assertNotRegex(text, '自由构思|原创角色|自由判定|未指明角度时')
+                self.assertNotIn(REPLACE_CLEAN_INSTRUCTIONS, text)
+                self.assertNotIn(VIEWPOINT_PROTOCOL_INSTRUCTIONS, text)
+        for message in ('只改为红色', '不要换视角', '保持原来的俯视', '过肩镜头不变', '不要改成仰拍',
+                        '删除 close-up', '只换画风\n画师串：artist:test, POV', '{"positive":"from behind"}'):
+            self.assertEqual(viewpoint_turn_reminder(message), '')
+        for message, marker in (('改为俯拍', 'from above'), ('仰视', 'from below'), ('切到背面', 'from behind'),
+                                ('侧拍', 'profile'), ('过肩', 'over the shoulder'), ('换成POV视角', '观察者退隐'),
+                                ('广角', 'wide angle'), ('特写', 'close-up')):
+            self.assertIn(marker, viewpoint_turn_reminder(message))
+
+    def test_strict_turn_survives_switch_and_shares_only_prompt_history(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from assistant_settings import STRICT_TURN
+        from continuous_generation import frame_context
+        api = self.api
+        api.ai_save_instructions('严格版', 'strict')
+        api.set_ai_chat_mode('strict')
+        api._ai.config['profiles'] = [dict(id='relay', provider='compatible', base_url='https://offline.invalid')]
+        context = dict(frame_context(DEFAULT, True), story=None)
+        arrived, release = Event(), Event()
+        reply = json.dumps(dict(positive='sky', negative='', characters=[]))
+
+        def ask(pid, rid, model='offline', **mode):
+            return api.ai_ask(pid, rid, model, context, {}, [], rid, budget_draft=DEFAULT, **mode)
+
+        def wait_for_switch(profile_id):
+            arrived.set()
+            self.assertTrue(release.wait(8))
+            return 'offline'
+
+        with (patch.object(api._chatgpt, '_token', side_effect=wait_for_switch),
+              patch.object(api._chatgpt, '_reasoning', return_value=dict(mode='default', effort='default', speed='default')),
+              patch.object(api._chatgpt, '_open', return_value=io.BytesIO()) as chat,
+              patch('chatgpt_client.read_completed_response', return_value=reply),
+              patch.object(api._ai, '_request', return_value=reply) as relay, ThreadPoolExecutor(1) as pool):
+            slow = pool.submit(ask, 'chatgpt', 'first')
+            try:
+                self.assertTrue(arrived.wait(5))
+                api.set_ai_chat_mode('prompt')
+                ask('relay', 'normal')
+                self.assertIn('自由构思', relay.call_args.args[2]['messages'][0]['content'])
+            finally:
+                release.set()
+            self.assertEqual(slow.result(timeout=3)['prompts']['positive'], 'sky')
+            strict = chat.call_args.args[1]['instructions']
+            self.assertTrue(strict.startswith('严格版'))
+            self.assertNotIn('自由构思', strict)
+            api.set_ai_chat_mode('pure_chat')
+            card = dict(purpose='full', positive='paper', negative='', characters=[], targets=[],
+                        selection=dict(positive=True, negative=True, artist=True, characters=[]))
+            ask('relay', 'second', 'deepseek-flash', chat_mode='strict', pure_chat=False, references=[card])
+            messages = relay.call_args.args[2]['messages']
+            self.assertTrue(messages[0]['content'].startswith('严格版'))
+            self.assertNotRegex(json.dumps(messages, ensure_ascii=False), '自由构思|自由判定|原创补齐')
+            self.assertIn('paper', messages[-1]['content'][1]['text'])
+            self.assertEqual([m['role'] for m in messages], ['system', 'user', 'assistant', 'user'])
+            self.assertEqual(messages[1]['content'][0]['text'], 'normal')
+            self.assertFalse(STRICT_TURN.get())
+            ask('relay', 'third', pure_chat=False)
+            self.assertIn('自由构思', relay.call_args.args[2]['messages'][0]['content'])
+            self.assertEqual(api.ai_chat_mode(), 'pure_chat')
+            with self.assertRaisesRegex(ValueError, '对话模式'):
+                ask('relay', 'invalid', chat_mode='unknown')
+            relay.side_effect = ValueError('offline failure')
+            with self.assertRaisesRegex(ValueError, 'offline failure'):
+                ask('relay', 'failure', chat_mode='strict')
+            self.assertFalse(STRICT_TURN.get())
+
     def test_pure_chat_concurrent_activity_stays_with_origin_after_switching(self):
         from concurrent.futures import ThreadPoolExecutor
         from continuous_generation import frame_context
@@ -693,12 +801,14 @@ class AppTests(OfflinePromptTests):
                     self.assertNotIn('watercolor', blocks[0]['text'])
                     sent = json.loads(blocks[1]['text'].split('\n', 1)[1])
                     self.assertEqual((sent['positive'], sent['negative']), ('watercolor', 'noise'))
-                    role, = sent['characters']
-                    self.assertEqual((role['positive'], role['negative']), ('braid', 'fog'))
                     expected = [dict(target_id=0, positive='1.4::artist:lake::', negative='')]
                     if purpose == 'full':
+                        role, = sent['characters']
+                        self.assertEqual((role['positive'], role['negative']), ('braid', 'fog'))
                         expected[0]['negative'] = 'glare'
                         expected.append(dict(target_id=1, name='岚', positive='blue coat', negative='hat'))
+                    else:
+                        self.assertEqual(sent['characters'], [])
                     self.assertEqual(reply['reference_protection'], expected)
                     self.assertFalse(api._attachments.pending)
 
@@ -1709,7 +1819,7 @@ class AppTests(OfflinePromptTests):
         self.assertEqual(self.api._store.get(INSTRUCTIONS_KEY, None), custom)
 
     def test_2096_default_migrates_on_read_but_custom_edits_survive_restart(self):
-        from assistant_settings import DEFAULT_INSTRUCTIONS, INSTRUCTIONS_KEY, assistant_instructions
+        from assistant_settings import DEFAULT_INSTRUCTIONS, INSTRUCTIONS_KEY, STRICT_EXECUTION_INSTRUCTIONS, assistant_instructions
         previous = ('你是 NovelAI 提示词编辑助手，按本次需求/当前稿输出完整画面及各角色正负面，准确英文标签/简洁自然语言，保留原措辞、权重语法、画师标签。'
                     '只改涉及部分，其余完整保留，禁“同上”/省略号，不改生成参数；背景/环境/镜头/构图/衣装/动作/表情随需求，不固化旧背景。'
                     '主体明确、细节完整、动作构图一致，删矛盾/重复/无关质量词。核心遵守当前协议，仅获准精简未锁核心。参考当前图仅用本次图/编辑条件对照差异，禁历史图/参数覆盖。')
@@ -1719,7 +1829,9 @@ class AppTests(OfflinePromptTests):
                 self.api._store.put(INSTRUCTIONS_KEY, saved)
                 reopened = Api(self.root)
                 expected = DEFAULT_INSTRUCTIONS if saved == previous else saved
-                self.assertEqual(reopened.ai_instructions(), {'prompt': expected, 'default_prompt': DEFAULT_INSTRUCTIONS})
+                self.assertEqual(reopened.ai_instructions(), {'prompt': expected, 'default_prompt': DEFAULT_INSTRUCTIONS,
+                                                             'strict_prompt': STRICT_EXECUTION_INSTRUCTIONS,
+                                                             'default_strict_prompt': STRICT_EXECUTION_INSTRUCTIONS})
                 self.assertTrue(assistant_instructions(reopened._store, skills=[]).startswith(expected + '\n\n'))
                 self.assertEqual(reopened._store.get(INSTRUCTIONS_KEY, None), saved)
 
@@ -2296,7 +2408,7 @@ class AppTests(OfflinePromptTests):
             self.assertEqual(restarted.bootstrap()['draft'], original)
 
     def test_prompt_preferences_survive_new_webview_origin(self):
-        self.assertEqual(VERSION, '2.0.132-public.1')
+        self.assertEqual(VERSION, '2.0.133-public.1')
         initial = self.api.bootstrap()
         self.assertIsNone(initial['prompt_preferences'])
         layout = dict(mode='stack', size='large', zoom='sceneNegative',

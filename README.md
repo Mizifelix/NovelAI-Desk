@@ -6,7 +6,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 在同一个窗口里查看图片、改提示词、排分镜和整理图库。每张图保留自己的原稿、AI 编辑版和对话，切换图片不打断已提交的任务。
 
-**[下载 Windows 版 · 2.0.132-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.132-public.1)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
+**[下载 Windows 版 · 2.0.133-public.1](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.133-public.1)** · [新手指南](docs/GETTING_STARTED.md) · [完整功能指南](docs/FEATURE_GUIDE.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Mizifelix/NovelAI-Desk/issues/new/choose)
 
 ## 界面语言
 
@@ -14,7 +14,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 ## 第一次打开
 
-1. 下载 [`NovelAI-Desk-2.0.132-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.132-public.1/NovelAI-Desk-2.0.132-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
+1. 下载 [`NovelAI-Desk-2.0.133-public.1-win-x64.zip`](https://github.com/Mizifelix/NovelAI-Desk/releases/download/v2.0.133-public.1/NovelAI-Desk-2.0.133-public.1-win-x64.zip)，完整解压到新目录，运行 `NovelAI Desk.exe`。需要 Microsoft Edge WebView2。升级前退出旧版，备份 `%LOCALAPPDATA%\NovelAI Desk Public`。
 2. 想先看看怎么用？点 **速览 → 从零开始**。预览示例词不需要生成图片。已有作品可以直接拖入 PNG 或 WebP，查看能读取到的画面、角色与参数。
 3. 要出图时连接自己的 NovelAI 账号。需要 AI 改词再配置助手。两者分别计费，开启自动生成前先核对点数和发送内容。[数据与隐私](docs/PRIVACY.md)
 
@@ -26,6 +26,7 @@ Windows 10 / 11 x64　|　[MIT 许可证](LICENSE.md)　|　[自动检查](https
 
 | 目标 | 从这里开始 |
 | --- | --- |
+| 只让 AI 改指定的几处 | 在助手顶部选「专注执行」，写明要改的部分。带参考时，先在「总过滤 → 设置」预览「画师串 / 引用资料卡」。 |
 | 改一个词或调整多块权重 | 在 Studio 点「分块」，选中卡片后点「联想换词」，可用中文或英文查找 Tag。按住 `Ctrl` 点选多块，再按 `Ctrl+↑/↓` 一起调权。 |
 | 边看图边编辑长提示词 | 选「宽框」让正负面上下排，或按 `Alt+Z` 原位放大当前框，再按一次还原。图库和 AI 助手仍可操作。 |
 | 找不到某个功能 | 按 `Ctrl+K` 搜命令；想跟着操作就点「？速览 → 从零开始」。 |
@@ -173,7 +174,7 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 
 ## 开始使用
 
-1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.132-public.1) 下载 `NovelAI-Desk-2.0.132-public.1-win-x64.zip`。
+1. 在 [Releases](https://github.com/Mizifelix/NovelAI-Desk/releases/tag/v2.0.133-public.1) 下载 `NovelAI-Desk-2.0.133-public.1-win-x64.zip`。
 2. 解压并运行 `NovelAI Desk.exe`；系统需安装 Microsoft Edge WebView2 运行时。
 3. 连接自己的 NovelAI 账号，导入图片或输入提示词。
 4. 配置 AI 接口与模型，保存常用快捷预设。
@@ -187,11 +188,18 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 </details>
 
 <details>
-<summary><strong>2.0.132-public.1 与近期更新</strong></summary>
+<summary><strong>2.0.133-public.1 与近期更新</strong></summary>
 
 此前 2.0.50～2.0.70 的更新包括：AI 自定义技能、零额度全角色识别与三按钮整理、？速览与图库联动缩放、小说生图、全链路过滤，以及任意第三方中转站自动识别模型与协议。详见更新记录。
 
-## 当前版本：2.0.132-public.1
+## 当前版本：2.0.133-public.1
+
+- **专注执行**：只想换外套颜色，不想改背景？在助手顶部或 `Ctrl+K` 选「专注执行」，写明要改的部分。它与「提示词」共用对话和附件，两套系统提示词分别保存。「纯净对话」保留独立上下文。
+- **引用过滤**：开启「总过滤」后，默认同步过滤画师串和资料卡。仅参考画风时不发送、不回填参考角色词；完整改图保留角色并过滤。可在「画师串 / 引用资料卡」预览核对。
+- **参考图与改图**：`Alt+R` 从任一页签全部暂停或启用，强度和保真度可微调 ±0.1，所有强度可一起归 1.0。`Alt+E` 可对齐底图尺寸、复位参数和查看蒙版覆盖率。
+- **本机 Antigravity**：刷新可用模型（含 Helium），旧模型失效时提示切换。连接故障且尚未出字时，改用独立连接重试一次。
+
+### 2.0.132
 
 - **文件夹拖动排序**：拖动顶层文件夹时，子夹会一起移动。子夹只能在同一父夹内换位。快切条、文件夹快选、「存入」下拉框和大画廊同步更新，重启后保留顺序。
 - **撤回与恢复**：拖完可在提示条点「撤回」。本次打开软件期间最多可撤回 30 步，包括误点的恢复操作。重启后仍可右键文件夹或按 `Ctrl+K` 选「恢复文件夹初始排序」。
@@ -241,7 +249,7 @@ AI 助手支持 ChatGPT 账号、DeepSeek、Claude、Grok、Google Gemini API、
 想保留原稿试另一种画风？点「⋯ 更多 → 带词新建」，把主图、图库图片或画师串拖进 AI 助手生成引用资料卡。想保留动作和背景就选「只换画风」，想连场景一起换就选「只留角色重画」。两者都会要求清除旧对白、气泡、水印等文字，需要画字请明确说明。也可点「＋ 新建」从空白开始，沿用生图参数和助手设置。
 
 - **切模型**：在助手顶部直接选连接和模型，点金色模型框下方的圆框切换最近 3 套设置。连接、模型、账号、运行模式、思考强度和速度随重启保留，快切记录不存密钥。
-- **纯净对话模式**：带上当前画稿和参考资料，不附加默认或自定义写词规则、技能、自动清旧冲突或视角规则。仍按四区过滤和回填，保留锁定，回复后照常自动填词。两种模式分别接续对话。开启「AI 填入后生图」仍会消耗生图点数。
+- **纯净对话模式**：带上当前画稿和参考资料，不附加默认或自定义写词规则、技能、自动清旧冲突或视角规则。仍按四区过滤和回填，保留锁定，回复后照常自动填词。纯净对话单独接续历史。开启「AI 填入后生图」仍会消耗生图点数。
 - **连续出图与小说生图**：切图、切模型不打断分镜规划。看图模型默认看图，可关闭；跨镜以角色外貌、服装和画风为依据。可另开「生图精确参考」，用上一张成图或起点首图，V4.5 / V5 每次额外参考加 5 点。分镜与其他 AI 任务可并行。删掉上一张会回退到可用来源；中断后点「继续剩余」，只为未完成的镜头重新确认费用。
 - **选图与编辑**：直接切换角色文件夹，点主图或图库卡片的文件夹名可定位原图，不改变新图存入目标。缩略图不再显示谱系代数。三栏抓手移入时显示，编辑和预览的低频操作收进「⋯ 更多」。原图尺寸不再受 64 倍数限制，仅将生成宽高就近对齐到 64–2048 内的 64 倍数。
 - **启动与工作区**：打包版从内置界面启动，经仅监听 `127.0.0.1` 的临时 HTTP 服务加载，解决 WebView2 页面过大导致的白屏。修复本机 Codex 误报「无法读取工作区」，失效的连接或账号选择会自动修正，也可点「重试加载 AI 工作区」。

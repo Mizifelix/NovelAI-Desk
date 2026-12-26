@@ -13,8 +13,14 @@
   position:sticky;top:0;z-index:2;padding:12px 0 9px;background:var(--panel);
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 8px
 }
-.precise-reference-header h2{display:flex;align-items:center;gap:8px;margin:0;font-size:15px}
+.precise-reference-header h2{display:flex;align-items:center;gap:8px;margin:0 auto 0 0;font-size:15px}
 .precise-reference-header .counter{color:var(--gold);font-size:11px;background:var(--accent-soft);border-radius:10px;padding:2px 7px}
+#preciseReferencePanel :is(#preciseReferenceHeaderToggle,[data-reference-step]){
+  background:var(--field);border-color:var(--line);color:var(--text)
+}
+#preciseReferencePanel :is(#preciseReferenceHeaderToggle,[data-reference-step]):enabled:is(:hover,:focus-visible,[aria-pressed=true]){
+  background:var(--accent-soft);border-color:var(--gold-line);color:var(--gold)
+}
 .precise-reference-cost{flex-basis:100%;color:var(--muted)}
 #preciseReferenceTabs,.reference-type-choices,#referenceFavoriteFilters,#referenceArtistSections{
   display:flex;gap:3px;flex-wrap:wrap;align-items:center;padding:3px;border:1px solid var(--line-soft);
@@ -48,7 +54,8 @@ button:is([aria-selected=true],[aria-pressed=true]){
 }
 .precise-reference-error{font-size:11px;line-height:1.5;color:var(--danger)}
 .precise-reference-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center}
-#preciseReferenceBatch{margin:10px 0 6px;justify-content:space-between}
+#preciseReferenceBatch{margin:8px 0 6px;justify-content:flex-start}
+#preciseReferenceClear{margin-left:auto;min-width:calc(8em + 20px)}
 #preciseReferenceClear:hover{color:var(--danger)}
 .precise-reference-drop{
   display:grid;gap:3px;text-align:center;padding:12px 6px 9px;border-radius:10px;
@@ -112,10 +119,11 @@ button:is([aria-selected=true],[aria-pressed=true]){
   background:var(--accent-soft);color:var(--gold);border-color:var(--gold-line)
 }
 .precise-reference-strength{
-  display:grid;grid-template-columns:36px minmax(0,1fr) 58px;align-items:center;gap:3px 6px;min-width:0
+  display:grid;grid-template-columns:36px minmax(0,1fr) 58px repeat(2,27px);align-items:center;gap:3px 4px;min-width:0
 }
 .precise-reference-strength label{font-size:11px;color:var(--muted)}
 .precise-reference-strength input[type=number]{width:100%;height:27px;padding:3px 4px;font-size:12px}
+#preciseReferencePanel [data-reference-step]{padding:0;font-size:16px;line-height:1}
 #preciseReferencePanel [data-reference-range]{
   appearance:none;width:100%;height:20px;cursor:pointer;padding:0;margin:0;background:transparent;border:0
 }
@@ -136,7 +144,7 @@ button:is([aria-selected=true],[aria-pressed=true]){
   border:1px solid var(--line);box-shadow:var(--shadow-1)
 }
 :is(.reference-recent-item,.reference-preset-card):is(:hover,:focus-within){border-color:var(--gold-line)}
-.reference-preset-card:has([data-reference-mount][aria-pressed=true]){
+.reference-recent-item.is-mounted,.reference-preset-card:has([data-reference-mount][aria-pressed=true]){
   border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold);background:var(--accent-soft)
 }
 #preciseReferencePanel :is([data-reference-reuse],[data-reference-mount]){
@@ -201,11 +209,18 @@ dialog .reference-notice{
   #preciseReferencePanel .precise-reference-preview{grid-row:1/3;height:88px}
   .precise-reference-fields{grid-column:1/-1}
   .reference-type-choices{display:grid;grid-template-columns:auto auto}
-  #preciseReferencePanel .precise-reference-toolbar button{font-size:11px;padding-inline:5px}
+  #preciseReferencePanel :is(.precise-reference-toolbar,.precise-reference-header) button{font-size:11px;padding-inline:5px}
+}
+@container editorpane (max-width:320px){
+  .precise-reference-header,#preciseReferenceBatch{column-gap:4px}
+  .precise-reference-header h2{font-size:13px;gap:4px}
+  .precise-reference-header .counter{padding-inline:4px}
+  #preciseReferencePanel #preciseReferenceBatch button{padding-inline:3px}
+  #preciseReferenceClear{min-width:calc(8em + 10px)}
 }
 @container editorpane (min-width:700px){
   .precise-reference-card{grid-template-columns:132px minmax(0,1fr)}
   #preciseReferencePanel .precise-reference-preview{height:164px}
-  .precise-reference-strength{grid-template-columns:40px minmax(0,1fr) 68px 196px}
+  .precise-reference-strength{grid-template-columns:40px minmax(0,1fr) 68px repeat(2,27px) 196px}
   .reference-presets{grid-column:auto}
 }

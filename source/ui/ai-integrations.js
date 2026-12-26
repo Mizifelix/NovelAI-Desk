@@ -112,10 +112,6 @@ function validAITiers(options,selected){
   return options.modes.includes(selected.mode)&&options.efforts_by_mode[selected.mode].includes(selected.effort)&&options.speeds.includes(selected.speed);
 }
 async function loadAIModelOptions(recent){
-  if(currentAI()==='local_agy'&&!currentAIModel()&&aiModelCatalog.length){
-    currentAIProfile().model=$('apiModel').value=aiModelCatalog[0].id;
-    renderAPIModelPicker();
-  }
   const pid=currentAI(),model=currentAIModel(),workspace=currentAIWorkspace(),revision=aiWorkspaceRevision,request=++aiOptionsRequest;
   const account=pid==='chatgpt'?chatState.active:null;
   const current=()=>isAIWorkspaceCurrent(workspace,revision)&&request===aiOptionsRequest&&pid===currentAI()&&
@@ -317,7 +313,7 @@ function renderAIControls(){
   const external=currentAI()!=='chatgpt',local=localAIProfiles[currentAI()],busy=chatActionsBusy();
   $('aiProvider').innerHTML='<option value="chatgpt">ChatGPT · 订阅</option>'+aiState.profiles.map(p=>'<option value="'+escapeHTML(p.id)+'">'+escapeHTML(p.name)+' · API</option>').join('');
   if(isPureChat()||!currentAIWorkspace().startsWith('workflow:')||local){
-    const option=new Option(isPureChat()?'本机 Codex · 纯净对话':'本机 Codex · 提示词','local_codex');
+    const option=new Option(isPureChat()?'本机 Codex · 纯净对话':aiChatMode==='strict'?'本机 Codex · 专注执行':'本机 Codex · 提示词','local_codex');
     option.title='使用已登录的 Codex CLI 写提示词，消耗模型额度；图片仍由 NovelAI 生成';
     $('aiProvider').add(option,1);
     $('aiProvider').add(new Option(isPureChat()?'本机 Antigravity · 纯净对话':'本机 Antigravity · Google 订阅','local_agy'),2);
@@ -433,7 +429,10 @@ async function loadSelectedAIModels(){
 async function refreshAPIModels(force=true){
   const pid=currentAI(),workspace=currentAIWorkspace(),revision=aiWorkspaceRevision;
   if(pid==='chatgpt')return;
-  if(!force&&aiModelCatalogs.has(pid)){aiModelCatalog=aiModelCatalogs.get(pid);renderAPIModelPicker();await loadAIModelOptions();renderAIControls();return;}
+  const cached=aiModelCatalogs.get(pid);
+  if(!force&&cached&&(pid!=='local_agy'||cached.some(m=>m.id===currentAIModel()))){
+    aiModelCatalog=cached;renderAPIModelPicker();await loadAIModelOptions();renderAIControls();return;
+  }
   const request=++aiModelsRequest;
   aiModelsLoading=true;aiModelsError=false;renderAPIModelPicker();renderAIControls();
   try{
@@ -441,18 +440,27 @@ async function refreshAPIModels(force=true){
     if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiModelsRequest||currentAI()!==pid)return;
     invalidateModelOptions(pid);
     aiModelCatalog=models;aiModelCatalogs.set(pid,models);
-    const firstPick=pid==='local_agy'&&!currentAIModel();
+    const previous=currentAIModel();
+    if(pid==='local_agy'&&!models.some(m=>m.id===previous)){
+      if(!models.length)throw new Error('本机 Antigravity 未列出可用模型，请检查登录状态后刷新。');
+      currentAIProfile().model=$('apiModel').value=models[0].id;
+      renderAPIModelPicker();
+    }
     await loadAIModelOptions();
     if(pid==='local_agy'){
-      if(!isAIWorkspaceCurrent(workspace,revision)||currentAI()!==pid||!aiOptionsReady()||aiOptions.invalid)return;
-      chatStatus('已读取本机 Antigravity 订阅的 '+models.length+' 个模型。');
-      if(force&&firstPick)await rememberAIWorkspaceSelection();
+      if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiModelsRequest||currentAI()!==pid||!aiOptionsReady()||aiOptions.invalid)return;
+      const changed=previous!==currentAIModel();
+      if(changed&&previous){
+        const notice='本机 Antigravity 已不再列出「'+previous+'」，已切换至「'+currentAIModel()+'」，可在模型列表中改选。';
+        chatStatus(notice);toast(notice);
+      }else chatStatus('已读取本机 Antigravity 订阅的 '+models.length+' 个模型。');
+      if(force&&changed)await rememberAIWorkspaceSelection();
     }else if(pid==='local_codex'){
       if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid&&aiOptionsReady()&&!aiOptions.invalid)chatStatus('已读取本机 Codex 看图模型。需登录 CLI，使用模型额度；出图仍由 NovelAI 完成。');
     }else if(isAIWorkspaceCurrent(workspace,revision)&&currentAI()===pid&&(!currentAIModel()||aiOptionsReady()&&!aiOptions.invalid))chatStatus(models.length?'已获取 '+models.length+' 个模型，请选择；自动协议、思考选项与看图能力以接口声明为准':'接口未返回模型，可手填模型 ID',!models.length);
   }catch(error){
     if(!isAIWorkspaceCurrent(workspace,revision)||request!==aiModelsRequest||currentAI()!==pid)return;
-    aiModelsError=true;chatStatus('模型列表读取失败：'+(error.message||String(error)),true);
+    aiModelsError=true;chatStatus('模型列表读取失败：'+DeskI18n.translate(error.message||String(error)),true);
     if(localAIProfiles[pid]){
       aiOptions=null;invalidateModelOptions(pid);aiModelCatalogs.delete(pid);aiModelCatalog=[];renderAIOptionChoices();
     }else if(currentAIModel()&&!aiOptionsReady())await loadAIModelOptions();
@@ -577,6 +585,21 @@ function editAIConnection(pid=''){
   if(aiModelCatalogs.has(pid))setAIConfigModels(aiModelCatalogs.get(pid).map(m=>m.id));
   $('aiConnectionList').innerHTML='<button type="button" data-ai-edit="" class="'+(!pid?'active':'')+'">＋ 新连接</button>'+aiState.profiles.map(p=>'<button type="button" data-ai-edit="'+escapeHTML(p.id)+'" class="'+(p.id===pid?'active':'')+'">'+escapeHTML(p.name)+'</button>').join('');
 }
+async function testLocalAIConnection(button){
+  const status=button.parentElement.querySelector('output');
+  button.disabled=true;status.dataset.level='';status.textContent='正在测试本机 CLI…';
+  try{
+    const id=button.dataset.testLocal,result=await api.ai_test_profile({id});
+    if(result.ok){
+      aiModelCatalogs.delete(id);
+      invalidateModelOptions(id);
+    }
+    status.dataset.level=result.ok?'ok':'error';
+    status.textContent=(result.ok?result.model_count+' 个模型 · ':'')+result.message+' · '+result.latency_ms+' ms';
+  }catch(error){
+    status.dataset.level='error';status.textContent=error.message||String(error);
+  }finally{button.disabled=false;}
+}
 async function testAIConnection(){
   if(!$('aiConnectionForm').reportValidity())return;
   const request=++aiConfigRevision;
@@ -672,7 +695,10 @@ function editReferenceCard(card,scope){
 }
 function referenceStyleHits(card,side,settings){
   const source=card.currentArtist?(side==='positive'?card.currentArtist:''):card.prompt[side];
-  return settings.enabled?filterOutboundText(source,'scene_'+side,settings).protected:[];
+  if(!settings.enabled)return [];
+  if(settings.filter_artist_references===false)return filterOutboundText(source,'scene_'+side,settings).protected;
+  const rules=[settings['scene_'+side],settings['character_'+side],...Object.values(settings.character_rules||{}).map(r=>r[side])];
+  return filterSendTags(source,rules.flatMap(splitSendFilterKeywords),settings.minor_protection!==false).protected;
 }
 function referenceTarget(owners,id){
   return {id,coreId:owners[id-1]?.core_id||null,mode:owners[id-1]?'action_only':'replace'};
@@ -726,7 +752,7 @@ function referenceSnapshot(card,context,draft,settings,instructionText){
     targets.push(match.id);target_modes.push(actionOnly?'action_only':'replace');used.add(match.id);
   }
   if(!full){
-    const changeStyle=requestsReferenceStyle(instructionText);
+    const changeStyle=settings.filter_artist_references===false&&requestsReferenceStyle(instructionText);
     for(const side of ['positive','negative'])for(const hit of referenceStyleHits(card,side,settings)){
       if(adoptStyleHit(card,side,hit,changeStyle))adopt[side].push(hit.index);
     }
@@ -750,8 +776,8 @@ function renderReferenceChoices(host,card){
     const settings=effectiveSendFilter(),changeStyle=requestsReferenceStyle($('chatInput').value);
     for(const side of ['positive','negative'])for(const hit of referenceStyleHits(card,side,settings)){
       const line=document.createElement('label'),box=document.createElement('input');
-      const automatic=side==='positive'&&/^artist\s*[:：]/i.test(hit.raw);
-      box.type='checkbox';box.checked=adoptStyleHit(card,side,hit,changeStyle);
+      const automatic=settings.filter_artist_references===false&&side==='positive'&&/^artist\s*[:：]/i.test(hit.raw);
+      box.type='checkbox';box.checked=adoptStyleHit(card,side,hit,automatic&&changeStyle);
       if(automatic&&!Object.hasOwn(card.adopt[side],hit.index))box.dataset.autoArtist='';
       box.onchange=()=>{delete box.dataset.autoArtist;card.adopt[side][hit.index]=box.checked;};
       line.append(box,(automatic?'采用画师（随换风指令）：':'采用画风保护项 · '+(side==='positive'?'正面':'负面')+'：')+hit.text);
@@ -1493,6 +1519,7 @@ async function bindAIIntegrations(deferConversations=false){
     selectAI(value).catch(e=>chatStatus(e.message,true));
   };
   $('aiSettings').onclick=()=>{editAIConnection(currentAI()==='chatgpt'||localAIProfiles[currentAI()]?'':currentAI());$('aiSettingsDialog').showModal();};
+  for(const button of $('aiLocalConnections').querySelectorAll('button'))button.onclick=()=>testLocalAIConnection(button);
   $('aiConnectionList').onclick=e=>{const b=e.target.closest('[data-ai-edit]');if(b)editAIConnection(b.dataset.aiEdit);};
   $('aiConfigProvider').onchange=()=>applyAIConfigTemplate($('aiConfigProvider').value);
   $('aiConnectionTemplates').onclick=e=>{

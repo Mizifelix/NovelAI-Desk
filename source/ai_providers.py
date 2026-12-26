@@ -28,7 +28,7 @@ from ai_paste import (FILTER_INSTRUCTIONS, PASTE_INSTRUCTIONS, filter_input,
                       filter_schema, paste_input, paste_schema, validate_filter,
                       validate_routes)
 from chatgpt_client import response_schema, parse_prompt_reply, assistant_input, decode_reply_json, read_completed_response
-from assistant_settings import MESSAGE_INPUT_NOTICE, PURE_CHAT_INSTRUCTIONS, assistant_instructions
+from assistant_settings import MESSAGE_INPUT_NOTICE, PURE_CHAT_INSTRUCTIONS, STRICT_TURN, assistant_instructions
 from send_filter_settings import filter_outbound_history, prepare_outbound_payload
 from deepseek_profile import instructions_for_model
 from network_transport import open_response
@@ -345,10 +345,11 @@ def research_codex_models(exe=None):
 
 _AGY_LOGIN = '请先在终端运行 agy login 或登录 Antigravity App 后点刷新'
 _AGY_EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
-_AGY_ORDER = ('gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator',
+_AGY_ORDER = ('gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-pro-orchestrator',
               'claude-opus-5-5', 'claude-sonnet-5-5', 'claude')
 _agy_catalog = None
-_agy_catalog_lock = threading.Lock()
+_agy_catalog_fresh_until = 0
+_agy_catalog_lock = threading.RLock()
 
 
 def _agy_exe():
@@ -370,22 +371,60 @@ def _agy_env():
             'PROGRAMDATA', 'TEMP', 'TMP', 'HOME', 'PATH', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY') if k in os.environ}
 
 
+def _agy_stderr(text):
+    return '\n'.join(line for line in text.splitlines()
+                     if not re.fullmatch(r'\s*Fetching available models[.…]*\s*', line, re.I)).strip()
+
+
+def _agy_problem(detail):
+    # The word "server" also appears in account, model and quota errors. Never replay those.
+    reason = detail.lower().replace('_', ' ')
+    if re.search(r'quota|resource exhausted|rate limit|too many requests|429|额度|配额|限流', reason):
+        return 'quota'
+    if re.search(r'login|log in|not logged in|sign in|auth|credentials|token (expired|invalid)|'
+                 r'(expired|invalid) token|\b401\b|登录|鉴权', reason):
+        return 'login'
+    if re.search(r'(unknown|invalid|unsupported|no such) model|model.*(unavailable|not found|not available|'
+                 r'no longer available|not supported|does not exist)|模型不可用|未找到模型|模型不存在', reason):
+        return 'model'
+    if re.search(r'permission|forbidden|access denied|\b403\b|权限', reason):
+        return 'permission'
+    if re.search(r'server|connect|socket|econnrefused|pipe|eof|connection|连接中断|无法连接', reason):
+        return 'connection'
+    return ''
+
+
 def _agy_query(*args):
     exe = _agy_exe()
     try:
         result = subprocess.run([str(exe), *args], cwd=exe.parent, env=_agy_env(), stdin=subprocess.DEVNULL,
-                                capture_output=True, encoding='utf-8', timeout=15,
+                                capture_output=True, encoding='utf-8', timeout=3 if args[0] == 'usage' else 25,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as error:
         raise ValueError('无法读取本机 Antigravity：' + str(error) + '。' + _AGY_LOGIN) from error
     if result.returncode:
-        detail = (result.stderr or result.stdout).strip()
-        raise ValueError('本机 Antigravity 查询失败：' + detail + '。' + _AGY_LOGIN)
-    return result.stdout
+        detail = _agy_stderr(result.stderr) or result.stdout.strip() or f'退出码 {result.returncode}'
+        issue = _agy_problem(detail + '\n' + result.stdout)
+        if issue == 'connection' and '--no-server' not in args:
+            return _agy_query(*args, '--no-server')
+        hint = '。' + _AGY_LOGIN if issue == 'login' else ''
+        raise ValueError('本机 Antigravity 查询失败：' + detail + hint)
+    return result.stdout if result.stdout.strip() else _agy_stderr(result.stderr)
+
+
+def _agy_summary(login):
+    status = ' '.join(login.split())[:120] or '登录检查通过'
+    try:
+        usage = _agy_query('usage')
+    except ValueError:
+        # Older CLI versions and some accounts do not expose usage.
+        usage = ''
+    remaining = ' '.join(usage.split())[:240]
+    return '登录状态：' + status + ('；额度概览：' + remaining if remaining else '')
 
 
 def _agy_models_catalog(force=False):
-    global _agy_catalog
+    global _agy_catalog, _agy_catalog_fresh_until
     with _agy_catalog_lock:
         if not force and _agy_catalog is not None:
             return _agy_catalog
@@ -417,14 +456,20 @@ def _agy_models_catalog(force=False):
             return group, row['id']
 
         _agy_catalog = sorted(rows.values(), key=rank)
+        # A selection made just after an explicit refresh must not start another CLI query.
+        _agy_catalog_fresh_until = time.monotonic() + 25 if force else 0
         return _agy_catalog
 
 
 def _agy_model(model):
-    row = next((m for m in _agy_models_catalog() if m['id'] == model), None)
-    if row is None:
-        raise ValueError('本机 Antigravity 未列出此模型，请刷新并重新选择')
-    return row
+    with _agy_catalog_lock:
+        for force in (False, True):
+            for row in _agy_models_catalog(force=force):
+                if row['id'] == model:
+                    return row
+            if time.monotonic() < _agy_catalog_fresh_until:
+                break
+    raise ValueError('本机 Antigravity 未列出此模型，请刷新并重新选择')
 
 
 def _agy_model_slug(model, options):
@@ -554,9 +599,15 @@ def _research_codex(exe, model, instructions, message, schema, options, cancel_c
     return answer
 
 
+def _agy_unwrap(text):
+    return re.sub(r'^```(?:json)?', '', text.strip().removesuffix('```'), flags=re.I)
+
+
 def _agy_stream(stdout, emit):
     result = {}
+    received = False
     for line in stdout:
+        line = _agy_unwrap(line.decode('utf-8'))
         if not line.strip():
             continue
         item = json.loads(line)
@@ -585,31 +636,37 @@ def _agy_stream(stdout, emit):
             if kind == 'read_file' or tool == 'read_file' or 'read_file' in step:
                 emit('receiving')
             if kind == 'agent_response' and text:
+                received = True
                 emit('text_delta', text)
         elif item.get('event') == 'result':
             result = item['result']
+            if isinstance(result, str):
+                result = json.loads(_agy_unwrap(result))
             if not isinstance(result, dict):
                 raise ValueError('本机 Antigravity 结果格式无效')
-    return result
+            if (result.get('status') == 'SUCCESS' or result.get('structured_output') is not None
+                    or result.get('response') or result.get('result')):
+                received = True
+    return result, received
 
 
-def _agy_failure(result, stderr, returncode):
+def _agy_failure(result, stderr, returncode, issue):
     global _agy_catalog
     detail = (result.get('error') or result.get('message') or result.get('response') or result.get('result') or stderr
               or f'未收到成功结果（退出码 {returncode}）')
-    reason = f"{result.get('status')} {result.get('error_code')} {detail} {stderr}".lower().replace('_', ' ')
-    if re.search(r'quota|resource exhausted|rate limit|too many requests|429|额度|配额|限流', reason):
+    if issue == 'quota':
         hint = '额度耗尽或请求过于频繁，请检查 Google 订阅额度，稍后重试或切换模型'
-    elif re.search(r'login|log in|not logged in|sign in|authenticat|credentials|\b401\b|登录', reason):
+    elif issue == 'login':
         hint = _AGY_LOGIN
-    elif re.search(r'(unknown|invalid|unsupported|no such) model|model.*(unavailable|not found|not available|'
-                   r'no longer available|not supported|does not exist)|模型不可用|未找到模型|模型不存在', reason):
+    elif issue == 'model':
         # Refresh on the next selection, never replay the user's prompt automatically.
         with _agy_catalog_lock:
             _agy_catalog = None
         hint = '模型不可用，请刷新模型列表并重新选择模型和思考档位'
-    elif 'permission' in result or re.search(r'permission|forbidden|access denied|\b403\b|权限', reason):
+    elif issue == 'permission':
         hint = '权限不足，请检查 Antigravity 账号权限；看图时请确认允许 read_file 读取所附图片'
+    elif issue == 'connection':
+        hint = '连接中断，请检查本机 Antigravity 服务和网络后重试'
     else:
         hint = '请检查 Antigravity 登录状态、模型与额度'
     return ValueError(f'本机 Antigravity 调用失败：{hint}。{detail}')
@@ -661,8 +718,36 @@ def _run_agy(exe, model_slug, instructions, message, schema, options, emit=ignor
         args = [str(exe), '--input-format', 'stream-json', '--output-format', 'stream-json',
                 '--disable-slash-commands', '--print-timeout', '0s', '--model', model_slug,
                 '--json-schema', 'schema.json', '--settings', 'settings.json']
-        if cancel_check:
-            cancel_check()
+        if names:
+            args.extend(['--add-dir', str(folder)])
+        for isolated in (False, True):
+            if cancel_check:
+                cancel_check()
+            result, received, stderr, returncode = _agy_attempt(args, folder, packet, emit, cancel_check)
+            if (not returncode and result.get('status') == 'SUCCESS' and not result.get('is_error')
+                    and not result.get('error') and result.get('permission') not in (False, 'denied', 'DENIED', 'permission_denied')):
+                break
+            issue = _agy_problem(f'{result} {stderr}')
+            if isolated or received or issue != 'connection':
+                raise _agy_failure(result, stderr, returncode, issue)
+            args = [*args, '--no-server']
+        answer = result.get('structured_output')
+        if not isinstance(answer, dict):
+            text = answer if isinstance(answer, str) and answer else result.get('response', '')
+            if not isinstance(text, str):
+                raise ValueError(stderr or '本机 Antigravity 未返回有效的 JSON 结果')
+            try:
+                text = _agy_unwrap(text)
+                answer = decode_reply_json(text) if schema.get('name') == 'novelai_prompts' else json.loads(text)
+            except json.JSONDecodeError as error:
+                raise ValueError(stderr or '本机 Antigravity 未返回有效的 JSON 结果') from error
+        if schema.get('name') != 'novelai_prompts' and (not isinstance(answer, dict) or answer.keys() != schema['schema']['properties'].keys()):
+            raise ValueError('本机 Antigravity 返回的字段不符合要求')
+        return answer
+
+
+def _agy_attempt(args, folder, packet, emit, cancel_check):
+    with ExitStack() as resources:
         proc = subprocess.Popen(args, cwd=folder, env=_agy_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         resources.callback(proc.stdout.close)
@@ -690,28 +775,22 @@ def _run_agy(exe, model_slug, instructions, message, schema, options, emit=ignor
                 errors = pipes.submit(proc.stderr.read)
                 reader = pipes.submit(_agy_stream, proc.stdout, emit)
                 writer = pipes.submit(send)
-                returncode = _wait_cli(proc, check)
+                try:
+                    returncode = _wait_cli(proc, check)
+                    writer.result()
+                except BrokenPipeError:
+                    # A shared server can disconnect before even reading stdin.
+                    returncode = 1
             if cancel_check:
                 cancel_check()
-            result = reader.result()
+            result, received = reader.result()
         except (json.JSONDecodeError, UnicodeDecodeError) as error:
-            stderr = errors.result().decode('utf-8', errors='replace').strip()
+            stderr = _agy_stderr(errors.result().decode('utf-8', errors='replace'))
             raise ValueError(stderr or '本机 Antigravity 返回了无效的 JSON 事件') from error
-        stderr = errors.result().decode('utf-8', errors='replace').strip()
-        if (returncode or result.get('status') != 'SUCCESS' or result.get('is_error') or result.get('error')
-                or result.get('permission') in (False, 'denied', 'DENIED', 'permission_denied')):
-            raise _agy_failure(result, stderr, returncode)
-        writer.result()
-        answer = result.get('structured_output')
-        if not isinstance(answer, dict):
-            try:
-                text = result.get('response', '')
-                answer = decode_reply_json(text) if schema.get('name') == 'novelai_prompts' and isinstance(text, str) else json.loads(text)
-            except (json.JSONDecodeError, TypeError) as error:
-                raise ValueError(stderr or '本机 Antigravity 未返回有效的 JSON 结果') from error
-        if schema.get('name') != 'novelai_prompts' and (not isinstance(answer, dict) or answer.keys() != schema['schema']['properties'].keys()):
-            raise ValueError('本机 Antigravity 返回的字段不符合要求')
-        return answer
+        stderr = _agy_stderr(errors.result().decode('utf-8', errors='replace'))
+        if not stderr and isinstance(writer.exception(), BrokenPipeError):
+            stderr = 'broken pipe'
+        return result, received, stderr, returncode
 
 
 def _cli_prompt(model, instructions, messages, options, emit, send_filter, cancel_check, pure_chat, pid):
@@ -1327,10 +1406,12 @@ class AIProviders:
             self.models[pid]=models
         return models
 
+    def _local_catalog(self, pid):
+        login = _agy_query('login', '--status') if pid == 'local_agy' else ''
+        return self.list_models(pid), login
+
     def test_connection(self, pid):
-        if pid == 'local_agy':
-            _agy_query('login', '--status')
-        return self.list_models(pid)
+        return self._local_catalog(pid)[0]
 
     def ai_test_profile(self, value):
         """Read only the model catalogue, without saving, activating or caching a profile."""
@@ -1339,13 +1420,15 @@ class AIProviders:
         if isinstance(value, dict) and value.get('id') in LOCAL_CLI:
             start = time.monotonic()
             try:
-                models = self.test_connection(value['id'])
+                models, login = self._local_catalog(value['id'])
             except ValueError as error:
                 report['message'] = str(error)
             else:
                 report.update(ok=True, model_count=len(models), image_input=True,
                               protocol_hint=value['id'], sample_models=[m['id'] for m in models],
                               message='已读取本机 CLI 看图模型')
+                if value['id'] == 'local_agy':
+                    report['message'] += '；' + _agy_summary(login)
             report['latency_ms'] = round((time.monotonic() - start) * 1000)
             return report
         try:
@@ -1492,7 +1575,7 @@ class AIProviders:
         if not isinstance(model,str) or not model.strip():
             raise ValueError('请选择或填写模型 ID')
         # Only the ordinary editor schema may use the model-specific profile.
-        if not pure_chat and schema['name'] == 'novelai_prompts':
+        if not pure_chat and not STRICT_TURN.get() and schema['name'] == 'novelai_prompts':
             instructions=instructions_for_model(instructions,model)
         with self.lock:
             catalog=self.models.get(profile['id'],[])
@@ -1663,7 +1746,8 @@ class AIProviders:
                 original_context=context
                 context, messages = assistant_input(history, message, attachments, context, send_filter, pure_chat)
                 instructions = PURE_CHAT_INSTRUCTIONS if pure_chat else assistant_instructions(
-                    self.store, context.get('token_budget', {}).get('advanced_prompts_enabled', True), skills)
+                    self.store, context.get('token_budget', {}).get('advanced_prompts_enabled', True), skills,
+                    strict_mode=STRICT_TURN.get())
                 if pid in LOCAL_CLI:
                     prompt = _agy_prompt if pid == 'local_agy' else _codex_prompt
                     answer = prompt(model, instructions, messages, selected, trace.emit, send_filter,

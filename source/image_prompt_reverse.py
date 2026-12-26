@@ -465,6 +465,8 @@ SAVED_RULES = (
 
 def run_research(api, image_id, example_id, result_id, version, goal, online, selection, settings, job=None):
     from prompt_bundle import prompt_bundle
+    from send_filter import filter_prompt_tags
+    from send_filter_settings import _merged_reference_keywords, filter_outbound_structure, validate_send_filter
     store = api._store
     direct = selection.get('direct', False)
     ai_first = selection.get('ai_first', False)
@@ -491,6 +493,14 @@ def run_research(api, image_id, example_id, result_id, version, goal, online, se
     free_fields = dict(positive_prompt=text, negative_prompt=text, characters=prompt_fields['properties']['characters'])
     selected = job.styles if job else _selected_styles(api, selection)
     refs, summary, picked = _attach_styles(selected, images)
+    settings = validate_send_filter(settings)
+    filter_artists = settings['enabled'] and settings['filter_artist_references']
+    if filter_artists:
+        artist_words = _merged_reference_keywords(settings, 'positive')
+        for ref in refs:
+            # These are style-only examples. Do not change the library snapshot or the local mix.
+            ref['prompt'] = filter_outbound_structure(
+                dict(ref['prompt'], purpose='style'), settings, reference=True)
     direction = {'goal': goal}
     if selection.get('generation_model') and 'direct_command' not in selection:
         direction['generation_model'] = selection['generation_model']
@@ -710,7 +720,10 @@ def run_research(api, image_id, example_id, result_id, version, goal, online, se
         matches = list(picked.values()) + [m for m in matches if m['text'] not in picked or 'reference_image' in m]
     candidates = []
     for i, m in enumerate(matches, 1):
-        candidate = {'index': i, 'tags': m['text'], 'domains': m['domains'], 'explore': bool(m.get('explore'))}
+        tags = m['text']
+        if filter_artists:
+            tags = filter_prompt_tags(tags, artist_words, settings['minor_protection'])['text']
+        candidate = {'index': i, 'tags': tags, 'domains': m['domains'], 'explore': bool(m.get('explore'))}
         if 'saved_number' in m:
             candidate['saved_number'] = m['saved_number']
         if 'reference_image' in m:

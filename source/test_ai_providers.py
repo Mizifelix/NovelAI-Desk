@@ -184,6 +184,61 @@ class OfflineTests(OfflinePromptTests):
         self.assertEqual(run.call_args.args[0][1:], ['login', '--status'])
         launch.assert_not_called()
 
+    def test_local_agy_helium_order_and_single_refresh_on_miss(self):
+        from ai_providers import _agy_model, _agy_models_catalog
+        run, _ = self.agy_mocks()
+        initial = _agy_models_catalog()
+        self.assertNotIn('gemini-helium', [m['id'] for m in initial])
+        run.return_value.stdout += ''.join(f'gemini-helium-{level}\tGemini Helium ({level})\n'
+                                           for level in ('high', 'low', 'xhigh', 'medium'))
+        self.assertEqual(_agy_model('gemini-helium')['efforts'], ['default', 'low', 'medium', 'high', 'xhigh'])
+        self.assertEqual([m['id'] for m in _agy_models_catalog()][:4],
+                         ['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen'])
+        with self.assertRaisesRegex(ValueError, '本机 Antigravity 未列出此模型，请刷新并重新选择'):
+            _agy_model('retired')
+        self.assertEqual(run.call_count, 2, '刚强制刷新的目录不重复调用 CLI')
+        with patch('ai_providers._agy_catalog_fresh_until', 0), self.assertRaisesRegex(ValueError, '刷新'):
+            _agy_model('retired')
+        self.assertEqual(run.call_count, 3)
+
+    def test_local_agy_query_progress_retry_and_login(self):
+        from ai_providers import _agy_query
+        run, _ = self.agy_mocks()
+        progress = 'Fetching available models...\r\n'
+        failure = subprocess.CompletedProcess([], 1, '', progress + 'socket: ECONNREFUSED\n')
+        run.side_effect = [failure, run.return_value]
+        self.assertIn('gemini-4-neon', _agy_query('models'))
+        self.assertEqual([c.args[0][1:] for c in run.call_args_list], [['models'], ['models', '--no-server']])
+        self.assertEqual([c.kwargs['timeout'] for c in run.call_args_list], [25, 25])
+        run.reset_mock()
+        run.side_effect = [failure, failure]
+        with self.assertRaisesRegex(ValueError, 'ECONNREFUSED') as raised:
+            _agy_query('models')
+        self.assertNotIn('Fetching', str(raised.exception))
+        self.assertEqual(run.call_count, 2)
+        run.reset_mock()
+        run.side_effect = [subprocess.CompletedProcess([], 1, 'server: unauthenticated', progress)]
+        with self.assertRaisesRegex(ValueError, 'unauthenticated.*agy login'):
+            _agy_query('login', '--status')
+        run.assert_called_once()
+
+    def test_local_agy_profile_login_usage_optional(self):
+        run, launch = self.agy_mocks()
+        login = subprocess.CompletedProcess([], 0, 'Logged in as local@example.com\n', '')
+        for usage in (subprocess.CompletedProcess([], 0, 'Gemini: 72% remaining\n', ''),
+                      subprocess.CompletedProcess([], 1, '', 'unknown command'),
+                      subprocess.TimeoutExpired('agy usage', 3)):
+            run.reset_mock()
+            run.side_effect = [login, run.return_value, usage]
+            report = self.api.ai_test_profile({'id': 'local_agy'})
+            self.assertTrue(report['ok'])
+            self.assertIn('登录状态：Logged in as local@example.com', report['message'])
+            self.assertEqual('额度概览：Gemini: 72% remaining' in report['message'],
+                             getattr(usage, 'returncode', None) == 0)
+            self.assertEqual([c.args[0][1:] for c in run.call_args_list],
+                             [['login', '--status'], ['models'], ['usage']])
+        launch.assert_not_called()
+
     def test_local_agy_stream_prompt_pure_chat_and_permissions(self):
         import base64
         from test_app import fixture
@@ -223,6 +278,7 @@ class OfflineTests(OfflinePromptTests):
                                  'download_url(*)', 'mcp(*)', 'invoke_subagent(*)', 'run_workflow(*)',
                                  'run_command(*)', 'search_web(*)', 'browser(*)'} <= set(permissions['deny']))
                 if pure:
+                    self.assertEqual(args[args.index('--add-dir')+1], str(cwd))
                     self.assertNotIn('read_file(*)', permissions['deny'])
                     expected = {f'read_file({cwd})', f'read_file({cwd.as_posix()})'}
                     for name in ('image-0.png', 'image-1.png'):
@@ -231,6 +287,7 @@ class OfflineTests(OfflinePromptTests):
                         expected.update((f'read_file({name})', f'read_file({path})', f'read_file({path.as_posix()})'))
                     self.assertCountEqual(permissions['allow'], expected)
                 else:
+                    self.assertNotIn('--add-dir', args)
                     self.assertFalse(list(cwd.glob('*.png')))
                     self.assertFalse(permissions.get('allow'))
                     self.assertIn('read_file(*)', permissions['deny'])
@@ -294,6 +351,65 @@ class OfflineTests(OfflinePromptTests):
         for error in ('字段', '模型不可用', 'quota exceeded'):
             with self.assertRaisesRegex(ValueError, error):
                 _run_agy(*args)
+
+    def test_local_agy_embedded_server_retry_and_fenced_json(self):
+        from ai_providers import _run_agy
+        _, launch = self.agy_mocks()
+        args = (Path('agy.exe'), 'other', '分析', dict(content='材料', attachments=[]),
+                dict(schema=dict(properties={'answer': {}})), DEFAULT)
+
+        def disconnect():
+            proc = self.agy_process({}, b'server socket EOF', 1)
+            proc.stdout = io.BytesIO()
+            return proc
+
+        for field in ('response', 'structured_output'):
+            proc = self.agy_process({'status': 'SUCCESS', field: '```json\n{"answer": 1}\n```'})
+            proc.stdout = io.BytesIO(b'```JSON\n' + proc.stdout.getvalue() + b'```\n')
+            failed = disconnect()
+            launch.reset_mock()
+            launch.side_effect = [failed, proc]
+            self.assertEqual(_run_agy(*args), {'answer': 1})
+            first, second = launch.call_args_list
+            self.assertNotIn('--no-server', first.args[0])
+            self.assertEqual(second.args[0], first.args[0] + ['--no-server'])
+            self.assertEqual(first.kwargs['cwd'], second.kwargs['cwd'])
+            self.assertEqual(failed.stdin.write.call_args, proc.stdin.write.call_args)
+            self.assertFalse(first.kwargs['cwd'].exists())
+        launch.reset_mock()
+        launch.side_effect = [disconnect(), disconnect()]
+        with self.assertRaisesRegex(ValueError, '连接中断'):
+            _run_agy(*args)
+        self.assertEqual(launch.call_count, 2)
+
+    def test_local_agy_never_replays_output_account_errors_or_cancelled_request(self):
+        from ai_providers import _run_agy
+        _, launch = self.agy_mocks()
+        args = (Path('agy.exe'), 'other', '分析', dict(content='材料', attachments=[]), response_schema(), DEFAULT)
+        for error, event in [
+                ('server: quota exceeded', None), ('server: login required', None),
+                ('server: permission denied', None), ('server: model not found', None),
+                ('socket EOF', dict(event='step_update', step_update=dict(step_type='agent_response', text_delta='abc'))),
+                ('socket EOF', dict(event='result', result=dict(status='SUCCESS', structured_output={})))]:
+            proc = self.agy_process({}, error.encode(), 1)
+            proc.stdout = io.BytesIO(json.dumps(event).encode() if event else b'')
+            launch.reset_mock()
+            launch.side_effect = [proc]
+            with self.subTest(error=error, event=event), self.assertRaises(ValueError):
+                _run_agy(*args)
+            launch.assert_called_once()
+        proc = self.agy_process({}, b'server socket EOF', 1)
+        proc.stdout = io.BytesIO()
+        launch.reset_mock()
+        launch.side_effect = [proc]
+
+        def check():
+            if proc.wait.called:
+                raise ValueError('已停止')
+
+        with self.assertRaisesRegex(ValueError, '已停止'):
+            _run_agy(*args, cancel_check=check)
+        launch.assert_called_once()
 
     def test_local_agy_thoughts_and_read_file_progress_are_not_body(self):
         _, launch = self.agy_mocks()
@@ -1593,6 +1709,15 @@ class OfflineTests(OfflinePromptTests):
             with self.subTest(metadata=metadata):
                 self.assertIs(self.catalog([{'id':'opaque', **metadata}])[0]['image_input'], expected)
 
+    def test_deepseek_strict_mode_does_not_mix_in_creative_profile(self):
+        from assistant_settings import STRICT_TURN
+        token = STRICT_TURN.set(True)
+        self.addCleanup(STRICT_TURN.reset, token)
+        with patch.object(self.api, '_request', return_value='{"ok":true}') as request:
+            self.api._complete(dict(self.profile, provider='deepseek'), 'deepseek-chat',
+                               '专注执行', [], response_schema(), DEFAULT)
+        self.assertTrue(request.call_args.args[2]['messages'][0]['content'].startswith('专注执行\nReturn JSON'))
+
     def test_public_model_instructions_pass_through_all_schemas(self):
         from chatgpt_client import response_schema
         profile = dict(self.profile, provider='compatible')
@@ -2608,7 +2733,8 @@ global.api={ai_test_profile:async v=>{
         self.assertIn('手动选择不会被覆盖',guide)
         script = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
-const source=fs.readFileSync(process.argv[2],'utf8');
+const ui=process.argv[2],read=name=>fs.readFileSync(require('path').join(ui,name),'utf8');
+const source='class MutationObserver {}\n'+read('locale.js')+'\n'+read('ai-integrations.js');
 const elements=new Map();
 global.$=id=>{if(!elements.has(id))elements.set(id,{value:'',disabled:false,textContent:'',close(){}});return elements.get(id);};
 vm.runInThisContext(source);
@@ -2639,7 +2765,7 @@ global.api={ai_save_profile:async value=>{savedProvider=value.provider;return {a
         with tempfile.TemporaryDirectory(prefix='relay_ui_') as directory:
             path = Path(directory)/'check.js'
             path.write_text(script,encoding='utf-8')
-            for command in (['node','--check',str(path)], ['node',str(path),str(SOURCE/'ui/ai-integrations.js')]):
+            for command in (['node','--check',str(path)], ['node',str(path),str(SOURCE/'ui')]):
                 result = subprocess.run(command,capture_output=True,text=True,encoding='utf-8')
                 self.assertEqual(result.returncode,0,result.stderr)
 

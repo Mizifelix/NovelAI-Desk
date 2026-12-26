@@ -31,6 +31,30 @@ html:lang(ja) body { font-family: "Yu Gothic UI", Meiryo, sans-serif; }
   body.workspace26.workspace-v2.ui-polish .topbar .studio-icon::before { display: none; }
 }
 
+/* Leave room for all three mode labels even in the narrow AI pane. */
+html:not(:lang(zh)) #chatPanel #aiChatMode button {
+  padding-inline: 0;
+  white-space: nowrap;
+}
+@container assistant (max-width: 211px) {
+  html:lang(ja) #chatPanel #aiChatMode button { font-size: 10.5px; letter-spacing: -.04em; }
+}
+html:not(:lang(zh)) #preciseReferencePanel :is(.precise-reference-header,#preciseReferenceBatch) button {
+  white-space: nowrap;
+  padding-inline: 5px;
+}
+@container editorpane (max-width: 395px) {
+  html:lang(en) .reference-type-choices { display: flex; }
+}
+html:lang(en) .precise-reference-strength { grid-template-columns: 4.2em minmax(0,1fr) 58px repeat(2,27px); }
+@container editorpane (min-width: 700px) {
+  html:lang(en) .precise-reference-strength { grid-template-columns: 4.2em minmax(0,1fr) 68px repeat(2,27px) 196px; }
+}
+html:not(:lang(zh)) #imageEditControls .edit-actions { grid-template-columns: auto 1fr; }
+@container editorpane (max-width: 385px) {
+  html:not(:lang(zh)) #imageEditControls .edit-actions { grid-template-columns: 1fr; }
+}
+
 /* Longer labels must not force an implicit fourth column in the AI pane. */
 html:not(:lang(zh)) body.workspace26.workspace-v2.ui-polish #chatPanel .v2-ai-quick-actions {
   grid-template-columns: repeat(3, minmax(0, 1fr));

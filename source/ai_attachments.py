@@ -207,18 +207,24 @@ def public_history(history):
             if 'attachments' in item else item for item in history]
 
 def content_blocks(text, attachments, protocol):
+    from assistant_settings import STRICT_TURN
     blocks = [{'type':'input_text' if protocol == 'responses' else 'text','text':text}]
     for item in attachments:
         if item['kind'] == 'reference':
             reference = item['reference']
             if reference['purpose'] == 'image_info':
                 usage = '本轮图片信息，角色 id 是原图槽位；按本轮需求取用，原图参数仅供参考，不改当前画稿参数'
+            elif item.get('style_characters_stripped'):
+                usage = '已按总过滤自动剥离参考原图的人物词，仅提取画风，请保持当前画稿角色'
             else:
                 usage = ('画风参考：默认换画风，保留当前主体。' if reference['purpose'] == 'style'
                          else '完整改图：按所选字段取用。角色 id 是资料原编号，target_id 是编辑器目标编号。')
-                usage += ('以用户本轮意图为准，即使没有 target_id，也可自由判定替换角色、新增角色，'
-                          '或同时借用画师串、资料和例图中的动作、服饰、构图、视角与场景。'
-                          '缺少设定时按画面氛围原创补齐，直接以 status="ok" 填入。锁定核心与只读词块保持不变。')
+                if STRICT_TURN.get():
+                    usage += '仅按本轮明确要求取用资料，未指定部分逐字保留，不擅自补写、换人或新增角色。'
+                else:
+                    usage += ('以用户本轮意图为准，即使没有 target_id，也可自由判定替换角色、新增角色，'
+                              '或同时借用画师串、资料和例图中的动作、服饰、构图、视角与场景。'
+                              '缺少设定时按画面氛围原创补齐，直接以 status="ok" 填入。锁定核心与只读词块保持不变。')
                 for role in reference['characters']:
                     if 'target_id' not in role:
                         continue

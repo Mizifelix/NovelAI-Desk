@@ -653,7 +653,7 @@ if(typeof window==='undefined'){
     draft=ensurePromptCores({model:'nai-diffusion-5-full',positive:'loli, landscape',negative:'',characters:[]});
     api.save_send_filter=async value=>{saved.push(clone(value));return value;};
     sendFilter={enabled:true,minor_protection:true,scene_positive:'custom scene, 2::red hair ribbon::',scene_negative:'custom negative',character_positive:'custom character',character_negative:'custom char negative'};
-    advancedPromptsEnabled=true;renderAdvancedPrompts();renderSendFilter();bindSendFilterControls();
+    advancedPromptsEnabled=true;renderAdvancedPrompts();renderSendFilter();bindSendFilterControls();bindReferenceFilterControls();
     const assertFilterFits=()=>{
       const bar=document.querySelector('.topbar'),dialog=$('sendFilterDialog');
       ok(bar.scrollWidth<=bar.clientWidth&&document.documentElement.scrollWidth<=innerWidth,'topbar and document fit at '+innerWidth);
@@ -671,6 +671,17 @@ if(typeof window==='undefined'){
     ok(['sendFilterBox','characterSendFilterBox','sendFilterAIHub','sendFilterPresets','sendFilterMinorProtection','sendFilterPreview','characterSendFilterList','characterRulePositive','characterRuleNegative','characterSendFilterPreview'].every(id=>$('sendFilterDialog').contains($(id))),'complete legacy filter controls moved into one top dialog');
     ok(!document.querySelector('.editor #sendFilterBox')&&!document.querySelector('.editor #characterSendFilterBox'),'filter panels occupy no editor space');
     ok($('topSendFilterSettingsBtn').getAttribute('aria-expanded')==='true','filter settings entry reports open state');
+    await checkPanelLanguages(ok,$('sendFilterDialog'),[$('sendFilterArtistRefs').parentElement,$('sendFilterStripStyleChars').parentElement]);
+    for(const [id,key] of [['sendFilterArtistRefs','filter_artist_references'],['sendFilterStripStyleChars','strip_style_reference_characters']]){
+      ok($(id).checked&&$(id).checkVisibility(),id+' enabled for old preferences');
+      const label=$(id).parentElement;
+      ok($(id).offsetWidth>=16&&label.scrollWidth<=label.clientWidth&&label.scrollHeight<=label.clientHeight,
+        id+' checkbox and full label fit');
+      $(id).click();await sendFilterWrite;
+      ok(saved.at(-1)[key]===false&&!effectiveSendFilter()[key],id+' persists off immediately');
+      $(id).click();await sendFilterWrite;
+      ok(saved.at(-1)[key]===true&&effectiveSendFilter()[key],id+' persists on immediately');
+    }
     $('sendFilterBox').open=true;
     const preset=term=>[...$('sendFilterPresetGroups').querySelectorAll('input')].find(input=>input.dataset.preset===term);
     ok($('sendFilterPresets').open&&$('sendFilterPresetGroups').querySelectorAll('input').length>=30,'preset panel expanded with grouped safety terms');
@@ -728,6 +739,10 @@ if(typeof window==='undefined'){
     sendFilter.enabled=true;renderSendFilter();$('topSendFilterSettingsBtn').click();
     $('sendFilterPreview').open=true;await showSendFilterPreview();
     ok(calls.at(-1)[0]==='filter-preview'&&calls.at(-1)[1].enabled,'normal-mode preview receives enabled rules with advanced prompts off');
+    ok($('sendFilterPreviewContent').textContent.includes('跨四区合并过滤'),'AI edit preview indicates global reference filtering');
+    $('sendFilterPreviewTarget').value='references';await showSendFilterPreview();
+    ok($('sendFilterPreviewContent').textContent.includes('可先将任意画师串'),'empty reference preview gives next action');
+    $('sendFilterPreviewTarget').value='context';
     $('sendFilterPreview').open=false;
     $('sendFilterDialogClose').click();await settle();
     ok(!$('sendFilterDialog').open&&document.activeElement===$('topSendFilterSettingsBtn'),'close returns focus to settings: '+document.activeElement.id+' open='+$('sendFilterDialog').open);
@@ -2181,10 +2196,26 @@ if(typeof window==='undefined'){
       const scene={title:'close-up · from behind',positive:'1.2::artist:c, petals::, close-up',negative:'from behind',
         characters:[{name:'Example',positive:'red coat',negative:'high angle'}],image_notice:'no image'};
       draft.positive='full body, front view, artist:old, speech bubble, text, 1.3::watermark, signature::';draft.negative='';draft.characters=[];
-      sendFilter.scene_positive='artist:c, petals';
+      sendFilter.scene_positive='artist:c, petals';sendFilter.filter_artist_references=true;sendFilter.strip_style_reference_characters=true;
       $('chatInput').value='';
       ok(receiveQuickTagForAI(scene,quicktagAIScope())&&!$('chatInput').value,'direct transfer never stages JSON or an instruction');
       document.querySelector('[data-v2-ai-action="style"]').click();
+      const previewAPI=api.preview_send_filter;
+      let previewRequest;
+      api.preview_send_filter=async(context,current,rules,references)=>{
+        previewRequest={rules,references};return {references:'引用资料：{"positive":"close-up","characters":[]}'};
+      };
+      $('topSendFilterSettingsBtn').click();$('sendFilterPreview').open=true;
+      $('sendFilterPreviewTarget').value='references';await showSendFilterPreview();
+      ok(previewRequest.references[0].characters[0].positive==='red coat'&&previewRequest.rules.strip_style_reference_characters&&
+        $('sendFilterPreviewContent').textContent.includes('"characters":[]')&&!$('sendFilterPreviewContent').textContent.includes('red coat'),
+        'reference preview shows only the backend outbound copy');
+      $('sendFilterPreviewTarget').value='context';$('sendFilterPreview').open=false;
+      $('sendFilterDialogClose').click();await settle();api.preview_send_filter=previewAPI;
+      $('aiReferenceCards').querySelector('summary').click();await settle();
+      const explicit=$('aiReferenceCards').querySelector('.reference-choices input');
+      ok(explicit&&!explicit.checked&&!previewRequest.references[0].adopt.positive.length,'style changes do not opt into protected reference tokens');
+      explicit.click();
       api.remember_ai_instruction=async text=>{remembered.push(text);return feedQuickTools;};
       api.ai_ask=async(...args)=>{
         captured.push(args);
@@ -2207,6 +2238,7 @@ if(typeof window==='undefined'){
       ok($('aiReferenceCards').hidden&&!chatReferenceDrafts.has(quicktagAIScope()),'only submitted references leave the composer');
       const scope=quicktagAIScope(),refs=$('aiReferenceCards'),priorRemove=api.ai_remove_attachment,priorPending=api.ai_pending_attachment_ids;
       const release=[],previousSupport=aiOptions.image_input;
+      sendFilter.filter_artist_references=false;
       aiOptions.image_input=true;api.ai_remove_attachment=async id=>release.push(id);
       receiveQuickTagForAI({...scene,image_notice:'',attachment:{id:'retry',name:'reference.jpg',preview:thumb,kind:'image'}},scope);
       const staged=chatReferenceDrafts.get(scope)[0];
@@ -2262,6 +2294,8 @@ if(typeof window==='undefined'){
         await drop(input,dragStart('b'));
         ok(!input.value&&chatReferenceDrafts.get(quicktagAIScope())?.[0].title==='湖畔','drop supplies material only for '+action);
         document.querySelector('[data-v2-ai-action="'+action+'"]').click();
+        $('aiReferenceCards').querySelector('summary').click();await settle();
+        $('aiReferenceCards').querySelector('.reference-choices input').click();
         await sendChatPrompt();
         const args=requests.at(-1),ref=args?.[15][0],hero=draft.characters[0];
         ok(args?.[1]===v2AIInstruction(action)&&equal(args[5],['clean-example'])&&ref.image_id==='clean-example'&&
@@ -2820,6 +2854,7 @@ if(typeof window==='undefined'){
     {
       const oldSize=[draft.width,draft.height],oldSource=api.image_edit_source;
       const editPanel=$('imageEditPanel'),quick=$('imageEditQuickBtn'),maskDialog=$('inpaintMaskDialog');
+      const matchSize=$('imageEditMatchSize'),resetParams=$('imageEditResetParams'),openMask=$('imageEditOpenMask');
       const clipFree=node=>node.scrollWidth<=node.clientWidth+1;
       const waitFor=async(test,name)=>{
         for(let n=0;n<100&&!test();n++)await tick();
@@ -2870,6 +2905,16 @@ if(typeof window==='undefined'){
            'img2img panel and footer fit '+compact);
         ok($('imageEditOriginal').textContent.includes('333 × 243')&&$('imageEditOutput').textContent.includes('320 × 256')&&
           $('imageEditStrength').valueAsNumber===.7&&$('imageEditNoise').valueAsNumber===0,'aligned output and img2img defaults');
+        const frameRect=$('imageEditThumb').getBoundingClientRect();
+        ok(editPanel.dataset.hasSource==='true'&&matchSize.hidden&&frameRect.height>0&&frameRect.height<=101&&
+          Math.abs(frameRect.width/frameRect.height-320/256)<.01,'compact thumbnail keeps output aspect');
+        $('swapSize').click();
+        ok(draft.width===256&&draft.height===320&&shown(matchSize)&&clipFree(editPanel),'swapped output offers alignment');
+        for(const node of [matchSize,resetParams])assertStudioControl(ok,node);
+        await checkPanelLanguages(ok,editPanel,[matchSize,resetParams]);
+        matchSize.click();
+        ok(draft.width===320&&draft.height===256&&matchSize.hidden&&$('imageEditOutput').textContent.includes('320 × 256')&&
+          calls.findLast(c=>c[0]==='toast')[1]==='已对齐底图比例 320 × 256','match recommended dimensions, not raw image size');
         const key=costKey(draft,editorAIWorkspace());
         const checkPreset=(label,strength,noise,explanation)=>{
           const button=[...$('imageEditPresets').children].find(b=>b.textContent===label);
@@ -2884,6 +2929,10 @@ if(typeof window==='undefined'){
         };
         ok($('imageEditTip').textContent.includes('照着这张底图'),'img2img plain-language tip');
         checkPreset('参考构图大改',.8,.1,'大幅重画');
+        resetParams.click();
+        ok(imageEdit.strength.img2img===.7&&imageEdit.noise===0&&$('imageEditStrength').valueAsNumber===.7&&
+          $('imageEditNoiseRange').valueAsNumber===0&&calls.findLast(c=>c[0]==='toast')[1]==='已恢复默认改图参数',
+          'img2img reset restores strength and noise');
         checkPreset('轻度精修',.35,0,'改动轻微');
         checkPreset('保构图换细节',.6,0,'中等改动');
         for(const [value,hint] of [[.45,'改动轻微'],[.46,'中等改动'],[.75,'中等改动'],[.76,'大幅重画'],[.55,'中等改动']]){
@@ -2896,6 +2945,7 @@ if(typeof window==='undefined'){
         await waitFor(()=>maskDialog.open,'infill opens real mask canvas');
         ok(shown(maskDialog)&&clipFree(maskDialog)&&$('inpaintDone').disabled&&$('imageEditKeep').checked&&
           $('imageEditStrength').valueAsNumber===1,'blank mask blocked and infill defaults');
+        ok(openMask.textContent==='涂抹蒙版','empty mask action');
         const canvas=$('inpaintMaskCanvas'),rect=canvas.getBoundingClientRect();
         const pen=(type,x,y,button=0)=>canvas.dispatchEvent(new PointerEvent('pointer'+type,{pointerId:7,pointerType:button?'mouse':'pen',button,
           clientX:rect.left+x*rect.width,clientY:rect.top+y*rect.height,bubbles:true}));
@@ -2949,6 +2999,10 @@ if(typeof window==='undefined'){
         $('inpaintFit').click();$('inpaintDone').click();await editing;
         ok(!maskDialog.open&&shown($('imageEditOverlay'))&&$('imageEditCoverage').textContent.includes('%')&&
           $('generateBtn').textContent.includes('局部重绘生成')&&clipFree(editPanel),'mask overlay, coverage and footer');
+        const painted=imageEdit.paint;
+        ok(shown(openMask)&&clipFree(openMask)&&openMask.textContent==='编辑蒙版（已涂 '+(painted.coverage*100).toFixed(1)+'%）',
+          'edit mask action shows the actual painted percentage');
+        await checkPanelLanguages(ok,editPanel,[openMask]);
         ok($('imageEditTip').textContent.includes('洋红色')&&$('imageEditFeather').value==='0','inpaint tip and crisp edge by default');
         const repaint=$('imageEditThumb').onclick();
         await waitFor(()=>maskDialog.open,'click the infill thumbnail to open the mask editor');
@@ -2956,6 +3010,15 @@ if(typeof window==='undefined'){
         ok(imageEdit.paint.coverage>0,'cancelling a thumbnail edit preserves the mask');
         $('imageEditKeep').click();
         checkPreset('修手/修脸微调',.65,0,'中等改动');
+        $('imageEditNoiseRange').value='.2';$('imageEditNoiseRange').dispatchEvent(new Event('input'));
+        $('imageEditKeep').click();
+        $('imageEditFeather').value='10';$('imageEditFeather').dispatchEvent(new Event('change'));
+        ok(!imageEdit.keep&&imageEdit.feather===10&&imageEdit.noise===.2,'custom infill parameters before reset');
+        resetParams.click();
+        ok(imageEdit.strength.infill===1&&imageEdit.noise===0&&imageEdit.keep&&imageEdit.feather===0&&
+          $('imageEditStrengthRange').valueAsNumber===1&&$('imageEditNoise').valueAsNumber===0&&
+          $('imageEditKeep').checked&&$('imageEditFeather').value==='0'&&imageEdit.paint===painted&&shown($('imageEditOverlay')),
+          'infill reset restores all four options without clearing the mask');
         checkPreset('换表情/换发型',.85,0,'大幅重画');
         checkPreset('彻底重画涂抹区',1,0,'大幅重画');
         $('imageEditFeather').value='10';$('imageEditFeather').dispatchEvent(new Event('change'));
@@ -3000,12 +3063,14 @@ if(typeof window==='undefined'){
         bindConciseMode(compact);renderWorkspaceLayout();
         quick.click();
         ok($('imageEditTip').textContent.includes('普通文生图模式'),'plain text-to-image tip');
+        ok(editPanel.dataset.hasSource!=='true'&&matchSize.hidden&&!shown(resetParams),'no edit controls without a base');
         folderMenu(imageButton('b'));
         await $('galleryFolderMenu').querySelector('[data-image-tool=director]').onclick();
         ok(shown($('directorPanel'))&&$('imageEditTip').textContent.includes('抠图去背景')&&sources.at(-1)==='b'&&
           clipFree(quick.parentElement)&&shown($('costTotal'))&&shown($('costBalance'))&&
           equal(oldSize,[draft.width,draft.height])&&$('generateBtn').textContent.includes('开始处理')&&
           !costDraft(draft,editorAIWorkspace()).image_edit&&!shown($('count')),'director menu keeps original dimensions separate from draft');
+        ok(matchSize.hidden&&!shown(resetParams),'director does not change draft size or offer repaint parameters');
         for(const type of ['lineart','sketch','declutter','colorize','emotion','bg-removal']){
           await tool(type).onclick();
           ok(tool(type).getAttribute('aria-pressed')==='true'&&clipFree(editPanel)&&clipFree($('directorTools'))&&
@@ -3160,15 +3225,15 @@ if(typeof window==='undefined'){
       ['viewpoint','换视角','切换人称、机位或景别（如正面/背面/俯视/特写），自动清理打架的旧方向与冲突词']
     ]),'six ordered text-staging shortcuts with distinct labels and tooltips');
     for(const [action,markers] of Object.entries({
-      polish:['保留有效权重','正负面分区','不擅自增删角色'],
-      composition:['主体位置','保留动作','互动','不改剧情'],
-      variation:['画面变体','不改尺寸','生成参数','环境细节'],
+      polish:['保留有效权重','正负面分区','不擅自增删角色','画师与画风 → 镜头构图','英文短标签','characters[*]'],
+      composition:['主体位置','保留动作','互动','不改剧情','取景裁切','三分法','加权置顶于画面 positive 开头'],
+      variation:['画面变体','不改尺寸','生成参数','环境细节','空间外围与纵深','色温冷暖对比'],
       style:['完全替换可修改区域的旧画师和旧画风','旧的画师和画风全部去掉','不降权混留','画师配比','媒介','线条笔触','光影质感','配套正负面',
         '旧媒介、线条、上色、光影、色调、质感、年份与旧画质模板词','四区同步清除直接冲突的负面','只弱化冲突或多余的旧渲染修饰',
-        '保留当前角色、外貌服饰、动作、构图、背景与主体必要权重','不照搬参考主体','不改锁定内容'],
+        '保留当前角色、外貌服饰、动作、构图、背景与主体必要权重','不照搬参考主体','不改锁定内容','彻底剥离参考原图的人物外貌','重平衡全稿权重密度'],
       character_swap:['只留角色重画','仅保留当前角色身份、核心外貌设定','已锁定核心','旧画师串、旧画风','旧背景场景与环境道具',
-        '旧动作、构图、氛围及冲突负面','不照搬参考人物','按本轮参考与需求从头重写画面及各角色四区正负面','未提及的旧内容也不保留','不改生成参数'],
-      viewpoint:['常驻空间协议','观察者退隐','目标对调','五要素','按角色隔离','不写编号','四区']
+        '旧动作、构图、氛围及冲突负面','不照搬参考人物','按本轮参考与需求从头重写画面及各角色四区正负面','未提及的旧内容也不保留','不改生成参数','姓名','镜头构图、动作互动、环境光影与新画风'],
+      viewpoint:['常驻空间协议','观察者退隐','目标对调','五要素','按角色隔离','不写编号','四区','强加权置顶新机位透视','地平线']
     }))for(const marker of markers)ok(v2AIInstruction(action).includes(marker),action+' shortcut: '+marker);
     for(const action of ['style','character_swap']){
       const text=v2AIInstruction(action);
@@ -5738,10 +5803,20 @@ if(typeof window==='undefined'){
         return {...aiState,active:fixture.id,profiles:[{...publicFields,id:fixture.id}]};
       };
       const report={ok:true,latency_ms:46,model_count:2,protocol_hint:'OpenAI 兼容',sample_models:['fixture-model','vision-2'],message:'HTTP 200 · 有图片输入声明'};
-      api.ai_test_profile=async value=>{tests.push(value.base_url);return report;};
       $('aiSettings').click();editAIConnection();
       const templates=[...$('aiConnectionTemplates').querySelectorAll('[data-ai-template]')];
       key.value='form-only';
+      await checkPanelLanguages(ok,modal,[...$('aiLocalConnections').querySelectorAll('button')]);
+      const localTests=[];
+      api.ai_test_profile=async value=>{localTests.push(value);return {...report,message:'已登录 · 额度剩余 80%'};};
+      for(const id of ['local_agy','local_codex']){
+        const button=modal.querySelector('[data-test-local="'+id+'"]');
+        ok(shown(button)&&button.parentElement.textContent.includes(localAIProfiles[id].name),'local connection visible '+id);
+        await button.onclick();
+        ok(equal(localTests.at(-1),{id})&&button.parentElement.textContent.includes('额度剩余 80%')&&
+          !button.disabled&&!saved.length&&key.value==='form-only','local test sends only the CLI id, displays report '+id);
+      }
+      api.ai_test_profile=async value=>{tests.push(value.base_url);return report;};
       ok(modal.open&&templates.length===7&&templates.some(b=>b.dataset.aiTemplate==='gemini'),'seven API quick templates including Gemini');
       for(const b of templates){
         b.click();
@@ -5989,6 +6064,19 @@ if(typeof window==='undefined'){
       await change('aiProvider','local_codex');fold.open=true;
       ok(active('codex-a')&&shown($('apiRefreshModels'))&&!shown($('apiCustomModel'))&&oneRow(),'local Codex uses its catalog and tiers, not manual API IDs');
       fold.open=false;
+      const readModels=api.ai_models;
+      aiWorkspaceStates.get(currentAIWorkspace()).profiles.local_agy={model:'retired-agy',profile_id:null,options:clone(tiers)};
+      const efforts=['default','low','medium','high','xhigh'];
+      api.ai_model_options=async()=>({modes:['default'],speeds:['default'],efforts,efforts_by_mode:{default:efforts},
+        default_effort:'medium',selected:{mode:'default',effort:'default',speed:'default'},image_input:true});
+      api.ai_models=async()=>['gemini-helium','other-agy'].map(id=>({id,name:id}));
+      await change('aiProvider','local_agy');
+      ok(currentAIModel()==='gemini-helium'&&aiWorkspaceProfile('local_agy').model==='gemini-helium'&&
+        $('chatStatus').textContent.includes('retired-agy')&&!$('chatSend').disabled,'removed Antigravity model recovers with a visible notice: '+
+          [currentAI(),currentAIModel(),aiWorkspaceProfile('local_agy').model,$('chatStatus').textContent,$('chatSend').disabled].join(' / '));
+      await change('apiModelPicker','other-agy');
+      ok(currentAIModel()==='other-agy'&&aiOptionsReady(),'recovered Antigravity model can be changed manually');
+      api.ai_models=readModels;api.ai_model_options=optionsAPI;
       ok(fits(card)&&fits($('leftSidebar'))&&document.documentElement.scrollWidth<=innerWidth,'assistant remains within viewport '+innerWidth);
       await switchAIWorkspace('workflow:bar-fixture');
       ok(!shown(recent)&&![...$('aiProvider').options].some(o=>o.value==='local_codex'),'recent choices do not expose unsupported workflow providers');
@@ -6168,7 +6256,7 @@ if(typeof window==='undefined'){
     }
     const pureChat={layouts:0,overflow:0,copies:0,requests:0,jobs:0};
     {
-      const [promptButton,pureButton]=$('aiChatMode').children;
+      const [promptButton,strictButton,pureButton]=$('aiChatMode').children;
       const cid='mixed-chat',other='second-chat',history=[
         {role:'user',content:'旧写词指令'},{role:'assistant',content:JSON.stringify(window.__newDraftCase.ai)}
       ];
@@ -6228,12 +6316,57 @@ if(typeof window==='undefined'){
         responses.set(id,state);return state;
       };
       runGenerationTask=async task=>{jobs.push(task);task.completed=task.count;};
+      {
+        const modes=quickCommandItems().filter(c=>['切换至专注执行模式（不自由发挥）','切换至提示词模式','切换至纯净对话模式'].includes(c.name));
+        ok(modes.length===3&&modes.every(c=>c.enabled()),'Ctrl+K offers three distinct mode commands');
+        modes.find(c=>c.name.includes('专注')).execute();await settle();
+        ok(aiChatMode==='strict'&&saved.at(-1)==='strict','strict command activates shared prompt conversation');
+        const settings={prompt:'普通文本',strict_prompt:'严格文本'},edits=[];
+        api.ai_instructions=async()=>clone(settings);
+        api.ai_save_instructions=async(text,mode)=>{
+          edits.push([mode,text]);settings[mode==='strict'?'strict_prompt':'prompt']=text;return clone(settings);
+        };
+        api.ai_reset_instructions=async mode=>api.ai_save_instructions('默认'+mode,mode);
+        await $('chatFixedPrompt').onclick();
+        const [normal,strict]=$('chatFixedPromptMode').children,text=$('chatFixedPromptText');
+        ok($('chatFixedPromptDialog').open&&strict.getAttribute('aria-pressed')==='true'&&text.value==='严格文本','system prompt opens at current mode');
+        for(const node of [normal,strict])assertStudioControl(ok,node);
+        await checkPanelLanguages(ok,$('chatFixedPromptDialog'),[normal,strict]);
+        $('chatFixedPromptMode').style.width='190px';
+        ok(strict.offsetTop>normal.offsetTop&&[normal,strict].every(node=>node.scrollWidth<=node.clientWidth),
+          'system prompt modes wrap without clipping in a narrow dialog');
+        $('chatFixedPromptMode').style.removeProperty('width');
+        text.value='只改颜色';normal.click();ok(text.value==='普通文本','independent normal editor');
+        text.value='普通改写';await $('chatFixedPromptSave').onclick();
+        strict.click();ok(text.value==='只改颜色','switching tabs retains unsaved strict edits');
+        await $('chatFixedPromptSave').onclick();await $('chatFixedPromptReset').onclick();
+        ok(text.value==='默认strict'&&settings.prompt==='普通改写'&&$('chatFixedPromptDialog').scrollWidth<=$('chatFixedPromptDialog').clientWidth,'strict reset leaves normal prompt intact');
+        normal.click();await $('chatFixedPromptReset').onclick();
+        ok(equal(edits,[['prompt','普通改写'],['strict','只改颜色'],['strict','默认strict'],['prompt','默认prompt']]),'both prompt modes save and reset separately');
+        $('chatFixedPromptClose').click();
+        let strictRequest;
+        const originalRemember=rememberSentAIInstruction,originalPlan=applyChatTargetPlan;
+        rememberSentAIInstruction=async()=>{};
+        applyChatTargetPlan=async()=>false;
+        api.ai_ask=async(...args)=>{
+          strictRequest=args;
+          responses.set(args[6],{...aiRequests.get(args[6]).activity,status:'ready',message:'等待填入'});
+          return {prompts:{...clone(args[3]),positive:'blue sky'}};
+        };
+        write('只改成 blue sky');await sendChatPrompt();await settle();
+        const task=aiRequests.get(strictRequest[6]);
+        ok(strictRequest[17]===false&&strictRequest[18]==='strict'&&task.chat_mode==='strict'&&task.operation==='prompt'&&
+          task.cid===cid&&chatHistory[0].content==='旧写词指令','strict request snapshots mode and shares normal history');
+        ok(!$('chatManualApply').hidden&&!$('chatManualApply').disabled,'strict result can be manually applied');
+        rememberSentAIInstruction=originalRemember;applyChatTargetPlan=originalPlan;api.ai_ask=ask;
+        aiRequests.clear();aiSelectedRequestId='';await switchTo(promptButton);
+      }
       const unexpected=label=>()=>sideEffects.push(label);
       aiSkillSelection=unexpected('skills');rememberSentAIInstruction=unexpected('instruction');
       api.ai_analyze_failure=unexpected('analysis');api.generate=unexpected('generate');
       const reconcile=reconcileViewConflictsForInstruction;
       reconcileViewConflictsForInstruction=(...args)=>{sideEffects.push('view cleanup');return reconcile(...args);};
-      ok(!isPureChat()&&promptButton.textContent==='提示词模式'&&pureButton.textContent==='纯净对话模式'&&
+      ok(!isPureChat()&&promptButton.textContent==='提示词'&&strictButton.textContent==='专注执行'&&strictButton.title.includes('不自由发挥')&&pureButton.textContent==='纯净对话'&&
         pureButton.title.includes('不附带默认写词规则、技能与自动清冲突')&&pureButton.title.includes('带上当前画稿与参考资料')&&
         pureButton.title.includes('自动填入提示词框')&&promptButton.getAttribute('aria-pressed')==='true','mode selector describes writeback');
       write('尚未发送的写词草稿');$('chatUseCurrentImage').checked=false;
@@ -6249,7 +6382,7 @@ if(typeof window==='undefined'){
         layout.left=narrow ? .1 : .24;layout.right=narrow ? .8 : .48;
         bindConciseMode(concise);renderWorkspaceLayout();$('chatPanel').scrollTop=0;
         const label=(concise?'concise':'normal')+(narrow?' minimum':' regular');
-        for(const button of [promptButton,pureButton])hitVisible(button,label+' prompt selector');
+        for(const button of [promptButton,strictButton,pureButton])hitVisible(button,label+' prompt selector');
         ok(shown(quickBar)&&$('chatInput').value==='尚未发送的写词草稿'&&aiAttachments[0].id==='prompt-photo','prompt controls and draft intact '+label);
         if(!concise){
           const tools=[$('aiAttach'),$('chatFixedPrompt'),$('chatUseCurrentImage').parentElement];
@@ -6257,6 +6390,23 @@ if(typeof window==='undefined'){
           ok(tools.every(node=>shown(node)&&Math.abs(node.getBoundingClientRect().top-line.top)<1&&node.scrollWidth<=node.clientWidth)&&
             tools[0].parentElement.scrollWidth<=tools[0].parentElement.clientWidth,'single unclipped attachment row '+label);
         }
+        await switchTo(strictButton);
+        ok($('chatInput').placeholder.startsWith('严格执行模式')&&$('chatSend').textContent.startsWith('专注发送')&&
+          shown($('v2AITarget'))&&$('v2AITarget').textContent.startsWith('专注执行 · ')&&
+          $('chatInput').value==='尚未发送的写词草稿'&&aiAttachments[0].id==='prompt-photo','strict mode shares draft, attachments and target '+label);
+        ok([...$('aiChatMode').children].every(b=>b.offsetTop===promptButton.offsetTop&&b.scrollWidth<=b.clientWidth)&&
+          [$('chatPanel'),$('aiChatMode'),$('chatSend')].every(n=>n.scrollWidth<=n.clientWidth),'strict mode fits on one row '+label);
+        const modes=[...$('aiChatMode').children],first=promptButton.getBoundingClientRect();
+        ok(modes.length===3&&modes.every(button=>{
+          const rect=button.getBoundingClientRect(),text=document.createRange();
+          text.selectNodeContents(button);
+          return Math.abs(rect.top-first.top)<=2&&Math.abs(rect.width-first.width)<=1&&rect.height>=26&&
+            text.getClientRects().length===1&&text.getBoundingClientRect().width<=button.clientWidth;
+        })&&document.documentElement.scrollWidth<=innerWidth,'three equal single-line mode buttons at '+innerWidth+' '+label);
+        for(const node of modes)assertStudioControl(ok,node);
+        await checkPanelLanguages(ok,$('chatPanel'),modes);
+        ok(getComputedStyle(strictButton).backgroundColor!==getComputedStyle(promptButton).backgroundColor,
+          'strict selection is visually distinct '+label);
         $('editorMoreBtn').click();await switchTo(pureButton);
         ok(!shown($('editorMoreMenu'))&&directActions().every(shown),'no stale editor menu when switching to pure chat '+label);
         for(const node of [promptButton,pureButton,$('chatSend'),$('aiAttach')])hitVisible(node,label+' pure '+node.textContent);
@@ -6267,7 +6417,7 @@ if(typeof window==='undefined'){
           $('v2AITarget').textContent==='纯净模式 · 独立新画稿'&&!$('chatSend').disabled,'no writing controls, real target and generation '+label);
         ok($('aiProvider').querySelector('[value=local_codex]').text.includes('纯净对话')&&
           !$('chatInput').value&&!aiAttachments.length&&!$('chatUseCurrentImage').checked,'pure input is independent '+label);
-        const nodes=[$('chatPanel'),$('aiChatMode'),promptButton,pureButton,$('chatSend'),$('chatInput'),$('aiAttach'),auto];
+        const nodes=[$('chatPanel'),$('aiChatMode'),promptButton,strictButton,pureButton,$('chatSend'),$('chatInput'),$('aiAttach'),auto];
         const count=draft.count;draft.count=50;
         updateAIAttachments(aiAttachmentScope(),()=>[photoFile('layout')]);
         ok(shown(cards)&&$('chatSend').textContent==='纯净按图信息填入并生成 50 张','pure two-digit empty input action '+label);
@@ -6297,7 +6447,7 @@ if(typeof window==='undefined'){
       ok($('chatUseCurrentImage').checked&&$('chatInput').value===message&&aiAttachments[0].id==='pure-photo','restored unsent pure message and image');
       await sendChatPrompt();await settle();
       const args=sent[0];
-      ok(args&&args[1]===message&&args[17]===true&&args[14]===null&&args[12]==='draft'&&args[10]===cid&&
+      ok(args&&args[1]===message&&args[17]===true&&args[18]==='pure_chat'&&args[14]===null&&args[12]==='draft'&&args[10]===cid&&
         args[3].positive===untouched.positive&&args[3].negative===untouched.negative&&args[3].core.positive_locked&&
         args[3].readonly.style.positive==='stars'&&args[3].characters[1].core.negative_locked&&args[8].characters.length===2&&
         equal(args[9],effectiveSendFilter())&&args[9].enabled,'pure request keeps current prompts, locks and filter, not skills: '+$('chatStatus').textContent);
@@ -6484,6 +6634,12 @@ if(typeof window==='undefined'){
       for(const [index,code] of [[1,'en'],[2,'ja'],[0,'zh-CN']]){
         picker.value=code;await picker.onchange();
         ok(document.documentElement.lang===code&&!picker.disabled&&input.value==='清理图库多余 JSON','language switch preserves user input '+code);
+        const quickActions=document.querySelectorAll('[data-v2-ai-action]');
+        ok(quickActions.length===6,'six assistant shortcuts');
+        for(const button of quickActions){
+          for(const [raw,shown] of [[DeskI18n.original(button),button.textContent],[DeskI18n.original(button,'title'),button.title]])
+            ok(shown===DeskI18n.translate(raw)&&(code==='zh-CN'||raw!==shown),'localized shortcut '+code+' '+raw);
+        }
         for(const row of labels)ok(DeskI18n.translate(row[0])===row[index],'translated '+row[0]+' '+code);
         const box=picker.getBoundingClientRect(),account=$('accountBtn').getBoundingClientRect();
         ok(box.width>0&&box.left>=0&&box.right<=account.left&&account.right<=innerWidth+1&&
@@ -6726,6 +6882,36 @@ async function testQuickCommands(ok,compact,settle){
   $('previewClose').click();await settle();
 }
 
+// Use the real language switch and actual rendered text, including dynamically created controls.
+async function checkPanelLanguages(ok,panel,controls){
+  const picker=$('uiLanguage');
+  if(!picker.onchange)DeskI18n.init('zh-CN',{save_ui_language:async code=>code});
+  const labels=controls.map(el=>[el.textContent,el.title,el.ariaLabel]);
+  for(const code of ['en','ja','zh-CN']){
+    picker.value=code;await picker.onchange();
+    ok(document.documentElement.lang===code&&document.documentElement.scrollWidth<=innerWidth&&
+      panel.scrollWidth<=panel.clientWidth,panel.id+' overflow '+code+' '+panel.scrollWidth+'/'+panel.clientWidth);
+    for(const [i,el] of controls.entries()){
+      const name=code+' '+(el.id||el.textContent),values=[el.textContent,el.title,el.ariaLabel];
+      for(const [k,raw] of labels[i].entries()){
+        if(!raw||!/[\u3400-\u9fff]/.test(raw))continue;
+        ok(values[k]===DeskI18n.translate(raw)&&(code==='zh-CN'||values[k]!==raw)&&
+          (code!=='en'||!/[\u3400-\u9fff]/.test(values[k])),name+' translation: '+values[k]);
+      }
+      const range=document.createRange();
+      range.selectNodeContents(el.lastChild);
+      ok(el.clientWidth>0&&el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight&&
+        range.getClientRects().length===1&&range.getBoundingClientRect().width<=el.clientWidth,
+        name+' clipped or wrapped: '+el.scrollWidth+'/'+el.clientWidth);
+    }
+    if(panel===$('chatPanel')){
+      ok(controls.every(el=>el.offsetTop===controls[0].offsetTop),'three chat modes on one line '+code);
+      ok($('chatInput').placeholder===DeskI18n.translate(DeskI18n.original($('chatInput'),'placeholder'))&&
+        (code!=='en'||!/[\u3400-\u9fff]/.test($('chatInput').placeholder)),'strict mode placeholder '+code);
+    }
+  }
+}
+
 function assertStudioControl(ok,node){
   for(const transition of node.getAnimations())if(transition instanceof CSSTransition)transition.finish();
   const label=node.id||node.textContent.trim().slice(0,16);
@@ -6750,6 +6936,8 @@ async function testStudioReferences(ok,settle,thumb){
   const fixture=id=>({id,name:'样图 '+id,type:'character',strength:.8,fidelity:.9,prefer_same_outfit:true,enabled:true});
   const panel=$('preciseReferencePanel'),tabs=$('preciseReferenceTabs'),list=$('preciseReferenceList');
   const favorites=$('preciseReferenceFavoriteGrid'),gallery=$('preciseReferenceGalleryFavGrid');
+  const tip=$('preciseReferenceTip'),toggle=$('preciseReferenceHeaderToggle'),reset=$('preciseReferenceResetStrength');
+  const recentList=$('preciseReferenceRecentList'),recentWrites=[];
   const tab=name=>tabs.querySelector('[data-reference-tab="'+name+'"]');
   const activate=async name=>{
     tab(name).click();await settle();
@@ -6782,7 +6970,8 @@ async function testStudioReferences(ok,settle,thumb){
     bindGalleryNavigation();
     selected={id:'live',image:thumb,title:'当前图',folder:''};
     draft=ensurePromptCores({...clone(draft),model:'nai-diffusion-5-full',precise_references:[fixture('lake')]});
-    flush=async()=>true;persist=scheduleCost=()=>{};
+    let saves=0,quotes=0;
+    flush=async()=>true;persist=()=>{saves++;};scheduleCost=()=>{quotes++;};
     api={...api,
       artist_styles:async()=>clone(art),
       artist_categories:async()=>['my_favorites','v5_artist','v5_scene','legacy','pending'].map(id=>({id,label:id==='my_favorites'?'我的收藏':id})),
@@ -6801,6 +6990,7 @@ async function testStudioReferences(ok,settle,thumb){
       precise_reference_preview:async()=>thumb,
       precise_reference_thumbnails:async ids=>Object.fromEntries(ids.map(id=>[id,thumb])),
       recent_precise_references:async()=>[{...recent,used_at:1}],
+      update_recent_precise_reference:async ref=>recentWrites.push(clone(ref)),
       append_precise_references:async(target,added)=>[...preciseReferences(),...added],
       gallery_snapshot:async(...args)=>{
         ok(JSON.stringify(args.slice(1))==='[true,null,null,null,null,false,false]','reference gallery reads only favorite images');
@@ -6834,6 +7024,8 @@ async function testStudioReferences(ok,settle,thumb){
     ok(star.textContent==='★'&&stored.length===1&&stored[0].strength===1.5&&stored[0].fidelity===.9&&stored[0].prefer_same_outfit,
       'star saves all current reference settings');
     list.querySelector('[data-reference-remove]').click();
+    ok(tip.checkVisibility()&&toggle.hidden&&reset.disabled&&$('preciseReferenceBatch').hidden,
+      'empty draft restores reference guidance and hides batch actions');
     await activate('favorites');
     await $('referenceFavoriteCurrent').onclick();await settle();
     ok(calls.join()==='live'&&favorites.children.length===2&&!preciseReferences().length,'favorite current image without mounting');
@@ -6858,6 +7050,7 @@ async function testStudioReferences(ok,settle,thumb){
     const mount=favorites.querySelector('[data-reference-mount]');
     mount.click();await settle();
     const value=preciseReferences()[0];
+    ok(tip.hidden&&toggle.checkVisibility()&&!reset.disabled,'mounting a favorite hides the long tip');
     ok(mount.ariaPressed==='true'&&value.name==='墨色湖畔'&&value.type==='style'&&value.strength===1.25&&value.fidelity===.7&&
       !value.prefer_same_outfit&&!('saved_at' in value)&&value.enabled,'favorite mounts clean reference payload');
     mount.click();ok(!value.enabled,'second click pauses mounted reference');mount.click();
@@ -6890,18 +7083,71 @@ async function testStudioReferences(ok,settle,thumb){
     ok(stored[0].id==='photo5'&&calls.at(-1)==='photo5','gallery favorite promoted to reference library');
     photos[0].title='超长画名'.repeat(30);
     await search('referenceGalleryFavSearch','');
+    api.recent_precise_references=async()=>[{...recent,used_at:2},{...recent,id:'photo5',used_at:1}];
     await activate('recent');
+    const mounted=recentList.querySelector('[data-reference-id="photo5"]'),badge=mounted.querySelector('.reference-mounted');
+    ok(mounted.classList.contains('is-mounted')&&badge.checkVisibility()&&badge.textContent==='已启用'&&
+      recentList.querySelectorAll('.is-mounted').length===1,'recent list marks only active draft references');
+    await checkPanelLanguages(ok,panel,[badge,toggle]);
     $('preciseReferenceRecentList').querySelector('[data-reference-save-recent]').click();await saveChain;
     ok(stored[0].id==='recent'&&!('used_at' in stored[0]),'recent to favorite strips recency metadata');
     for(const concise of [false,true]){
       bindConciseMode(concise);
       for(const name of ['artist','favorites','gallery','recent','current']){
         await activate(name);fit(name+' '+concise);
+        if(name!=='current'){
+          ok(toggle.checkVisibility()&&toggle.textContent==='全部暂停'&&toggle.ariaPressed==='false','header pause on '+name);
+          toggle.click();
+          ok(preciseReferences().every(r=>!r.enabled)&&tip.hidden&&toggle.ariaPressed==='true'&&
+            toggle.textContent==='全部启用'&&$('preciseReferenceToggleAll').textContent===toggle.textContent&&
+            !recentList.querySelector('.is-mounted,.reference-mounted:not([hidden])'),'pause updates batch and recent badges '+name);
+          assertStudioControl(ok,toggle);
+          toggle.click();
+          ok(tab(name).ariaSelected==='true'&&preciseReferences().every(r=>r.enabled)&&toggle.ariaPressed==='false'&&
+            recentList.querySelector('.is-mounted .reference-mounted:not([hidden])')&&$('preciseReferenceCost').textContent.includes('+10'),
+            'resume updates badges and cost without switching tabs '+name);
+        }
         ok([...tabs.children].every(node=>node.checkVisibility()&&node.clientHeight>0&&node.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom),
           'five tabs visible '+concise);
-        for(const button of panel.querySelectorAll('#preciseReferenceTabs button,[data-reference-type],.reference-tile-actions button'))
+        for(const button of panel.querySelectorAll('#preciseReferenceTabs button,[data-reference-type],.reference-tile-actions button,#preciseReferenceHeaderToggle,#preciseReferenceResetStrength,[data-reference-step]'))
           if(button.checkVisibility()&&!button.disabled)assertStudioControl(ok,button);
       }
+    }
+    {
+      const model=draft.model;
+      draft.model='nai-diffusion-4-5-full';renderPreciseReferences();
+      await checkPanelLanguages(ok,panel,[toggle,reset,...list.querySelectorAll('[data-reference-step]')]);
+      const step=(id,start,delta,expected)=>{
+        const input=$(id),row=input.closest('.precise-reference-strength');
+        input.value=start;input.dispatchEvent(new Event('change',{bubbles:true}));
+        const button=row.querySelector('[data-reference-step="'+delta+'"]');
+        button.click();
+        ok(button.ariaLabel&&button.title==='微调 '+(delta>0?'+':'')+delta&&input.valueAsNumber===expected&&
+          preciseReferences()[0][input.dataset.referenceField]===expected&&row.querySelector('[data-reference-range]').valueAsNumber===expected,
+          'reference step, rounding and clamp '+[id,start,delta,expected]);
+      };
+      step('referenceStrength0',.2,.1,.3);
+      step('referenceStrength0',.05,-.1,0);
+      step('referenceFidelity0',.05,-.1,0);
+      step('referenceFidelity0',.95,.1,1);
+      ok($('referenceFidelity0').parentElement.querySelector('[data-reference-preset="1"]').ariaPressed==='true',
+        'fidelity step updates preset selection');
+      list.querySelector('[data-reference-field=enabled]').click();
+      await saveChain;
+      const beforeReset=[saves,quotes,recentWrites.length];
+      ok(!reset.disabled&&preciseReferences().length===2,'reset available for mixed active and paused references');
+      reset.click();await saveChain;
+      ok(reset.disabled&&preciseReferences().every(r=>r.strength===1)&&!preciseReferences()[0].enabled&&
+        preciseReferences()[0].fidelity===1&&preciseReferences()[1].fidelity===.9&&$('referenceStrength0').valueAsNumber===1&&
+        $('referenceStrength1').valueAsNumber===1,'batch reset keeps fidelity and pause state');
+      ok(saves===beforeReset[0]+1&&quotes===beforeReset[1]+1&&recentWrites.length===beforeReset[2]+2&&
+        recentWrites.slice(-2).every(r=>r.strength===1)&&recentReferences.find(r=>r.id==='photo5').strength===1,
+        'batch reset persists once, refreshes quote and updates both recent records');
+      draft.model=model;renderPreciseReferences();
+      $('referenceStrength0').parentElement.querySelector('[data-reference-step="0.1"]').click();await saveChain;
+      ok(!reset.disabled&&preciseReferences()[0].strength===1.1&&recentWrites.at(-1).strength===1.1,
+        'V5 strength can exceed one and re-enables reset immediately');
+      $('preciseReferenceToggleAll').click();$('preciseReferenceToggleAll').click();
     }
     for(const [name,view] of [['画师串','artist'],['我的收藏','favorites'],['图库收藏','gallery']]){
       setPreciseReferenceOpen(false);

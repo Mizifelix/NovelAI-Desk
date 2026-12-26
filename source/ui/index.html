@@ -17,7 +17,9 @@
   </select><button id="accountBtn" class="account"><i></i><span id="accountLabel">连接账号</span></button></div>
 </header>
 <dialog id="sendFilterDialog" aria-labelledby="sendFilterDialogTitle"><header class="send-filter-dialog-header"><h2 id="sendFilterDialogTitle">总过滤设置</h2><button id="sendFilterDialogClose" type="button" class="quiet" aria-label="关闭过滤设置" autofocus>关闭</button></header><p class="send-filter-role-note">只过滤发给 AI 的副本，不改本地原稿与 NovelAI 生图提示词。设置即时保存，无需开启核心锁定。</p><details id="sendFilterBox" class="send-filter-box" open><summary id="sendFilterSummary"><span class="send-filter-summary-title">总规则与 AI 接口</span><span id="sendFilterBadges" class="send-filter-badges"></span></summary>
-<div class="send-filter-controls"><label><input id="sendFilterEnabled" type="checkbox">启用发送过滤</label><label><input id="sendFilterMinorProtection" type="checkbox" checked>未成年人保护合规增强</label></div>
+<div class="send-filter-controls"><label><input id="sendFilterEnabled" type="checkbox">启用发送过滤</label><label><input id="sendFilterMinorProtection" type="checkbox" checked>未成年人保护合规增强</label>
+<label title="开启总过滤后，引用到 AI 的画师串、随机混搭与资料卡跨四区合并过滤（不改本地收藏）"><input id="sendFilterArtistRefs" type="checkbox" checked>画师串/引用同步过滤</label>
+<label title="引用别人的画师串仅取画风时，自动剥离原参考的人物正负面词，避免对方人物敏感词卡住审核（完整改图仍保留并过滤）"><input id="sendFilterStripStyleChars" type="checkbox" checked>只取画风时剥离参考人物</label></div>
 <div id="sendFilterAIHub" class="send-filter-ai-hub"></div>
 <details id="sendFilterPresets" class="send-filter-presets" open><summary>预设过滤词</summary>
 <div class="send-filter-preset-tools"><label>同步到<select id="sendFilterPresetTarget" aria-label="预设过滤词同步区域"><option value="positive">画面＋角色正面</option><option value="all">全部四区</option><option value="scene_positive">画面正面</option><option value="scene_negative">画面负面</option><option value="character_positive">角色正面</option><option value="character_negative">角色负面</option></select></label><button type="button" id="sendFilterPresetAll" class="quiet">全选</button><button type="button" id="sendFilterPresetNone" class="quiet">取消全选</button><span id="sendFilterPresetCount" aria-live="polite"></span></div>
@@ -26,7 +28,7 @@
 <label>画面负面提示词过滤<textarea id="sendFilterSceneNegative" rows="3" spellcheck="false" aria-label="画面负面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label>
 <label>角色正面提示词过滤<textarea id="sendFilterCharacterPositive" rows="3" spellcheck="false" aria-label="角色正面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label>
 <label>角色负面提示词过滤<textarea id="sendFilterCharacterNegative" rows="3" spellcheck="false" aria-label="角色负面提示词过滤" placeholder="关键词或词组，用换行或逗号分隔"></textarea></label></div>
-<details id="sendFilterPreview" class="send-filter-preview"><summary>发送内容预览</summary><select id="sendFilterPreviewTarget" aria-label="预览发送目标"><option value="context">AI 修改</option><option value="draft">图片生成</option></select><pre id="sendFilterPreviewContent" aria-live="polite"></pre></details>
+<details id="sendFilterPreview" class="send-filter-preview"><summary>发送内容预览</summary><select id="sendFilterPreviewTarget" aria-label="预览发送目标"><option value="context">AI 修改</option><option value="references">画师串 / 引用资料卡</option><option value="draft">图片生成</option></select><pre id="sendFilterPreviewContent" aria-live="polite"></pre></details>
 </details>
 <details id="characterSendFilterBox" class="send-filter-box">
         <summary id="characterSendFilterSummary">角色过滤（含角色名与正/负面）</summary>
@@ -43,8 +45,9 @@
     <nav class="segmented sidebar-tabs" role="tablist" aria-label="左侧面板"><button type="button" data-left-tab="chat" class="active" role="tab" aria-selected="true">AI 助手</button><button type="button" data-left-tab="story" id="leftStoryTab" role="tab" aria-selected="false">分镜</button></nav>
     <section id="chatPanel" class="chat-panel">
       <div id="aiChatMode" class="segmented" role="group" aria-label="AI 对话模式">
-        <button type="button" data-chat-mode="prompt" class="active" aria-pressed="true" title="根据当前画稿写提示词，沿用原有填入设置">提示词模式</button>
-        <button type="button" data-chat-mode="pure_chat" aria-pressed="false" title="不附带默认写词规则、技能与自动清冲突，带上当前画稿与参考资料直接对话，回复后照常自动填入提示词框">纯净对话模式</button>
+        <button type="button" data-chat-mode="prompt" class="active" aria-pressed="true" title="根据当前画稿写提示词，沿用原有填入设置">提示词</button>
+        <button type="button" data-chat-mode="strict" aria-pressed="false" title="严格按你的指令改词，不自由发挥、不擅自扩写，未提及的内容逐字原样保留">专注执行</button>
+        <button type="button" data-chat-mode="pure_chat" aria-pressed="false" title="不附带默认写词规则、技能与自动清冲突，带上当前画稿与参考资料直接对话，回复后照常自动填入提示词框">纯净对话</button>
       </div>
       <div id="imagePromptVersions" class="segmented image-prompt-versions" aria-label="图片提示词版本" hidden><button id="imagePromptOriginal" type="button" aria-pressed="false">原图提示词</button><button id="imagePromptAI" type="button" class="active" aria-pressed="true">AI 编辑版</button></div>
       <section id="aiConnectCard" class="ai-connect-card" aria-label="AI 连接与模型">
@@ -184,6 +187,7 @@
       <summary hidden>精确参考</summary>
       <header class="precise-reference-header">
         <h2>精确参考 <span id="preciseReferenceCount" class="counter" aria-live="polite">0</span></h2>
+        <button type="button" id="preciseReferenceHeaderToggle" class="quiet" hidden>全部暂停</button>
         <button type="button" id="preciseReferenceBack" class="quiet" title="返回提示词编辑 · Esc">返回编辑</button>
         <div id="preciseReferenceCost" class="precise-reference-cost"></div>
         <nav id="preciseReferenceTabs" role="tablist" aria-label="参考图来源">
@@ -195,7 +199,7 @@
         </nav>
       </header>
       <section id="preciseReferenceCurrentView" role="tabpanel" aria-label="当前生效">
-      <p class="panel-plain-tip">想让新画的图保持某张图的“角色长相 / 画风 / 服装”？把图拖进来或右键图片点「设为精确参考图」就行。每开启 1 张参考图会多花 5 点，想省点时点「全部暂停」即可，不用删图。</p>
+      <p id="preciseReferenceTip" class="panel-plain-tip">想让新画的图保持某张图的“角色长相 / 画风 / 服装”？把图拖进来或右键图片点「设为精确参考图」就行。每开启 1 张参考图会多花 5 点，想省点时点「全部暂停」即可，不用删图。</p>
       <div id="preciseReferenceWarning" class="precise-reference-warning" role="alert" hidden>
         <span id="preciseReferenceWarningText"></span>
         <button id="preciseReferenceFix" type="button" class="quiet"></button>
@@ -215,6 +219,7 @@
       </div>
       <div id="preciseReferenceBatch" class="precise-reference-toolbar" hidden>
         <button id="preciseReferenceToggleAll" class="quiet" type="button">全部暂停</button>
+        <button id="preciseReferenceResetStrength" class="quiet" type="button" title="将全部参考图的强度统一复位为 1.0" disabled>强度全归 1.0</button>
         <button id="preciseReferenceClear" class="text-btn" type="button">清空</button>
       </div>
       <div id="preciseReferenceList" class="precise-reference-list"></div>
@@ -548,7 +553,12 @@
   <div class="prompt-findbar" role="search"><input id="promptFind" type="search" placeholder="查找提示词 · Ctrl+F" aria-label="查找提示词" autocomplete="off"><select id="promptFindScope" aria-label="查找范围"><option value="all">全部提示词</option><option value="current">当前项</option></select><span id="promptFindStatus" role="status">输入关键词</span><button id="promptFindPrev" type="button" title="上一个 · Shift+Enter" aria-label="上一个匹配" disabled>↑</button><button id="promptFindNext" type="button" title="下一个 · Enter" aria-label="下一个匹配" disabled>↓</button><button id="promptFindClear" type="button" title="清空查找" aria-label="清空查找">×</button></div>
   <div class="prompt-editor-columns"><nav id="promptEditorNav" aria-label="提示词分区"></nav><section class="prompt-editor-main"><div class="prompt-editor-heading"><h3 id="promptEditorTitle"></h3><button id="promptEditorUnlock" type="button" class="quiet" hidden>解锁本镜基础</button></div><div id="expandedChunkStrip" class="prompt-chunk-strip" hidden></div><div class="prompt-edit-surface"><pre id="promptEditorHighlights" aria-hidden="true"></pre><textarea id="promptEditorText" aria-label="展开提示词内容" spellcheck="false"></textarea></div><div class="prompt-editor-footer"><span id="promptEditorTokens">Tokens …</span><progress id="promptEditorTokenBar" max="1" value="0" aria-label="本框占同侧合计的 Token 比例"></progress></div></section></div>
 </div></dialog>
-<dialog id="chatFixedPromptDialog" class="chat-prompt-dialog"><div class="modal-content"><div class="modal-heading"><h2>系统提示词</h2><button type="button" id="chatFixedPromptClose" class="close" aria-label="关闭">×</button></div><textarea id="chatFixedPromptText" spellcheck="false" aria-label="固定提示词"></textarea><div id="chatFixedPromptStatus" class="chat-status" role="status" aria-live="polite"></div><div class="inline-actions"><button type="button" id="chatFixedPromptSave" class="primary">保存</button><button type="button" id="chatFixedPromptReset" class="quiet">恢复默认</button><button type="button" id="chatFixedPromptCopy" class="quiet">复制</button></div></div></dialog>
+<dialog id="chatFixedPromptDialog" class="chat-prompt-dialog"><div class="modal-content"><div class="modal-heading"><h2>系统提示词</h2><button type="button" id="chatFixedPromptClose" class="close" aria-label="关闭">×</button></div>
+<div id="chatFixedPromptMode" class="segmented" role="group" aria-label="编辑系统提示词" title="两种模式的系统提示词独立保存和恢复；切换时保留未保存的修改。">
+  <button type="button" data-instruction-mode="prompt">提示词模式</button>
+  <button type="button" data-instruction-mode="strict">专注执行模式</button>
+</div>
+<textarea id="chatFixedPromptText" spellcheck="false" aria-label="固定提示词"></textarea><div id="chatFixedPromptStatus" class="chat-status" role="status" aria-live="polite"></div><div class="inline-actions"><button type="button" id="chatFixedPromptSave" class="primary">保存</button><button type="button" id="chatFixedPromptReset" class="quiet">恢复默认</button><button type="button" id="chatFixedPromptCopy" class="quiet">复制</button></div></div></dialog>
 <dialog id="chatDeleteDialog"><div class="modal-content"><div class="modal-heading"><h2>删除这段对话？</h2></div><strong id="chatDeleteName" class="delete-target"></strong><p id="chatDeleteTurns" class="subtle"></p><p class="subtle">不会删除图库图片或修改当前提示词。</p><div id="chatDeleteStatus" class="chat-status error" role="status"></div><div class="modal-actions"><button type="button" id="chatDeleteCancel" class="quiet">取消</button><button type="button" id="chatDeleteConfirm" class="primary danger-solid">永久删除对话</button></div></div></dialog>
 <dialog id="chatWelcomeDialog"><div class="modal-content"><h2>正在使用你的 ChatGPT 订阅</h2><p class="chat-welcome-text">写提示词和纯净对话均使用已授权的 ChatGPT 额度；图片生成仍使用 NovelAI。</p><div class="inline-actions"><button type="button" id="chatWelcomeUsage" class="quiet">管理用量 ↗</button><button type="button" id="chatWelcomeOk" class="primary">知道了</button></div></div></dialog>
 <dialog id="chunkEditDialog" class="chunk-edit-dialog"><div class="modal-content"><div class="modal-heading"><h2 id="chunkEditTitle">提示词块</h2><button type="button" class="close" data-close="chunkEditDialog" aria-label="关闭">×</button></div><label>名称<input id="chunkName" maxlength="64" autocomplete="off"></label><label id="chunkCategoryLabel">分类<input id="chunkCategory" list="chunkCategoryNames" maxlength="64" placeholder="未分类"><datalist id="chunkCategoryNames"></datalist></label><label>内容<textarea id="chunkContent" spellcheck="false"></textarea></label><div id="chunkInstanceActions" class="chunk-editor-actions" hidden><button type="button" id="chunkDialogLock" class="core-lock"></button><button type="button" id="chunkRefresh" class="quiet">从库更新</button><button type="button" id="chunkExpand" class="quiet">展开为文字</button></div><div class="chunk-editor-footer"><button type="button" id="chunkDelete" class="text-btn">删除</button><button type="button" id="chunkSave" class="primary">保存</button></div></div></dialog>
@@ -557,6 +567,10 @@
 
 <dialog id="aiSettingsDialog" class="ai-settings-dialog"><div class="modal-content">
 <div class="modal-heading"><h2>AI 连接</h2><button type="button" class="close" data-close="aiSettingsDialog" aria-label="关闭">×</button></div>
+<section id="aiLocalConnections" aria-label="本机连接">
+  <div><strong>本机 Antigravity</strong><output>未测试 · 读取登录状态、可用模型和额度</output><button type="button" class="quiet" data-test-local="local_agy" title="检测登录、额度和可用模型（含 Helium）。连接中断且尚未收到内容时，自动直连重试一次。">测试连接</button></div>
+  <div><strong>本机 Codex</strong><output>未测试 · 读取 CLI 看图模型，不发送对话</output><button type="button" class="quiet" data-test-local="local_codex">测试连接</button></div>
+</section>
 <div class="ai-settings-grid"><nav id="aiConnectionList" aria-label="已保存连接"></nav><form id="aiConnectionForm"><fieldset id="aiConnectionFields">
 <p class="starter-connect-note">这里连接写词、看图的 AI，不是生图账号。选择平台，填服务商提供的地址和密钥。测试只读取模型列表，选好模型后记得保存。</p>
 <div id="aiConnectionTemplates" role="group" aria-label="快速模板">

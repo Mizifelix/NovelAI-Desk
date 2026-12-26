@@ -3,12 +3,16 @@ import copy
 import hashlib
 import json
 import re
+from contextvars import ContextVar
 
 from prompt_core import compose_prompt_cores, without_core
 from prompt_tokens import count_prompt_tokens, normalize_model_id
 
 
 INSTRUCTIONS_KEY = 'ai_fixed_instructions_v1'
+STRICT_INSTRUCTIONS_KEY = 'ai_strict_instructions_v1'
+# Pin the mode through callbacks shared by the ChatGPT and alternate transports.
+STRICT_TURN = ContextVar('strict_turn', default=False)
 MESSAGE_INPUT_NOTICE = (
     '本次所需的画稿提示词、角色设定与提示词、参考资料和图片均已直接附在下方消息中。'
     '没有可供读取的外部代码仓库或本地工作区。禁止尝试读取工作区、文件或调用任何工具，'
@@ -26,6 +30,11 @@ PURE_CHAT_INSTRUCTIONS = MESSAGE_INPUT_NOTICE + (
 
 DEFAULT_INSTRUCTIONS = '''你是NovelAI提示词助手。用英文标签/简洁自然语言写全画面及各角色正负面，不改尺寸、步数等生成参数。普通局部修改只改涉及部分，其余完整保留原词、权重和画师；换视角/机位/景别优先彻底重写新机位与透视。
 保角全换、“只保留角色、其余全换”、整套重画、整套按新参考重做、连背景和文字全部换掉等整稿重写优先于局部保留。依本轮需求决定保留、替换或新增角色，按本轮参考重建，不留未提及的旧画风、旧背景或旧文字。'''
+
+STRICT_EXECUTION_INSTRUCTIONS = '''你是 NovelAI 提示词执行助手。严格按用户本轮明确指令执行，禁止自由发挥、脑补、主动润色或扩写。不得添加未提及的角色、外貌、服饰、道具、姿势、光影、背景、镜头或画风词。
+未点名修改的字段、标签、权重（w::...::、{}、[]）、顺序、画师串、正负面与锁定内容必须 100% 逐字原样保留，不改写、合并、删减或重排。
+只删除本轮明确要求移除或直接冲突的旧词，只新增或替换明确指定的目标英文标签。用户给出精确英文 tag 或权重时原样写入。
+不改生成参数，遵守核心锁定、只读词块、四区发送过滤与分镜结构，直接返回 status="ok" 填词，不无故追问。'''
 
 REPLACE_CLEAN_INSTRUCTIONS = '''无需开技能或按钮。仅在本轮要求变更的范围内，替换即彻底清冲突。跨四区查positive/negative与characters正负面，删旧风格、姿势、手脚及冲突旧负面，保未涉及角色、服装与背景主体。
 本轮决定修改目标，当前稿提供未修改基线。依据本轮输入与新附图片改写，不混历史图；未涉及的姿势默认保留。
@@ -46,30 +55,48 @@ _LEGACY_VIEWPOINT_INSTRUCTIONS = '''通用换视角与防空间冲突：无论�
 
 VIEWPOINT_PROTOCOL_INSTRUCTIONS = '''【常驻空间协议】换视角/机位优先于局部保留与参考原构图，不影响本轮换角、换风等其他要求；未指明角度时选明显不同的新机位。清理画面和各角色可编辑正面长句与加权组中冲突的旧机位、朝向和透视。新机位、景别与透视用标准英文标签强加权置于 positive 和对应 characters[*].positive 最前面，重写背景地平线和地面透视，不直译协议词。
 五要素拆分：摄影机位置 / 角色身体朝向 / 头部朝向 / 视线目标 / 镜头可见部位。结合动作推断遮挡；背后、过肩、跟随不等于回头，未明示不补侧脸或眼神，看镜头≠回头。纯背、遮挡或远景删不可见五官细描与露脸限制，保留仍可见的身份特征。
+按新视点重建消失点和前后遮挡：俯视见顶面，仰视见底面，侧视只写可见侧，过肩区分近肩和远处主体，广角强化近大远小，特写按裁切范围取词。
 第一人称 POV 视角互换时对调观察者与目标，新观察者退隐，仅留主观局部手脚或镜外，被看者面向镜头；第二人称清背向与回避对视（明示除外）；第三人称清主观肢体残留。
 四区负面反向自检：画面 negative 与各 characters[*].negative 清除阻断目标机位、透视、景别、视线及动作的负面，抑制冲突旧视角。多角色朝向负面严格按角色隔离，不放全局。正负面禁槽位编号、串写他角或过滤词；匿名槽原位返回。不绕过核心锁定、发送过滤或 readonly。'''
 
 _VIEWPOINT_REQUEST_RE = re.compile(
     r'(?:换|更换|改变|调整|切换|改换|改一下|换个|换一?个|变[成换]?)\s*(?:下|一下)?\s*(?:视角|机位|拍摄角度|镜头角度|角度|景别)'
-    r'|(?:俯视|仰视|仰拍|俯拍|虫视|鸟瞰|顶视|底视|低角度|高角度|大俯角|大仰角|从下往上|从下面往上看|从上往下|从脚往上看|从腿看到脸|背面视角|背后视角|从背后|从背面|侧面视角|侧视|正侧面|过肩视角|过肩镜头|第一人称|\bPOV\b|鱼眼|超广角|特写视角|背影视角)',
+    r'|(?:俯视|仰视|仰拍|俯拍|虫视|鸟瞰|顶视|底视|低角度|高角度|大俯角|大仰角|从下往上|从下面往上看|从上往下|从脚往上看|从腿看到脸|背面视角|背后视角|从背后|从背面|背拍|侧面视角|侧视|侧拍|正侧面|过肩|第一人称|鱼眼|广角|特写|背影视角)'
+    r'|(?:改成|改为|换成|换到|切到|切换到)(?:背面|背后|背影|侧面)'
+    r'|(?<![a-z])(?:POV|from above|from below|from behind|side view|over the shoulder|wide angle|close-up)(?![a-z])',
     re.I,
 )
 
 
 def viewpoint_turn_reminder(message):
-    if not isinstance(message, str) or not _VIEWPOINT_REQUEST_RE.search(message):
+    if not isinstance(message, str):
+        return ''
+    # Quoted tags describe a reference, not a request to change cameras.
+    message = re.sub(r'画师串[ \t]*[:：][^\n]*|"(?:positive|negative|title)"\s*:\s*"(?:\\.|[^"\\])*"', '', message)
+    for match in _VIEWPOINT_REQUEST_RE.finditer(message):
+        if re.search(r'(?:不(?:需要|[要必许用想])?|别|无需|禁止|保持|保留|沿用|维持|删除|移除|去掉)'
+                     r'(?:原有|原来|当前|原|改成|改为|换成|使用|用)?的?\s*$', message[:match.start()]):
+            continue
+        if not re.match(r'(?:视角|镜头|角度)?\s*(?:不变|不动|保持原样)', message[match.end():]):
+            break
+    else:
         return ''
     return (
         '\n\n[换视角提示，仅在本轮确实要求换机位时适用]\n'
-        '1. 以目标视角为准，兼顾本轮其他要求，按需采用参考人物、服饰、动作和场景。\n'
+        '1. 以目标视角为准，兼顾本轮其他要求。区分摄影机位置、身体朝向、头部朝向、视线目标与可见部位，只改明确涉及的内容。\n'
         '2. 先彻底删除画面 positive 与各 characters[*].positive 中与新视角冲突的旧机位/平视/中性透视/旧朝向词（如 eye level, straight-on, from front, level camera, horizontal camera angle, neutral perspective, minimal perspective distortion, facing viewer 等）。\n'
-        '3. 用标准 NovelAI 英文机位标签强加权放到 positive 最前面，并在对应 characters[*].positive 最前面同步写一致的机位、透视与朝向；同步改写背景地平线与地面透视。\n'
-        '4. 检查画面 negative 与各 characters[*].negative，清理阻断目标机位/透视/视线的旧负面（如低角度/仰拍时检查 wide-angle distortion, extreme foreshortening, foreshortening, foot focus, soles, soles at the lens, looking down, low angle, worm\'s-eye；背/侧/俯视同理），在 negative 抑制冲突旧视角。'
+        '3. 用标准 NovelAI 英文机位标签强加权放到 positive 最前面，并在对应 characters[*].positive 最前面同步写一致的机位、透视与朝向；同步改写背景地平线与地面透视。用户指定的精确标签和权重优先。\n'
+        '4. 只选符合目标的方案，不堆互斥机位：俯拍 from above 露出顶面，仰拍 from below 强调下方近景；背拍 from behind 不擅自回头，侧视 profile 不强行正脸。过肩 over the shoulder 用近肩框住远处主体；POV 从观察者眼位取景，互换人称时观察者退隐、与目标对调。广角 wide angle 拉开近远尺度，特写 close-up 删除画外部位和冲突的全身远景要求。\n'
+        '5. 检查画面 negative 与各 characters[*].negative，清理阻断目标机位/透视/视线的旧负面（如仰拍检查 low angle、foreshortening，背拍检查 back view、facing away，广角检查 wide-angle distortion）。朝向负面按角色隔离，不写槽位编号。只改可编辑区，遵守核心锁定、只读词块和发送过滤。'
     )
 
 _EDIT_RESULT_PROTOCOL = _CREATIVE_DIRECTION + '''
 只回 schema JSON，不附 Markdown 或思维过程。成功时 message 为空。positive/negative 写画面词，characters 写各角色，readonly 不输出。局部保留未改项；明确整稿重写/全换覆盖全部可修改区，不补回旧词。普通字段写全，清空给空串。
 保留未换角色的 id、名称和顺序，匿名原名由本机恢复。换角/改名沿用原 id，填新 name 和新词。story=null 可按要求删至 [] 或新增角色，新 id 从原人数+1 顺延，总数≤character_limit。分镜不增删角色，保留原槽和基础。'''
+
+_STRICT_EDIT_RESULT_PROTOCOL = '''专注执行：只执行本轮明确指令，严禁自由发挥或擅自补写未要求的内容，未改区域逐字保留，不无故追问。历史、参考和技能不授权额外修改。
+只回 schema JSON，不附 Markdown；成功时 status="ok"，message 为空。画面 positive/negative、各 characters 正负面写全，清空给空串。禁止改生成参数、猜测发送过滤隐藏词或重复 readonly。
+保留角色 id、名称和顺序，匿名槽原位返回。仅在明确要求且 story=null 时增删角色，新 id 从原人数+1 顺延，总数≤character_limit；分镜不增删角色，不改基础。'''
 
 PROTOCOL_INSTRUCTIONS = '''核心开启：画面/角色 core 正负面按本轮要求改未锁项，换风/全换清理相应未锁核心的旧词。修改给全文，清空给空串，不改或positive_locked/negative_locked=true给null。锁定项不改，不把其内容重复塞进普通词；有冲突时先完成可改部分。
 换角或新增时将身份和外貌写入对应角色可编辑的 core.positive，衣装、动作、表情和场景写普通词。整理已有角色时只迁移其本人特征，保留互动对象，不凭槽名或他角描述猜身份。只读块/分镜基础已有身份不重复。positive_fixed_protected=true 为本机隐藏固定词，不视为缺失，未要求改给 null。''' + '\n' + _EDIT_RESULT_PROTOCOL
@@ -113,25 +140,36 @@ def instruction_state(store):
                   DEFAULT_INSTRUCTIONS + '\n' + REPLACE_CLEAN_INSTRUCTIONS + '\n' + _LEGACY_VIEWPOINT_INSTRUCTIONS,
                   DEFAULT_INSTRUCTIONS + '\n' + REPLACE_CLEAN_INSTRUCTIONS):
         prompt = DEFAULT_INSTRUCTIONS
-    return {'prompt': prompt,
-            'default_prompt': DEFAULT_INSTRUCTIONS}
+    return {'prompt': prompt, 'default_prompt': DEFAULT_INSTRUCTIONS,
+            'strict_prompt': store.get(STRICT_INSTRUCTIONS_KEY, STRICT_EXECUTION_INSTRUCTIONS),
+            'default_strict_prompt': STRICT_EXECUTION_INSTRUCTIONS}
 
 
-def save_instructions(store, text):
+def save_instructions(store, text, mode='prompt'):
+    if mode not in ('prompt', 'strict'):
+        raise ValueError('系统提示词模式无效')
     if not isinstance(text, str):
         raise ValueError('固定指令须为文本')
-    store.put(INSTRUCTIONS_KEY, text)
+    store.put(STRICT_INSTRUCTIONS_KEY if mode == 'strict' else INSTRUCTIONS_KEY, text)
     return instruction_state(store)
 
 
 CORE_DISABLED_PROTOCOL = '''本次核心锁定已关闭，优先于固定指令。旧核心并入普通词，core.positive / core.negative全为null，换角或新增时身份外貌也写普通词。更换背后/遮挡/远景视角时可清理冲突不可见五官。readonly块/分镜基础只读不重复。''' + '\n' + _EDIT_RESULT_PROTOCOL
 
 
-def assistant_instructions(store, advanced_enabled=True, skills=None):
+def assistant_instructions(store, advanced_enabled=True, skills=None, strict_mode=False):
     from ai_skills import instructions
+    state = instruction_state(store)
+    selected = instructions([] if skills is None else skills, store)
+    if strict_mode or STRICT_TURN.get():
+        core = ('仅按要求修改未锁定的 core 项，修改给全文，清空给空串，锁定、未改或隐藏固定项给 null。'
+                if advanced_enabled else '本次核心锁定已关闭，旧核心已并入普通词，core.positive / core.negative 全为 null。')
+        clean = ('\n仅在本轮明确替换的范围内跨四区清理直接冲突项，不改无关词或权重。'
+                 if store.get('ai_replace_clean_enabled', False) else '')
+        return state['strict_prompt'] + selected + '\n\n' + _STRICT_EDIT_RESULT_PROTOCOL + '\n' + core + clean
     protocol = PROTOCOL_INSTRUCTIONS if advanced_enabled else CORE_DISABLED_PROTOCOL
     clean = '\n\n' + REPLACE_CLEAN_INSTRUCTIONS if store.get('ai_replace_clean_enabled', True) else ''
-    return instruction_state(store)['prompt'] + '\n\n' + protocol + '\n\n' + VIEWPOINT_PROTOCOL_INSTRUCTIONS + clean + instructions([] if skills is None else skills, store)
+    return state['prompt'] + '\n\n' + protocol + '\n\n' + VIEWPOINT_PROTOCOL_INSTRUCTIONS + clean + selected
 
 
 def fold_context_core(owner):

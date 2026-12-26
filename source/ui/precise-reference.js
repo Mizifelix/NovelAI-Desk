@@ -89,6 +89,8 @@ function referenceSlider(reference,index,field,v5){
     <label for="${id}">${label}</label>
     <input type="range" data-reference-field="${field}" data-reference-range min="0" max="${max}" step="0.05" value="${Math.min(max,Math.max(0,value))}" style="--progress:${Math.min(100,Math.max(0,value/max*100))}%" aria-label="参考 ${index+1} ${label}滑块">
     <input id="${id}" type="number" data-reference-field="${field}" ${strength?'':'min="0" max="1"'} step="any" value="${value}" aria-label="参考 ${index+1} ${label}">
+    <button type="button" data-reference-step="-0.1" aria-label="参考 ${index+1} ${label}减少 0.1" title="微调 -0.1">−</button>
+    <button type="button" data-reference-step="0.1" aria-label="参考 ${index+1} ${label}增加 0.1" title="微调 +0.1">+</button>
     <div class="reference-presets">${presets.map(n=>`<button type="button" data-reference-preset="${n}" aria-pressed="${n===value}">${n.toFixed(1)}</button>`).join('')}
       <button type="button" data-reference-preset="1" title="复位${label}至 1.0">复位</button>
     </div></div>`;
@@ -158,6 +160,9 @@ function syncSlotConflictNotices(){
   $('preciseReferenceQuickBtn').title=[DeskI18n.original($('preciseReferenceWarningText')),info+
     ($('preciseReferencePanel').open?'点击返回编辑':'点击打开精确参考栏'),'Alt+R'].filter(Boolean).join(' · ');
 }
+function syncReferenceStrengthReset(busy){
+  $('preciseReferenceResetStrength').disabled=busy||!preciseReferences().some(r=>r.strength!==1);
+}
 function renderPreciseReferences(){
   const references=preciseReferences(),active=references.filter(r=>r.enabled);
   const enabled=new Set(active.map(r=>r.id)).size,total=references.length;
@@ -175,9 +180,14 @@ function renderPreciseReferences(){
   $('preciseReferenceWarningText').textContent=warning;
   syncSlotConflictNotices();
   $('preciseReferenceFix').textContent=unsupported?'一键暂停全部参考':'服装改为角色+画风';
+  $('preciseReferenceTip').hidden=total>0;
   $('preciseReferenceBatch').hidden=!total;
-  $('preciseReferenceToggleAll').textContent=enabled?'全部暂停':'全部启用';
-  for(const id of ['preciseReferenceToggleAll','preciseReferenceClear','preciseReferenceFix'])$(id).disabled=busy;
+  const headerToggle=$('preciseReferenceHeaderToggle');
+  headerToggle.hidden=!total;
+  headerToggle.ariaPressed=String(!enabled);
+  headerToggle.textContent=$('preciseReferenceToggleAll').textContent=enabled?'全部暂停':'全部启用';
+  for(const id of ['preciseReferenceHeaderToggle','preciseReferenceToggleAll','preciseReferenceClear','preciseReferenceFix'])$(id).disabled=busy;
+  syncReferenceStrengthReset(busy);
   resetReferenceClear();
   const serial=++preciseReferenceRenderSerial;
   $('preciseReferenceList').innerHTML=references.map((reference,index)=>preciseReferenceCard(reference,index,v5,busy)).join('');
@@ -198,18 +208,21 @@ async function loadRecentReferences(){
   if(!$('preciseReferenceRecent').hidden)renderRecentReferences();
 }
 function renderRecentReferences(){
-  $('preciseReferenceRecentList').innerHTML=recentReferences.map((r,i)=>`<div class="reference-recent-item">
-    <button type="button" data-reference-reuse="${i}" title="复用 ${escapeHTML(r.name)} · ${preciseReferenceTypes[r.type]} / ${r.strength}">${referenceTile(r)}</button>
+  $('preciseReferenceRecentList').innerHTML=recentReferences.map((r,i)=>`<div class="reference-recent-item" data-reference-id="${escapeHTML(r.id)}">
+    <button type="button" data-reference-reuse="${i}" title="复用 ${escapeHTML(r.name)} · ${preciseReferenceTypes[r.type]} / ${r.strength}">
+      ${referenceTile(r)}<span class="reference-mounted" hidden>已启用</span>
+    </button>
     <button type="button" class="quiet" data-reference-save-recent="${i}">☆ 存收藏</button>
     <button type="button" data-reference-forget="${i}" aria-label="从最近记录移除 ${escapeHTML(r.name)}" title="仅移除记录，保留原图">×</button>
     </div>`).join('')||'<small>导入后可在这里复用参考图和参数</small>';
+  syncMountedReferences();
 }
 async function rememberReferenceSettings(reference){
   const snapshot=clone(reference);
   const item=recentReferences.find(r=>r.id===reference.id);
   if(item){
     Object.assign(item,snapshot);
-    renderRecentReferences();
+    if(!$('preciseReferenceRecent').hidden)renderRecentReferences();
   }
   await queueDocumentWrite(()=>api.update_recent_precise_reference(snapshot));
 }
@@ -232,6 +245,7 @@ function updatePreciseReference(input,commit=true){
   }
   if(reference[field]!==value){
     reference[field]=value;
+    if(field==='strength')syncReferenceStrengthReset(card.disabled);
     persist(false);
     if(field==='enabled'||field==='type'){renderPreciseReferences();scheduleCost();}
     else syncReferenceStars();
@@ -245,6 +259,13 @@ function toggleAllReferences(){
   const enable=!preciseReferences().some(r=>r.enabled);
   for(const reference of preciseReferences())reference.enabled=enable;
   commitReferenceList();
+}
+async function resetReferenceStrengths(){
+  const changed=preciseReferences().filter(r=>r.strength!==1);
+  for(const reference of changed)reference.strength=1;
+  commitReferenceList();
+  await Promise.all(changed.map(rememberReferenceSettings));
+  toast('已将全部参考强度复位为 1.0');
 }
 function fixReferenceCompatibility(){
   if(!canonicalImageModel(draft.model).startsWith('nai-diffusion-4-5-'))return toggleAllReferences();
@@ -286,10 +307,14 @@ function referenceCardAction(event){
     const reference=references[index];
     return button.dataset.favoriteAction==='remove'?removeReferenceFavorite(reference.id):saveReferenceFavorite(reference);
   }
-  if(button.hasAttribute('data-reference-preset')){
+  if(data.referencePreset||data.referenceStep){
     const input=button.closest('.precise-reference-strength').querySelector('input[type=number]');
-    input.value=data.referencePreset;
-    return updatePreciseReference(input);
+    if(data.referenceStep){
+      const field=input.dataset.referenceField;
+      const next=Math.round((references[index][field]+Number(data.referenceStep))*100)/100;
+      input.value=Math.max(0,field==='fidelity'?Math.min(1,next):next);
+    }else input.value=data.referencePreset;
+    return updatePreciseReference(input,true);
   }
   if(data.referenceType){
     const input=card.querySelector('select');
@@ -444,6 +469,11 @@ function syncMountedReferences(){
     const mounted=enabled.has(button.dataset.referenceMount);
     button.ariaPressed=String(mounted);
     button.querySelector('.reference-mounted').hidden=!mounted;
+  }
+  for(const item of $('preciseReferenceRecentList').querySelectorAll('.reference-recent-item')){
+    const mounted=enabled.has(item.dataset.referenceId);
+    item.classList.toggle('is-mounted',mounted);
+    item.querySelector('.reference-mounted').hidden=!mounted;
   }
 }
 function setReferenceFavorites(items){
@@ -727,7 +757,8 @@ function bindPreciseReferences(){
   });
   $('preciseReferenceImport').onclick=()=>addPreciseReferences();
   $('preciseReferenceCurrent').onclick=()=>addPreciseReferences(true);
-  $('preciseReferenceToggleAll').onclick=toggleAllReferences;
+  $('preciseReferenceHeaderToggle').onclick=$('preciseReferenceToggleAll').onclick=toggleAllReferences;
+  $('preciseReferenceResetStrength').onclick=resetReferenceStrengths;
   $('preciseReferenceClear').onclick=clearPreciseReferences;
   $('preciseReferenceFix').onclick=fixReferenceCompatibility;
   $('preciseReferenceList').addEventListener('input',event=>{

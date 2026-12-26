@@ -342,7 +342,7 @@ DeskI18n.add({
   "定位": ["Locate","場所を表示"],
   "免费对照图库已有角色与手动命名提示词，补全全部角色名与图名，命中已有角色夹时按首角色顺手归档（不调用 AI）": ["Match gallery characters and manual naming prompts to fill character and image names. File under the first character if a matching folder exists. Free, no AI.","ギャラリーの既存キャラと手動命名用プロンプトを照合し、全キャラ名と画像名を補完します。一致するフォルダーがあれば先頭キャラで整理。無料、AI不使用。"],
   "提示词命名": ["Name from prompts","プロンプトで命名"],
-  "提示词": ["Prompt ","プロンプト"],
+  "提示词": ["Prompt","プロンプト"],
   "命名": ["Name","命名"],
   "提示词参数": ["Prompt settings","プロンプト設定"],
   "查看提示词参数": ["View prompt settings","プロンプト設定を表示"],

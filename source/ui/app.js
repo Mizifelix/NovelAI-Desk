@@ -156,7 +156,8 @@ let galleryScrollFrame=0, galleryScrollStep=0, galleryIgnoreClickUntil=0;
 let galleryBrowseSerial=0, galleryFolderSave=Promise.resolve();
 let previewScale = 1, previewFit = true, previewDrag = null;
 let previewMode = 'gallery', previewArtist = null;
-let sendFilter = {enabled:false,minor_protection:true,scene_positive:'',scene_negative:'',character_positive:'',character_negative:''};
+let sendFilter = {enabled:false,minor_protection:true,filter_artist_references:true,strip_style_reference_characters:true,scene_positive:'',scene_negative:'',character_positive:'',character_negative:''};
+const REFERENCE_FILTER_FIELDS={sendFilterArtistRefs:'filter_artist_references',sendFilterStripStyleChars:'strip_style_reference_characters'};
 let sendFilterPreviewTimer,sendFilterPreviewSerial=0;
 let sendFilterWrite=null,releaseSendFilterWrite=null,sendFilterWriteTimer;
 const SEND_FILTER_FIELDS={sendFilterScenePositive:'scene_positive',sendFilterSceneNegative:'scene_negative',sendFilterCharacterPositive:'character_positive',sendFilterCharacterNegative:'character_negative'};
@@ -362,9 +363,20 @@ function restoreChatReferences(result,protection,before,enabled){
     }
   };
 }
+function bindReferenceFilterControls(){
+  document.addEventListener('desk-language-change',showSendFilterPreview);
+  for(const [id,key] of Object.entries(REFERENCE_FILTER_FIELDS))$(id).onchange=()=>{
+    sendFilter[key]=$(id).checked;
+    return persistSendFilter();
+  };
+  $('sendFilterDialog').addEventListener('close',()=>{
+    if(!$('aiReferenceCards').hidden)renderAIReferenceCards();
+  });
+}
 function renderSendFilter(includeAI=true) {
   if($('sendFilterDialog').open){
     $('sendFilterMinorProtection').checked=sendFilter.minor_protection!==false;
+    for(const [id,key] of Object.entries(REFERENCE_FILTER_FIELDS))$(id).checked=sendFilter[key]!==false;
     for(const [id,key] of Object.entries(SEND_FILTER_FIELDS))if($(id).value!==sendFilter[key])$(id).value=sendFilter[key];
     renderSendFilterPresets();
   }
@@ -400,12 +412,17 @@ function scheduleSendFilterPreview() {
   scheduleCharacterSendFilterPreview();
   clearTimeout(sendFilterPreviewTimer);++sendFilterPreviewSerial;
   if($('sendFilterDialog').open&&$('sendFilterPreview').open){
-    $('sendFilterPreviewContent').textContent='更新中…';
+    $('sendFilterPreviewContent').textContent=DeskI18n.translate('更新中…');
     sendFilterPreviewTimer=setTimeout(showSendFilterPreview,120);
   }
 }
-function previewContextText(context) {
-  const sections=[chatOutputText(context), '【提示词块 · 画面】\n正面：'+context.readonly.style.positive+'\n负面：'+context.readonly.style.negative,
+function referenceFilterStatus(settings){
+  if(!settings.enabled)return DeskI18n.translate('画师串 / 引用资料卡：总过滤已关闭');
+  if(settings.filter_artist_references===false)return DeskI18n.translate('画师串 / 引用资料卡：未开启跨区合并过滤');
+  return DeskI18n.translate('画师串 / 引用资料卡：跨四区合并过滤 · 画风参考'+(settings.strip_style_reference_characters===false?'保留并过滤人物词':'剥离人物词'));
+}
+function previewContextText(context,settings=effectiveSendFilter()) {
+  const sections=[referenceFilterStatus(settings),chatOutputText(context), '【提示词块 · 画面】\n正面：'+context.readonly.style.positive+'\n负面：'+context.readonly.style.negative,
     ...context.readonly.characters.map(c=>'【提示词块 · '+c.name+'】\n正面：'+c.positive+'\n负面：'+c.negative)];
   if(context.readonly.basis)sections.push('【分镜基础】\n'+chatOutputText(context.readonly.basis));
   return sections.join('\n\n');
@@ -416,12 +433,20 @@ async function showSendFilterPreview() {
   const serial=++sendFilterPreviewSerial;
   const current=()=>serial===sendFilterPreviewSerial&&$('sendFilterDialog').open&&$('sendFilterPreview').open;
   try{
-    const enabled=advancedPromptsActive(),result=await api.preview_send_filter(chatContext(enabled),{...clone(currentCoreReviewDraft()),advanced_prompts_enabled:enabled},effectiveSendFilter(sendFilter));
+    const enabled=advancedPromptsActive(),settings=effectiveSendFilter(sendFilter),context=chatContext(enabled);
+    const target=$('sendFilterPreviewTarget').value,full={...clone(currentCoreReviewDraft()),advanced_prompts_enabled:enabled};
+    const references=target==='references'?previewChatReferences(context,full,settings):null;
+    if(references?.length===0){
+      $('sendFilterPreviewContent').textContent=referenceFilterStatus(settings)+'\n'+DeskI18n.translate('当前没有引用资料卡。可先将任意画师串「引用给 AI」再预览。');
+      return;
+    }
+    const result=await api.preview_send_filter(context,full,settings,references);
     if(!current())return;
-    if($('sendFilterPreviewTarget').value==='context')$('sendFilterPreviewContent').textContent=previewContextText(result.context);
+    if(target==='context')$('sendFilterPreviewContent').textContent=previewContextText(result.context,settings);
+    else if(target==='references')$('sendFilterPreviewContent').textContent=referenceFilterStatus(settings)+'\n\n'+result.references;
     else {delete result.draft.workflow;$('sendFilterPreviewContent').textContent=formatForAI(result.draft);}
   }catch(error){
-    if(current())$('sendFilterPreviewContent').textContent='发送内容预览失败：'+(error.message||String(error));
+    if(current())$('sendFilterPreviewContent').textContent=DeskI18n.translate('发送内容预览失败：'+DeskI18n.translate(error.message||String(error)));
   }
 }
 
@@ -3010,6 +3035,7 @@ function bind() {
   syncConciseUseCurrentImage();
   bindPreciseReferences();
   bindSendFilterControls();
+  bindReferenceFilterControls();
   $('sendFilterPreview').addEventListener('toggle',scheduleSendFilterPreview);
   $('sendFilterPreviewTarget').addEventListener('change',scheduleSendFilterPreview);
   for (const id of ['positive','negative']) $(id).addEventListener('input',()=>{

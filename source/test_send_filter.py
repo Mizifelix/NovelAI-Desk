@@ -86,6 +86,125 @@ def run_node(script, **kwargs):
 
 
 class SendFilterTests(unittest.TestCase):
+    def test_artist_filter_switches_validate_migrate_and_persist(self):
+        from app import Api
+        old = {'enabled': True, **dict.fromkeys(FILTER_FIELDS, '')}
+        for key in ('filter_artist_references', 'strip_style_reference_characters'):
+            legacy = dict(enabled=True, positive=True, negative=False, keywords='x')
+            for record in (old, dict(old, minor_protection=False), legacy, dict(legacy, minor_protection=False)):
+                self.assertIs(validate_send_filter(record)[key], True)
+                self.assertEqual(validate_send_filter(record)['minor_protection'], record.get('minor_protection', True))
+                self.assertNotIn(key, record)
+            for invalid in (0, 1, None, 'false'):
+                with self.assertRaisesRegex(ValueError, '须为布尔值'):
+                    validate_send_filter({**old, key: invalid})
+        with TemporaryLibrary() as root:
+            saved = settings(filter_artist_references=False, strip_style_reference_characters=False)
+            Api(Path(root)).save_send_filter(saved)
+            self.assertEqual(load_send_filter(Api(Path(root))._store), saved)
+
+    def test_artist_reference_cross_slot_strip_preview_and_adoption(self):
+        from app import Api, DEFAULT
+        from ai_attachments import content_blocks, reference_attachments
+        from send_filter_settings import reference_protection, _merged_reference_keywords
+        rules = settings(scene_positive='scene tag', scene_negative='fog', character_positive='hat',
+                         character_negative='glove', character_rules={'22': owner('hat, cape', 'noise')})
+        self.assertEqual(_merged_reference_keywords(rules, 'positive'), ['scene tag', 'hat', 'cape'])
+        mask = dict(positive=True, negative=True)
+        card = dict(purpose='style', positive='artist:new, hat, 2::cape, sky::, 14yo',
+                    negative='glove, noise, film', current_artist='1.5::hat, artist:new::, cape',
+                    characters=[dict(name='Other', **owner('scene tag, cape, pose', 'fog, noise, blur'))],
+                    targets=[None], selection=dict(**mask, artist=True, characters=[mask]),
+                    adopt=dict(positive=[], negative=[]))
+        before = copy.deepcopy(card)
+        files = reference_attachments([card], 6)
+        history = [dict(role='user', content='', attachments=files)]
+        item, = filter_outbound_history(history, rules, role_context())[0]['attachments']
+        ref = item['reference']
+        self.assertEqual(ref['characters'], [])
+        self.assertEqual(ref['positive'], 'artist:new, 2::sky::')
+        self.assertEqual(ref['negative'], 'film')
+        self.assertEqual(ref['current_artist'], owner('1.5::artist:new::', ''))
+        self.assertEqual(reference_protection(files, [card], rules), [])
+        adopted = dict(card, adopt=dict(positive=[2], negative=[]))
+        self.assertEqual(reference_protection(files, [adopted], rules), [dict(target_id=0, **owner('cape', ''))])
+        self.assertEqual(protected_prompt_references(json.dumps(adopted), rules), [])
+        with TemporaryLibrary() as root:
+            api = Api(Path(root))
+            preview = api.preview_send_filter(role_context(), DEFAULT, rules, [card])['references']
+            self.assertEqual(preview, content_blocks('', [item], 'responses')[1]['text'])
+            self.assertIn('已按总过滤自动剥离参考原图的人物词，仅提取画风，请保持当前画稿角色', preview)
+            self.assertNotRegex(preview, r'Other|\bpose\b|blur|cape|14yo|glove|hat|noise|原创补齐')
+            api.set_ai_chat_mode('strict')
+            full = dict(card, purpose='full', targets=[1])
+            wire = api.preview_send_filter(role_context(), DEFAULT, rules, [full])['references']
+            self.assertNotRegex(wire, '自由判定|原创补齐|自动剥离')
+            sent = json.loads(wire.split('\n', 1)[1])
+            self.assertEqual(sent['characters'], [dict(id=1, target_id=1, name='角色 1', **owner('pose', 'blur'))])
+        retained = filter_outbound_history(history, dict(rules, strip_style_reference_characters=False))
+        self.assertEqual(retained[0]['attachments'][0]['reference']['characters'],
+                         [dict(id=1, name='角色 1', **owner('pose', 'blur'))])
+        legacy = filter_outbound_history(history, dict(rules, filter_artist_references=False))
+        self.assertIn('hat', legacy[0]['attachments'][0]['reference']['positive'])
+        self.assertIn('scene tag', legacy[0]['attachments'][0]['reference']['characters'][0]['positive'])
+        self.assertEqual(card, before)
+        self.assertEqual(files, history[0]['attachments'])
+        self.assertEqual(files[0]['reference']['characters'][0]['name'], 'Other')
+
+    def test_artist_text_reference_filter_prompt_and_pure_chat(self):
+        from chatgpt_client import assistant_input
+        rules = settings(character_positive='hat', character_rules={'6': owner('cape', 'noise')})
+        card = dict(purpose='style', title='hat noise 14yo', positive='hat, artist:cloud',
+                    negative='noise, grey', characters=[dict(name='Other', **owner('pose', 'blur'))])
+        request = '手写保留 hat\n画师串:1.2::cape, artist:sky::\n引用：' + json.dumps(card)
+        for pure in (True, False):
+            _, messages = assistant_input([], request, [], role_context(), rules, pure)
+            checked, audit = prepare_outbound_payload({'messages': messages}, rules)
+            self.assertEqual(audit['remaining_blocks'], 0)
+            sent = checked['messages'][0]['content'].split('本次需求：\n')[1]
+            self.assertTrue(sent.startswith('手写保留 hat\n画师串:1.2::artist:sky::\n引用：'))
+            ref = json.loads(sent.split('引用：')[1])
+            self.assertEqual(ref['characters'], [])
+            self.assertEqual((ref['positive'], ref['negative']), ('artist:cloud', 'grey'))
+            self.assertNotRegex(ref['title'], 'hat|noise|14yo')
+        full = dict(card, purpose='full')
+        refs = protected_prompt_references(json.dumps(full) + '\n画师串：2::cape, artist:sky::', rules)
+        self.assertEqual((refs[0]['positive'], refs[0]['negative'], refs[1]['positive']), ('hat', 'noise', '2::cape::'))
+
+    def test_artist_research_filters_saved_styles_and_candidates_without_changing_library(self):
+        from app import Api
+        from test_app import fixture
+        prompt = dict(positive='artist:saved, artist:visible, cape', negative='glove, film',
+                      characters=[dict(name='Other', **owner('pose', 'noise'))])
+        rules = settings(character_positive='artist:saved', character_negative='glove',
+                         character_rules={'6': owner('cape, artist:match', 'noise')})
+        with TemporaryLibrary() as root:
+            api = Api(Path(root))
+            image = api._store.archive(fixture()[0], '示例')
+            styles = api._artist_styles()
+            saved = styles.save(dict(name='收藏', text='artist:saved, artist:visible', ai_reference=prompt))
+            styles.save(dict(name='水彩', text='1.5::artist:match, artist:blue::'))
+            selection = dict(workspace_id='image:' + image, pid='offline', model='vision',
+                             chatgpt_profile_id=None, reasoning={}, saved_styles=[saved['id']])
+            replies = [dict(analysis='色彩', keywords=['水彩']),
+                       dict(choice=0, rationale='对比', next_test='光影', materials=[], blend=[],
+                            prompt=dict(positive='garden', negative='', characters=[]))]
+            with (patch.object(api._ai, 'image_input_support', return_value=True),
+                  patch.object(api._ai, '_profile', return_value={'id': 'offline'}),
+                  patch.object(api._ai, '_selected_options', return_value={}),
+                  patch.object(api._ai, '_complete', side_effect=replies) as complete):
+                version = api.reverse_research_run(image, image, None, None, '画风', False, selection, rules)
+            self.assertEqual(complete.call_count, 2)
+            for call in complete.call_args_list:
+                text = call.args[3][0]['content']
+                self.assertNotRegex(text, r'Other|\bpose\b|noise|glove|cape|artist:saved|artist:match')
+                body = json.loads(text)
+                ref = body['saved_styles'][0]['prompt']
+                self.assertEqual((ref['positive'], ref['negative'], ref['characters']), ('artist:visible', 'film', []))
+            self.assertEqual([c['tags'] for c in body['candidates']], ['artist:visible', '1.5::artist:blue::'])
+            self.assertIn('artist:match', version['candidates'][1]['text'])
+            self.assertEqual(styles.study_references([saved['id']], True)[0]['prompt'], prompt)
+
     def test_image_information_preview_matches_wire_and_history_is_display_only(self):
         import base64
         from PIL import Image
@@ -139,7 +258,7 @@ class SendFilterTests(unittest.TestCase):
                         sent = json.loads(preview.split('\n',1)[1])
                         self.assertEqual(sent['positive'], '1.5::petals::, 角色 2')
                         self.assertEqual(sent['negative'], 'paint')
-                        self.assertEqual(sent['characters'], [dict(id=1,name='角色 1',**owner('coat','glove')),
+                        self.assertEqual(sent['characters'], [dict(id=1,name='角色 1',**owner('coat','')),
                                                               dict(id=2,name='角色 2',**owner('wave','plain'))])
                         self.assertEqual(sent['parameters'], dict(seed=100010001,width=128,height=128,sampler='k_euler'))
                     else:
@@ -214,7 +333,7 @@ class SendFilterTests(unittest.TestCase):
                 self.assertEqual(sent['negative'],'paint')
                 self.assertEqual(sent['selection'],card['selection'])
                 self.assertEqual(sent['characters'][0],dict(id=1,**owner('','')))
-                self.assertEqual(sent['characters'][1],dict(id=2,name='角色 2',target_id=3,**owner('cape','glove')))
+                self.assertEqual(sent['characters'][1],dict(id=2,name='角色 2',target_id=3,**owner('','')))
                 self.assertEqual(sent['characters'][2],dict(id=3,name='角色 3',target_id=1,**owner('sky','plain')))
         self.assertEqual(history,before)
         self.assertEqual(card,original)
@@ -279,7 +398,8 @@ class SendFilterTests(unittest.TestCase):
     def test_edited_artist_card_filters_original_and_current_artist_before_aliasing(self):
         from ai_attachments import reference_attachments, content_blocks
         from send_filter_settings import reference_protection
-        rules = settings(scene_positive='artist:Alice, artist:Bluebell', character_negative='Bluebell')
+        rules = settings(scene_positive='artist:Alice, artist:Bluebell', character_negative='Bluebell',
+                         strip_style_reference_characters=False)
         card = dict(purpose='style', positive='artist:Alice, park, Bluebell', negative='14yo',
                     current_artist='1.5::artist:Bluebell::, paper', targets=[None],
                     characters=[dict(name='Bluebell',**owner('Alice, Bluebell','Bluebell, grey'))],
@@ -1099,8 +1219,8 @@ class SendFilterTests(unittest.TestCase):
                         self.assertEqual([c['name'] for c in sent['characters']],['角色 1','角色 2','角色 3'])
                         self.assertIn('去掉'+('角色 1' if 0 not in keep else '角色 2'),text)
                         self.assertNotIn('芙宁娜',text)
-                        self.assertIn('画上 loli, newtag, newscene\n画师串：2::newscene::',text)
-                        self.assertIn('private body 2',text.split('本次需求：\n',1)[1])
+                        self.assertIn('画上 loli, newtag, newscene\n画师串：\n参考：',text)
+                        self.assertNotIn('private body 2',text.split('本次需求：\n',1)[1])
                         return {**owner('landscape',''),'characters':[dict(id=p+1,name=f'角色 {i+1}',**owner('wave','')) for p,i in enumerate(keep)]}
                     def complete(profile,model,instructions,history,*args,**kwargs):
                         return response_for(history[-1]['content'])
@@ -1125,7 +1245,7 @@ class SendFilterTests(unittest.TestCase):
                     self.assertEqual([c['source_index'] for c in actual],keep)
                     self.assertEqual([c['name'] for c in actual],[original['characters'][i]['name'] for i in keep])
                     for c in actual:
-                        # Fresh quoted input is no longer filtered and forcibly appended to the reply.
+                        # The filtered quote is not forcibly appended to the reply.
                         self.assertEqual(c['positive'],'wave')
                     self.assertEqual(context,original)
                     self.assertEqual(result['history'][-2]['content'],message)

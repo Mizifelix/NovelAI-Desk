@@ -88,9 +88,12 @@ function quickCommandItems(){
     image('当前图 · 导演工具','director','directorBtn','',needImage),
     image('当前图 · 一键放大（2×）','超分 upscale 2倍 2x','upscaleBtn','',needImage),
 
-    ai('切换提示词模式与纯净对话模式','聊天 pure chat',()=>document.querySelector('#aiChatMode [aria-pressed=false]'),'',null,button=>{
-      revealAssistant();button.click();
-    }),
+    ...[['strict','专注执行模式（不自由发挥）','严格 strict'],
+        ['prompt','提示词模式','写词 prompt'],
+        ['pure_chat','纯净对话模式','聊天 pure chat']].map(([mode,label,aliases])=>
+      ai('切换至'+label,aliases,()=>document.querySelector('#aiChatMode [data-chat-mode="'+mode+'"]'),'',null,button=>{
+        revealAssistant();button.click();
+      })),
     ai('连续出图','连续生成 continuous sequence','continuousOpen','',sequenceReason,openSequence),
     ai('小说生图','小说出图 novel','novelGenOpen','',sequenceReason,openSequence),
     ai('反推研究','看图 反推提示词 reverse research','reverseResearchOpen'),
